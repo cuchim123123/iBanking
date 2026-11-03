@@ -1,0 +1,61 @@
+# iBanking Tuition Payment — Agent-Ready Specification Pack
+
+**Status:** Design baseline **DRAFT**, not yet approved.  
+**Scope:** Simulated iBanking tuition-payment subsystem for TDTU, based on the three assignment screenshots and SOA Midterm Rubric (CS504070, Fall 2026).  
+**Required implementation style (user-imposed):** DDD, use-case-level CQRS, Clean/Hexagonal Architecture, SOLID, typed configuration and explicit service boundaries.
+
+## Reading order (the agent MUST follow)
+
+1. [`AGENTS.md`](AGENTS.md) — binding execution and coding contract.
+2. [`docs/00-original-assignment-transcription.md`](docs/00-original-assignment-transcription.md) and [`docs/00-source-analysis.md`](docs/00-source-analysis.md) — original Vietnamese assignment and source analysis.
+3. [`docs/01-srs.md`](docs/01-srs.md) — functional and non-functional requirements with acceptance criteria.
+4. [`docs/02-business-rules-and-open-decisions.md`](docs/02-business-rules-and-open-decisions.md) and [`docs/decision-review.md`](docs/decision-review.md) — financial invariants and approval gates.
+5. [`docs/03-architecture-and-boundaries.md`](docs/03-architecture-and-boundaries.md) — candidate microservices, ownership, ACID boundary, communication.
+6. [`docs/04-ddd-and-cqrs-model.md`](docs/04-ddd-and-cqrs-model.md) — entities, aggregates, VOs, ports, command/query catalog.
+7. [`docs/05-engineering-standards.md`](docs/05-engineering-standards.md) — non-negotiable code quality rules.
+8. [`docs/06-api-design.md`](docs/06-api-design.md) — proposed REST contracts, errors, security.
+9. [`docs/07-data-and-concurrency.md`](docs/07-data-and-concurrency.md) — schema constraints, atomic settlement, failure semantics.
+10. [`docs/08-otp-and-reliability.md`](docs/08-otp-and-reliability.md) — OTP and email/outbox design.
+11. [`docs/09-diagram-deliverables.md`](docs/09-diagram-deliverables.md) — diagram construction order and quality gates.
+12. [`docs/10-testing-and-demo.md`](docs/10-testing-and-demo.md) — tests and observable proof of correctness.
+13. [`docs/11-implementation-plan.md`](docs/11-implementation-plan.md) — phases, task dependencies, definitions of done.
+14. [`docs/12-rubric-traceability.md`](docs/12-rubric-traceability.md) — coverage matrix and score caps.
+15. [`PROGRESS.md`](PROGRESS.md) — implementation checkpoint, update after every completed unit.
+
+## Source hierarchy
+
+When requirements conflict, apply these rules and **do not silently invent a resolution**:
+
+1. Written assignment (3 screenshots) for mandated business behavior.
+2. Grading rubric (3-page PDF) for assessed deliverables and top-score extras.
+3. User's explicit engineering rules (DDD, CQRS, SOLID, architecture, config).
+4. Approved ADRs and recorded decisions.
+5. Suggested implementation details in this pack (changeable after rationale).
+
+Markers in these documents:
+
+- `[A]` Explicit assignment requirement.
+- `[R]` Explicit rubric requirement or grading expectation.
+- `[U]` User-imposed engineering requirement.
+- `[P]` Proposed default/engineering recommendation; **not** mandated by assignment.
+- `[Q]` Open question/decision gate.
+- `[D]` Implication derived from stated requirements, to be verified in design.
+
+## Scope discipline
+
+- This is a **simulation**. There is no requirement for real banking rails, payment processors, cash deposits, KYC, real-money settlement or user registration.
+- Read/write database separation, event sourcing, Redis, Kafka, CDC, Saga, Kubernetes and elaborate performance benchmarking are **not required**. Add them only with evidence and explicit approval.
+- Requirements are NOT a SQL schema. Architecture decisions must trace back to requirements and a passing test.
+- Every service must have a clearly documented owner for each domain datum. No shared tables/ORM entities across services.
+- In the baseline candidate architecture, a *single financial settlement owner* provides atomic debit + tuition paid state + ledger + history. This is a **proposed** decision that must be approved before implementation.
+
+## Initial work order for an AI coding agent
+
+1. Read this entire pack and inspect the actual repository before touching anything.
+2. Produce `docs/decision-review.md` listing unresolved **blocking** decisions; ask for those decisions in one concise group. Do not ask again about decisions already answered by the user.
+3. Complete/update the requirements trace and diagrams; submit for design approval.
+4. Scaffold independent services only after the boundary/ownership decision has been approved.
+5. Implement *one working vertical slice at a time* and run real automated tests.
+6. Update `PROGRESS.md` **after every task or milestone** so another agent can resume with zero guesswork.
+
+**Not a promise of 10/10:** Rubric performance and the lecturer's judgment depend on the completed working system, correct demonstrations and defense of design.
