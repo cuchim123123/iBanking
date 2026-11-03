@@ -1,0 +1,6 @@
+flowchart LR
+  W[Web app] -->|HTTPS| B[Banking API and workflow worker]
+  B --> BP[(Banking PostgreSQL)]
+  B -->|Lookup, confirmation, inquiry| U[University Tuition API]
+  U --> UP[(University PostgreSQL)]
+  B -->|OTP and receipt| M[Mail provider]

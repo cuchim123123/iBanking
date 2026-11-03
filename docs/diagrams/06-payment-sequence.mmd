@@ -1,0 +1,24 @@
+sequenceDiagram
+  actor P as Payer
+  participant B as Banking
+  participant D as Banking PostgreSQL
+  participant U as University Tuition
+  P->>B: Initiate full payment
+  B->>U: Look up canonical obligation
+  B->>D: Commit attempt and OTP verifier
+  B-->>P: Request OTP email
+  P->>B: Verify OTP with operation key
+  B->>D: Consume OTP and commit PROCESSING plus work
+  B-->>P: 202 and status URL
+  B->>U: Revalidate current obligation
+  B->>D: Commit guard, debit, journal and confirmation work
+  B->>U: Confirm with stable payment ID
+  alt Matching acceptance
+    B->>D: Commit SUCCEEDED and receipt work
+  else Matching terminal rejection
+    B->>D: Commit REFUND_PENDING and reversal work
+    B->>D: Commit linked credit, REVERSED and guard release
+  else Unknown result
+    B->>U: Inquire or replay same operation
+  end
+  P->>B: Read payment status and history

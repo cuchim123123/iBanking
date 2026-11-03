@@ -11,29 +11,29 @@
 | BR-005 | OTP belongs to a payment and expires within 5 minutes. | Verify payment binding and expiration using server/DB time. |
 | BR-006 | OTP cannot equal an OTP of another concurrently valid transaction. | Unique active-code allocation requires database enforcement. |
 | BR-007 | OTP may be used successfully only once. | Replayed OTP cannot create another debit. |
-| BR-008 | Debit, PAID status and persisted financial history agree. | A split database transaction without recovery is unacceptable. |
+| BR-008 | Debit, PAID status and persisted financial history agree. | Banking resolves confirmation and reversal through durable operations. |
 | BR-009 | Exactly one successful settlement per debt, even across different paying accounts. | Database-enforced conditional state transition / unique successful settlement. |
 
-## Open decisions — seek approval for *material* ambiguity
+## Decision register
 
 Record an answer and rationale in `docs/adr/`. Agents may recommend defaults, but **must not silently lock these in if they affect ownership or business semantics**.
 
-| ID | Question | Default proposal (not mandated) | Blocking? |
+| ID | Question | Policy or proposal | Status / blocking? |
 |---|---|---|---|
-| D-01 | How many tuition debts can one MSSV have? | For the demo, exactly one canonical outstanding tuition obligation per MSSV, identified by `invoiceId`. If multiple period items are introduced, combine all outstanding tuition into one full-payable obligation; do not silently allow partial-by-invoice payment. | **Yes** — ERD/APIs |
-| D-02 | Can tuition amounts change after publication? | Treat issued payable amount as immutable; adjustments create a new version/invoice, not edit in place. | **Yes** — cross-service consistency |
-| D-03 | Who owns authoritative tuition PAID state? | **Financial Core / Payment Service owns invoice and PAID together with wallet + ledger**; Tuition Directory service owns student metadata, not paid state. | **Yes** — architecture/ACID |
-| D-04 | If business validation fails after correct OTP, is OTP consumed? | Mark payment as FAILED, invalidate OTP, require a new payment (simpler and safer semantics), while keeping failure history. | **Yes** — state machine |
+| D-01 | How many tuition debts can one MSSV have? | One seeded full obligation per MSSV (ADR-0005). | Approved 2026-11-03 |
+| D-02 | Can tuition amounts change after publication? | Immutable issued amount; adjustments outside demo (ADR-0005). | Approved 2026-11-03 |
+| D-03 | Who owns authoritative tuition PAID state? | University owns tuition and PAID. Banking owns money and workflow (ADR-0005). | Revised 2026-11-04 |
+| D-04 | When is OTP consumed? | Consume on durable Banking authorization. Definitive pre-debit rejection fails the attempt. Definitive post-debit rejection triggers a linked reversal. | Revised 2026-11-04 |
 | D-05 | OTP length and allowed alphabet? | 6 digits via CSPRNG; enforce code uniqueness among active codes in DB. | No if policy accepted |
-| D-06 | Failed attempts, resend policy and resend TTL? | Configurable conservative limits and cooldown; resending invalidates prior challenge. | No, unless specified by user |
+| D-06 | Failed attempts, resend policy and resend TTL? | Configurable failed-attempt and issuance limits. A fresh attempt after expiry uses a new key. Resend is outside the baseline. | No, unless specified by user |
 | D-07 | Currency/precision? | VND integers (`BIGINT`) within database; API money serialized as decimal string, never floating point. | No if VND-only approved |
 | D-08 | What constitutes a user account number? | Account ID (UUID) internally; separate display number if required. Do not invent bank numbering format. | No |
-| D-09 | Is successful payment allowed when receipt email fails? | Yes. Commit payment then retry receipt email with durable delivery state. | **Yes** — external failure semantics |
-| D-10 | Do we need RabbitMQ + outbox for receipts? | Recommended for demonstrable reliability, **not assignment-mandated**. Simpler synchronous solution is allowed if correctly documented. | No |
+| D-09 | Is successful payment allowed when receipt email fails? | Preserve SUCCEEDED and retry receipt delivery independently (ADR-0004). | Approved 2026-11-03 |
+| D-10 | Receipt transport | Banking PostgreSQL outbox and email adapter (ADR-0004). | Approved baseline |
 | D-11 | Which email testing mode? | Mailpit SMTP in Docker for deterministic local demonstration; optionally external SMTP via validated config. | No |
 | D-12 | Who can access historical payments? | Authenticated account owner only; no admin endpoints unless approved. | No |
 | D-13 | Terms and conditions acceptance? | Show static/versioned terms and require user confirmation; storage of acceptance per payment is a design option. | No |
-| D-14 | Availability of external tuition service at time of payment? | Immutable canonical billing record in Financial Core removes runtime cross-DB dependency for settlement. | **Yes** if proposing another architecture |
+| D-14 | University dependency at settlement? | Revalidate before debit and require durable University acceptance before success. Recover uncertain outcomes by inquiry or same-key retry. | Revised 2026-11-04 |
 
 ## Edge cases requiring test coverage
 

@@ -1,6 +1,6 @@
 # iBanking Tuition Payment — Agent-Ready Specification Pack
 
-**Status:** Design baseline **DRAFT**, not yet approved.  
+**Status:** Two-system design approved. Revised Phase 1 artifacts are ready for review.  
 **Scope:** Simulated iBanking tuition-payment subsystem for TDTU, based on the three assignment screenshots and SOA Midterm Rubric (CS504070, Fall 2026).  
 **Required implementation style (user-imposed):** DDD, use-case-level CQRS, Clean/Hexagonal Architecture, SOLID, typed configuration and explicit service boundaries.
 
@@ -47,15 +47,10 @@ Markers in these documents:
 - Read/write database separation, event sourcing, Redis, Kafka, CDC, Saga, Kubernetes and elaborate performance benchmarking are **not required**. Add them only with evidence and explicit approval.
 - Requirements are NOT a SQL schema. Architecture decisions must trace back to requirements and a passing test.
 - Every service must have a clearly documented owner for each domain datum. No shared tables/ORM entities across services.
-- In the baseline candidate architecture, a *single financial settlement owner* provides atomic debit + tuition paid state + ledger + history. This is a **proposed** decision that must be approved before implementation.
+- Banking and University Tuition independently own their data under ADR-0005. See the [editable diagrams](docs/diagrams/README.md) and [OpenAPI contract](docs/openapi.yaml).
 
-## Initial work order for an AI coding agent
+## Current work order
 
-1. Read this entire pack and inspect the actual repository before touching anything.
-2. Produce `docs/decision-review.md` listing unresolved **blocking** decisions; ask for those decisions in one concise group. Do not ask again about decisions already answered by the user.
-3. Complete/update the requirements trace and diagrams; submit for design approval.
-4. Scaffold independent services only after the boundary/ownership decision has been approved.
-5. Implement *one working vertical slice at a time* and run real automated tests.
-6. Update `PROGRESS.md` **after every task or milestone** so another agent can resume with zero guesswork.
+Review Phase 1 ownership, diagrams and API before scaffolding. Implement incrementally in the order in docs/11-implementation-plan.md. Update PROGRESS.md after each task and pause at the end of each phase for owner review.
 
 **Not a promise of 10/10:** Rubric performance and the lecturer's judgment depend on the completed working system, correct demonstrations and defense of design.

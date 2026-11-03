@@ -47,7 +47,7 @@ Before demonstration, save a compact evidence package:
 - Same-invoice race test transcript with two accounts, winner and losing account unchanged.
 - Screenshot/UI demo showing OTP email via Mailpit and receipt email.
 - Docker Compose `up` and health checks.
-- One-page ADR rationale: why financial state is co-owned in one ACID service, how reliability works.
+- One-page ADR rationale: how Banking and University enforce local invariants and recover distributed settlement.
 
 ## No scoring guarantees
 

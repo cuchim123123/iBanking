@@ -1,0 +1,116 @@
+Project iBanking {
+  database_type: 'PostgreSQL'
+  Note: 'bank and university prefixes designate independently owned databases. Cross-system identifiers are opaque.'
+}
+
+Table bank.customers {
+  id uuid [pk]
+  username text [not null, unique]
+  password_hash text [not null]
+  full_name text [not null]
+  phone text [not null]
+  email text [not null]
+}
+Table bank.accounts {
+  id uuid [pk]
+  customer_id uuid [unique, ref: > bank.customers.id]
+  balance_vnd bigint [not null, note: 'Nonnegative payer balance']
+}
+Table bank.payments {
+  id uuid [pk]
+  account_id uuid [not null, ref: > bank.accounts.id]
+  obligation_id uuid [not null]
+  obligation_version text [not null]
+  amount_vnd bigint [not null, note: 'Positive and immutable']
+  terms_version text [not null]
+  recipient_email text [not null]
+  otp_delivery_status text [not null]
+  status text [not null]
+  outcome_evidence jsonb
+  created_at timestamptz [not null]
+  completed_at timestamptz
+}
+Table bank.obligation_guards {
+  obligation_id uuid [pk]
+  payment_id uuid [unique, not null, ref: - bank.payments.id]
+}
+Table bank.otp_challenges {
+  id uuid [pk]
+  payment_id uuid [not null, ref: > bank.payments.id]
+  fingerprint bytea [not null, note: 'Partial unique when ACTIVE']
+  status text [not null]
+  failed_attempts integer [not null]
+  created_at timestamptz [not null]
+  expires_at timestamptz [not null, note: 'At most five minutes after creation']
+}
+Table bank.journals {
+  id uuid [pk]
+  payment_id uuid [not null, ref: > bank.payments.id]
+  operation text [not null]
+  reverses_id uuid [unique, ref: - bank.journals.id]
+  created_at timestamptz [not null]
+  indexes {
+    (payment_id, operation) [unique]
+  }
+}
+Table bank.journal_entries {
+  id uuid [pk]
+  journal_id uuid [not null, ref: > bank.journals.id]
+  account_id uuid [not null, ref: > bank.accounts.id]
+  signed_amount_vnd bigint [not null, note: 'Balanced per journal']
+}
+Table bank.operations {
+  payer_id uuid [not null, ref: > bank.customers.id]
+  operation text [not null]
+  key text [not null]
+  fingerprint bytea [not null]
+  response jsonb [not null]
+  indexes {
+    (payer_id, operation, key) [pk]
+  }
+}
+Table bank.outbox {
+  id uuid [pk]
+  payment_id uuid [not null, ref: > bank.payments.id]
+  operation text [not null]
+  status text [not null]
+  attempts integer [not null]
+  lease_until timestamptz
+  claim_token uuid
+  next_attempt_at timestamptz
+  indexes {
+    (payment_id, operation) [unique]
+  }
+}
+Table university.students {
+  mssv text [pk]
+  full_name text [not null]
+}
+Table university.obligations {
+  id uuid [pk]
+  mssv text [not null, unique, ref: - university.students.mssv]
+  amount_vnd bigint [not null]
+  version text [not null]
+  status text [not null]
+}
+Table university.confirmation_operations {
+  bank_id text [not null]
+  payment_id uuid [not null]
+  fingerprint bytea [not null]
+  outcome text [not null]
+  result jsonb [not null]
+  indexes {
+    (bank_id, payment_id) [pk]
+  }
+}
+Table university.settlements {
+  id uuid [pk]
+  obligation_id uuid [not null, unique, ref: - university.obligations.id]
+  bank_id text [not null]
+  payment_id uuid [not null]
+  accepted_at timestamptz [not null]
+  indexes {
+    (bank_id, payment_id) [unique]
+  }
+}
+Ref: university.settlements.(bank_id, payment_id) - university.confirmation_operations.(bank_id, payment_id)

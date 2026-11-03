@@ -45,6 +45,8 @@
 - Keep NestJS decorators, Zod HTTP schemas and serialization at the outer boundary; database constraints enforce invariants.
 - Use stable typed error codes and discriminated unions or exceptions with a single mapping layer; avoid deep nested if/else ladders.
 
+Command handlers use aggregate behavior and domain/application repository ports. Multi-repository writes share one Unit of Work with transaction-scoped adapters. Query handlers use separate application read ports implemented by infrastructure DAOs and return purpose-built DTOs. Keep SQL, joins and ORM clients in infrastructure. Financial reads use the same authoritative database.
+
 ## 5. Service and data isolation
 
 - Each service owns its DB/schema and migrations. Sharing one PostgreSQL *instance* is fine for Docker, but no cross-service direct SQL or join.

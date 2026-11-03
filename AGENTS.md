@@ -23,6 +23,7 @@ You are working on a graded SOA microservices project. **Read `README.md`, then 
 
 ## 2. Implementation discipline
 
+- Pause at the end of each phase for the owner's review before starting the next phase.
 - Implement sequentially according to `docs/11-implementation-plan.md`.
 - **One vertical slice at a time**, preferably with failing test → implementation → passing test → documentation.
 - Before modifying schema or service boundary, inspect and amend an ADR, ERD, API contract and associated tests.

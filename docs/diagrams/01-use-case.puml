@@ -1,0 +1,31 @@
+@startuml
+left to right direction
+actor "Account holder" as Payer
+actor "Email provider" as Email
+rectangle "iBanking tuition payment" {
+  usecase "Log in" as Login
+  usecase "View account and balance" as Account
+  usecase "View payment history" as History
+  usecase "Look up tuition by MSSV" as Lookup
+  usecase "Pay full tuition for self or another student" as Pay
+  usecase "Review amount and accept terms" as Terms
+  usecase "Confirm and request OTP" as Confirm
+  usecase "Email transaction OTP" as Otp
+  usecase "Verify OTP and authorize payment" as Settle
+  usecase "View payment result" as Result
+  usecase "Send receipt after success" as Receipt
+}
+Payer --> Login
+Payer --> Account
+Payer --> History
+Payer --> Lookup
+Payer --> Pay
+Payer --> Result
+Pay ..> Terms : <<include>>
+Pay ..> Confirm : <<include>>
+Confirm ..> Otp : <<include>>
+Pay ..> Settle : <<include>>
+Receipt ..> Settle : <<extend>> [University accepted and Banking completed]
+Email -- Otp
+Email -- Receipt
+@enduml

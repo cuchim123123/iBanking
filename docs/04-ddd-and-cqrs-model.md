@@ -1,21 +1,8 @@
 # 04 — DDD Domain Model and Code-Level CQRS
 
-## 1. Modeling philosophy
+## 1. Modeling and ownership
 
-Apply **tactical DDD selectively**, not ceremony for its own sake. An Aggregate defines an invariant boundary within a bounded context; it does not imply that arbitrary unrelated aggregates can be persisted atomically only via separate database transactions. The financial settlement use case is a *single application-level Unit of Work* covering multiple aggregate rows in one database transaction. Domain classes are pure and do not use NestJS, ORM, HTTP or `process.env`.
-
-CQRS in this project means **separate command/query use-case handlers** with a shared authoritative database. It does NOT mean event sourcing, separate read database, Kafka projections or eventual consistency.
-
-## 2. Context map / ownership
-
-| Context | Key model | Owner | Integration |
-|---|---|---|---|
-| Identity | `User`, `Credentials`, `EmailAddress` | Identity Service | `/auth/login`, `/users/me` |
-| Academic Directory | `Student`, `StudentId` | Academic Directory | `/students/{studentId}` |
-| Tuition Billing / Payment | `TuitionInvoice`, `Wallet`, `Payment`, `OtpChallenge`, `LedgerEntry` | Payment Service | invoice lookup, initiation, verification and history |
-| Notification | `NotificationDelivery` | Notification Service | OTP request, `PaymentSucceeded` event |
-
-**Do not share mutable entity definitions between services.** Contracts share primitives/schemas, not ORM models or application handlers.
+Banking owns Customer, Account, Payment, OTP, journal and workflow. University Tuition owns Student and TuitionObligation. The Banking authorization, debit, completion and reversal transitions each use a local Unit of Work. University confirmation uses its own Unit of Work. Domain code remains pure. Separate query handlers use purpose-built DTOs.
 
 ## 3. Entities and proposed aggregate roots
 
@@ -51,16 +38,18 @@ Modeling an OTP challenge *inside* Payment or as a separate aggregate is an impl
 
 | Command | Target | Business responsibility |
 |---|---|---|
-| `LoginCommand` | Identity | Authenticate credentials and create an access token through a dedicated application command handler. |
-| `InitiateTuitionPaymentCommand` | Payment | Validate authenticated payer + authoritative invoice, idempotent create payment and OTP issuance intent. |
-| `VerifyPaymentOtpCommand` | Payment | Verify OTP, execute final atomic settlement, return authoritative status. This is **one use case**, not nested independently committed command handlers. |
-| `ResendPaymentOtpCommand` | Payment | Rotate challenge safely with rate limits and delivery tracking (recommended extension). |
-| `GetMyProfileQuery` | Identity | Read identity/contact details. |
-| `GetStudentQuery` | Academic Directory | MSSV lookup. |
-| `GetTuitionInvoiceQuery` | Payment | Canonical unpaid/paid invoice and amount. |
-| `GetWalletBalanceQuery` | Payment | Current available balance for authenticated payer. |
-| `GetPaymentQuery` | Payment | Authoritative final/pending state. |
-| `ListMyPaymentsQuery` | Payment | Authorized history. |
+| `LoginCommand` | Banking | Authenticate credentials and create an access token through a dedicated application command handler. |
+| `InitiateTuitionPaymentCommand` | Banking | Validate authenticated payer + authoritative invoice, idempotent create payment and OTP issuance intent. |
+| `VerifyPaymentOtpCommand` | Banking | Consume OTP, authorize durable processing and return the status URL. This is **one use case**, not nested independently committed command handlers. |
+
+| Query | Target | Business responsibility |
+|---|---|---|
+| `GetMyProfileQuery` | Banking | Read identity/contact details. |
+| `GetStudentQuery` | University Tuition | MSSV lookup. |
+| `GetTuitionInvoiceQuery` | University Tuition | Canonical unpaid/paid invoice and amount. |
+| `GetWalletBalanceQuery` | Banking | Current available balance for authenticated payer. |
+| `GetPaymentQuery` | Banking | Authoritative final/pending state. |
+| `ListMyPaymentsQuery` | Banking | Authorized history. |
 
 Optional commands such as provision invoice/seed users are **internal setup workflows**, not necessarily public endpoints. Avoid placing `DebitWalletCommand` or `MarkInvoicePaidCommand` on a bus if they independently commit and break atomicity.
 
@@ -89,25 +78,7 @@ This pure policy improves clarity, **but database conditional updates must still
 
 ## 7. Ports and adapters
 
-Ports belong in **application** (or domain for repository abstractions essential to domain modeling), never infrastructure. Examples:
-
-```typescript
-export interface PaymentUnitOfWorkPort {
-  execute<T>(work: (tx: PaymentTransactionPort) => Promise<T>): Promise<T>;
-}
-
-export interface PaymentTransactionPort {
-  claimUnpaidInvoice(invoiceId: string, paymentId: string): Promise<boolean>;
-  debitWalletIfSufficient(walletId: string, amountVnd: bigint, paymentId: string): Promise<boolean>;
-  recordLedgerDebit(data: LedgerDebitInput): Promise<void>;
-  markPaymentSucceeded(paymentId: string): Promise<void>;
-  appendOutbox(event: PaymentSucceededV1): Promise<void>;
-}
-```
-
-These are **illustrative signatures**. Do not blindly copy into production without addressing authentication, canonical invoice amount, OTP guard, ordering, error handling, duplicate decisions and transaction ownership.
-
-Inbound adapters: REST controllers and broker consumers. Outbound adapters: PostgreSQL repositories, JWT/hash services, mail provider, message broker publisher, internal REST client, clock, secure RNG. Domain does not call any of them.
+Banking command handlers coordinate local Units of Work through account, payment, guard, journal, idempotency and outbox ports. University command handlers coordinate obligation and operation outcome ports. Banking calls University through an application integration port outside local transactions. Query handlers call separate application read ports. Infrastructure DAOs project DTOs from each system's own database. Configuration and adapter wiring belong at the composition root.
 
 ## 8. Dependency rule
 

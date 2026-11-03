@@ -1,0 +1,17 @@
+stateDiagram-v2
+  state Payment {
+    [*] --> PENDING_OTP
+    PENDING_OTP --> EXPIRED: challenge expires
+    PENDING_OTP --> PROCESSING: durable OTP authorization
+    PROCESSING --> FAILED: definitive pre-debit rejection
+    PROCESSING --> PENDING_CONFIRMATION: guard and debit committed
+    PENDING_CONFIRMATION --> SUCCEEDED: matching durable acceptance
+    PENDING_CONFIRMATION --> REFUND_PENDING: matching terminal rejection
+    REFUND_PENDING --> REVERSED: credit and guard release committed
+  }
+  state OTP {
+    [*] --> ACTIVE
+    ACTIVE --> CONSUMED: authorization committed
+    ACTIVE --> LOCKED: attempt limit
+    ACTIVE --> EXPIRED: expiry reached
+  }

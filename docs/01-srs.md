@@ -1,6 +1,6 @@
 # 01 — Software Requirements Specification (SRS)
 
-**Status:** Draft; source-derived functional requirements are fixed, proposed non-functional targets are subject to review. See `00-source-analysis.md` for evidence IDs.
+**Status:** Phase 0 business decisions approved. Proposed engineering targets remain subject to review. See `00-source-analysis.md` for evidence IDs.
 
 ## 1. Product objective and roles
 
@@ -23,10 +23,10 @@ Develop a simulated iBanking tuition-payment subsystem in which a pre-registered
 | FR-009 | A-10 | OTP belongs to exactly one payment, differs from other currently valid OTPs, expires at or before five minutes, and is successfully usable once. | Uniqueness, expiry, wrong payment, replay and parallel verification tests. |
 | FR-010 | A-11 | Final user confirmation supplies OTP; only valid unexpired OTP permits settlement. | Invalid, expired, reused and mismatched OTP do not settle. |
 | FR-011 | A-12 | After OTP confirmation, recheck payment eligibility and balance. | Race tests change state between OTP issuance and settlement. |
-| FR-012 | A-12/A-15 | On success: debit full amount; mark tuition paid; save payment and ledger/history; return final status. | All records agree after commit; rollback doesn't expose partial financial success. |
+| FR-012 | A-12/A-15 | On success: debit full amount; mark tuition paid; save payment and ledger/history; return final status. | All records agree after commit; pending debit is visible as pending, and completed rejection after debit has a linked full reversal. |
 | FR-013 | A-12 | Send confirmation email for a successful payment. | Email send attempt observable; retry policy documented. |
 | FR-014 | A-13 | Concurrent payments by same wallet cannot overspend. | Real PostgreSQL parallel test, balance invariant maintained. |
-| FR-015 | A-14 | Concurrent payments for same debt cannot both succeed. | Real PostgreSQL parallel test; exactly one successful settlement. |
+| FR-015 | A-14 | Concurrent payments for the same debt cannot both debit within Banking or both succeed. | Real PostgreSQL parallel test; exactly one successful settlement. |
 | FR-016 | DEL-03 | Provide REST endpoints, request and response models, status codes, validation and consistent error handling. | OpenAPI matches actual implementation/contract tests. |
 | FR-017 | DEL-07 | Provide integrated Web UI: login → account → lookup → initiate → OTP → result/history. | E2E browser-to-backend scenario. |
 | FR-018 | DEL-04/DEL-08 | Persistent database, sample data and reproducible run/demo instructions. | Fresh Docker Compose deployment and smoke tests. |
@@ -40,7 +40,7 @@ Develop a simulated iBanking tuition-payment subsystem in which a pre-registered
 - `INV-005`: A repeated submission of the same logical operation does not create a second debit (hardening proposed for top-score rubric).
 - `INV-006`: A consumed OTP cannot authorize a second settlement; every accepted OTP belongs to the correct payment, is unexpired and not simultaneously assigned as an active OTP to another payment.
 - `INV-007`: The payment amount equals the authoritative outstanding invoice amount, not client-supplied values.
-- `INV-008`: Payment success is independent from email delivery success; email failure does not reverse committed money (proposed reliability policy).
+- `INV-008`: Payment success is independent from email delivery success; email failure does not reverse committed money (approved D-09).
 
 ## 4. Non-functional requirements
 
@@ -49,7 +49,7 @@ Develop a simulated iBanking tuition-payment subsystem in which a pre-registered
 | NFR-001 | Consistency | [A]/[R] | Zero invalid final states across real DB concurrency and crash-point tests. |
 | NFR-002 | Security | [D]/[P] | Protected endpoints require authentication; password stored as strong salted hash; OTP/token/password never included in logs. |
 | NFR-003 | Integrity | [D]/[P] | Unique constraints, CHECK constraints, FKs (within DB), idempotency guarantee enforce correctness even with API retries. |
-| NFR-004 | Recoverability | [P]/R3 top band | Unexpected process termination must not leave a partially committed financial settlement; user can query authoritative result. |
+| NFR-004 | Recoverability | [P]/R3 top band | Process termination preserves recoverable local work and the user can query authoritative workflow status. |
 | NFR-005 | Auditability | [A]/[P] | Persistent history and immutable debit ledger; structured correlated logs; no PII/OTP exposure. |
 | NFR-006 | API design | [R] | Versioned REST, OpenAPI, validation, stable error envelopes and status codes. |
 | NFR-007 | Maintainability | [U]/R3 top band | DDD, CQRS, Clean Architecture, SOLID and service ownership rules in `05-engineering-standards.md`. |
