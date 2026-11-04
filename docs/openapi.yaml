@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "iBanking Tuition Payment API",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "Banking API for the external University Tuition integration. Payer identity comes from the bearer principal."
   },
   "security": [
@@ -405,8 +405,8 @@
       },
       "get": {
         "operationId": "listPayments",
-        "summary": "Read authenticated payer payment attempts and outcomes",
-        "description": "Ordered by creation time and payment ID descending. Fresh reads reflect committed payment status, including pending and reversed attempts.",
+        "summary": "Read authenticated payer posted tuition history",
+        "description": "Posted entries only. Ordered by posting time and payment ID descending.",
         "parameters": [
           {
             "name": "cursor",
@@ -809,10 +809,16 @@
             "type": "string",
             "pattern": "^(0|[1-9][0-9]{0,18})$",
             "description": "Exact VND decimal string within signed PostgreSQL BIGINT range"
+          },
+          "postedBalanceVnd": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Exact VND decimal string within signed PostgreSQL BIGINT range"
           }
         },
         "required": [
-          "availableBalanceVnd"
+          "availableBalanceVnd",
+          "postedBalanceVnd"
         ],
         "additionalProperties": false
       },
@@ -879,11 +885,16 @@
           "acceptedTermsVersion": {
             "type": "string",
             "minLength": 1
+          },
+          "studentId": {
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
           "invoiceId",
-          "acceptedTermsVersion"
+          "acceptedTermsVersion",
+          "studentId"
         ],
         "additionalProperties": false
       },
@@ -959,13 +970,10 @@
             "type": "string",
             "enum": [
               "PENDING_OTP",
-              "EXPIRED",
               "PROCESSING",
-              "PENDING_CONFIRMATION",
               "SUCCEEDED",
               "FAILED",
-              "REFUND_PENDING",
-              "REVERSED"
+              "EXPIRED"
             ]
           },
           "createdAt": {
@@ -1005,7 +1013,7 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Payment"
+              "$ref": "#/components/schemas/PostedTuition"
             }
           },
           "nextCursor": {
@@ -1038,6 +1046,35 @@
           "paymentId",
           "status"
         ]
+      },
+      "PostedTuition": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "paymentId",
+          "invoiceId",
+          "amountVnd",
+          "postedAt"
+        ],
+        "properties": {
+          "paymentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "invoiceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amountVnd": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Exact VND decimal string within signed PostgreSQL BIGINT range"
+          },
+          "postedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       }
     }
   },

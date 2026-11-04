@@ -2,4 +2,4 @@
 
 **Revised 2026-11-04 under ADR-0005.**
 
-Banking consumes a valid, bound OTP in the same local transaction that records PROCESSING, the verification response and revalidation work. Definitive pre-debit rejection ends in FAILED. Definitive University rejection after debit creates durable reversal work. An unknown outcome remains pending. A fresh attempt requires a fresh OTP. Same-key retries replay the stored authorization result and use the payment status URL for current state.
+Banking consumes a valid, bound OTP in the transaction that records PROCESSING, the verification response and revalidation work. The hold follows in a separate guarded transaction. Definitive pre-hold rejection fails the attempt. After dispatch, only matching University rejection or closure releases funds. A fresh attempt requires a fresh OTP. Same-key retries replay the original authorization response and use the payment status URL for current state.

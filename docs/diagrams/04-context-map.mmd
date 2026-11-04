@@ -1,4 +1,10 @@
 flowchart LR
-  W[Banking web app] --> B[Banking accounts and payments]
-  B -->|Authenticated tuition contract| U[University students and tuition]
-  B -->|OTP and receipt| M[Mail provider]
+  P["Banking customer · Person"]
+  B["iBanking · Software system<br/>Accounts, OTP, tuition payment and history"]
+  U["University Tuition · External software system<br/>Students, obligations and settlement"]
+  M["Email provider · External software system"]
+  P -->|"Uses banking web app"| B
+  B -->|"HTTPS · lookup and settlement operations"| U
+  U -->|"HTTPS · terminal outcome callback"| B
+  B -->|"Requests OTP and receipt delivery"| M
+  M -->|"Delivers email"| P

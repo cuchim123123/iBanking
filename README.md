@@ -1,6 +1,6 @@
 # iBanking Tuition Payment — Agent-Ready Specification Pack
 
-**Status:** Two-system design approved. Revised Phase 1 artifacts are ready for review.  
+**Status:** Two-system design approved. Hold-first and asynchronous University design approved. Revised Phase 1 artifacts are ready for review.  
 **Scope:** Simulated iBanking tuition-payment subsystem for TDTU, based on the three assignment screenshots and SOA Midterm Rubric (CS504070, Fall 2026).  
 **Required implementation style (user-imposed):** DDD, use-case-level CQRS, Clean/Hexagonal Architecture, SOLID, typed configuration and explicit service boundaries.
 
@@ -47,7 +47,7 @@ Markers in these documents:
 - Read/write database separation, event sourcing, Redis, Kafka, CDC, Saga, Kubernetes and elaborate performance benchmarking are **not required**. Add them only with evidence and explicit approval.
 - Requirements are NOT a SQL schema. Architecture decisions must trace back to requirements and a passing test.
 - Every service must have a clearly documented owner for each domain datum. No shared tables/ORM entities across services.
-- Banking and University Tuition independently own their data under ADR-0005. See the [editable diagrams](docs/diagrams/README.md) and [OpenAPI contract](docs/openapi.yaml).
+- Banking and University Tuition independently own their data under ADR-0006. See the [editable diagrams](docs/diagrams/README.md) and [API contracts](docs/06-api-design.md).
 
 ## Current work order
 

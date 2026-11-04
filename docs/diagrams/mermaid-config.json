@@ -1,0 +1,30 @@
+{
+  "look": "classic",
+  "theme": "base",
+  "fontFamily": "Arial, sans-serif",
+  "themeVariables": {
+    "primaryColor": "#EDF4FC",
+    "primaryBorderColor": "#537398",
+    "primaryTextColor": "#132B45",
+    "lineColor": "#506984",
+    "secondaryColor": "#E5F4F2",
+    "tertiaryColor": "#F5F7FA",
+    "clusterBkg": "#F4F7FB",
+    "clusterBorder": "#91A5BC",
+    "edgeLabelBackground": "#FFFFFF",
+    "noteBkgColor": "#FFF3CD",
+    "noteTextColor": "#312409"
+  },
+  "flowchart": {
+    "useMaxWidth": false,
+    "wrappingWidth": 220,
+    "nodeSpacing": 28,
+    "rankSpacing": 42
+  },
+  "sequence": {
+    "useMaxWidth": false,
+    "mirrorActors": false,
+    "actorMargin": 60,
+    "messageMargin": 28
+  }
+}

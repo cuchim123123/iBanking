@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "University Tuition Integration",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "servers": [
     {
@@ -116,42 +116,54 @@
         }
       ],
       "put": {
-        "operationId": "confirmTuition",
-        "summary": "Record one durable operation result",
-        "description": "Bind bankId to the authenticated principal. A durable business rejection fences future acceptance of the same payment ID. Fingerprint conflicts are errors, distinct from terminal rejection.",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Confirmation"
-              }
-            }
-          }
-        },
+        "operationId": "submitTuition",
+        "summary": "Submit immutable operation",
         "responses": {
           "200": {
-            "description": "Accepted replay",
+            "description": "Existing or newly recorded terminal result",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Accepted"
+                  "$ref": "#/components/schemas/TerminalResult"
                 }
               }
             }
           },
-          "201": {
-            "description": "First durable acceptance",
+          "202": {
+            "description": "Durably queued. Poll Location or wait for a callback.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Accepted"
+                  "$ref": "#/components/schemas/Queued"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT. No terminal evidence.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
           },
           "400": {
-            "description": "Invalid request",
+            "description": "Invalid envelope",
             "content": {
               "application/json": {
                 "schema": {
@@ -180,30 +192,49 @@
               }
             }
           },
-          "409": {
-            "description": "Terminal rejection or fingerprint conflict",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/Rejected"
-                    },
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Outcome unavailable. Retry or inquire.",
+          "429": {
+            "description": "Capacity limit. Retry with the same key.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable. Outcome unknown.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Submission"
               }
             }
           }
@@ -211,27 +242,30 @@
       },
       "get": {
         "operationId": "inquireTuition",
-        "summary": "Read authoritative terminal operation result",
+        "summary": "Read authoritative operation",
         "responses": {
           "200": {
-            "description": "Persisted result",
+            "description": "Durable operation status",
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/Accepted"
-                    },
-                    {
-                      "$ref": "#/components/schemas/Rejected"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/OperationStatus"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No result visible. Outcome unknown.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
           },
           "400": {
-            "description": "Invalid request",
+            "description": "Invalid envelope",
             "content": {
               "application/json": {
                 "schema": {
@@ -260,8 +294,82 @@
               }
             }
           },
-          "404": {
-            "description": "No result visible. Safe to replay the same confirmation.",
+          "429": {
+            "description": "Capacity limit. Retry with the same key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable. Outcome unknown.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/banks/{bankId}/tuition-confirmations/{bankPaymentId}/closure": {
+      "parameters": [
+        {
+          "name": "bankId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "bankPaymentId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "closeTuition",
+        "summary": "Resolve or durably close an elapsed operation",
+        "responses": {
+          "200": {
+            "description": "Existing or newly recorded terminal result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TerminalResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "TOO_EARLY or IDEMPOTENCY_CONFLICT. No terminal evidence.",
             "content": {
               "application/json": {
                 "schema": {
@@ -270,12 +378,192 @@
               }
             }
           },
-          "503": {
-            "description": "Outcome unavailable. Retry or inquire.",
+          "400": {
+            "description": "Invalid envelope",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Capacity limit. Retry with the same key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable. Outcome unknown.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Submission"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/banks/{bankId}/tuition-confirmations": {
+      "parameters": [
+        {
+          "name": "bankId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      ],
+      "get": {
+        "operationId": "exportTuitionResults",
+        "summary": "Read bank-scoped terminal results through a stable export cursor",
+        "responses": {
+          "200": {
+            "description": "Terminal results ordered by a stable export cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TerminalPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Capacity limit. Retry with the same key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable. Outcome unknown.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
                 }
               }
             }
@@ -334,54 +622,17 @@
           }
         }
       },
-      "Confirmation": {
-        "type": "object",
-        "required": [
-          "obligationId",
-          "expectedVersion",
-          "amountVnd",
-          "currency",
-          "journalReference"
-        ],
-        "additionalProperties": false,
-        "properties": {
-          "obligationId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "expectedVersion": {
-            "type": "string",
-            "minLength": 1
-          },
-          "amountVnd": {
-            "type": "string",
-            "pattern": "^[1-9][0-9]{0,18}$",
-            "description": "Exact VND decimal string, maximum signed PostgreSQL BIGINT"
-          },
-          "currency": {
-            "type": "string",
-            "enum": [
-              "VND"
-            ]
-          },
-          "journalReference": {
-            "type": "string",
-            "minLength": 1
-          }
-        }
-      },
       "Accepted": {
         "type": "object",
+        "additionalProperties": false,
         "required": [
           "outcome",
+          "bankId",
           "paymentId",
-          "obligationId",
-          "version",
-          "amountVnd",
-          "settlementId",
-          "recordedAt"
+          "requestFingerprint",
+          "recordedAt",
+          "settlementId"
         ],
-        "additionalProperties": false,
         "properties": {
           "outcome": {
             "type": "string",
@@ -389,45 +640,39 @@
               "ACCEPTED"
             ]
           },
+          "bankId": {
+            "type": "string",
+            "minLength": 1
+          },
           "paymentId": {
             "type": "string",
             "format": "uuid"
           },
-          "obligationId": {
+          "requestFingerprint": {
             "type": "string",
-            "format": "uuid"
-          },
-          "version": {
-            "type": "string",
-            "minLength": 1
-          },
-          "amountVnd": {
-            "type": "string",
-            "pattern": "^[1-9][0-9]{0,18}$",
-            "description": "Exact VND decimal string, maximum signed PostgreSQL BIGINT"
-          },
-          "settlementId": {
-            "type": "string",
-            "format": "uuid"
+            "pattern": "^[a-f0-9]{64}$"
           },
           "recordedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "settlementId": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
       "Rejected": {
         "type": "object",
+        "additionalProperties": false,
         "required": [
           "outcome",
+          "bankId",
           "paymentId",
-          "obligationId",
-          "version",
-          "amountVnd",
-          "code",
-          "recordedAt"
+          "requestFingerprint",
+          "recordedAt",
+          "code"
         ],
-        "additionalProperties": false,
         "properties": {
           "outcome": {
             "type": "string",
@@ -435,22 +680,21 @@
               "REJECTED"
             ]
           },
+          "bankId": {
+            "type": "string",
+            "minLength": 1
+          },
           "paymentId": {
             "type": "string",
             "format": "uuid"
           },
-          "obligationId": {
+          "requestFingerprint": {
             "type": "string",
-            "format": "uuid"
+            "pattern": "^[a-f0-9]{64}$"
           },
-          "version": {
+          "recordedAt": {
             "type": "string",
-            "minLength": 1
-          },
-          "amountVnd": {
-            "type": "string",
-            "pattern": "^[1-9][0-9]{0,18}$",
-            "description": "Exact VND decimal string, maximum signed PostgreSQL BIGINT"
+            "format": "date-time"
           },
           "code": {
             "type": "string",
@@ -460,10 +704,6 @@
               "OBLIGATION_NOT_FOUND",
               "INELIGIBLE"
             ]
-          },
-          "recordedAt": {
-            "type": "string",
-            "format": "date-time"
           }
         }
       },
@@ -487,6 +727,170 @@
           "correlationId": {
             "type": "string",
             "minLength": 1
+          }
+        }
+      },
+      "Submission": {
+        "type": "object",
+        "required": [
+          "obligationId",
+          "expectedVersion",
+          "amountVnd",
+          "currency",
+          "acceptUntil"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "obligationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "amountVnd": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "Exact VND decimal string, maximum signed PostgreSQL BIGINT"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "VND"
+            ]
+          },
+          "acceptUntil": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Closed": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "outcome",
+          "bankId",
+          "paymentId",
+          "requestFingerprint",
+          "recordedAt",
+          "code"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "CLOSED"
+            ]
+          },
+          "bankId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "paymentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requestFingerprint": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "ACCEPTANCE_WINDOW_ELAPSED"
+            ]
+          }
+        }
+      },
+      "TerminalResult": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/Accepted"
+          },
+          {
+            "$ref": "#/components/schemas/Rejected"
+          },
+          {
+            "$ref": "#/components/schemas/Closed"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "outcome",
+          "mapping": {
+            "ACCEPTED": "#/components/schemas/Accepted",
+            "REJECTED": "#/components/schemas/Rejected",
+            "CLOSED": "#/components/schemas/Closed"
+          }
+        }
+      },
+      "Queued": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "outcome",
+          "bankId",
+          "paymentId",
+          "requestFingerprint",
+          "acceptUntil"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "QUEUED"
+            ]
+          },
+          "bankId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "paymentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requestFingerprint": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "acceptUntil": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "OperationStatus": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/Queued"
+          },
+          {
+            "$ref": "#/components/schemas/TerminalResult"
+          }
+        ]
+      },
+      "TerminalPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TerminalResult"
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true
           }
         }
       }

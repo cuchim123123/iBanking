@@ -1,0 +1,9 @@
+# ADR-0006 — Hold-first and asynchronous University settlement
+
+**Accepted.** Supersedes the debit-first workflow in ADR-0005. Its Banking and University ownership and one-bank assignment scope carry forward.
+
+Banking commits the funds hold, obligation guard and submission work together. University acknowledges durable admission, then commits one terminal outcome and callback work. Banking captures only on matching ACCEPTED and releases only on matching REJECTED or CLOSED. A proved pre-dispatch cancellation may release locally when no worker ever had permission to send. The public status for any unresolved dispatch is Processing.
+
+Use a bounded acceptance window carried in the immutable operation. University decides against its own trusted clock under the same locks that protect acceptance and closure. An elapsed Banking timer schedules inquiry and closure work. It does not release funds. University unavailability retains the hold and escalates. See the [protocol](../07-data-and-concurrency.md).
+
+The initial dispatch and inquiry work queue is PostgreSQL. Internal Kafka and a dedicated PostgreSQL history projection are the approved scale-out path, gated by production load and recovery evidence. Balance and payment status remain authoritative. A projected history page requires verified coverage or authoritative fallback. See the [scale and recovery analysis](../proposal-hold-first-async-tuition.md).

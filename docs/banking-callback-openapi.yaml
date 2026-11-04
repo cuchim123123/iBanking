@@ -1,0 +1,315 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Banking University Callback",
+    "version": "0.3.0"
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "security": [
+    {
+      "universityAuth": []
+    }
+  ],
+  "paths": {
+    "/internal/v1/university/tuition-outcomes": {
+      "post": {
+        "operationId": "receiveTuitionOutcome",
+        "summary": "Durably record a terminal University callback",
+        "responses": {
+          "204": {
+            "description": "Durably recorded or identical replay"
+          },
+          "409": {
+            "description": "Event identity or request mismatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Capacity limit. Retry with the same key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable. Outcome unknown.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Callback"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "universityAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Partner-specific authenticated service credential. Validate issuer, audience and University identity."
+      }
+    },
+    "schemas": {
+      "Accepted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "outcome",
+          "bankId",
+          "paymentId",
+          "requestFingerprint",
+          "recordedAt",
+          "settlementId"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "ACCEPTED"
+            ]
+          },
+          "bankId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "paymentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requestFingerprint": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "settlementId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "Rejected": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "outcome",
+          "bankId",
+          "paymentId",
+          "requestFingerprint",
+          "recordedAt",
+          "code"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "REJECTED"
+            ]
+          },
+          "bankId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "paymentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requestFingerprint": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "ALREADY_PAID",
+              "OBLIGATION_CHANGED",
+              "OBLIGATION_NOT_FOUND",
+              "INELIGIBLE"
+            ]
+          }
+        }
+      },
+      "Closed": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "outcome",
+          "bankId",
+          "paymentId",
+          "requestFingerprint",
+          "recordedAt",
+          "code"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "CLOSED"
+            ]
+          },
+          "bankId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "paymentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requestFingerprint": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "ACCEPTANCE_WINDOW_ELAPSED"
+            ]
+          }
+        }
+      },
+      "TerminalResult": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/Accepted"
+          },
+          {
+            "$ref": "#/components/schemas/Rejected"
+          },
+          {
+            "$ref": "#/components/schemas/Closed"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "outcome",
+          "mapping": {
+            "ACCEPTED": "#/components/schemas/Accepted",
+            "REJECTED": "#/components/schemas/Rejected",
+            "CLOSED": "#/components/schemas/Closed"
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "correlationId"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "correlationId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "Callback": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "eventId",
+          "result"
+        ],
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "result": {
+            "$ref": "#/components/schemas/TerminalResult"
+          }
+        }
+      }
+    }
+  }
+}

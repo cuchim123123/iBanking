@@ -1,0 +1,27 @@
+flowchart TB
+  W[Browser]
+  subgraph bank["Banking operational boundary"]
+    BI["Banking HTTPS ingress"]
+    BA["Banking API instances"]
+    BW["Banking worker instances"]
+    BDB[("Banking PostgreSQL<br/>Authoritative reads and writes")]
+    BI --> BA
+    BA --> BDB
+    BW --> BDB
+  end
+  subgraph uni["University operational boundary"]
+    UI["University HTTPS ingress"]
+    UA["University API instances"]
+    UW["University worker instances"]
+    UDB[("University PostgreSQL<br/>Authoritative reads and writes")]
+    UI --> UA
+    UA --> UDB
+    UW --> UDB
+  end
+  M[Mail provider]
+  W --> BI
+  BA -->|"Lookup"| UI
+  BW -->|"Partner APIs over TLS"| UI
+  UW -->|"Authenticated callback over TLS"| BI
+  BA -->|"OTP"| M
+  BW -->|"Receipt"| M

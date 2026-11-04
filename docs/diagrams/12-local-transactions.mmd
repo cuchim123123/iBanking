@@ -1,0 +1,23 @@
+sequenceDiagram
+  box rgb(236,244,253) Banking local ACID
+    participant B as Banking workflow
+  end
+  box rgb(231,246,242) University local ACID
+    participant U as University operation
+  end
+  B->>B: B1 commit OTP consume, result and work
+  B->>B: B2 commit hold, guard, envelope and work
+  B->>U: HTTPS submit after B2 commits
+  U->>U: U1 commit queue operation and work
+  U-->>B: 202 durable admission
+  U->>U: U2 commit terminal outcome and callback work
+  alt Callback delivery
+    U->>B: HTTPS terminal callback
+    B->>B: B3 commit inbox and work
+    B-->>U: 204 acknowledgment
+  else Callback missing
+    B->>U: GET authoritative outcome
+    U-->>B: Stored terminal result
+  end
+  B->>B: B4 commit capture or release
+  Note over B,U: Every numbered commit is local. HTTPS bridges the commits.

@@ -1,0 +1,12 @@
+flowchart TB
+  C["Local state + work intent commit<br/>At Banking or University"] --> Q["Durable queue<br/>Due time, attempts and work identity"]
+  Q --> L["Short claim transaction<br/>Lease + unique claim token"]
+  L --> W["Run local handler or send HTTPS<br/>Network outside SQL transaction"]
+  W -->|"Matching success"| A["Commit guarded effect + acknowledge work<br/>Claim token must still match"]
+  W -->|"Transient failure"| R["Persist next attempt and backoff"]
+  W -->|"Crash or expired lease"| Q
+  R -->|"Retry budget available"| Q
+  R -->|"Budget exhausted"| E["Retain record, alert and audited re-drive"]
+  E --> Q
+  W -->|"Callback delivery"| I["Receiver commits inbox + work<br/>or complete transition before 204"]
+  I --> A

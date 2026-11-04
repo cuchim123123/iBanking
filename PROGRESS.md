@@ -1,10 +1,8 @@
 # Implementation Progress
 
-**Current phase:** Phase 1 final design review, 2026-11-04.
+**Current phase:** Phase 1 revised design review.
 
-The owner approved two independently deployed systems, one simulated bank, durable University operation results and exceptional pending debits with linked full reversals. ADR-0005 supersedes D-03/D-14 and ADR-0003 records revised D-04.
-
-The revised architecture, ERD, state and sequence diagrams, Banking and University OpenAPI, persistence rules, failure matrix and phase plan are ready for review. Phase 2 follows the Phase 1 review gate.
+The owner approved the hold-first, asynchronous University workflow, bounded University acceptance with durable closure, and evidence-gated Kafka and history projection. ADR-0006 is the active workflow ADR. Phase 2 follows owner review of the revised design.
 
 ## Task log
 
@@ -54,3 +52,40 @@ The revised architecture, ERD, state and sequence diagrams, Banking and Universi
 - Prolonged University outage, inconsistent external evidence and exhausted reversal retries can leave visible pending work. Escalate and reconcile without guessing the result. Retry budgets and escalation timing are deployment settings. Prove recovery and both races against real PostgreSQL in Phase 6.
 - Verification passed: Redocly lint for both OpenAPI contracts, DBML PostgreSQL export, PlantUML syntax check, four Mermaid renders, local Markdown links and git diff whitespace check with Markdown hard breaks enabled. Application checks await implementation.
 - Next action: review the Phase 1 package before scaffolding. Changes are local for review.
+
+### 2026-11-04 — Independent architecture audit
+
+- Audited GitHub main at 182f294. Added docs/architecture-adversarial-review.md with an APPROVE WITH CHANGES verdict, blocking findings, race and crash schedules, proof obligations and alternatives.
+- The two-system protocol is conditionally safe. Resolve posting enforcement, terminal result evidence, reconciliation API, transaction boundaries and inconsistent requirements before financial scaffolding.
+- Verification: parsed both OpenAPI documents to inventory routes, checked the audited revision against origin, and ran documentation whitespace checks. Runtime payment and PostgreSQL concurrency tests were not executed.
+- Next action: owner reviews findings and decides the policy for an indefinitely unresolved debit before any design corrections or implementation.
+
+### Hold-first and asynchronous University architecture proposal
+
+- Added docs/proposal-hold-first-async-tuition.md with local holds and capture/release, durable University acceptance and callbacks, admission control, recovery, and a staged internal Kafka and PostgreSQL history projection.
+- Pending owner review of hold-first settlement, the asynchronous University contract and unresolved-hold policy. ADR-0005 remains the accepted baseline. Carry forward the independent audit corrections.
+- Verification: Mermaid sequence rendered with mmdc using Chromium. Proposal whitespace check and git diff --check passed. Runtime verification awaits implementation.
+- Next action: review the proposal, then revise the ADRs, schemas, contracts and phase plan if approved.
+
+### Production scale, customer visibility and recovery review
+
+- Extended docs/proposal-hold-first-async-tuition.md with production workload and recovery sizing, adoption criteria for Kafka and a dedicated PostgreSQL history projection, posted-only history and authoritative payment status.
+- Specified the durable handoff, retry, overload and reconciliation rules on both sides. Unresolved holds require evidence before release.
+- Verification: proposal whitespace check and git diff --check. Load figures are illustrative calculations. Runtime and capacity tests remain planned.
+- Next action: review the revised proposal and settle the unresolved-hold policy before revising accepted design artifacts.
+
+
+### Hold-first design approval and durable closure
+
+- Recorded the accepted direction in ADR-0006 and updated related ADRs, requirements, decision register, diagrams, conceptual ERD, Banking/University/callback OpenAPI, reliability rules, failure tests and phase plan.
+- Acceptance and closure serialize on the same University operation. The cutoff is the University decision time under lock. Terminal closure fences late submit and acceptance, including when closure arrives first. Banking retains unresolved holds and escalates.
+- The 15-minute acceptance window and five-minute post-window alert delay are proposed configurable launch defaults. Confirm capacity, recovery and clock budgets during production validation.
+- Verification passed: npx --yes @redocly/cli lint docs/openapi.yaml docs/university-openapi.yaml docs/banking-callback-openapi.yaml --extends minimal, npx --yes --package=@dbml/cli dbml2sql docs/diagrams/02-erd.dbml --postgres -o <temp SQL>, mmdc for four Mermaid diagrams, PlantUML syntax check, 51 local links, matching callback outcome schemas and git -c core.whitespace=-blank-at-eol diff --check.
+- Runtime, race and load tests remain pending implementation. Next action is owner review of the Phase 1 artifacts. Design changes are local.
+
+### Architecture diagram set and review
+
+- Expanded docs/diagrams from six views to 20 editable Mermaid, PlantUML and DBML sources covering all 23 review areas. Added 21 SVG previews including separate Banking and University ERDs from canonical DBML. Updated docs/09-diagram-deliverables.md and the diagram inventory.
+- Cross-checked ADR-0006, API boundaries, settlement and closure, ledger effects, the one-bank scope, and conditional Kafka/history infrastructure. Capacity and deployment sizing remain subject to production evidence.
+- Rendered all Mermaid sources with mmdc using docs/diagrams/mermaid-config.json, the use case with PlantUML SVG output, and both ERDs with Graphviz. DBML PostgreSQL export passed. Loaded and visually reviewed all 21 previews in Chromium, parsed all SVGs, checked 111 local links and ran git -c core.whitespace=-blank-at-eol diff --check. Runtime verification remains pending.
+- Next action: owner reviews the Phase 1 design package before scaffolding. Diagram changes and previews are local.

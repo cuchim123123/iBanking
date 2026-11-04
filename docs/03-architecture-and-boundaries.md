@@ -1,10 +1,10 @@
 # Architecture and boundaries
 
-[ADR-0005](adr/0005-external-banking-tuition-settlement.md) defines two independently deployable systems. The [architecture diagram](diagrams/03-architecture.mmd) shows their APIs and databases.
+[ADR-0006](adr/0006-hold-first-async-university-settlement.md) defines two independently deployable systems and a hold-first workflow. The [architecture diagram](diagrams/03-architecture.mmd) shows their APIs and databases.
 
 | System | Authority |
 |---|---|
-| Banking | Customer profile and authentication, accounts, balances, OTP, payment workflow, journal, transaction history, idempotency and outbox |
-| University Tuition | MSSV, student names, canonical invoice identity and amount/version, eligibility, PAID and confirmation outcomes |
+| Banking | Customer authentication and profile, posted and available balance, holds, OTP, journal, posted history and durable workflow |
+| University Tuition | MSSV, canonical invoice identity and amount/version, eligibility, PAID and durable confirmation or closure results |
 
-The web client uses Banking. Banking calls University directly over authenticated HTTP and uses a mail adapter for OTP and receipts. Banking owns its workflow workers. Each system owns its own database and uses command repositories and query DAOs. Remote calls run outside local database transactions. University acceptance and Banking completion are separate local commits. See the [settlement sequence](diagrams/06-payment-sequence.mmd).
+Banking submits and queries over HTTPS. University uses authenticated callbacks. Each system commits local state and its work intent together. Banking emails receipts after capture. Kafka is internal to Banking when production evidence supports adoption. Keep repository/DAO separation and typed injected configuration. See the [settlement sequence](diagrams/06-payment-sequence.mmd).

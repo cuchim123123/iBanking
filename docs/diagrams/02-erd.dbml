@@ -14,7 +14,9 @@ Table bank.customers {
 Table bank.accounts {
   id uuid [pk]
   customer_id uuid [unique, ref: > bank.customers.id]
-  balance_vnd bigint [not null, note: 'Nonnegative payer balance']
+  role text [not null, note: 'PAYER or TUITION_POSTING']
+  posted_balance_vnd bigint [not null]
+  reserved_vnd bigint [not null, note: 'Payer reserved between zero and posted']
 }
 Table bank.payments {
   id uuid [pk]
@@ -26,6 +28,9 @@ Table bank.payments {
   recipient_email text [not null]
   otp_delivery_status text [not null]
   status text [not null]
+  dispatch_permitted_at timestamptz
+  accept_until timestamptz
+  request_fingerprint bytea
   outcome_evidence jsonb
   created_at timestamptz [not null]
   completed_at timestamptz
@@ -37,7 +42,7 @@ Table bank.obligation_guards {
 Table bank.otp_challenges {
   id uuid [pk]
   payment_id uuid [not null, ref: > bank.payments.id]
-  fingerprint bytea [not null, note: 'Partial unique when ACTIVE']
+  fingerprint bytea [not null, note: 'Partial unique when ACTIVE. Also one ACTIVE challenge per payment.']
   status text [not null]
   failed_attempts integer [not null]
   created_at timestamptz [not null]
@@ -47,7 +52,6 @@ Table bank.journals {
   id uuid [pk]
   payment_id uuid [not null, ref: > bank.payments.id]
   operation text [not null]
-  reverses_id uuid [unique, ref: - bank.journals.id]
   created_at timestamptz [not null]
   indexes {
     (payment_id, operation) [unique]
@@ -97,8 +101,10 @@ Table university.confirmation_operations {
   bank_id text [not null]
   payment_id uuid [not null]
   fingerprint bytea [not null]
-  outcome text [not null]
-  result jsonb [not null]
+  accept_until timestamptz [not null]
+  request_envelope jsonb [not null]
+  outcome text [not null, note: 'QUEUED or immutable terminal']
+  result jsonb
   indexes {
     (bank_id, payment_id) [pk]
   }
@@ -114,3 +120,32 @@ Table university.settlements {
   }
 }
 Ref: university.settlements.(bank_id, payment_id) - university.confirmation_operations.(bank_id, payment_id)
+
+Table bank.holds {
+  payment_id uuid [pk, ref: - bank.payments.id]
+  amount_vnd bigint [not null]
+  status text [not null, note: 'ACTIVE, CAPTURED or RELEASED']
+  created_at timestamptz [not null]
+  resolved_at timestamptz
+}
+Table bank.university_inbox {
+  event_id uuid [pk]
+  payment_id uuid [not null, ref: > bank.payments.id]
+  payload_fingerprint bytea [not null]
+  evidence jsonb [not null]
+}
+Table university.work {
+  bank_id text [not null]
+  payment_id uuid [not null]
+  operation text [not null, note: 'DECIDE or CALLBACK']
+  event_id uuid [unique]
+  attempts integer [not null]
+  next_attempt_at timestamptz
+  lease_until timestamptz
+  claim_token uuid
+  status text [not null]
+  indexes {
+    (bank_id, payment_id, operation) [pk]
+  }
+}
+Ref: university.work.(bank_id, payment_id) > university.confirmation_operations.(bank_id, payment_id)

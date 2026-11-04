@@ -1,6 +1,6 @@
 # ADR-0005 — External Banking and University Tuition settlement
 
-**Accepted 2026-11-04.** Supersedes D-03 and D-14 in ADR-0001 and revises D-04 in ADR-0003. D-01 and D-02 retain one immutable issued obligation per MSSV in the simulation.
+**Historical workflow.** [ADR-0006](0006-hold-first-async-university-settlement.md) supersedes the debit-first protocol. The ownership and one-bank scope carry forward. Accepted 2026-11-04. Supersedes D-03 and D-14 in ADR-0001 and revises D-04 in ADR-0003. D-01 and D-02 retain one immutable issued obligation per MSSV in the simulation.
 
 One simulated bank serves every payer. External payment channels are outside scope. Banking owns money, OTP, ledger, payment history and durable workflow. University owns students, canonical obligations and settlement status. Each has its own PostgreSQL database.
 

@@ -1,0 +1,25 @@
+sequenceDiagram
+  participant B as Banking worker
+  participant U as University
+  participant I as Banking callback API
+  B->>B: Commit hold and dispatch intent
+  opt Banking crashes before submit
+    B->>B: Recover committed work and stable ID
+  end
+  B->>U: Submit immutable operation
+  U->>U: Commit QUEUED and work
+  U--xB: 202 lost
+  B->>U: Retry same operation or inquire
+  U-->>B: QUEUED
+  U->>U: Commit ACCEPTED, PAID and callback work
+  U--xI: Callback lost
+  B->>U: Inquire after backoff
+  alt University reachable
+    U-->>B: Matching durable ACCEPTED
+    B->>B: Capture once and persist SUCCEEDED
+  else University unavailable
+    B->>B: Retain hold, retry and escalate
+  end
+  U->>I: Replay callback with same event ID
+  I->>I: Persist or deduplicate before acknowledgment
+  I-->>U: 204

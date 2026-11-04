@@ -1,0 +1,16 @@
+stateDiagram-v2
+  [*] --> ABSENT
+  ABSENT --> QUEUED: Valid submit before cutoff commits work
+  ABSENT --> CLOSED: Elapsed submit or close records tombstone
+  QUEUED --> ACCEPTED: Eligible under locks before cutoff
+  QUEUED --> REJECTED: Ineligible decision before cutoff
+  QUEUED --> CLOSED: At or beyond cutoff under lock
+  ACCEPTED --> ACCEPTED: Replay or inquiry returns stored result
+  REJECTED --> REJECTED: Replay or inquiry returns stored result
+  CLOSED --> CLOSED: Delayed matching submit replays closure
+  note right of ACCEPTED
+    Settlement and PAID commit with outcome and callback work.
+  end note
+  note right of CLOSED
+    Changed fingerprint conflicts in any existing state.
+  end note

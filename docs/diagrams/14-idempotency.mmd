@@ -1,0 +1,12 @@
+flowchart TB
+  C["Customer replay<br/>Payer + operation + key"] --> A["Banking operation constraint<br/>Matching fingerprint replays response"]
+  A --> S["Submit and close replay<br/>Bank ID + payment ID + immutable envelope"]
+  S --> U["University operation constraint<br/>Preserve one immutable terminal outcome"]
+  U --> I["Authenticated callback replay<br/>Stable event ID + matching evidence"]
+  I --> B["Banking inbox uniqueness<br/>Commit before acknowledgment"]
+  U -->|"Inquiry can return same result"| F
+  B --> F["Shared finalizer<br/>Lock attempt and live hold"]
+  F --> J["One capture journal or one release<br/>Terminal replays have no effect"]
+  A -.-> X["Changed input conflicts<br/>Original operation preserved"]
+  U -.-> X
+  B -.-> X

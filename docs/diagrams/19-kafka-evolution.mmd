@@ -1,0 +1,17 @@
+flowchart TB
+  U["University Tuition · independent system"]
+  A["Banking payment workflow"]
+  A -->|"HTTPS submit, inquire and close"| U
+  U -->|"HTTPS terminal callback"| A
+  subgraph B["Banking · conditional event and read infrastructure"]
+    P[("Authoritative PostgreSQL<br/>Capture and outbox commit")]
+    R["Outbox relay · stable event identity"]
+    K[("Internal Kafka · partition by payer")]
+    W["History consumer · idempotent apply"]
+    S[("Dedicated PostgreSQL · posted history")]
+    P --> R
+    R -->|"Publish and await broker acknowledgment"| K
+    K -->|"At-least-once consumption"| W
+    W -->|"Commit store before offset"| S
+  end
+  A --> P

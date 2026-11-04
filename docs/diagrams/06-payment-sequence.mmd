@@ -1,24 +1,35 @@
 sequenceDiagram
-  actor P as Payer
+  actor P as Customer
   participant B as Banking
-  participant D as Banking PostgreSQL
-  participant U as University Tuition
-  P->>B: Initiate full payment
-  B->>U: Look up canonical obligation
-  B->>D: Commit attempt and OTP verifier
-  B-->>P: Request OTP email
+  participant U as University
+  participant M as Email provider
+  P->>B: Sign in and look up MSSV
+  B->>U: GET canonical tuition by MSSV
+  U-->>B: Obligation ID, version and full amount
+  B-->>P: Tuition and available balance
+  P->>B: Initiate payment with terms and idempotency key
+  B->>U: Re-fetch canonical tuition
+  B->>B: Commit attempt and OTP verifier
+  B->>M: Request OTP delivery after commit
+  M-->>P: OTP email
+  B-->>P: 201 and status URL
   P->>B: Verify OTP with operation key
-  B->>D: Consume OTP and commit PROCESSING plus work
-  B-->>P: 202 and status URL
-  B->>U: Revalidate current obligation
-  B->>D: Commit guard, debit, journal and confirmation work
-  B->>U: Confirm with stable payment ID
-  alt Matching acceptance
-    B->>D: Commit SUCCEEDED and receipt work
-  else Matching terminal rejection
-    B->>D: Commit REFUND_PENDING and reversal work
-    B->>D: Commit linked credit, REVERSED and guard release
-  else Unknown result
-    B->>U: Inquire or replay same operation
+  B->>B: Consume OTP and commit authorization work
+  B-->>P: 202 Processing and status URL
+  B->>U: Revalidate canonical obligation
+  B->>B: Commit guard, hold and immutable submission work
+  B->>U: PUT same bank and payment operation
+  U->>U: Commit QUEUED and decision work
+  U-->>B: 202 and inquiry URL
+  U->>U: Commit terminal outcome and callback intent
+  U->>B: POST authenticated terminal callback
+  B->>B: Commit inbox and finalization work
+  B-->>U: 204 acknowledgment
+  alt ACCEPTED
+    B->>B: Capture and commit journal, success and receipt intent
+    B->>M: Send success receipt
+  else REJECTED or CLOSED
+    B->>B: Release and commit Failed
   end
-  P->>B: Read payment status and history
+  P->>B: GET payment status, balance and posted history
+  B-->>P: Committed customer-visible result

@@ -11,7 +11,7 @@
 | BR-005 | OTP belongs to a payment and expires within 5 minutes. | Verify payment binding and expiration using server/DB time. |
 | BR-006 | OTP cannot equal an OTP of another concurrently valid transaction. | Unique active-code allocation requires database enforcement. |
 | BR-007 | OTP may be used successfully only once. | Replayed OTP cannot create another debit. |
-| BR-008 | Debit, PAID status and persisted financial history agree. | Banking resolves confirmation and reversal through durable operations. |
+| BR-008 | Debit, PAID status and persisted financial history agree. | Banking captures on durable acceptance and releases on durable rejection or closure. |
 | BR-009 | Exactly one successful settlement per debt, even across different paying accounts. | Database-enforced conditional state transition / unique successful settlement. |
 
 ## Decision register
@@ -20,10 +20,10 @@ Record an answer and rationale in `docs/adr/`. Agents may recommend defaults, bu
 
 | ID | Question | Policy or proposal | Status / blocking? |
 |---|---|---|---|
-| D-01 | How many tuition debts can one MSSV have? | One seeded full obligation per MSSV (ADR-0005). | Approved 2026-11-03 |
-| D-02 | Can tuition amounts change after publication? | Immutable issued amount; adjustments outside demo (ADR-0005). | Approved 2026-11-03 |
-| D-03 | Who owns authoritative tuition PAID state? | University owns tuition and PAID. Banking owns money and workflow (ADR-0005). | Revised 2026-11-04 |
-| D-04 | When is OTP consumed? | Consume on durable Banking authorization. Definitive pre-debit rejection fails the attempt. Definitive post-debit rejection triggers a linked reversal. | Revised 2026-11-04 |
+| D-01 | How many tuition debts can one MSSV have? | One seeded full obligation per MSSV (ADR-0006). | Approved 2026-11-03 |
+| D-02 | Can tuition amounts change after publication? | Immutable issued amount; adjustments outside demo (ADR-0006). | Approved 2026-11-03 |
+| D-03 | Who owns authoritative tuition PAID state? | University owns tuition and PAID. Banking owns money and workflow (ADR-0006). | Revised 2026-11-04 |
+| D-04 | When is OTP consumed? | Consume on durable Banking authorization. Resolve held funds through ADR-0006. | Approved |
 | D-05 | OTP length and allowed alphabet? | 6 digits via CSPRNG; enforce code uniqueness among active codes in DB. | No if policy accepted |
 | D-06 | Failed attempts, resend policy and resend TTL? | Configurable failed-attempt and issuance limits. A fresh attempt after expiry uses a new key. Resend is outside the baseline. | No, unless specified by user |
 | D-07 | Currency/precision? | VND integers (`BIGINT`) within database; API money serialized as decimal string, never floating point. | No if VND-only approved |
@@ -33,7 +33,7 @@ Record an answer and rationale in `docs/adr/`. Agents may recommend defaults, bu
 | D-11 | Which email testing mode? | Mailpit SMTP in Docker for deterministic local demonstration; optionally external SMTP via validated config. | No |
 | D-12 | Who can access historical payments? | Authenticated account owner only; no admin endpoints unless approved. | No |
 | D-13 | Terms and conditions acceptance? | Show static/versioned terms and require user confirmation; storage of acceptance per payment is a design option. | No |
-| D-14 | University dependency at settlement? | Revalidate before debit and require durable University acceptance before success. Recover uncertain outcomes by inquiry or same-key retry. | Revised 2026-11-04 |
+| D-14 | University dependency at settlement? | University durably queues, decides and can close a payment under a bounded acceptance window. Capture or release requires matching outcome evidence after dispatch (ADR-0006). | Approved |
 
 ## Edge cases requiring test coverage
 

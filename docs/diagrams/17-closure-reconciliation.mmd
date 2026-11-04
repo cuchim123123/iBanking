@@ -1,0 +1,13 @@
+flowchart TB
+  B["Banking timer or aged work<br/>Keep hold and guard"] --> Q["Inquire or request closure<br/>Same authenticated operation envelope"]
+  Q -->|"Unavailable or no terminal proof"| R["Processing · retry and escalate<br/>Reconcile via inquiry and terminal export"]
+  R --> Q
+  Q -->|"Inquiry finds terminal result"| O
+  Q -->|"Close reaches University"| L["Serialize on operation key<br/>Verify fingerprint, inspect stored outcome"]
+  L -->|"Existing terminal result"| O["Return durable evidence"]
+  L -->|"No terminal, before cutoff"| E["Retry later<br/>No state change"]
+  L -->|"No terminal, at or after cutoff"| C["Commit CLOSED + callback intent<br/>Tombstone also fences first delayed submit"]
+  C --> O
+  O -->|"ACCEPTED"| X["Banking captures once<br/>Pre-cutoff decision may commit later"]
+  O -->|"REJECTED or CLOSED"| Y["Banking releases once<br/>After exact evidence match"]
+  E --> R

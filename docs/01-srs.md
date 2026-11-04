@@ -23,20 +23,20 @@ Develop a simulated iBanking tuition-payment subsystem in which a pre-registered
 | FR-009 | A-10 | OTP belongs to exactly one payment, differs from other currently valid OTPs, expires at or before five minutes, and is successfully usable once. | Uniqueness, expiry, wrong payment, replay and parallel verification tests. |
 | FR-010 | A-11 | Final user confirmation supplies OTP; only valid unexpired OTP permits settlement. | Invalid, expired, reused and mismatched OTP do not settle. |
 | FR-011 | A-12 | After OTP confirmation, recheck payment eligibility and balance. | Race tests change state between OTP issuance and settlement. |
-| FR-012 | A-12/A-15 | On success: debit full amount; mark tuition paid; save payment and ledger/history; return final status. | All records agree after commit; pending debit is visible as pending, and completed rejection after debit has a linked full reversal. |
+| FR-012 | A-12/A-15 | On success: debit full amount; mark tuition paid; save payment and ledger/history; return final status. | After SUCCEEDED, capture, paid tuition and posted history agree. Processing may reduce available balance. Failed payment has no posted debit. |
 | FR-013 | A-12 | Send confirmation email for a successful payment. | Email send attempt observable; retry policy documented. |
 | FR-014 | A-13 | Concurrent payments by same wallet cannot overspend. | Real PostgreSQL parallel test, balance invariant maintained. |
-| FR-015 | A-14 | Concurrent payments for the same debt cannot both debit within Banking or both succeed. | Real PostgreSQL parallel test; exactly one successful settlement. |
+| FR-015 | A-14 | Concurrent payments for the same debt cannot both hold funds within Banking or both succeed. | Real PostgreSQL parallel test; exactly one successful settlement. |
 | FR-016 | DEL-03 | Provide REST endpoints, request and response models, status codes, validation and consistent error handling. | OpenAPI matches actual implementation/contract tests. |
 | FR-017 | DEL-07 | Provide integrated Web UI: login → account → lookup → initiate → OTP → result/history. | E2E browser-to-backend scenario. |
 | FR-018 | DEL-04/DEL-08 | Persistent database, sample data and reproducible run/demo instructions. | Fresh Docker Compose deployment and smoke tests. |
 
 ## 3. Correctness invariants (system-wide)
 
-- `INV-001`: The committed wallet balance never goes below zero due to payment operations.
+- `INV-001`: Posted and available payer balances stay nonnegative. Active holds remain covered until capture or release.
 - `INV-002`: Each **canonical tuition debt / invoice** has at most one successful settlement.
 - `INV-003`: A successful settlement has exactly one financial debit in the ledger and a matching paid invoice/status/history record.
-- `INV-004`: A rejected/failed settlement produces no committed debit and no paid invoice transition.
+- `INV-004`: A failed payment produces no posted debit and no University acceptance for that operation. Any held funds are released on authoritative terminal evidence or proved non-dispatch.
 - `INV-005`: A repeated submission of the same logical operation does not create a second debit (hardening proposed for top-score rubric).
 - `INV-006`: A consumed OTP cannot authorize a second settlement; every accepted OTP belongs to the correct payment, is unexpired and not simultaneously assigned as an active OTP to another payment.
 - `INV-007`: The payment amount equals the authoritative outstanding invoice amount, not client-supplied values.

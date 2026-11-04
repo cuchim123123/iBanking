@@ -66,11 +66,8 @@ Command handlers use aggregate behavior and domain/application repository ports.
 
 ```text
 apps/
-  api-gateway/
-  identity-service/
-  academic-directory-service/
-  payment-service/
-  notification-service/
+  banking/
+  university-tuition/
   web/
 packages/
   contracts/             # Versioned transport/event schemas, NO entities

@@ -1,0 +1,11 @@
+flowchart TB
+  C["New customer work"] --> G["Banking admission<br/>Queue age and outstanding held value"]
+  G -->|"Capacity"| H["Authorize and reserve"]
+  G -->|"Over limit"| B["Throttle new work<br/>Honor existing-key replay"]
+  H --> S["Submit held operation<br/>Bound dispatch concurrency"]
+  S --> U["University admission<br/>Bound queued work"]
+  U -->|"Capacity"| D["Decision workers<br/>Commit outcome and callback work"]
+  U -->|"429 or 503"| R["Persist next retry<br/>Backoff, jitter and Retry-After"]
+  R -->|"Same held operation"| S
+  D --> A["Protected capacity<br/>Inquiry, closure and callbacks"]
+  A --> F["Protected Banking finalization<br/>Drain existing holds"]

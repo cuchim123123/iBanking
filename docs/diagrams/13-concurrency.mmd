@@ -1,0 +1,13 @@
+flowchart TB
+  subgraph one["Same bank · two accounts, one obligation"]
+    A["Both attempt guard insert for obligation X"] --> B["Unique key admits one holder<br/>Competitor waits or conflicts"]
+    B --> C["Winner commits hold + work<br/>Loser commits no hold or dispatch"]
+  end
+  subgraph two["Same bank · one account, two obligations"]
+    D["Posted 100 · Reserved 0<br/>Two requests of 80"] --> E["Row update admits one reservation<br/>Waiter rechecks available ≥ 80"]
+    E --> F["Reserved 80 · Available 20<br/>Other guard rolls back"]
+  end
+  subgraph three["Hypothetical external stress case · outside assignment"]
+    G["Independent banks each hold against obligation X"] --> H["University locks obligation<br/>Conditional OPEN update + unique settlement"]
+    H --> I["One ACCEPTED → winning bank captures<br/>Other terminal outcomes → release with proof"]
+  end

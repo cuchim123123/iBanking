@@ -1,6 +1,25 @@
-flowchart LR
-  W[Web app] -->|HTTPS| B[Banking API and workflow worker]
-  B --> BP[(Banking PostgreSQL)]
-  B -->|Lookup, confirmation, inquiry| U[University Tuition API]
-  U --> UP[(University PostgreSQL)]
-  B -->|OTP and receipt| M[Mail provider]
+flowchart TB
+  P[Customer]
+  subgraph B["iBanking system"]
+    W["Web app · Browser"]
+    A["Banking API · NestJS<br/>Customer API and authenticated callback"]
+    BW["Banking workers · Node.js<br/>Dispatch, inquiry, finalization, mail"]
+    BD[("Banking PostgreSQL<br/>Accounts, journal, inbox and work queue")]
+    W -->|"HTTPS · commands and queries"| A
+    A -->|"Banking-owned SQL"| BD
+    BW -->|"Claim work and commit effects"| BD
+  end
+  subgraph U["University Tuition system"]
+    UA["University API · NestJS"]
+    UW["University workers · Node.js<br/>Decide, close overdue work, deliver callback"]
+    UD[("University PostgreSQL<br/>Obligations, results and work queue")]
+    UA -->|"University-owned SQL"| UD
+    UW -->|"Claim work and commit decision"| UD
+  end
+  M[Mail provider]
+  P --> W
+  A -->|"HTTPS · tuition lookup"| UA
+  BW -->|"HTTPS · revalidate, submit, inquire, close, export"| UA
+  UW -->|"HTTPS · authenticated terminal callback"| A
+  A -->|"OTP after challenge commit"| M
+  BW -->|"Receipt after capture commit"| M

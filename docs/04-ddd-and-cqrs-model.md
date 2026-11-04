@@ -2,7 +2,7 @@
 
 ## 1. Modeling and ownership
 
-Banking owns Customer, Account, Payment, OTP, journal and workflow. University Tuition owns Student and TuitionObligation. The Banking authorization, debit, completion and reversal transitions each use a local Unit of Work. University confirmation uses its own Unit of Work. Domain code remains pure. Separate query handlers use purpose-built DTOs.
+Banking owns Customer, Account, Payment, OTP, journal and workflow. University Tuition owns Student and TuitionObligation. The Banking authorization, hold, capture and release transitions each use a local Unit of Work. University confirmation uses its own Unit of Work. Domain code remains pure. Separate query handlers use purpose-built DTOs.
 
 ## 3. Entities and proposed aggregate roots
 
@@ -15,7 +15,7 @@ Banking owns Customer, Account, Payment, OTP, journal and workflow. University T
 | `Payment` | Entity / AR | `paymentId` | One payer, one target invoice, amount snapshot, valid state transitions |
 | `OtpChallenge` | Entity (may belong to Payment AR) | `challengeId` | One payment binding, expiry, attempt policy, one-time successful use |
 | `LedgerEntry` | Immutable record/entity | `ledgerEntryId` | Exactly one debit per successful payment; durable audit |
-| `NotificationDelivery` | Entity / AR | `deliveryId` | Unique intent, attempt count/status/error; no money mutations |
+| `FundsHold` | Entity | `paymentId` | One reservation with terminal capture or release |
 | `OutboxEvent` | Integration persistence record | `eventId` | Durable publish intent, versioned payload |
 
 Modeling an OTP challenge *inside* Payment or as a separate aggregate is an implementation decision. Whichever is chosen, verification and settlement must be atomic where required.
@@ -51,7 +51,7 @@ Modeling an OTP challenge *inside* Payment or as a separate aggregate is an impl
 | `GetPaymentQuery` | Banking | Authoritative final/pending state. |
 | `ListMyPaymentsQuery` | Banking | Authorized history. |
 
-Optional commands such as provision invoice/seed users are **internal setup workflows**, not necessarily public endpoints. Avoid placing `DebitWalletCommand` or `MarkInvoicePaidCommand` on a bus if they independently commit and break atomicity.
+Optional commands such as provision invoice/seed users are **internal setup workflows**, not necessarily public endpoints. Banking work handlers coordinate holds, capture and release. University owns admission, acceptance and closure. Each transition uses a local Unit of Work.
 
 ## 6. Domain policy examples (no I/O)
 
@@ -78,7 +78,7 @@ This pure policy improves clarity, **but database conditional updates must still
 
 ## 7. Ports and adapters
 
-Banking command handlers coordinate local Units of Work through account, payment, guard, journal, idempotency and outbox ports. University command handlers coordinate obligation and operation outcome ports. Banking calls University through an application integration port outside local transactions. Query handlers call separate application read ports. Infrastructure DAOs project DTOs from each system's own database. Configuration and adapter wiring belong at the composition root.
+Banking command handlers coordinate local Units of Work through account, payment, hold, guard, journal, idempotency and outbox ports. University command handlers coordinate obligation and operation outcome ports. Banking calls University through an application integration port outside local transactions. Query handlers call separate application read ports. Infrastructure DAOs project DTOs from each system's own database. Configuration and adapter wiring belong at the composition root.
 
 ## 8. Dependency rule
 

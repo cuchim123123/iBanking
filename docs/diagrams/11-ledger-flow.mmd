@@ -1,0 +1,9 @@
+flowchart TB
+  S["Payer balances<br/>Posted P · Reserved R · Available P − R<br/>Invariant 0 ≤ R ≤ P"]
+  S --> H["HOLD · Banking ACID<br/>Require P − R ≥ amount<br/>R increases · P unchanged<br/>Hold + guard + dispatch work"]
+  H -->|"Matching ACCEPTED"| C["CAPTURE · Banking ACID<br/>P and R decrease by amount<br/>One balanced journal and posted history<br/>SUCCEEDED + receipt intent"]
+  H -->|"Matching REJECTED or CLOSED<br/>or proved non-dispatch"| L["RELEASE · Banking ACID<br/>R decreases · P unchanged<br/>Release guard + FAILED"]
+  H -->|"Unknown outcome"| K["Retain hold and guard<br/>Customer sees Processing"]
+  C --> J["Journal pair<br/>Payer −amount<br/>Internal tuition posting account +amount<br/>Signed total = 0"]
+  C --> A["Available balance unchanged by capture<br/>Funds became unavailable at hold"]
+  L --> Z["Available balance restored<br/>No journal entry"]

@@ -17,7 +17,7 @@ You are working on a graded SOA microservices project. **Read `README.md`, then 
 - **Clean/Hexagonal Architecture:** source-code dependencies point inward; application/domain define interfaces; infrastructure implements ports. Controllers/consumers thin.
 - **SOLID:** SRP, DIP, ISP and cohesion. Avoid abstraction theater, gigantic services, copy-paste, deep nested conditionals.
 - **Typed config:** a dedicated Zod-validated config bootstrap; inject config via NestJS DI. **No `process.env` scattered in application code.** No magic hardcoded ports, images, URLs, cluster IDs or external endpoints; `.env.example` includes safe defaults/placeholders.
-- **Transactional correctness:** no cross-DB ACID pretense. Wallet debit + tuition PAID + ledger + payment state must agree after commit. Races proven on real PostgreSQL.
+- **Transactional correctness:** no cross-DB ACID pretense. After SUCCEEDED, authoritative Banking capture, posted history and University PAID must agree. Each local transition commits with its durable work. Races proven on real PostgreSQL.
 - **Services:** independently deployable and communicating. No direct access to another service's DB. Strict explicit ownership.
 - **Security:** payer identity from authentication, authoritative amount from invoice, protected OTP/password, logs without sensitive data.
 

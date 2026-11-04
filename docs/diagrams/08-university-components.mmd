@@ -1,0 +1,13 @@
+flowchart TB
+  B[Banking HTTPS client] --> H[Authenticated University controllers]
+  H --> Q["Query handlers<br/>MSSV lookup, operation inquiry, terminal export"]
+  H --> S["Submission and closure handlers<br/>Identity, fingerprint and deadline"]
+  W[University work runner] --> D["Decision handler and overdue sweeper<br/>Lock operation, decide against current obligation and clock"]
+  W --> C["Callback delivery adapter<br/>Stable event ID and retry"]
+  S --> R[Repository ports and local Unit of Work]
+  D --> R
+  Q --> A[Read ports and SQL DAOs]
+  R --> DB[(University PostgreSQL)]
+  A --> DB
+  W -->|"Claim durable work"| DB
+  C -->|"Authenticated HTTPS"| BA[Banking callback API]

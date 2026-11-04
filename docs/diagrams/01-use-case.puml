@@ -12,7 +12,7 @@ rectangle "iBanking tuition payment" {
   usecase "Confirm and request OTP" as Confirm
   usecase "Email transaction OTP" as Otp
   usecase "Verify OTP and authorize payment" as Settle
-  usecase "View payment result" as Result
+  usecase "View payment status" as Result
   usecase "Send receipt after success" as Receipt
 }
 Payer --> Login
@@ -25,7 +25,7 @@ Pay ..> Terms : <<include>>
 Pay ..> Confirm : <<include>>
 Confirm ..> Otp : <<include>>
 Pay ..> Settle : <<include>>
-Receipt ..> Settle : <<extend>> [University accepted and Banking completed]
+Receipt ..> Pay : <<extend>> [Banking capture committed]
 Email -- Otp
 Email -- Receipt
 @enduml

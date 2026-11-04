@@ -1,17 +1,21 @@
 stateDiagram-v2
   state Payment {
     [*] --> PENDING_OTP
-    PENDING_OTP --> EXPIRED: challenge expires
-    PENDING_OTP --> PROCESSING: durable OTP authorization
-    PROCESSING --> FAILED: definitive pre-debit rejection
-    PROCESSING --> PENDING_CONFIRMATION: guard and debit committed
-    PENDING_CONFIRMATION --> SUCCEEDED: matching durable acceptance
-    PENDING_CONFIRMATION --> REFUND_PENDING: matching terminal rejection
-    REFUND_PENDING --> REVERSED: credit and guard release committed
+    PENDING_OTP --> EXPIRED: Unused challenge expires
+    PENDING_OTP --> FAILED: Challenge locks
+    PENDING_OTP --> PROCESSING: Consume valid OTP and commit work
+    PROCESSING --> FAILED: Definitive pre-hold rejection
+    PROCESSING --> AWAITING_UNIVERSITY: Hold and guard commit
+    AWAITING_UNIVERSITY --> SUCCEEDED: Matching ACCEPTED and capture commit
+    AWAITING_UNIVERSITY --> FAILED: Safe hold release commits
+    AWAITING_UNIVERSITY --> AWAITING_UNIVERSITY: Unknown result, retry or escalate
   }
-  state OTP {
-    [*] --> ACTIVE
-    ACTIVE --> CONSUMED: authorization committed
-    ACTIVE --> LOCKED: attempt limit
-    ACTIVE --> EXPIRED: expiry reached
+  state FundsHold {
+    [*] --> ACTIVE: Reserve covered funds
+    ACTIVE --> CAPTURED: Matching ACCEPTED
+    ACTIVE --> RELEASED: Matching REJECTED or CLOSED
+    ACTIVE --> RELEASED: Proved non-dispatch under Banking lock
   }
+  note right of Payment
+    Public status for AWAITING_UNIVERSITY is Processing.
+  end note
