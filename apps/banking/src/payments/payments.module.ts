@@ -5,6 +5,7 @@ import { TuitionLookupModule } from '../tuition-lookup/tuition-lookup.module';
 import { UniversityTuitionClient } from '../tuition-lookup/infrastructure/university-tuition.client';
 import { InitiatePaymentHandler } from './application/commands/initiate-payment/initiate-payment.handler';
 import { VerifyOtpHandler } from './application/commands/verify-otp/verify-otp.handler';
+import { FinalizePaymentHandler } from './application/commands/finalize-payment/finalize-payment.handler';
 import { PaymentStatusHandler } from './application/queries/payment-status.handler';
 import { OtpMailer } from './infrastructure/otp-mailer';
 import { PaymentStatusDao } from './infrastructure/payment-status.dao';
@@ -28,14 +29,14 @@ import { UniversitySettlementClient } from './infrastructure/university-settleme
 import { UniversityCallbackController } from './interfaces/http/university-callback.controller';
 import { PostgresPaymentAuthorizationUnitOfWork } from './infrastructure/postgres-payment-authorization.unit-of-work';
 
-type WorkerDependencies = { store: SettlementStore; university: UniversitySettlementClient; mail: OtpMailer };
+type WorkerDependencies = { store: SettlementStore; university: UniversitySettlementClient; mail: OtpMailer; finalize: FinalizePaymentHandler };
 const workHandlers = {
   REVALIDATE: ({ store, university }: WorkerDependencies) => {
     const handler = new RevalidatePaymentHandler(store, university);
     return ({ payment_id }: WorkItem) => handler.execute(new RevalidatePaymentCommand(payment_id));
   },
-  RESOLVE: ({ store, university }: WorkerDependencies) => {
-    const handler = new ResolvePaymentHandler(store, university);
+  RESOLVE: ({ store, university, finalize }: WorkerDependencies) => {
+    const handler = new ResolvePaymentHandler(store, university, finalize);
     return ({ payment_id }: WorkItem) => handler.execute(new ResolvePaymentCommand(payment_id));
   },
   RECEIPT: ({ store, mail }: WorkerDependencies) => {
@@ -51,9 +52,14 @@ const workHandlers = {
     PaymentStore, PaymentStatusDao, OtpMailer, SettlementStore, UniversitySettlementClient, PaymentHistoryDao,
     PostgresPaymentAuthorizationUnitOfWork,
     {
+      provide: FinalizePaymentHandler,
+      useFactory: (store: SettlementStore, config: BankingConfig) => new FinalizePaymentHandler(store, config.PARTNER_BANK_ID),
+      inject: [SettlementStore, SERVICE_CONFIG],
+    },
+    {
       provide: ReceiveUniversityOutcomeHandler,
-      useFactory: (store: SettlementStore) => new ReceiveUniversityOutcomeHandler(store),
-      inject: [SettlementStore],
+      useFactory: (finalize: FinalizePaymentHandler) => new ReceiveUniversityOutcomeHandler(finalize),
+      inject: [FinalizePaymentHandler],
     },
     {
       provide: PaymentHistoryHandler,
@@ -63,10 +69,10 @@ const workHandlers = {
     ...Object.entries(workHandlers).map(([operation, createHandler]) => ({
       provide: Symbol(operation),
       useFactory: (db: Postgres, config: BankingConfig, store: SettlementStore,
-        university: UniversitySettlementClient, mail: OtpMailer) => {
-        return new WorkRunner(db, config, 'outbox', [operation], createHandler({ store, university, mail }));
+        university: UniversitySettlementClient, mail: OtpMailer, finalize: FinalizePaymentHandler) => {
+        return new WorkRunner(db, config, 'outbox', [operation], createHandler({ store, university, mail, finalize }));
       },
-      inject: [Postgres, SERVICE_CONFIG, SettlementStore, UniversitySettlementClient, OtpMailer],
+      inject: [Postgres, SERVICE_CONFIG, SettlementStore, UniversitySettlementClient, OtpMailer, FinalizePaymentHandler],
     })),
     {
       provide: PaymentStatusHandler,

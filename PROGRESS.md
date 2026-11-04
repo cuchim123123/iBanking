@@ -1,6 +1,6 @@
 # Implementation Progress
 
-**Current phase:** Phase 7A complete, awaiting owner code review.
+**Current phase:** Phase 7B complete, awaiting owner code review.
 
 The owner approved the hold-first, asynchronous University workflow, bounded University acceptance with durable closure, and evidence-gated Kafka and history projection. ADR-0006 is the active workflow ADR. The Banking and University domain refactor review gates precede Phase 8.
 
@@ -181,3 +181,11 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 - Verification passed: `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test` (10), `docker compose config --quiet`, `docker compose up --build --wait --wait-timeout 120`, `pnpm seed:local`, `pnpm test:integration` (8), `pnpm test:settlement` (18), and `pnpm test:operations` (4). The fault suites ran against dedicated projects with two real PostgreSQL databases. An initial test read failed after capture. The final settlement run passed using fresh HTTP connections for the affected test requests. All 12 command folders passed the matching-pair check.
 - The new crash test blocked revalidation enqueue, killed Banking and verified that OTP consumption and the replay record did not commit. Retrying the same request key authorized and produced one revalidation and one capture.
 - Next after review: Phase 7B Banking initiation and terminal settlement domain behavior, then Phase 7C University obligation and confirmation domain behavior. The existing settlement and University stores continue to enforce their current transaction boundaries in this pass.
+
+### Phase 7B — Banking initiation and settlement domain behavior
+
+- Introduced the pure `PaymentInitiation` policy for terms, invoice eligibility, exact funds and issuance limits. `Payment` now owns hold placement and rejection, immutable request terms, evidence matching and replay, hold coverage, and capture or release transitions.
+- Callback, inquiry and export reconciliation invoke the paired `finalize-payment` command and handler. The handler delegates to the aggregate inside a transaction-scoped port. PostgreSQL continues to enforce the obligation guard, covered reservation, inbox uniqueness and atomic ledger, payment and work writes.
+- Added direct domain and application tests for the new behavior. No schema or wire contract change. The next review pass is University obligation and confirmation domain behavior.
+- Verification passed: `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test` (15), `pnpm test:integration` (8), `pnpm test:settlement` (18), and `pnpm test:operations` (4). Rebuilt the services in existing isolated Compose projects after Docker exhausted its unused network subnets. Verified that the current compiled aggregate and the tested Banking container contain identical code.
+- Touched the Banking payment aggregate, initiation policy, finalization command and handler, integration entry points, settlement port and adapters, domain tests, package test command and review documentation. The milestone commit lists each path. Phase 7C remains at the owner review gate.

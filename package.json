@@ -11,7 +11,7 @@
     "typecheck": "tsc -p tsconfig.services.json --noEmit && pnpm --filter @ibanking/web typecheck",
     "seed:local": "node scripts/seed-local.mjs",
     "lint": "eslint .",
-    "test": "pnpm build:services && node --test tests/config.test.mjs tests/customer-tuition.test.mjs tests/otp.test.mjs",
+    "test": "pnpm build:services && node --test tests/config.test.mjs tests/customer-tuition.test.mjs tests/otp.test.mjs tests/payment-domain.test.mjs",
     "test:integration": "node --test tests/compose.test.mjs",
     "test:settlement": "node --test tests/settlement.test.mjs",
     "test:operations": "node --test tests/operations.test.mjs"

@@ -1,6 +1,6 @@
 import type { OperationStatus, TerminalResult } from '../../../../../../packages/contracts/settlement';
 import type { TuitionResult } from '../../../tuition-lookup/application/ports/tuition-read.port';
-import type { Payment } from '../../domain/payment';
+import type { Payment, SettlementConflict, SettlementTransition } from '../../domain/payment';
 
 export interface HoldRequest {
   paymentId: string;
@@ -25,8 +25,20 @@ export interface SettlementPort {
   failBeforeHold(paymentId: string, code: string): Promise<void>;
   reserve(paymentId: string): Promise<void>;
   permitDispatch(paymentId: string): Promise<Dispatch | null>;
-  apply(result: TerminalResult, context: EvidenceContext): Promise<boolean>;
   receipt(paymentId: string): Promise<{ email: string; amount: string } | null>;
+}
+
+export interface FinalizationContext {
+  loadPayment(): Promise<Payment | null>;
+  recordCallback(eventId: string): Promise<boolean>;
+  activeHoldAmount(): Promise<string | null>;
+  persist(transition: SettlementTransition): Promise<boolean>;
+  completeResolve(): Promise<void>;
+  quarantine(reason: SettlementConflict): Promise<false>;
+}
+
+export interface PaymentFinalizationUnitOfWork {
+  finalize<T>(result: TerminalResult, evidence: EvidenceContext, work: (context: FinalizationContext) => Promise<T>): Promise<T>;
 }
 
 export interface UniversitySettlementPort {

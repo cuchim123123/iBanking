@@ -1,5 +1,6 @@
 import type { TerminalResult } from '../../../../../../../packages/contracts/settlement';
-import type { SettlementPort } from '../../ports/settlement.ports';
+import { FinalizePaymentCommand } from '../finalize-payment/finalize-payment.command';
+import type { FinalizePaymentHandler } from '../finalize-payment/finalize-payment.handler';
 import type { ReconcileTerminalsCommand } from './reconcile-terminals.command';
 
 export interface UniversityTerminalExportPort {
@@ -14,13 +15,15 @@ export type ReconciliationSummary = { matched: number; quarantined: number; next
 
 export class ReconcileTerminalsHandler {
   constructor(private readonly university: UniversityTerminalExportPort,
-    private readonly settlement: Pick<SettlementPort, 'apply'>, private readonly audit: ReconciliationAuditPort) {}
+    private readonly finalize: FinalizePaymentHandler, private readonly audit: ReconciliationAuditPort) {}
 
   async execute({ actor, cursor }: ReconcileTerminalsCommand): Promise<ReconciliationSummary> {
     const page = await this.university.read(cursor);
     let matched = 0;
     for (const result of page.items) {
-      if (await this.settlement.apply(result, { source: 'EXPORT', expectedPaymentId: result.paymentId })) matched++;
+      if (await this.finalize.execute(new FinalizePaymentCommand(result, {
+        source: 'EXPORT', expectedPaymentId: result.paymentId,
+      }))) matched++;
     }
     const summary = { matched, quarantined: page.items.length - matched, nextCursor: page.nextCursor };
     await this.audit.record(actor, cursor, summary);

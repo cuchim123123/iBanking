@@ -1,17 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { PoolClient } from 'pg';
-import type { Submission, TerminalResult } from '../../../../../packages/contracts/settlement';
+import type { TerminalResult } from '../../../../../packages/contracts/settlement';
 import { SERVICE_CONFIG, type BankingConfig } from '../../../../../packages/runtime/config';
 import { submissionFingerprint } from '../../../../../packages/runtime/partner-identity';
 import { Postgres } from '../../../../../packages/runtime/postgres';
-import type { Dispatch, EvidenceContext, HoldRequest, SettlementPort } from '../application/ports/settlement.ports';
-import { Payment } from '../domain/payment';
+import type { Dispatch, EvidenceContext, FinalizationContext, HoldRequest, PaymentFinalizationUnitOfWork, SettlementPort } from '../application/ports/settlement.ports';
+import { Payment, type PaymentStatus, type SettlementTransition } from '../domain/payment';
 
-type PaymentRow = HoldRequest & { status: string; accountId: string; fingerprint: string | null; dispatchPermitted: boolean };
+type PaymentRow = HoldRequest & { status: PaymentStatus; accountId: string; fingerprint: string | null; dispatchPermitted: boolean; terminal: TerminalResult | null };
 
 @Injectable()
-export class SettlementStore implements SettlementPort {
+export class SettlementStore implements SettlementPort, PaymentFinalizationUnitOfWork {
   private readonly logger = new Logger(SettlementStore.name);
 
   constructor(private readonly db: Postgres, @Inject(SERVICE_CONFIG) private readonly config: BankingConfig) {}
@@ -36,40 +36,40 @@ export class SettlementStore implements SettlementPort {
 
   async reserve(paymentId: string): Promise<void> {
     await this.db.transaction(async client => {
-      const payment = await this.lockPayment(client, paymentId);
-      if (!payment || payment.status !== 'PROCESSING') return;
+      const row = await this.lockPayment(client, paymentId);
+      if (!row) return;
+      const payment = this.reconstitute(row);
+      const request = payment.holdRequest();
+      if (!request) return;
       const guard = await client.query(
         'INSERT INTO obligation_guards (obligation_id, payment_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-        [payment.obligationId, paymentId],
+        [request.obligationId, paymentId],
       );
       if (guard.rowCount !== 1) {
-        await this.fail(client, paymentId, 'OBLIGATION_IN_PROGRESS');
+        await this.fail(client, paymentId, payment.declineHold('GUARD_OCCUPIED'));
         return;
       }
       const reserved = await client.query(
         `UPDATE accounts SET reserved_vnd = reserved_vnd + $2
          WHERE id = $1 AND role = 'PAYER' AND posted_balance_vnd - reserved_vnd >= $2`,
-        [payment.accountId, payment.amountVnd],
+        [row.accountId, request.amountVnd],
       );
       if (reserved.rowCount !== 1) {
         await client.query('DELETE FROM obligation_guards WHERE payment_id = $1', [paymentId]);
-        await this.fail(client, paymentId, 'INSUFFICIENT_FUNDS');
+        await this.fail(client, paymentId, payment.declineHold('BALANCE_UNAVAILABLE'));
         return;
       }
       const { rows: [{ deadline }] } = await client.query<{ deadline: Date }>(
         "SELECT clock_timestamp() + $1 * interval '1 second' AS deadline", [this.config.UNIVERSITY_WINDOW_SECONDS],
       );
-      const body: Submission = {
-        obligationId: payment.obligationId, expectedVersion: payment.version,
-        amountVnd: payment.amountVnd, currency: 'VND', acceptUntil: deadline.toISOString(),
-      };
+      const body = payment.placeHold(deadline);
       await client.query("INSERT INTO holds (payment_id, amount_vnd, status) VALUES ($1, $2, 'ACTIVE')",
-        [paymentId, payment.amountVnd]);
+        [paymentId, body.amountVnd]);
       await client.query(
-        `UPDATE payments SET status = 'AWAITING_UNIVERSITY', accept_until = $2,
+        `UPDATE payments SET status = $5, accept_until = $2,
          request_envelope = $3, request_fingerprint = $4 WHERE id = $1`,
         [paymentId, body.acceptUntil, JSON.stringify(body),
-          submissionFingerprint(this.config.PARTNER_BANK_ID, paymentId, body)],
+          submissionFingerprint(this.config.PARTNER_BANK_ID, paymentId, body), payment.status],
       );
       await this.enqueue(client, paymentId, 'RESOLVE');
     });
@@ -85,56 +85,54 @@ export class SettlementStore implements SettlementPort {
     return row ?? null;
   }
 
-  async apply(result: TerminalResult, context: EvidenceContext): Promise<boolean> {
-    const paymentId = context.source === 'CALLBACK' ? result.paymentId : context.expectedPaymentId;
-    const eventId = context.source === 'CALLBACK' ? context.eventId : null;
+  finalize<T>(result: TerminalResult, evidence: EvidenceContext, work: (context: FinalizationContext) => Promise<T>): Promise<T> {
+    const id = evidence.source === 'CALLBACK' ? result.paymentId : evidence.expectedPaymentId;
+    const eventId = evidence.source === 'CALLBACK' ? evidence.eventId : null;
     return this.db.transaction(async client => {
-      const reject = (reason: string) => this.quarantine(client, paymentId, context.source, reason, eventId, result);
-      if (result.bankId !== this.config.PARTNER_BANK_ID || result.paymentId !== paymentId) return reject('IDENTITY_MISMATCH');
-      const payment = await this.lockPayment(client, paymentId);
-      if (!payment) return reject('PAYMENT_MISSING');
-      if (!payment.dispatchPermitted) return reject('DISPATCH_NOT_PERMITTED');
-      if (payment.fingerprint !== result.requestFingerprint) return reject('FINGERPRINT_MISMATCH');
-
-      if (payment.status !== 'AWAITING_UNIVERSITY') {
-        const { rows: [evidence] } = await client.query<{ matches: boolean }>(
-          'SELECT outcome_evidence = $2::jsonb AS matches FROM payments WHERE id = $1', [result.paymentId, result],
-        );
-        if (!evidence.matches) return reject('TERMINAL_MISMATCH');
-      }
-      if (eventId && !await this.recordCallback(client, eventId, result)) return reject('EVENT_ID_CONFLICT');
-      if (payment.status !== 'AWAITING_UNIVERSITY') {
-        await this.completeResolve(client, paymentId);
-        return true;
-      }
-
-      const { rows: [hold] } = await client.query<{ amount: string }>(
-        "SELECT amount_vnd::text AS amount FROM holds WHERE payment_id = $1 AND status = 'ACTIVE' FOR UPDATE",
-        [result.paymentId],
-      );
-      if (!hold || hold.amount !== payment.amountVnd) return reject('HOLD_MISMATCH');
-
-      const accepted = result.outcome === 'ACCEPTED';
-      if (accepted) {
-        await client.query('SELECT post_tuition_capture($1, $2)', [result.paymentId, randomUUID()]);
-      } else {
-        const released = await client.query(
-          'UPDATE accounts SET reserved_vnd = reserved_vnd - $2 WHERE id = $1 AND reserved_vnd >= $2',
-          [payment.accountId, hold.amount],
-        );
-        if (released.rowCount !== 1) return reject('HOLD_NOT_COVERED');
-        await client.query('DELETE FROM obligation_guards WHERE payment_id = $1', [result.paymentId]);
-      }
-      await client.query('UPDATE holds SET status = $2, resolved_at = clock_timestamp() WHERE payment_id = $1',
-        [result.paymentId, accepted ? 'CAPTURED' : 'RELEASED']);
-      await client.query(
-        'UPDATE payments SET status = $2, failure_code = $3, outcome_evidence = $4, completed_at = clock_timestamp() WHERE id = $1',
-        [result.paymentId, accepted ? 'SUCCEEDED' : 'FAILED', result.outcome === 'ACCEPTED' ? null : result.code, result],
-      );
-      if (accepted) await this.enqueue(client, result.paymentId, 'RECEIPT');
-      await this.completeResolve(client, paymentId);
-      return true;
+      let row: PaymentRow | undefined;
+      return work({
+        loadPayment: async () => {
+          row = await this.lockPayment(client, id);
+          return row ? this.reconstitute(row) : null;
+        },
+        recordCallback: callbackId => this.recordCallback(client, callbackId, result),
+        activeHoldAmount: async () => {
+          const { rows: [hold] } = await client.query<{ amount: string }>(
+            "SELECT amount_vnd::text AS amount FROM holds WHERE payment_id = $1 AND status = 'ACTIVE' FOR UPDATE", [id],
+          );
+          return hold?.amount ?? null;
+        },
+        persist: transition => {
+          if (!row) throw new Error('Payment must be locked before persisting settlement');
+          return this.persistSettlement(client, row, transition, result);
+        },
+        completeResolve: () => this.completeResolve(client, id),
+        quarantine: reason => this.quarantine(client, id, evidence.source, reason, eventId, result),
+      });
     });
+  }
+
+  private async persistSettlement(client: PoolClient, payment: PaymentRow, transition: SettlementTransition,
+    result: TerminalResult): Promise<boolean> {
+    const { paymentId, accountId, amountVnd } = payment;
+    if (transition.kind === 'CAPTURE') {
+      await client.query('SELECT post_tuition_capture($1, $2)', [paymentId, randomUUID()]);
+    } else {
+      const released = await client.query(
+        'UPDATE accounts SET reserved_vnd = reserved_vnd - $2 WHERE id = $1 AND reserved_vnd >= $2',
+        [accountId, amountVnd],
+      );
+      if (released.rowCount !== 1) return false;
+      await client.query('DELETE FROM obligation_guards WHERE payment_id = $1', [paymentId]);
+    }
+    await client.query('UPDATE holds SET status = $2, resolved_at = clock_timestamp() WHERE payment_id = $1',
+      [paymentId, transition.holdStatus]);
+    await client.query(
+      'UPDATE payments SET status = $2, failure_code = $3, outcome_evidence = $4, completed_at = clock_timestamp() WHERE id = $1',
+      [paymentId, transition.paymentStatus, transition.failureCode, result],
+    );
+    if (transition.kind === 'CAPTURE') await this.enqueue(client, paymentId, 'RECEIPT');
+    return true;
   }
 
   async receipt(paymentId: string) {
@@ -173,10 +171,18 @@ export class SettlementStore implements SettlementPort {
     const { rows: [payment] } = await client.query<PaymentRow>(
       `SELECT id AS "paymentId", obligation_id AS "obligationId", obligation_version AS version,
        amount_vnd::text AS "amountVnd", account_id AS "accountId", status, request_fingerprint AS fingerprint,
-       dispatch_permitted_at IS NOT NULL AS "dispatchPermitted" FROM payments WHERE id = $1 FOR UPDATE`,
+       dispatch_permitted_at IS NOT NULL AS "dispatchPermitted", outcome_evidence AS terminal FROM payments WHERE id = $1 FOR UPDATE`,
       [paymentId],
     );
     return payment;
+  }
+
+  private reconstitute(row: PaymentRow): Payment {
+    return Payment.reconstitute({
+      id: row.paymentId, status: row.status, failureCode: null, challenge: null,
+      tuition: { obligationId: row.obligationId, amountVnd: row.amountVnd, version: row.version },
+      dispatch: { permitted: row.dispatchPermitted, fingerprint: row.fingerprint, terminal: row.terminal },
+    });
   }
 
   private async fail(client: PoolClient, paymentId: string, code: string) {

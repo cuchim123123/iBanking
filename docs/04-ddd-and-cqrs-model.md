@@ -22,6 +22,8 @@ Modeling an OTP challenge *inside* Payment or as a separate aggregate is an impl
 
 The Banking authorization slice models challenge state inside the `Payment` aggregate. The command handler tells it to verify the OTP using the match result and PostgreSQL time obtained after locking. The authorization Unit of Work commits the aggregate changes, idempotency response, and revalidation work together. Post-authorization revalidation tells `Payment` to check the current University obligation against the pinned tuition terms. The Banking reservation transaction still enforces the obligation guard and conditional balance update.
 
+`PaymentInitiation` owns the initiation eligibility rules. The locked `Payment` decides whether a hold can be placed, pins its University request, and evaluates terminal evidence, including replay and capture or release. Callback, inquiry and reconciliation submit the same finalization command. Its Unit of Work locks and loads the aggregate, records callback deduplication, and persists the transition, journal, work and quarantine through transaction-scoped ports.
+
 ## 4. Value Objects — start small
 
 **Priority VOs:**

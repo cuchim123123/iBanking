@@ -8,6 +8,8 @@ import type {
 } from '../application/ports/payment.ports';
 import type { InitiatePaymentCommand } from '../application/commands/initiate-payment/initiate-payment.command';
 import { otpFingerprint } from './otp-fingerprint';
+import { Payment } from '../domain/payment';
+import { PaymentInitiation } from '../domain/payment-initiation';
 
 type Stored<T> = { fingerprint: Buffer; response: T };
 type Account = { id: string; available: string; email: string };
@@ -50,22 +52,23 @@ export class PaymentStore implements PaymentInitiationPort {
          WHERE c.id = $1 AND a.role = 'PAYER'`, [input.payerId],
       );
       if (!account) return { error: 'WALLET_NOT_FOUND' };
-      if (BigInt(account.available) < BigInt(obligation.amountVnd)) return { error: 'INSUFFICIENT_FUNDS' };
+      if (!PaymentInitiation.canAfford(account.available, obligation.amountVnd)) return { error: 'INSUFFICIENT_FUNDS' };
 
       const { rows: [usage] } = await client.query<{ count: number }>(
         `SELECT count(*)::int FROM payments
          WHERE account_id = $1 AND created_at >= clock_timestamp() - $2 * interval '1 second'`,
         [account.id, this.config.OTP_ISSUANCE_WINDOW_SECONDS],
       );
-      if (usage.count >= this.config.OTP_ISSUANCE_LIMIT) return { error: 'RATE_LIMITED' };
+      if (PaymentInitiation.issuanceLimitReached(usage.count, this.config.OTP_ISSUANCE_LIMIT)) return { error: 'RATE_LIMITED' };
 
       const paymentId = randomUUID();
+      const payment = Payment.start(paymentId, { obligationId: input.invoiceId, ...obligation });
       await client.query(
         `INSERT INTO payments (id, account_id, obligation_id, obligation_version, amount_vnd,
           terms_version, recipient_email, otp_delivery_status, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'REQUESTED', 'PENDING_OTP')`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'REQUESTED', $8)`,
         [paymentId, account.id, input.invoiceId, obligation.version, obligation.amountVnd,
-          input.termsVersion, account.email],
+          input.termsVersion, account.email, payment.status],
       );
       const challenge = await this.createChallenge(client, paymentId);
       const pending: Pending = {
