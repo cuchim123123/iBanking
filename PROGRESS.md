@@ -1,8 +1,8 @@
 # Implementation Progress
 
-**Current phase:** Phase 7 complete, awaiting owner code review.
+**Current phase:** Phase 7A complete, awaiting owner code review.
 
-The owner approved the hold-first, asynchronous University workflow, bounded University acceptance with durable closure, and evidence-gated Kafka and history projection. ADR-0006 is the active workflow ADR. Phase 8 web completion, demo evidence and benchmark follows owner review of Phase 7.
+The owner approved the hold-first, asynchronous University workflow, bounded University acceptance with durable closure, and evidence-gated Kafka and history projection. ADR-0006 is the active workflow ADR. The Banking and University domain refactor review gates precede Phase 8.
 
 ## Task log
 
@@ -172,3 +172,12 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 - Verification passed: `pnpm lint`, `pnpm typecheck`, `pnpm test` (6), `pnpm build`, `docker compose config --quiet`, `docker compose up --build --wait --wait-timeout 120`, `pnpm seed:local`, `pnpm test:operations` (4), `pnpm test:settlement` (17), and `pnpm test:integration` (8). The real PostgreSQL runs covered a fresh setup and an upgrade from Phase 6 data. Redocly lint of all three contracts, DBML PostgreSQL export, Graphviz rendering and SVG XML parsing also passed.
 - The fault runs separated the University callback exhaustion budget from the normal settlement regression budget and used fresh HTTP connections for direct callback replay. Final runs verified a stable export during concurrent commits, recovery after lost delivery, repeat reconciliation and deduplicated quarantine, a persisted retry hint, and one receipt after an audited SMTP re-drive. The duplicate receipt re-drive was rejected.
 - Remaining operational work includes platform alert delivery, load-based admission thresholds and production topology. Receipt delivery can still repeat after an ambiguous SMTP acknowledgment. Review Phase 7 before starting Phase 8.
+
+### Phase 7A — Paired command use cases and Banking authorization aggregate
+
+- Adopted the loyalty worker's command structure. Banking and University have 12 paired command use-case folders. The HTTP and CLI adapters construct commands, and each queue lane calls a specific handler.
+- Added the pure Banking `Payment` aggregate. It owns OTP verification transitions and checks the current University obligation against the authorized tuition terms. The verification handler loads and saves the aggregate through transaction-scoped ports. PostgreSQL still locks the payer, payment and challenge in that order and commits the resulting changes with the replay record and revalidation work.
+- Added domain and handler unit coverage plus a PostgreSQL crash case at OTP authorization enqueue. Updated the PostgreSQL worker probes and login unit test for the new command entry points. Schema and public wire contracts are unchanged.
+- Verification passed: `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test` (10), `docker compose config --quiet`, `docker compose up --build --wait --wait-timeout 120`, `pnpm seed:local`, `pnpm test:integration` (8), `pnpm test:settlement` (18), and `pnpm test:operations` (4). The fault suites ran against dedicated projects with two real PostgreSQL databases. An initial test read failed after capture. The final settlement run passed using fresh HTTP connections for the affected test requests. All 12 command folders passed the matching-pair check.
+- The new crash test blocked revalidation enqueue, killed Banking and verified that OTP consumption and the replay record did not commit. Retrying the same request key authorized and produced one revalidation and one capture.
+- Next after review: Phase 7B Banking initiation and terminal settlement domain behavior, then Phase 7C University obligation and confirmation domain behavior. The existing settlement and University stores continue to enforce their current transaction boundaries in this pass.

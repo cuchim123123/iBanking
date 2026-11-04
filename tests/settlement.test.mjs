@@ -14,7 +14,7 @@ let faultUrl;
 
 before(() => {
   const config = JSON.parse(compose('config', '--format', 'json'));
-  assert.match(config.name, /^ibanking-phase6(?:-|$)/, 'Use a dedicated Phase 6 Compose project');
+  assert.match(config.name, /^ibanking-phase[67](?:-|$)/, 'Use a dedicated fault-test Compose project');
   assert.ok(config.services['settlement-proxy'], 'Load tests/compose.faults.yaml');
   faultUrl = endpoint('settlement-proxy', '/__faults');
   partner = config.services.university.environment;
@@ -63,7 +63,10 @@ function waitOnLock(service, statement, count = 1) {
 }
 
 function publicGet(client, url) {
-  return fetch(url, { headers: { authorization: 'Bearer ' + client.accessToken }, signal: AbortSignal.timeout(5000) });
+  return fetch(url, {
+    headers: { authorization: 'Bearer ' + client.accessToken, connection: 'close' },
+    signal: AbortSignal.timeout(5000),
+  });
 }
 
 async function authorize(client, { paymentId, code }) {
@@ -168,7 +171,7 @@ for (const scenario of [
 function requestUniversity(id, body, action = '') {
   return fetch(endpoint('university', confirmationPath(id) + action), {
     method: body ? 'PUT' : 'GET',
-    headers: { authorization: 'Bearer ' + partner.BANK_PARTNER_TOKEN, 'content-type': 'application/json' },
+    headers: { authorization: 'Bearer ' + partner.BANK_PARTNER_TOKEN, 'content-type': 'application/json', connection: 'close' },
     ...(body && { body: JSON.stringify(body) }), signal: AbortSignal.timeout(12_000),
   });
 }
@@ -516,7 +519,7 @@ test('an OTP valid at request arrival expires while verification waits for its p
         WHERE payment_id = '${id}'`);
       verifying = payment.client.command('/' + id + '/verify-otp', { otp: payment.code }, crypto.randomUUID());
       verifying.catch(() => {});
-      await waitOnLock(bankDb, 'query LIKE \'SELECT p.status, p.failure_code FROM payments%\'');
+      await waitOnLock(bankDb, "query LIKE 'SELECT p.status, p.failure_code%FROM payments%'");
       assert.equal(sql(bankDb, query), 't');
       await eventually(() => sql(bankDb, query) === 'f', 'OTP did not reach its database expiry');
     });
@@ -529,4 +532,34 @@ test('an OTP valid at request arrival expires while verification waits for its p
   } finally {
     await verifying?.catch(() => {});
   }
+});
+
+test('a crash before revalidation enqueue rolls back OTP consumption and the replay record', async () => {
+  const payment = await prepare();
+  const id = payment.paymentId;
+  const key = crypto.randomUUID();
+  const route = '/' + id + '/verify-otp';
+  let request;
+  try {
+    await withSqlBarrier(bankDb, 'LOCK TABLE outbox IN SHARE MODE;', async () => {
+      request = payment.client.command(route, { otp: payment.code }, key);
+      request.catch(() => {});
+      await waitOnLock(bankDb, "query LIKE 'INSERT INTO outbox%REVALIDATE%'");
+      stopBanking();
+      await assert.rejects(request);
+      assert.equal(state(id), 'PENDING_OTP');
+      assert.equal(sql(bankDb, `SELECT status FROM otp_challenges WHERE payment_id = '${id}'`), 'ACTIVE');
+      assert.equal(sql(bankDb, `SELECT count(*) FROM operations WHERE payer_id = '${payment.payerId}' AND key = '${key}'`), '0');
+      assert.equal(sql(bankDb, `SELECT count(*) FROM outbox WHERE payment_id = '${id}'`), '0');
+    });
+  } finally {
+    await request?.catch(() => {});
+    restart('banking');
+  }
+
+  const recovered = await payment.client.command(route, { otp: payment.code }, key);
+  assert.equal(recovered.status, 202);
+  assert.deepEqual(await recovered.json(), { paymentId: id, status: 'PROCESSING' });
+  await assertCapture(payment);
+  assert.equal(sql(bankDb, `SELECT count(*) FROM outbox WHERE payment_id = '${id}' AND operation = 'REVALIDATE'`), '1');
 });

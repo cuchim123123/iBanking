@@ -1,7 +1,8 @@
 import { Body, Controller, Get, Headers, HttpCode, Post } from '@nestjs/common';
 import { z } from 'zod';
 import { apiError } from '../../../../../../packages/runtime/http-errors';
-import { LoginHandler } from '../../application/commands/login.handler';
+import { LoginCommand } from '../../application/commands/login/login.command';
+import { LoginHandler } from '../../application/commands/login/login.handler';
 import { CustomerQueries } from '../../application/queries/customer.queries';
 import { Authentication } from '../../infrastructure/authentication';
 import { authenticatedPayer } from './payer';
@@ -24,7 +25,7 @@ export class CustomerController {
   async login(@Body() body: unknown) {
     const input = loginSchema.safeParse(body);
     if (!input.success) throw apiError(400, 'VALIDATION_ERROR', 'Enter a valid username and password');
-    const result = await this.loginHandler.execute(input.data.username, input.data.password);
+    const result = await this.loginHandler.execute(new LoginCommand(input.data));
     if (!result) throw apiError(401, 'INVALID_CREDENTIALS', 'Invalid username or password');
     return result;
   }

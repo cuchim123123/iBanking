@@ -1,5 +1,6 @@
 import type { OperationStatus, TerminalResult } from '../../../../../../packages/contracts/settlement';
 import type { TuitionResult } from '../../../tuition-lookup/application/ports/tuition-read.port';
+import type { Payment } from '../../domain/payment';
 
 export interface HoldRequest {
   paymentId: string;
@@ -20,7 +21,7 @@ export type EvidenceContext =
   | { source: 'INQUIRY' | 'EXPORT'; expectedPaymentId: string };
 
 export interface SettlementPort {
-  awaitingHold(paymentId: string): Promise<HoldRequest | null>;
+  awaitingHold(paymentId: string): Promise<Payment | null>;
   failBeforeHold(paymentId: string, code: string): Promise<void>;
   reserve(paymentId: string): Promise<void>;
   permitDispatch(paymentId: string): Promise<Dispatch | null>;

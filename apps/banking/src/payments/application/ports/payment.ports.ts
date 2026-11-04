@@ -1,3 +1,5 @@
+import type { InitiatePaymentCommand } from '../commands/initiate-payment/initiate-payment.command';
+
 export type PaymentError =
   | 'INVALID_TERMS_VERSION' | 'INVOICE_NOT_FOUND' | 'WALLET_NOT_FOUND'
   | 'INVOICE_ALREADY_PAID' | 'IDEMPOTENCY_KEY_CONFLICT' | 'INSUFFICIENT_FUNDS'
@@ -13,18 +15,12 @@ export type Pending = {
 };
 export type Authorization = { paymentId: string; status: 'PROCESSING' };
 export type DeliveryStatus = 'REQUESTED' | 'ACCEPTED_BY_SMTP' | 'FAILED' | 'UNKNOWN';
-export type Initiation = {
-  payerId: string; key: string; invoiceId: string; studentId: string; termsVersion: string;
-};
-export type Verification = { payerId: string; key: string; paymentId: string; otp: string };
-
-export interface PaymentCommands {
-  findInitiation(input: Initiation): Promise<Pending | Failure | null>;
-  issue(input: Initiation, obligation: { amountVnd: string; version: string }): Promise<
+export interface PaymentInitiationPort {
+  findInitiation(input: InitiatePaymentCommand['data']): Promise<Pending | Failure | null>;
+  issue(input: InitiatePaymentCommand['data'], obligation: { amountVnd: string; version: string }): Promise<
     Failure | { pending: Pending; mail?: { recipient: string; otp: string } }
   >;
   recordDelivery(paymentId: string, status: DeliveryStatus): Promise<void>;
-  authorize(input: Verification): Promise<Authorization | Failure>;
 }
 
 export interface OtpMailPort {

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Postgres } from '../../../../../packages/runtime/postgres';
-import type { ReconciliationAuditPort, ReconciliationSummary } from '../application/commands/reconcile-terminals.handler';
+import type { ReconciliationAuditPort, ReconciliationSummary } from '../application/commands/reconcile-terminals/reconcile-terminals.handler';
 
 export class ReconciliationStore implements ReconciliationAuditPort {
   constructor(private readonly db: Postgres) {}

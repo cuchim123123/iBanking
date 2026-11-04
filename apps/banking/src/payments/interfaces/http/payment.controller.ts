@@ -2,8 +2,10 @@ import { Body, Controller, Get, Headers, HttpCode, Param, Post, Query, Res } fro
 import { z } from 'zod';
 import { apiError } from '../../../../../../packages/runtime/http-errors';
 import { studentIdSchema } from '../../../../../../packages/contracts/tuition';
-import { InitiatePaymentHandler } from '../../application/commands/initiate-payment.handler';
-import { VerifyOtpHandler } from '../../application/commands/verify-otp.handler';
+import { InitiatePaymentCommand } from '../../application/commands/initiate-payment/initiate-payment.command';
+import { InitiatePaymentHandler } from '../../application/commands/initiate-payment/initiate-payment.handler';
+import { VerifyOtpCommand } from '../../application/commands/verify-otp/verify-otp.command';
+import { VerifyOtpHandler } from '../../application/commands/verify-otp/verify-otp.handler';
 import type { Failure, PaymentError } from '../../application/ports/payment.ports';
 import { Authentication } from '../../../customers/infrastructure/authentication';
 import { PaymentHistoryHandler } from '../../application/queries/payment-history.handler';
@@ -71,9 +73,9 @@ export class PaymentController {
   ) {
     const payerId = await authenticatedPayer(this.auth, authorization);
     const { invoiceId, studentId, acceptedTermsVersion } = parse(initiateSchema, body);
-    const pending = unwrap(await this.initiateHandler.execute({
+    const pending = unwrap(await this.initiateHandler.execute(new InitiatePaymentCommand({
       payerId, key: parse(keySchema, key), invoiceId, studentId, termsVersion: acceptedTermsVersion,
-    }));
+    })));
     response.setHeader('Location', '/api/v1/payments/' + pending.paymentId);
     return pending;
   }
@@ -89,9 +91,9 @@ export class PaymentController {
   ) {
     const payerId = await authenticatedPayer(this.auth, authorization);
     const { otp } = parse(verificationSchema, body);
-    const result = unwrap(await this.verifyHandler.execute({
+    const result = unwrap(await this.verifyHandler.execute(new VerifyOtpCommand({
       payerId, key: parse(keySchema, key), paymentId: parse(paymentIdSchema, paymentId), otp,
-    }));
+    })));
     response.setHeader('Location', '/api/v1/payments/' + result.paymentId);
     return result;
   }

@@ -66,6 +66,8 @@ Command handlers use aggregate behavior and domain/application repository ports.
 
 Each deployable keeps a small entry point and an app module. Organize business code by feature, with application commands, queries and ports, domain logic where needed, infrastructure adapters and HTTP interfaces inside the feature. Keep migrations with the service that owns the data.
 
+Place each command use case in `application/commands/<use-case>/` with matching `<use-case>.command.ts` and `<use-case>.handler.ts` files. HTTP, CLI and queue adapters construct the command and invoke its handler. A worker lane invokes its own use case. Inside a transaction, tell an aggregate to perform the business operation and persist its resulting state through a repository port. Read DAOs return purpose-built DTOs.
+
 | Location | Responsibility |
 |---|---|
 | apps/banking/src/customers | Login, payer identity, profile and balances |

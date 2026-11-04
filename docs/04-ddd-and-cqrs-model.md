@@ -20,6 +20,8 @@ Banking owns Customer, Account, Payment, OTP, journal and workflow. University T
 
 Modeling an OTP challenge *inside* Payment or as a separate aggregate is an implementation decision. Whichever is chosen, verification and settlement must be atomic where required.
 
+The Banking authorization slice models challenge state inside the `Payment` aggregate. The command handler tells it to verify the OTP using the match result and PostgreSQL time obtained after locking. The authorization Unit of Work commits the aggregate changes, idempotency response, and revalidation work together. Post-authorization revalidation tells `Payment` to check the current University obligation against the pinned tuition terms. The Banking reservation transaction still enforces the obligation guard and conditional balance update.
+
 ## 4. Value Objects — start small
 
 **Priority VOs:**

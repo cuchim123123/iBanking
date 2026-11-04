@@ -1,15 +1,16 @@
-import type { TuitionReadPort } from '../../../tuition-lookup/application/ports/tuition-read.port';
-import type { Failure, Initiation, OtpMailPort, PaymentCommands, Pending } from '../ports/payment.ports';
+import type { TuitionReadPort } from '../../../../tuition-lookup/application/ports/tuition-read.port';
+import type { Failure, OtpMailPort, PaymentInitiationPort, Pending } from '../../ports/payment.ports';
+import type { InitiatePaymentCommand } from './initiate-payment.command';
 
 export class InitiatePaymentHandler {
   constructor(
-    private readonly commands: PaymentCommands,
+    private readonly commands: PaymentInitiationPort,
     private readonly tuition: TuitionReadPort,
     private readonly mail: OtpMailPort,
     private readonly termsVersion: string,
   ) {}
 
-  async execute(input: Initiation): Promise<Pending | Failure> {
+  async execute({ data: input }: InitiatePaymentCommand): Promise<Pending | Failure> {
     const replay = await this.commands.findInitiation(input);
     if (replay) return replay;
     if (input.termsVersion !== this.termsVersion) return { error: 'INVALID_TERMS_VERSION' };

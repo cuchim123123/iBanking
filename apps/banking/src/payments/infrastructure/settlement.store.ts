@@ -6,8 +6,9 @@ import { SERVICE_CONFIG, type BankingConfig } from '../../../../../packages/runt
 import { submissionFingerprint } from '../../../../../packages/runtime/partner-identity';
 import { Postgres } from '../../../../../packages/runtime/postgres';
 import type { Dispatch, EvidenceContext, HoldRequest, SettlementPort } from '../application/ports/settlement.ports';
+import { Payment } from '../domain/payment';
 
-type Payment = HoldRequest & { status: string; accountId: string; fingerprint: string | null; dispatchPermitted: boolean };
+type PaymentRow = HoldRequest & { status: string; accountId: string; fingerprint: string | null; dispatchPermitted: boolean };
 
 @Injectable()
 export class SettlementStore implements SettlementPort {
@@ -15,12 +16,17 @@ export class SettlementStore implements SettlementPort {
 
   constructor(private readonly db: Postgres, @Inject(SERVICE_CONFIG) private readonly config: BankingConfig) {}
 
-  async awaitingHold(paymentId: string): Promise<HoldRequest | null> {
+  async awaitingHold(paymentId: string): Promise<Payment | null> {
     const [payment] = await this.db.read<HoldRequest>(
       `SELECT id AS "paymentId", obligation_id AS "obligationId", amount_vnd::text AS "amountVnd",
        obligation_version AS version FROM payments WHERE id = $1 AND status = 'PROCESSING'`, [paymentId],
     );
-    return payment ?? null;
+    if (!payment) return null;
+    const { obligationId, amountVnd, version } = payment;
+    return Payment.reconstitute({
+      id: payment.paymentId, status: 'PROCESSING', failureCode: null, challenge: null,
+      tuition: { obligationId, amountVnd, version },
+    });
   }
 
   async failBeforeHold(paymentId: string, code: string): Promise<void> {
@@ -164,7 +170,7 @@ export class SettlementStore implements SettlementPort {
   }
 
   private async lockPayment(client: PoolClient, paymentId: string) {
-    const { rows: [payment] } = await client.query<Payment>(
+    const { rows: [payment] } = await client.query<PaymentRow>(
       `SELECT id AS "paymentId", obligation_id AS "obligationId", obligation_version AS version,
        amount_vnd::text AS "amountVnd", account_id AS "accountId", status, request_fingerprint AS fingerprint,
        dispatch_permitted_at IS NOT NULL AS "dispatchPermitted" FROM payments WHERE id = $1 FOR UPDATE`,

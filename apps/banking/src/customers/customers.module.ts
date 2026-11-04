@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { LoginHandler } from './application/commands/login.handler';
+import { LoginHandler } from './application/commands/login/login.handler';
 import { CustomerQueries } from './application/queries/customer.queries';
 import { Authentication } from './infrastructure/authentication';
 import { CustomerDao } from './infrastructure/customer.dao';

@@ -79,6 +79,6 @@ Banking groups code into customer, tuition lookup and payment features. Universi
 
 ## Current work order
 
-Review Phase 7 before starting Phase 8. See the [fault-suite setup](docs/10-testing-and-demo.md#run-the-settlement-fault-suite) and the review checkpoint in [PROGRESS.md](PROGRESS.md).
+Review Phase 7A, the Banking authorization refactor and paired command layout. The [implementation plan](docs/11-implementation-plan.md) tracks the remaining Banking and University domain slices before Phase 8. See [PROGRESS.md](PROGRESS.md) for verification and the review checkpoint.
 
 **Not a promise of 10/10:** Rubric performance and the lecturer's judgment depend on the completed working system, correct demonstrations and defense of design.

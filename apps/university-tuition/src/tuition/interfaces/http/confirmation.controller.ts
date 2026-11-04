@@ -4,7 +4,11 @@ import { submissionSchema } from '../../../../../../packages/contracts/settlemen
 import { SERVICE_CONFIG, type UniversityConfig } from '../../../../../../packages/runtime/config';
 import { apiError } from '../../../../../../packages/runtime/http-errors';
 import { validPartnerToken } from '../../../../../../packages/runtime/partner-identity';
-import { ConfirmationHandler } from '../../application/commands/confirmation.handler';
+import { CloseConfirmationCommand } from '../../application/commands/close-confirmation/close-confirmation.command';
+import { CloseConfirmationHandler } from '../../application/commands/close-confirmation/close-confirmation.handler';
+import { SubmitConfirmationCommand } from '../../application/commands/submit-confirmation/submit-confirmation.command';
+import { SubmitConfirmationHandler } from '../../application/commands/submit-confirmation/submit-confirmation.handler';
+import type { Admission } from '../../application/ports/confirmation.ports';
 import { ConfirmationStatusHandler } from '../../application/queries/confirmation-status.handler';
 import { TerminalExportHandler, type ExportPosition } from '../../application/queries/terminal-export.handler';
 
@@ -29,9 +33,17 @@ interface ResponseControl {
   setHeader(name: string, value: string): void;
 }
 
+function unwrapAdmission(result: Admission) {
+  if ('error' in result) {
+    throw apiError(result.error === 'INVALID_WINDOW' ? 400 : 409, result.error, 'Operation could not be changed');
+  }
+  return result;
+}
+
 @Controller('v1/banks/:bankId/tuition-confirmations')
 export class ConfirmationController {
-  constructor(private readonly command: ConfirmationHandler, private readonly query: ConfirmationStatusHandler,
+  constructor(private readonly submitConfirmation: SubmitConfirmationHandler,
+    private readonly closeConfirmation: CloseConfirmationHandler, private readonly query: ConfirmationStatusHandler,
     private readonly terminalExport: TerminalExportHandler,
     @Inject(SERVICE_CONFIG) private readonly config: UniversityConfig) {}
 
@@ -39,7 +51,8 @@ export class ConfirmationController {
   async submit(@Param('bankId') bankId: string, @Param('paymentId') paymentId: string,
     @Headers('authorization') auth: string | undefined, @Body() body: unknown,
     @Res({ passthrough: true }) response: ResponseControl) {
-    const result = await this.request(bankId, paymentId, auth, body, false);
+    const { id, submission } = this.request(bankId, paymentId, auth, body);
+    const result = unwrapAdmission(await this.submitConfirmation.execute(new SubmitConfirmationCommand(bankId, id, submission)));
     if (result.outcome === 'QUEUED') {
       response.status(202);
       response.setHeader('Location', `/v1/banks/${encodeURIComponent(bankId)}/tuition-confirmations/${paymentId}`);
@@ -49,9 +62,10 @@ export class ConfirmationController {
   }
 
   @Put(':paymentId/closure')
-  close(@Param('bankId') bankId: string, @Param('paymentId') paymentId: string,
+  async close(@Param('bankId') bankId: string, @Param('paymentId') paymentId: string,
     @Headers('authorization') auth: string | undefined, @Body() body: unknown) {
-    return this.request(bankId, paymentId, auth, body, true);
+    const { id, submission } = this.request(bankId, paymentId, auth, body);
+    return unwrapAdmission(await this.closeConfirmation.execute(new CloseConfirmationCommand(bankId, id, submission)));
   }
 
   @Get(':paymentId')
@@ -91,14 +105,10 @@ export class ConfirmationController {
     return id.data.toLowerCase();
   }
 
-  private async request(bankId: string, paymentId: string, auth: string | undefined, body: unknown, close: boolean) {
+  private request(bankId: string, paymentId: string, auth: string | undefined, body: unknown) {
     const id = this.authorize(bankId, paymentId, auth);
     const submission = submissionSchema.safeParse(body);
     if (!submission.success) throw apiError(400, 'VALIDATION_ERROR', 'Invalid settlement envelope');
-    const result = await this.command.execute(bankId, id, submission.data, close);
-    if ('error' in result) {
-      throw apiError(result.error === 'INVALID_WINDOW' ? 400 : 409, result.error, 'Operation could not be changed');
-    }
-    return result;
+    return { id, submission: submission.data };
   }
 }

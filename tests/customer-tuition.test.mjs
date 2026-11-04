@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LoginHandler } from '../dist/apps/banking/src/customers/application/commands/login.handler.js';
+import { LoginCommand } from '../dist/apps/banking/src/customers/application/commands/login/login.command.js';
+import { LoginHandler } from '../dist/apps/banking/src/customers/application/commands/login/login.handler.js';
 import { TuitionQueryHandler } from '../dist/apps/banking/src/tuition-lookup/application/queries/tuition-query.handler.js';
 
 test('unknown usernames still invoke the password verifier and never issue a token', async () => {
@@ -14,7 +15,7 @@ test('unknown usernames still invoke the password verifier and never issue a tok
     },
     issueAccessToken: () => assert.fail('No token may be issued'),
   });
-  assert.equal(await handler.execute('unknown', 'demo-password'), null);
+  assert.equal(await handler.execute(new LoginCommand({ username: 'unknown', password: 'demo-password' })), null);
   assert.ok(verified);
 });
 

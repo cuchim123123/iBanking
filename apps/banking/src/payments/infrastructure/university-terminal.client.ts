@@ -1,6 +1,6 @@
 import { terminalPageSchema } from '../../../../../packages/contracts/settlement';
 import type { BankingConfig } from '../../../../../packages/runtime/config';
-import type { UniversityTerminalExportPort } from '../application/commands/reconcile-terminals.handler';
+import type { UniversityTerminalExportPort } from '../application/commands/reconcile-terminals/reconcile-terminals.handler';
 
 export class UniversityTerminalClient implements UniversityTerminalExportPort {
   constructor(private readonly config: BankingConfig) {}
