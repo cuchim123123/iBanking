@@ -1,27 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 
-function compose(...args) {
-  return execFileSync('docker', ['compose', '--env-file', '.env', ...args], {
-    encoding: 'utf8',
-    timeout: 30_000,
-  }).trim();
-}
-
-function endpoint(service, name) {
-  const config = JSON.parse(compose('config', '--format', 'json'));
-  const [{ target }] = config.services[service].ports;
-  return new URL(name, 'http://' + compose('port', service, String(target)));
-}
-
-function sql(service, query) {
-  return compose('exec', '-T', service, 'sh', '-c',
-    'exec psql -X -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"',
-    'psql', query);
-}
+import { compose, endpoint, eventually, sql } from './support/compose.mjs';
+import { paymentClient, paymentFixture } from './support/payments.mjs';
 
 async function request(service, path) {
   return fetch(endpoint(service, path), { headers: { connection: 'close' }, signal: AbortSignal.timeout(5000) });
@@ -139,85 +123,6 @@ test('seeded login, account reads and authoritative tuition lookup work through 
   assert.equal(direct.status, 401);
   assert.equal((await direct.json()).code, 'UNAUTHENTICATED');
 });
-
-function paymentFixture() {
-  const payerId = crypto.randomUUID();
-  const accountId = crypto.randomUUID();
-  const invoiceId = crypto.randomUUID();
-  const username = 'test-' + payerId;
-  const studentId = 'T-' + invoiceId;
-  sql('banking-db', `INSERT INTO customers (id, username, password_hash, full_name, phone, email)
-    SELECT '${payerId}', '${username}', password_hash, 'Payment Test', phone, email FROM customers WHERE username = 'demo';
-    INSERT INTO accounts (id, customer_id, role, posted_balance_vnd)
-    VALUES ('${accountId}', '${payerId}', 'PAYER', 1000000)`);
-  sql('university-db', `INSERT INTO students (mssv, full_name) VALUES ('${studentId}', 'Payment Test Student');
-    INSERT INTO obligations (id, mssv, amount_vnd, version, status)
-    VALUES ('${invoiceId}', '${studentId}', 800000, '1', 'OPEN')`);
-  return { payerId, accountId, invoiceId, username, studentId, acceptedTermsVersion: 'v1' };
-}
-
-async function eventually(check) {
-  const deadline = Date.now() + 15_000;
-  while (Date.now() < deadline) {
-    if (await check()) return;
-    await new Promise(resolve => setTimeout(resolve, 200));
-  }
-  assert.fail('Expected committed payment state did not arrive');
-}
-
-async function paymentClient(fixture) {
-  const login = await fetch(endpoint('banking', '/api/v1/auth/login'), {
-    method: 'POST', headers: { 'content-type': 'application/json', connection: 'close' },
-    body: JSON.stringify({ username: fixture.username, password: 'local-tuition-demo' }),
-    signal: AbortSignal.timeout(5000),
-  });
-  assert.equal(login.status, 200);
-  const { accessToken } = await login.json();
-  const base = endpoint('banking', '/api/v1/payments');
-  const mailpit = endpoint('mailpit', '/api/v1/messages');
-
-  async function command(path, body, key) {
-    return fetch(base.href + path, {
-      method: 'POST',
-      headers: {
-        authorization: 'Bearer ' + accessToken, connection: 'close',
-        'content-type': 'application/json', 'idempotency-key': key,
-      },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(8000),
-    });
-  }
-  async function messages() {
-    const result = await fetch(mailpit, { signal: AbortSignal.timeout(5000) });
-    assert.equal(result.status, 200);
-    return (await result.json()).messages;
-  }
-
-  const { studentId, invoiceId, acceptedTermsVersion } = fixture;
-  const initiation = { studentId, invoiceId, acceptedTermsVersion };
-  async function issue() {
-    const before = new Set((await messages()).map(message => message.ID));
-    const key = crypto.randomUUID();
-    const [first, duplicate] = await Promise.all([
-      command('', initiation, key), command('', initiation, key),
-    ]);
-    assert.equal(first.status, 201);
-    assert.equal(duplicate.status, 201);
-    const payment = await first.json();
-    assert.deepEqual(await duplicate.json(), payment);
-    assert.equal(first.headers.get('location'), '/api/v1/payments/' + payment.paymentId);
-    const newMessages = (await messages()).filter(message => !before.has(message.ID));
-    assert.equal(newMessages.length, 1, 'same-key initiation must send one email');
-    const detail = await fetch(new URL('/api/v1/message/' + newMessages[0].ID, mailpit), {
-      signal: AbortSignal.timeout(5000),
-    });
-    assert.equal(detail.status, 200);
-    const code = /verification code is ([0-9]{6})\b/.exec((await detail.json()).Text)?.[1];
-    assert.ok(code, 'verification email must contain a six-digit code');
-    assert.match(payment.paymentId, /^[a-f0-9-]{36}$/);
-    return { paymentId: payment.paymentId, key, code };
-  }
-  return { accessToken, base, command, issue, messages, initiation };
-}
 
 test('OTP replay and restart lead to one successful capture, history entry and receipt', async () => {
   const fixture = paymentFixture();

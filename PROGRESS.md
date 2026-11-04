@@ -1,8 +1,8 @@
 # Implementation Progress
 
-**Current phase:** Phase 5 complete, awaiting owner code review.
+**Current phase:** Phase 6 complete, awaiting owner code review.
 
-The owner approved the hold-first, asynchronous University workflow, bounded University acceptance with durable closure, and evidence-gated Kafka and history projection. ADR-0006 is the active workflow ADR. Phase 6 financial concurrency and fault injection follows owner review of Phase 5 settlement.
+The owner approved the hold-first, asynchronous University workflow, bounded University acceptance with durable closure, and evidence-gated Kafka and history projection. ADR-0006 is the active workflow ADR. Phase 7 operational recovery and receipt testing follows owner review of the Phase 6 results.
 
 ## Task log
 
@@ -153,3 +153,12 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 - Redocly lint passed for all three OpenAPI contracts. DBML PostgreSQL export, Graphviz regeneration and SVG XML parsing passed. Vite built successfully with existing Rollup annotation warnings from Zod.
 - Open work: Phase 6 covers same-account and same-obligation races, worker lease races, lost acknowledgments and callbacks, crashes at named commit boundaries and overlapping close/decision. Phase 7 covers terminal export, operational reconciliation and replay, durable contradiction quarantine, partner Retry-After and queue backpressure. SMTP receipt retries may resend after an ambiguous SMTP acceptance. Partner tokens and HTTP transport in Compose are local development settings.
 - Next action after owner code review: begin Phase 6 against the isolated PostgreSQL stack. No new business decision is pending.
+
+### Phase 6 — Financial contention and fault injection
+
+- Added a test-only Compose override, partner fault proxy and second-worker probe. The tests exercise the existing services, real HTTP exchanges and separate PostgreSQL databases. Barriers observe actual PostgreSQL lock waiters before permitting the next step.
+- Added repeatable coverage for the two assignment races and independent University contention, acceptance versus closure and rollback, Banking process kills before hold commit and during journal posting, restart with a pinned envelope, and lost admission, callback, acknowledgment and closure responses. Tests check the posted and available balances, exact payer and offset journal legs, the University settlement, payer history and receipt intent.
+- Also covered retry exhaustion past the cutoff, a stale lease acknowledgment, PostgreSQL deadlock rollback and retry, payer-scoped OTP verification, attempt limits and expiry while waiting on a lock.
+- Touched `tests/settlement.test.mjs`, `tests/compose.faults.yaml`, `tests/compose.test.mjs`, the four helpers in `tests/support/`, `package.json`, `README.md` and `docs/10-testing-and-demo.md`.
+- Verification passed: `pnpm lint`, `pnpm typecheck`, `pnpm test` (6), `pnpm build`, `docker compose config --quiet`, `docker compose up --build --wait --wait-timeout 120`, `pnpm seed:local`, `pnpm test:settlement` (17) and `pnpm test:integration` (8). Repeated the fault checks across isolated projects, including a fresh build with both databases empty before seeding. The build reported existing Zod annotation warnings.
+- The fault suite uses a shorter test acceptance window, a controlled lease expiry and a direct reschedule of one stalled fixture row. Phase 7 still needs audited re-drive, durable evidence quarantine, terminal export and reconciliation, and email delivery fault testing. Pre-dispatch cancellation has no runtime entry point. No new business decision is pending.

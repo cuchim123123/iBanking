@@ -1,6 +1,6 @@
 # iBanking Tuition Payment — Agent-Ready Specification Pack
 
-**Status:** Phase 5 settlement is ready for code review. Banking and University run independently with their own PostgreSQL databases.  
+**Status:** Phase 6 settlement concurrency and recovery tests are ready for code review. Banking and University run independently with their own PostgreSQL databases.  
 **Scope:** Simulated iBanking tuition-payment subsystem for TDTU, based on the three assignment screenshots and SOA Midterm Rubric (CS504070, Fall 2026).  
 **Required implementation style (user-imposed):** DDD, use-case-level CQRS, Clean/Hexagonal Architecture, SOLID, typed configuration and explicit service boundaries.
 
@@ -78,6 +78,6 @@ Banking groups code into customer, tuition lookup and payment features. Universi
 
 ## Current work order
 
-Review Phase 5 before starting Phase 6 financial concurrency and fault-injection tests. Follow the [implementation plan](docs/11-implementation-plan.md) and record each review checkpoint in [PROGRESS.md](PROGRESS.md).
+Review Phase 6 before starting Phase 7 operational recovery and receipt testing. See the [fault-suite setup](docs/10-testing-and-demo.md#run-the-settlement-fault-suite) and the review checkpoint in [PROGRESS.md](PROGRESS.md).
 
 **Not a promise of 10/10:** Rubric performance and the lecturer's judgment depend on the completed working system, correct demonstrations and defense of design.

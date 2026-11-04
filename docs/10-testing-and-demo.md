@@ -28,3 +28,36 @@ Use two independent PostgreSQL databases and real service APIs. Coordinate overl
 | Peak and backpressure | Load representative peak and burst traffic with slow University, repeated callbacks and projection outage if enabled. | New work throttled before excessive holds. Inquiry/close/callback budgets drain existing work. Measure commit p95/p99, backlog age and held value. |
 
 Demo login, MSSV lookup, OTP and customer status. Show available funds during Processing, one posted tuition entry and receipt after SUCCEEDED, and unchanged posted balance after a closed payment. Prove both concurrency cases and durable recovery. If a projection is enabled, test publication lag, duplicates, rolled-back payer cursor increments, out-of-order commits and delivery, stale generation, fallback and snapshot rebuild.
+
+## Run the settlement fault suite
+
+From the repository root in PowerShell, prepare the local `.env` as described in the [README](../README.md) and use a dedicated Compose project with unused ports.
+
+```powershell
+$env:COMPOSE_PROJECT_NAME = 'ibanking-phase6'
+$env:COMPOSE_FILE = 'compose.yaml;tests/compose.faults.yaml'
+$env:BANKING_PORT = '3161'
+$env:UNIVERSITY_PORT = '3162'
+$env:WEB_PORT = '3160'
+$env:MAILPIT_UI_PORT = '8165'
+$env:PHASE6_PROXY_PORT = '3163'
+docker compose config --quiet
+docker compose up --build --wait --wait-timeout 120
+pnpm seed:local
+pnpm test:integration
+pnpm test:settlement
+```
+
+Use a colon to separate the two `COMPOSE_FILE` paths on Linux or macOS. Run the two test commands sequentially because each controls service lifecycle. To repeat a subset, run `pnpm exec node --test --test-name-pattern='TC-CON' tests/settlement.test.mjs`.
+
+The Phase 6 override adds a local test proxy that drops requests or discards real responses. It uses a short acceptance window and retry budget. Tests use unique payer and obligation fixtures, hold PostgreSQL locks to prove overlap, and kill and restart the test Banking container at selected commit boundaries. The second worker connects only to its service's own database. Keep the fault override out of the normal demo and deployment configuration.
+
+| Runnable evidence | Assertions |
+|---|---|
+| Both required Banking races and independent University contention | Two PostgreSQL lock waiters, one covered hold, one University settlement, one journal and one posted history entry. No hold or dispatch work for the losing Banking attempt. |
+| Early close, delayed worker, decision cutoff, and in-flight rollback | The database clock is sampled after lock acquisition. Terminal acceptance or closure wins according to transaction order. A rolled-back decision leaves tuition OPEN. |
+| Crashes before hold commit, after dispatch permission, and during and after capture | Uncommitted Banking effects roll back together. Committed holds and pinned envelopes survive restart. Recovery applies one capture with the exact payer and offset amounts and one receipt intent. |
+| Lost admission response, callback, callback acknowledgment, and closure response | Inquiry and callback converge on one terminal effect. Invalid credentials and changed terminal payload are rejected. An overdue hold survives retry exhaustion and is released only after durable closure. The test reschedules the stalled fixture row directly until audited re-drive is implemented. |
+| Reclaimed lease, deadlock, OTP ownership, attempt limit and expiry | An expired claimant cannot acknowledge its replacement's work. PostgreSQL aborts a deadlocked transaction and the worker retries it. Cross-payer verification, a locked challenge, and a challenge that expires while waiting for its lock cannot authorize payment. |
+
+Pre-dispatch cancellation is a design-only path with no runtime entry point. Audited re-drive, durable evidence quarantine, reconciliation, and SMTP outage testing follow in Phase 7. Production HA and failover remain future work.
