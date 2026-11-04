@@ -206,7 +206,8 @@
             "in": "path",
             "schema": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "maxLength": 64
             },
             "required": true
           }
@@ -743,12 +744,14 @@
         "properties": {
           "username": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 128
           },
           "password": {
             "type": "string",
             "minLength": 1,
-            "writeOnly": true
+            "writeOnly": true,
+            "maxLength": 256
           }
         },
         "required": [

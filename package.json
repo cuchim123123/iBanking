@@ -9,13 +9,15 @@
     "build": "pnpm build:services && pnpm --filter @ibanking/web build",
     "build:services": "tsc -p tsconfig.services.json",
     "typecheck": "tsc -p tsconfig.services.json --noEmit && pnpm --filter @ibanking/web typecheck",
+    "seed:local": "node scripts/seed-local.mjs",
     "lint": "eslint .",
-    "test": "pnpm build:services && node --test tests/config.test.mjs",
+    "test": "pnpm build:services && node --test tests/config.test.mjs tests/phase3.test.mjs",
     "test:integration": "node --test tests/compose.test.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^11",
     "@nestjs/core": "^11",
+    "@nestjs/jwt": "^11.0.2",
     "@nestjs/platform-express": "^11",
     "pg": "^8",
     "reflect-metadata": "^0.2",

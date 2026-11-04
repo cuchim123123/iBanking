@@ -42,8 +42,8 @@ test('independent PostgreSQL databases contain only their own initial migrations
   const tables = "SELECT coalesce(to_regclass('customers')::text, '-') || ':' || coalesce(to_regclass('students')::text, '-')";
   assert.equal(sql('banking-db', tables), 'customers:-');
   assert.equal(sql('university-db', tables), '-:students');
-  assert.equal(sql('banking-db', 'SELECT name FROM schema_migrations'), '0001_customers.sql');
-  assert.equal(sql('university-db', 'SELECT name FROM schema_migrations'), '0001_students.sql');
+  assert.equal(sql('banking-db', 'SELECT name FROM schema_migrations ORDER BY name'), '0001_customers.sql' + String.fromCharCode(10) + '0002_accounts.sql');
+  assert.equal(sql('university-db', 'SELECT name FROM schema_migrations ORDER BY name'), '0001_students.sql' + String.fromCharCode(10) + '0002_obligations.sql');
 });
 
 test('web shell and Mailpit are reachable', async () => {
@@ -69,5 +69,71 @@ test('Banking stays ready when University is down and recovers after restart', a
   const recovered = await request('banking', '/health/university');
   assert.equal(recovered.status, 200);
   assert.deepEqual(await recovered.json(), { status: 'ok' });
-  assert.equal(sql('university-db', 'SELECT count(*) FROM schema_migrations'), '1');
+  assert.equal(sql('university-db', 'SELECT count(*) FROM schema_migrations'), '2');
+});
+
+test('seeded login, account reads and authoritative tuition lookup work through the web proxy', async () => {
+  async function api(path, options = {}) {
+    return fetch(endpoint('web', '/api/v1' + path), {
+      ...options, headers: { connection: 'close', ...options.headers },
+      signal: AbortSignal.timeout(5000),
+    });
+  }
+
+  function login(username, password) {
+    return api('/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+  }
+
+  const unauthorized = await api('/me');
+  assert.equal(unauthorized.status, 401);
+  assert.equal((await unauthorized.json()).error.code, 'UNAUTHENTICATED');
+
+  for (const username of ['demo', 'unknown']) {
+    const rejected = await login(username, 'incorrect');
+    assert.equal(rejected.status, 401);
+    assert.equal((await rejected.json()).error.code, 'INVALID_CREDENTIALS');
+  }
+
+  const successful = await login('demo', 'local-tuition-demo');
+  assert.equal(successful.status, 200);
+  const { accessToken, tokenType, expiresInSeconds } = await successful.json();
+  assert.equal(tokenType, 'Bearer');
+  assert.ok(expiresInSeconds > 0);
+  const options = { headers: { authorization: 'Bearer ' + accessToken } };
+  const forged = await api('/wallet', { headers: { authorization: 'Bearer ' + accessToken + 'X' } });
+  assert.equal(forged.status, 401);
+  await forged.json();
+
+  const profile = await api('/me', options);
+  assert.equal(profile.status, 200);
+  assert.deepEqual(await profile.json(), {
+    fullName: 'Demo Payer', email: 'payer@example.test', phone: '0000000000',
+  });
+
+  const balance = await api('/wallet', options);
+  assert.equal(balance.status, 200);
+  assert.deepEqual(await balance.json(), {
+    postedBalanceVnd: '1000000', availableBalanceVnd: '1000000',
+  });
+
+  const tuition = await api('/students/DEMO001/tuition', options);
+  assert.equal(tuition.status, 200);
+  assert.deepEqual(await tuition.json(), {
+    student: { studentId: 'DEMO001', fullName: 'Demo Student' },
+    invoice: { invoiceId: 'fbf6a0bf-33ad-460a-938a-f348ae5f56f5', amountVnd: '800000', status: 'UNPAID' },
+  });
+
+  for (const [id, code] of [['missing', 'STUDENT_NOT_FOUND'], ['DEMO002', 'OBLIGATION_NOT_FOUND']]) {
+    const absent = await api('/students/' + id + '/tuition', options);
+    assert.equal(absent.status, 404);
+    assert.equal((await absent.json()).error.code, code);
+  }
+
+  const direct = await request('university', '/v1/students/DEMO001/tuition');
+  assert.equal(direct.status, 401);
+  assert.equal((await direct.json()).code, 'UNAUTHENTICATED');
 });

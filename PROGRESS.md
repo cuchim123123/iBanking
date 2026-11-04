@@ -1,8 +1,8 @@
 # Implementation Progress
 
-**Current phase:** Phase 2 foundation complete, awaiting owner review.
+**Current phase:** Phase 3 complete, awaiting owner review.
 
-The owner approved the hold-first, asynchronous University workflow, bounded University acceptance with durable closure, and evidence-gated Kafka and history projection. ADR-0006 is the active workflow ADR. Phase 3 follows owner review of the runtime foundation.
+The owner approved the hold-first, asynchronous University workflow, bounded University acceptance with durable closure, and evidence-gated Kafka and history projection. ADR-0006 is the active workflow ADR. Phase 4 payment initiation and OTP follows owner review of login and tuition lookup.
 
 ## Task log
 
@@ -119,3 +119,12 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 - Build verification exposed a noninteractive pnpm prune failure and a Vite preview cache permission error. Both were corrected. The outage test now closes its HTTP connections across stop/restart so a stale keep-alive socket does not obscure recovery.
 - HA, replication, automatic failover and production topology selection remain future work under ADR-0007. No payment or financial concurrency verification is claimed at this phase.
 - Next action after Phase 2 review: implement Phase 3 login, payer profile/balance, authoritative MSSV lookup and seeded UI flow.
+
+### Phase 3 — Login, account views and tuition lookup
+
+- Implemented FR-001 through FR-004 for local seeded customers. Banking verifies salted scrypt hashes, issues expiring JWTs, and reads payer profile and exact posted/available balances through Banking-owned DAOs.
+- University owns the student and obligation lookup. Banking uses the authenticated HTTPS-compatible adapter, verifies the response shape and maps it to the Banking API. The Compose partner credential and transport are for local development.
+- Added Banking accounts and University obligations migrations, repeatable fixture seeding, and the web sign-in/account/MSSV flow. A second seed run inserted no duplicate rows.
+- Verification passed: pnpm lint, pnpm typecheck, pnpm test (5 tests), docker compose config --quiet, docker compose up --build --wait --wait-timeout 120, pnpm seed:local, pnpm test:integration (5 tests), Redocly lint on the two changed API contracts, and a headless Chromium smoke test for sign-in, account, lookup and sign-out.
+- Integration caught University sending the Banking error envelope. Fixed the University flat response shape and verified both missing-student and missing-obligation routes. No settlement or financial concurrency tests run at this milestone.
+- Next after Phase 3 review: payment initiation, OTP delivery/authorization and replay tests in Phase 4.

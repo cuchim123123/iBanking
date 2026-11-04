@@ -1,12 +1,15 @@
 import { z } from 'zod';
 
 export const serviceSchema = z.object({
+  BANK_PARTNER_TOKEN: z.string().min(32).regex(/^[A-Za-z0-9._~-]+$/),
   PORT: z.coerce.number().int().min(1).max(65_535),
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
   DATABASE_TIMEOUT_MS: z.coerce.number().int().positive(),
 });
 
 const bankingSchema = serviceSchema.extend({
+  JWT_SECRET: z.string().min(32),
+  ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive(),
   UNIVERSITY_BASE_URL: z.url({ protocol: /^https?$/ }),
   UNIVERSITY_TIMEOUT_MS: z.coerce.number().int().positive(),
 });

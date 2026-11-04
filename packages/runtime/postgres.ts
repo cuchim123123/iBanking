@@ -17,6 +17,10 @@ export class Postgres implements OnApplicationShutdown {
     });
   }
 
+  async read<Row extends object>(statement: string, values: unknown[]): Promise<Row[]> {
+    return (await this.pool.query<Row>(statement, values)).rows;
+  }
+
   async ping(): Promise<void> {
     await this.pool.query('SELECT 1');
   }

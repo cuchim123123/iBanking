@@ -4,6 +4,7 @@ import { loadConfig } from '../dist/packages/runtime/config.js';
 
 const university = {
   PORT: '3102',
+  BANK_PARTNER_TOKEN: 'test_partner_token_long_enough_for_tests',
   DATABASE_URL: 'postgresql://test:test@localhost/university',
   DATABASE_TIMEOUT_MS: '1000',
 };

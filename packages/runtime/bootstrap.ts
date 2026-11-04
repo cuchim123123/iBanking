@@ -3,15 +3,18 @@ import { Logger, type DynamicModule } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { ServiceConfig } from './config';
 import { Postgres } from './postgres';
+import { ApiErrorFilter } from './http-errors';
 
 export async function startService(
   module: DynamicModule,
   config: ServiceConfig,
   migrationsDirectory: string,
+  errorFilter = new ApiErrorFilter(),
 ): Promise<void> {
   const app = await NestFactory.create(module, { abortOnError: false });
   try {
     await app.get(Postgres).migrate(migrationsDirectory);
+    app.useGlobalFilters(errorFilter);
     app.enableShutdownHooks();
     await app.listen(config.PORT);
   } catch (error) {
