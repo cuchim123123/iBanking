@@ -50,33 +50,34 @@
 <!-- payments -->
 <g id="node3" class="node">
 <title>payments</title>
-<polygon fill="#f8fafc" stroke="none" points="403,-197.62 403,-603.38 572.5,-603.38 572.5,-197.62 403,-197.62"/>
-<polygon fill="#173452" stroke="none" points="404,-578.62 404,-602.38 571.5,-602.38 571.5,-578.62 404,-578.62"/>
-<text text-anchor="start" x="455.88" y="-586.08" font-family="Arial" font-weight="bold" font-size="14.00" fill="white">payments</text>
-<text text-anchor="start" x="408" y="-561.33" font-family="Arial" font-size="14.00">id</text>
-<text text-anchor="start" x="549.5" y="-561.33" font-family="Arial" font-size="14.00">PK</text>
-<text text-anchor="start" x="408" y="-537.58" font-family="Arial" font-size="14.00">account_id</text>
-<text text-anchor="start" x="549.88" y="-537.58" font-family="Arial" font-size="14.00">FK</text>
-<text text-anchor="start" x="408" y="-513.83" font-family="Arial" font-size="14.00">obligation_id</text>
-<text text-anchor="start" x="408" y="-490.07" font-family="Arial" font-size="14.00">obligation_version</text>
-<text text-anchor="start" x="408" y="-466.32" font-family="Arial" font-size="14.00">amount_vnd</text>
-<text text-anchor="start" x="408" y="-442.57" font-family="Arial" font-size="14.00">terms_version</text>
-<text text-anchor="start" x="408" y="-418.82" font-family="Arial" font-size="14.00">recipient_email</text>
-<text text-anchor="start" x="408" y="-395.07" font-family="Arial" font-size="14.00">otp_delivery_status</text>
-<text text-anchor="start" x="408" y="-371.32" font-family="Arial" font-size="14.00">status</text>
-<text text-anchor="start" x="408" y="-347.57" font-family="Arial" font-size="14.00">dispatch_permitted_at</text>
-<text text-anchor="start" x="408" y="-323.82" font-family="Arial" font-size="14.00">accept_until</text>
-<text text-anchor="start" x="408" y="-300.07" font-family="Arial" font-size="14.00">request_envelope</text>
-<text text-anchor="start" x="408" y="-276.32" font-family="Arial" font-size="14.00">request_fingerprint</text>
-<text text-anchor="start" x="408" y="-252.57" font-family="Arial" font-size="14.00">outcome_evidence</text>
-<text text-anchor="start" x="408" y="-228.82" font-family="Arial" font-size="14.00">created_at</text>
-<text text-anchor="start" x="408" y="-205.07" font-family="Arial" font-size="14.00">completed_at</text>
-<polygon fill="none" stroke="#94a3b8" points="403,-197.62 403,-603.38 572.5,-603.38 572.5,-197.62 403,-197.62"/>
+<polygon fill="#f8fafc" stroke="none" points="403,-173.75 403,-603.25 572.5,-603.25 572.5,-173.75 403,-173.75"/>
+<polygon fill="#173452" stroke="none" points="404,-578.5 404,-602.25 571.5,-602.25 571.5,-578.5 404,-578.5"/>
+<text text-anchor="start" x="455.88" y="-585.95" font-family="Arial" font-weight="bold" font-size="14.00" fill="white">payments</text>
+<text text-anchor="start" x="408" y="-561.2" font-family="Arial" font-size="14.00">id</text>
+<text text-anchor="start" x="549.5" y="-561.2" font-family="Arial" font-size="14.00">PK</text>
+<text text-anchor="start" x="408" y="-537.45" font-family="Arial" font-size="14.00">account_id</text>
+<text text-anchor="start" x="549.88" y="-537.45" font-family="Arial" font-size="14.00">FK</text>
+<text text-anchor="start" x="408" y="-513.7" font-family="Arial" font-size="14.00">obligation_id</text>
+<text text-anchor="start" x="408" y="-489.95" font-family="Arial" font-size="14.00">obligation_version</text>
+<text text-anchor="start" x="408" y="-466.2" font-family="Arial" font-size="14.00">amount_vnd</text>
+<text text-anchor="start" x="408" y="-442.45" font-family="Arial" font-size="14.00">terms_version</text>
+<text text-anchor="start" x="408" y="-418.7" font-family="Arial" font-size="14.00">recipient_email</text>
+<text text-anchor="start" x="408" y="-394.95" font-family="Arial" font-size="14.00">otp_delivery_status</text>
+<text text-anchor="start" x="408" y="-371.2" font-family="Arial" font-size="14.00">failure_code</text>
+<text text-anchor="start" x="408" y="-347.45" font-family="Arial" font-size="14.00">status</text>
+<text text-anchor="start" x="408" y="-323.7" font-family="Arial" font-size="14.00">dispatch_permitted_at</text>
+<text text-anchor="start" x="408" y="-299.95" font-family="Arial" font-size="14.00">accept_until</text>
+<text text-anchor="start" x="408" y="-276.2" font-family="Arial" font-size="14.00">request_envelope</text>
+<text text-anchor="start" x="408" y="-252.45" font-family="Arial" font-size="14.00">request_fingerprint</text>
+<text text-anchor="start" x="408" y="-228.7" font-family="Arial" font-size="14.00">outcome_evidence</text>
+<text text-anchor="start" x="408" y="-204.95" font-family="Arial" font-size="14.00">created_at</text>
+<text text-anchor="start" x="408" y="-181.2" font-family="Arial" font-size="14.00">completed_at</text>
+<polygon fill="none" stroke="#94a3b8" points="403,-173.75 403,-603.25 572.5,-603.25 572.5,-173.75 403,-173.75"/>
 </g>
 <!-- payments&#45;&gt;accounts -->
 <g id="edge2" class="edge">
 <title>payments:e&#45;&gt;accounts:w</title>
-<path fill="none" stroke="#475569" d="M546.5,-543C658.84,-543 512.05,-306.6 611.24,-294.6"/>
+<path fill="none" stroke="#475569" d="M546.5,-542.88C658.79,-542.88 512.1,-306.6 611.24,-294.6"/>
 <polygon fill="#475569" stroke="#475569" points="611.34,-296.98 617.99,-294.21 611.06,-292.22 611.34,-296.98"/>
 </g>
 <!-- obligation_guards -->
@@ -94,8 +95,8 @@
 <!-- obligation_guards&#45;&gt;payments -->
 <g id="edge3" class="edge">
 <title>obligation_guards:e&#45;&gt;payments:w</title>
-<path fill="none" stroke="#475569" d="M298.5,-1040.75C326.24,-1040.75 339.48,-1038.78 356,-1016.5 414.15,-938.06 308.79,-587.42 394.97,-567.62"/>
-<polygon fill="#475569" stroke="#475569" points="394.99,-570.01 401.5,-566.91 394.48,-565.28 394.99,-570.01"/>
+<path fill="none" stroke="#475569" d="M298.5,-1040.75C326.24,-1040.75 339.48,-1038.78 356,-1016.5 414.16,-938.04 308.77,-587.3 394.97,-567.5"/>
+<polygon fill="#475569" stroke="#475569" points="394.99,-569.89 401.5,-566.79 394.48,-565.16 394.99,-569.89"/>
 </g>
 <!-- otp_challenges -->
 <g id="node5" class="node">
@@ -117,8 +118,8 @@
 <!-- otp_challenges&#45;&gt;payments -->
 <g id="edge4" class="edge">
 <title>otp_challenges:e&#45;&gt;payments:w</title>
-<path fill="none" stroke="#475569" d="M318.75,-944.12C401.82,-944.12 322.7,-591.39 395,-567.97"/>
-<polygon fill="#475569" stroke="#475569" points="395.14,-570.36 401.5,-566.98 394.42,-565.65 395.14,-570.36"/>
+<path fill="none" stroke="#475569" d="M318.75,-944.12C401.85,-944.12 322.68,-591.28 395,-567.85"/>
+<polygon fill="#475569" stroke="#475569" points="395.14,-570.23 401.5,-566.85 394.42,-565.53 395.14,-570.23"/>
 </g>
 <!-- journals -->
 <g id="node6" class="node">
@@ -138,8 +139,8 @@
 <!-- journals&#45;&gt;payments -->
 <g id="edge5" class="edge">
 <title>journals:e&#45;&gt;payments:w</title>
-<path fill="none" stroke="#475569" d="M307.88,-728.75C388.43,-728.75 324.37,-577.94 394.76,-567.34"/>
-<polygon fill="#475569" stroke="#475569" points="394.88,-569.71 401.49,-566.86 394.54,-564.97 394.88,-569.71"/>
+<path fill="none" stroke="#475569" d="M307.88,-728.75C388.48,-728.75 324.32,-577.82 394.75,-567.21"/>
+<polygon fill="#475569" stroke="#475569" points="394.88,-569.59 401.49,-566.73 394.54,-564.84 394.88,-569.59"/>
 </g>
 <!-- journal_entries -->
 <g id="node7" class="node">
@@ -159,8 +160,8 @@
 <!-- journal_entries&#45;&gt;accounts -->
 <g id="edge7" class="edge">
 <title>journal_entries:e&#45;&gt;accounts:w</title>
-<path fill="none" stroke="#475569" d="M132.25,-386.75C276.93,-386.75 92.05,-159.61 205.25,-69.5 339.28,37.19 456.54,-60.41 572.5,-186.5 605.76,-222.67 571.79,-286.12 611.25,-293.43"/>
-<polygon fill="#475569" stroke="#475569" points="611.02,-295.8 617.99,-294 611.41,-291.06 611.02,-295.8"/>
+<path fill="none" stroke="#475569" d="M132.25,-386.75C276.93,-386.75 92.05,-159.61 205.25,-69.5 336.98,35.36 457.24,-39.76 572.5,-162.5 612.95,-205.57 562.77,-285.79 611.23,-293.52"/>
+<polygon fill="#475569" stroke="#475569" points="611.04,-295.89 617.99,-294.01 611.38,-291.15 611.04,-295.89"/>
 </g>
 <!-- journal_entries&#45;&gt;journals -->
 <g id="edge6" class="edge">
@@ -211,8 +212,8 @@
 <!-- outbox&#45;&gt;payments -->
 <g id="edge9" class="edge">
 <title>outbox:e&#45;&gt;payments:w</title>
-<path fill="none" stroke="#475569" d="M321.38,-566.25C354.82,-566.25 365.14,-566.67 394.97,-566.74"/>
-<polygon fill="#475569" stroke="#475569" points="394.68,-569.12 401.49,-566.75 394.69,-564.36 394.68,-569.12"/>
+<path fill="none" stroke="#475569" d="M321.38,-566.25C354.82,-566.25 365.14,-566.57 394.97,-566.62"/>
+<polygon fill="#475569" stroke="#475569" points="394.68,-569 401.49,-566.62 394.69,-564.24 394.68,-569"/>
 </g>
 <!-- holds -->
 <g id="node10" class="node">
@@ -231,8 +232,8 @@
 <!-- holds&#45;&gt;payments -->
 <g id="edge10" class="edge">
 <title>holds:e&#45;&gt;payments:w</title>
-<path fill="none" stroke="#475569" d="M299.62,-333.12C332.35,-333.12 338.63,-352.76 356,-380.5 399.81,-450.45 323.04,-559.23 395.04,-566.38"/>
-<polygon fill="#475569" stroke="#475569" points="394.58,-568.74 401.49,-566.68 394.81,-563.99 394.58,-568.74"/>
+<path fill="none" stroke="#475569" d="M299.62,-333.12C332.35,-333.12 338.63,-352.76 356,-380.5 399.79,-450.4 323.09,-559.11 395.05,-566.25"/>
+<polygon fill="#475569" stroke="#475569" points="394.58,-568.62 401.49,-566.55 394.81,-563.86 394.58,-568.62"/>
 </g>
 <!-- university_inbox -->
 <g id="node11" class="node">
@@ -251,8 +252,8 @@
 <!-- university_inbox&#45;&gt;payments -->
 <g id="edge11" class="edge">
 <title>university_inbox:e&#45;&gt;payments:w</title>
-<path fill="none" stroke="#475569" d="M330,-141.5C423.07,-141.5 313.89,-542.2 395.11,-565.68"/>
-<polygon fill="#475569" stroke="#475569" points="394.44,-567.99 401.5,-566.55 395.08,-563.27 394.44,-567.99"/>
+<path fill="none" stroke="#475569" d="M330,-141.5C423.05,-141.5 313.92,-542.08 395.12,-565.55"/>
+<polygon fill="#475569" stroke="#475569" points="394.44,-567.86 401.5,-566.42 395.08,-563.15 394.44,-567.86"/>
 </g>
 </g>
 </svg>

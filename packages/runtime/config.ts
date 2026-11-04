@@ -8,6 +8,15 @@ export const serviceSchema = z.object({
 });
 
 const bankingSchema = serviceSchema.extend({
+  OTP_HMAC_KEY: z.string().min(32),
+  OTP_TTL_SECONDS: z.coerce.number().int().min(1).max(300),
+  OTP_ATTEMPT_LIMIT: z.coerce.number().int().min(1).max(10),
+  OTP_ISSUANCE_LIMIT: z.coerce.number().int().positive(),
+  OTP_ISSUANCE_WINDOW_SECONDS: z.coerce.number().int().positive(),
+  SMTP_HOST: z.string().min(1),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65_535),
+  SMTP_TIMEOUT_MS: z.coerce.number().int().positive(),
+  SMTP_FROM: z.email(),
   JWT_SECRET: z.string().min(32),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive(),
   UNIVERSITY_BASE_URL: z.url({ protocol: /^https?$/ }),

@@ -15,6 +15,13 @@ import { CustomerDao } from './infrastructure/customer.dao';
 import { Authentication } from './infrastructure/authentication';
 import { UniversityTuitionClient } from './infrastructure/university-tuition.client';
 
+import { PAYMENT_TERMS_VERSION } from '../../../packages/runtime/payment-terms';
+import { PaymentController } from './payment.controller';
+import { InitiatePaymentHandler, VerifyOtpHandler } from './application/payment';
+import { PaymentStore } from './infrastructure/payment.store';
+import { PaymentStatusDao } from './infrastructure/payment-status.dao';
+import { OtpMailer } from './infrastructure/otp-mailer';
+
 @Module({})
 class BankingModule {}
 
@@ -22,10 +29,22 @@ async function main(): Promise<void> {
   const config = loadConfig('banking');
   await startService({
     module: BankingModule,
-    controllers: [HealthController, UniversityHealthController, CustomerController],
+    controllers: [HealthController, UniversityHealthController, CustomerController, PaymentController],
     providers: [
       { provide: SERVICE_CONFIG, useValue: config },
       Postgres, UniversityHealthClient, CustomerDao, Authentication, UniversityTuitionClient,
+      PaymentStore, PaymentStatusDao, OtpMailer,
+      {
+        provide: InitiatePaymentHandler,
+        useFactory: (store: PaymentStore, tuition: UniversityTuitionClient, mail: OtpMailer) =>
+          new InitiatePaymentHandler(store, tuition, mail, PAYMENT_TERMS_VERSION),
+        inject: [PaymentStore, UniversityTuitionClient, OtpMailer],
+      },
+      {
+        provide: VerifyOtpHandler,
+        useFactory: (store: PaymentStore) => new VerifyOtpHandler(store),
+        inject: [PaymentStore],
+      },
       {
         provide: LoginHandler,
         useFactory: (customers: CustomerDao, auth: Authentication) => new LoginHandler(customers, auth),

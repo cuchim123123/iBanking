@@ -1,10 +1,11 @@
 import { Body, Controller, Get, Headers, HttpCode, Param, Post } from '@nestjs/common';
 import { z } from 'zod';
 import { apiError } from '../../../packages/runtime/http-errors';
-import { bearerToken, studentIdSchema } from '../../../packages/runtime/tuition-contract';
+import { studentIdSchema } from '../../../packages/runtime/tuition-contract';
 import { CustomerQueries, LoginHandler } from './application/customer';
 import { TuitionQueryHandler } from './application/tuition';
 import { Authentication } from './infrastructure/authentication';
+import { authenticatedPayer } from './payer';
 
 const loginSchema = z.strictObject({
   username: z.string().min(1).max(128),
@@ -32,21 +33,21 @@ export class CustomerController {
 
   @Get('me')
   async profile(@Headers('authorization') authorization?: string) {
-    const result = await this.customers.profile(await this.customerId(authorization));
+    const result = await this.customers.profile(await authenticatedPayer(this.auth, authorization));
     if (!result) throw apiError(401, 'UNAUTHENTICATED', 'Sign in to continue');
     return result;
   }
 
   @Get('wallet')
   async balance(@Headers('authorization') authorization?: string) {
-    const result = await this.customers.balance(await this.customerId(authorization));
+    const result = await this.customers.balance(await authenticatedPayer(this.auth, authorization));
     if (!result) throw apiError(404, 'WALLET_NOT_FOUND', 'Wallet not found');
     return result;
   }
 
   @Get('students/:studentId/tuition')
   async lookup(@Param('studentId') studentId: string, @Headers('authorization') authorization?: string) {
-    await this.customerId(authorization);
+    await authenticatedPayer(this.auth, authorization);
     const input = studentIdSchema.safeParse(studentId);
     if (!input.success) throw apiError(400, 'VALIDATION_ERROR', 'Enter a valid student ID');
     const result = await this.tuition.execute(input.data);
@@ -57,15 +58,4 @@ export class CustomerController {
     return result.tuition;
   }
 
-  private async customerId(header: string | undefined): Promise<string> {
-    const token = bearerToken(header);
-    if (token) {
-      try {
-        return await this.auth.verifyAccessToken(token);
-      } catch {
-        throw apiError(401, 'UNAUTHENTICATED', 'Sign in to continue');
-      }
-    }
-    throw apiError(401, 'UNAUTHENTICATED', 'Sign in to continue');
-  }
 }

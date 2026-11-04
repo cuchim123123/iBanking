@@ -887,11 +887,13 @@
           },
           "acceptedTermsVersion": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 64
           },
           "studentId": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 64
           }
         },
         "required": [
@@ -998,6 +1000,10 @@
               "FAILED",
               "UNKNOWN"
             ]
+          },
+          "otpExpiresAt": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
@@ -1006,7 +1012,8 @@
           "amountVnd",
           "status",
           "createdAt",
-          "deliveryStatus"
+          "deliveryStatus",
+          "otpExpiresAt"
         ],
         "additionalProperties": false
       },

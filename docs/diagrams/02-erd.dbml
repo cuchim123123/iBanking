@@ -27,6 +27,7 @@ Table bank.payments {
   terms_version text [not null]
   recipient_email text [not null]
   otp_delivery_status text [not null]
+  failure_code text
   status text [not null]
   dispatch_permitted_at timestamptz
   accept_until timestamptz

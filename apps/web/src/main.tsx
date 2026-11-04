@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { getAccount, login, lookupTuition } from './api';
+import { PaymentPanel } from './payment-panel';
 
 type Session = {
   token: string;
@@ -84,6 +85,10 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout(): void }
           <h3>{tuition.student.fullName} ({tuition.student.studentId})</h3>
           <p>Tuition: {vnd.format(BigInt(tuition.invoice.amountVnd))}</p>
           <p>Status: {tuition.invoice.status === 'PAID' ? 'Paid' : 'Unpaid'}</p>
+          {tuition.invoice.status === 'UNPAID' && (
+            <PaymentPanel key={tuition.invoice.invoiceId} token={session.token}
+              invoiceId={tuition.invoice.invoiceId} studentId={tuition.student.studentId} />
+          )}
         </section>
       )}
     </>

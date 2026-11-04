@@ -1,7 +1,7 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Inject, Injectable, type OnApplicationShutdown } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import { SERVICE_CONFIG, type ServiceConfig } from './config';
 
 @Injectable()
@@ -23,6 +23,27 @@ export class Postgres implements OnApplicationShutdown {
 
   async ping(): Promise<void> {
     await this.pool.query('SELECT 1');
+  }
+
+  async transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    let broken = false;
+    try {
+      await client.query('BEGIN');
+      const result = await work(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        broken = true;
+        throw error;
+      }
+      throw error;
+    } finally {
+      client.release(broken);
+    }
   }
 
   async migrate(directory: string): Promise<void> {

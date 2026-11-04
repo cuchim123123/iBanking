@@ -1,8 +1,8 @@
 # Implementation Progress
 
-**Current phase:** Phase 3 complete, awaiting owner review.
+**Current phase:** Phase 4 complete, awaiting owner review.
 
-The owner approved the hold-first, asynchronous University workflow, bounded University acceptance with durable closure, and evidence-gated Kafka and history projection. ADR-0006 is the active workflow ADR. Phase 4 payment initiation and OTP follows owner review of login and tuition lookup.
+The owner approved the hold-first, asynchronous University workflow, bounded University acceptance with durable closure, and evidence-gated Kafka and history projection. ADR-0006 is the active workflow ADR. Phase 5 guarded holds and University settlement follows owner review of OTP authorization.
 
 ## Task log
 
@@ -128,3 +128,11 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 - Verification passed: pnpm lint, pnpm typecheck, pnpm test (5 tests), docker compose config --quiet, docker compose up --build --wait --wait-timeout 120, pnpm seed:local, pnpm test:integration (5 tests), Redocly lint on the two changed API contracts, and a headless Chromium smoke test for sign-in, account, lookup and sign-out.
 - Integration caught University sending the Banking error envelope. Fixed the University flat response shape and verified both missing-student and missing-obligation routes. No settlement or financial concurrency tests run at this milestone.
 - Next after Phase 3 review: payment initiation, OTP delivery/authorization and replay tests in Phase 4.
+
+### Phase 4 — Payment initiation and OTP authorization
+
+- Implemented payer-scoped initiation and status with University-authoritative invoice ID, version and amount. Added terms acceptance, local SMTP delivery through Mailpit and a web verification flow.
+- Banking persists only keyed OTP fingerprints, enforces active-code uniqueness in PostgreSQL and checks expiry after locking. Issuance limits apply per payer. Verification consumes OTP, records the idempotent outcome and inserts REVALIDATE work atomically. Replays return the committed outcome and avoid duplicate emails and authorization work.
+- Verification passed: pnpm lint, pnpm typecheck, pnpm test (6), docker compose up --build --wait --wait-timeout 120, pnpm seed:local, pnpm test:integration (6), pnpm exec node --test --test-name-pattern='OTP email' tests/compose.test.mjs (with Banking restart and replay), Redocly lint of Banking OpenAPI, DBML PostgreSQL export, and Chromium UI smoke for terms, Mailpit OTP and Processing status.
+- Real PostgreSQL checks covered overlapping same-key initiation, distinct active codes, wrong-code replay, two concurrent verification requests, expiry and durable replay after Banking restart. Posted and reserved balances remained unchanged. Phase 5 will consume REVALIDATE work and settle the payment.
+- Next action after Phase 4 review: guarded hold, University admission and closure, callbacks, capture/release, posted history and success receipt.

@@ -3,6 +3,7 @@ interface UniversityObligation {
   fullName: string;
   obligationId: string;
   amountVnd: string;
+  version: string;
   status: 'OPEN' | 'PAID';
 }
 

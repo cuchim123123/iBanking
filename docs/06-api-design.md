@@ -9,3 +9,5 @@
 - University retries callbacks with stable event ID. Banking authenticates the sender, verifies immutable operation identity and deduplicates before acknowledgment. The callback is separate from the customer API. Bank-scoped export and inquiry recover lost callbacks and support reconciliation.
 
 The Phase 3 slice implements Banking login, profile, balance and lookup plus University lookup. Banking validates a signed, time-limited bearer token on payer routes. The local University adapter authenticates the single simulated bank with a separately configured partner bearer credential. Use disposable local secrets from .env.example and keep the partner credential server-side. The production transport and credential-rotation design is outside this local setup.
+
+Phase 4 implements initiation, status and OTP verification. A committed initiation keeps its original 201 response and Location on replay. Read the status URL for actual delivery state and challenge expiry. The verification response commits authorization and queues REVALIDATE work. Banking exposes PROCESSING while Phase 5 work is pending. No balance or tuition mutation occurs during this slice.

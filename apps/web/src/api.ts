@@ -1,3 +1,4 @@
+import { PAYMENT_TERMS_VERSION } from '../../../packages/runtime/payment-terms';
 import { z } from 'zod';
 
 const amount = z.string().regex(/^(0|[1-9][0-9]{0,18})$/);
@@ -44,4 +45,34 @@ export function lookupTuition(token: string, studentId: string) {
   return request(`/students/${encodeURIComponent(studentId)}/tuition`, tuitionSchema, {
     headers: { authorization: `Bearer ${token}` },
   });
+}
+
+const pendingSchema = z.object({
+  paymentId: z.uuid(), status: z.literal('PENDING_OTP'), otpExpiresAt: z.iso.datetime(),
+});
+const authorizationSchema = z.object({ paymentId: z.uuid(), status: z.literal('PROCESSING') });
+const paymentSchema = z.object({
+  status: z.enum(['PENDING_OTP', 'PROCESSING', 'SUCCEEDED', 'FAILED', 'EXPIRED']),
+  deliveryStatus: z.enum(['REQUESTED', 'ACCEPTED_BY_SMTP', 'FAILED', 'UNKNOWN']),
+});
+
+function paymentCommand(token: string, key: string, body: object): RequestInit {
+  return {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'idempotency-key': key, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  };
+}
+
+export function initiatePayment(token: string, invoiceId: string, studentId: string, key: string) {
+  return request('/payments', pendingSchema,
+    paymentCommand(token, key, { invoiceId, studentId, acceptedTermsVersion: PAYMENT_TERMS_VERSION }));
+}
+
+export function verifyOtp(token: string, paymentId: string, otp: string, key: string) {
+  return request('/payments/' + paymentId + '/verify-otp', authorizationSchema, paymentCommand(token, key, { otp }));
+}
+
+export function paymentStatus(token: string, paymentId: string) {
+  return request('/payments/' + paymentId, paymentSchema, { headers: { authorization: `Bearer ${token}` } });
 }
