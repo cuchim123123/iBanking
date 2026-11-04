@@ -10,9 +10,17 @@ const missing = z.object({ code: z.enum(['STUDENT_NOT_FOUND', 'OBLIGATION_NOT_FO
 export class UniversityTuitionClient implements TuitionReadPort {
   constructor(@Inject(SERVICE_CONFIG) private readonly config: BankingConfig) {}
 
-  async lookup(studentId: string): Promise<TuitionResult> {
+  lookup(studentId: string): Promise<TuitionResult> {
+    return this.fetchObligation(`/v1/students/${encodeURIComponent(studentId)}/tuition`, 'studentId', studentId);
+  }
+
+  lookupObligation(obligationId: string): Promise<TuitionResult> {
+    return this.fetchObligation('/v1/obligations/' + encodeURIComponent(obligationId), 'obligationId', obligationId);
+  }
+
+  private async fetchObligation(path: string, field: 'studentId' | 'obligationId', value: string): Promise<TuitionResult> {
     try {
-      const response = await fetch(new URL(`/v1/students/${encodeURIComponent(studentId)}/tuition`,
+      const response = await fetch(new URL(path,
         this.config.UNIVERSITY_BASE_URL), {
         headers: { authorization: `Bearer ${this.config.BANK_PARTNER_TOKEN}` },
         signal: AbortSignal.timeout(this.config.UNIVERSITY_TIMEOUT_MS),
@@ -24,7 +32,7 @@ export class UniversityTuitionClient implements TuitionReadPort {
         if (result.success) return { kind: 'missing', code: result.data.code };
       } else if (response.ok) {
         const obligation = tuitionLookupSchema.parse(await response.json());
-        if (obligation.studentId === studentId) return { kind: 'found', obligation };
+        if (obligation[field] === value) return { kind: 'found', obligation };
       } else {
         await response.body?.cancel();
       }

@@ -4,6 +4,15 @@ import { loadConfig } from '../dist/packages/runtime/config.js';
 
 const university = {
   PORT: '3102',
+  PARTNER_BANK_ID: 'test',
+  UNIVERSITY_CALLBACK_TOKEN: 'test_callback_token_long_enough_for_tests',
+  WORK_POLL_MS: '100',
+  WORK_LEASE_MS: '30000',
+  WORK_ATTEMPT_LIMIT: '20',
+  WORK_INQUIRY_MS: '300',
+  BANKING_BASE_URL: 'http://localhost:3101',
+  PARTNER_HTTP_TIMEOUT_MS: '2000',
+  UNIVERSITY_MAX_WINDOW_SECONDS: '930',
   BANK_PARTNER_TOKEN: 'test_partner_token_long_enough_for_tests',
   DATABASE_URL: 'postgresql://test:test@localhost/university',
   DATABASE_TIMEOUT_MS: '1000',

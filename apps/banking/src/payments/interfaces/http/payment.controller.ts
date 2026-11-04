@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, Post, Query, Res } from '@nestjs/common';
 import { z } from 'zod';
 import { apiError } from '../../../../../../packages/runtime/http-errors';
 import { studentIdSchema } from '../../../../../../packages/contracts/tuition';
@@ -6,6 +6,7 @@ import { InitiatePaymentHandler } from '../../application/commands/initiate-paym
 import { VerifyOtpHandler } from '../../application/commands/verify-otp.handler';
 import type { Failure, PaymentError } from '../../application/ports/payment.ports';
 import { Authentication } from '../../../customers/infrastructure/authentication';
+import { PaymentHistoryHandler } from '../../application/queries/payment-history.handler';
 import { PaymentStatusHandler } from '../../application/queries/payment-status.handler';
 import { authenticatedPayer } from '../../../customers/interfaces/http/payer';
 
@@ -56,6 +57,7 @@ export class PaymentController {
   constructor(
     private readonly initiateHandler: InitiatePaymentHandler,
     private readonly verifyHandler: VerifyOtpHandler,
+    private readonly history: PaymentHistoryHandler,
     private readonly statuses: PaymentStatusHandler,
     private readonly auth: Authentication,
   ) {}
@@ -92,6 +94,24 @@ export class PaymentController {
     }));
     response.setHeader('Location', '/api/v1/payments/' + result.paymentId);
     return result;
+  }
+
+  @Get()
+  async list(@Headers('authorization') authorization: string | undefined,
+    @Query('limit') limit: string | undefined, @Query('cursor') cursor: string | undefined) {
+    const payerId = await authenticatedPayer(this.auth, authorization);
+    const size = limit === undefined ? 20 : parse(z.coerce.number().int().min(1).max(100), limit);
+    let position = null;
+    if (cursor !== undefined) {
+      let decoded: unknown;
+      try {
+        decoded = JSON.parse(Buffer.from(parse(z.string().regex(/^[A-Za-z0-9_-]+$/).max(256), cursor), 'base64url').toString());
+      } catch {
+        throw apiError(400, 'VALIDATION_ERROR', 'Invalid history cursor');
+      }
+      position = parse(z.strictObject({ postedAt: z.iso.datetime(), paymentId: z.uuid() }), decoded);
+    }
+    return this.history.execute(payerId, position, size);
   }
 
   @Get(':paymentId')

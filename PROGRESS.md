@@ -1,8 +1,8 @@
 # Implementation Progress
 
-**Current phase:** Phase 4 complete, awaiting owner review.
+**Current phase:** Phase 5 complete, awaiting owner code review.
 
-The owner approved the hold-first, asynchronous University workflow, bounded University acceptance with durable closure, and evidence-gated Kafka and history projection. ADR-0006 is the active workflow ADR. Phase 5 guarded holds and University settlement follows owner review of OTP authorization.
+The owner approved the hold-first, asynchronous University workflow, bounded University acceptance with durable closure, and evidence-gated Kafka and history projection. ADR-0006 is the active workflow ADR. Phase 6 financial concurrency and fault injection follows owner review of Phase 5 settlement.
 
 ## Task log
 
@@ -143,3 +143,13 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 - Reduced service entry points to bootstrap and moved provider wiring into app/feature modules. Separated shared contracts and terms from runtime infrastructure. Split the web entry point, session composition, sign-in, dashboard, payment component and API adapter. Renamed unit suites by feature and updated build paths and the folder map.
 - Verification passed: pnpm typecheck, pnpm lint, pnpm test (6), docker compose up --build --wait --wait-timeout 120, pnpm seed:local, pnpm test:integration (6), Chromium UI smoke through Mailpit to Processing, and git -c core.whitespace=-blank-at-eol diff --cached --check. Reviewed the diff against existing routes, migrations and database ownership.
 - Next action: Phase 5 hold and settlement implementation after review of this structural commit.
+
+### Phase 5 — Guarded holds and asynchronous University settlement
+
+- Banking reserves available funds and acquires the obligation guard in one transaction. University durably admits and decides requests, fences late submission with immutable closure evidence and queues authenticated callbacks. Banking uses the same transaction for callback and inquiry evidence, with capture and balanced journal on acceptance or hold and guard release on rejection or closure. A local deadline schedules inquiry and closure without releasing funds.
+- Authorizations from Phase 4 can be revalidated through the new University lookup by immutable obligation ID. Banking exposes payer-scoped posted history from its authoritative database and queues the success receipt in the capture transaction. The web app refreshes balance, tuition and history on successful status refresh.
+- Touched the Banking payment and tuition-lookup features, University tuition feature, both migration directories, shared settlement contract and runtime, web dashboard and API, Compose configuration, tests, README, ADR-0006, persistence notes, University OpenAPI and editable and rendered ERDs. The milestone commit lists the individual paths.
+- Verification passed: `pnpm lint`, `pnpm typecheck`, `pnpm test` (6), `pnpm build`, `docker compose up --build --wait --wait-timeout 120`, `pnpm seed:local`, and `pnpm test:integration` (8) against an isolated Compose project with real PostgreSQL. Integration verified duplicate OTP requests and restart replay, one balanced capture, duplicate callback, one posted history record and receipt, rejection after a held obligation changes, and durable closure fencing a late submission. A headless Chromium smoke test verified login through payment success with posted and available balances of 200,000 VND, PAID tuition and an 800,000 VND history item.
+- Redocly lint passed for all three OpenAPI contracts. DBML PostgreSQL export, Graphviz regeneration and SVG XML parsing passed. Vite built successfully with existing Rollup annotation warnings from Zod.
+- Open work: Phase 6 covers same-account and same-obligation races, worker lease races, lost acknowledgments and callbacks, crashes at named commit boundaries and overlapping close/decision. Phase 7 covers terminal export, operational reconciliation and replay, durable contradiction quarantine, partner Retry-After and queue backpressure. SMTP receipt retries may resend after an ambiguous SMTP acceptance. Partner tokens and HTTP transport in Compose are local development settings.
+- Next action after owner code review: begin Phase 6 against the isolated PostgreSQL stack. No new business decision is pending.

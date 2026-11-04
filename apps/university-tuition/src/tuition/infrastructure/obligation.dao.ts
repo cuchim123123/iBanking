@@ -10,6 +10,15 @@ type LookupRow = Pick<ObligationView, 'studentId' | 'fullName'> & {
 export class ObligationDao implements ObligationReadPort {
   constructor(private readonly db: Postgres) {}
 
+  async lookupObligation(obligationId: string): Promise<LookupResult> {
+    const [row] = await this.db.read<ObligationView>(
+      `SELECT s.mssv AS "studentId", s.full_name AS "fullName", o.id AS "obligationId",
+        o.version, o.amount_vnd::text AS "amountVnd", o.status
+        FROM obligations o JOIN students s ON o.mssv = s.mssv WHERE o.id = $1`, [obligationId],
+    );
+    return row ? { kind: 'found', obligation: row } : { kind: 'missing', code: 'OBLIGATION_NOT_FOUND' };
+  }
+
   async lookup(studentId: string): Promise<LookupResult> {
     const [row] = await this.db.read<LookupRow>(
       `SELECT s.mssv AS "studentId", s.full_name AS "fullName", o.id AS "obligationId",

@@ -1,31 +1,42 @@
-import { timingSafeEqual } from 'node:crypto';
+import { z } from 'zod';
 import { Controller, Get, Headers, Inject, Param } from '@nestjs/common';
 import { SERVICE_CONFIG, type ServiceConfig } from '../../../../../../packages/runtime/config';
 import { apiError } from '../../../../../../packages/runtime/http-errors';
-import { bearerToken, studentIdSchema } from '../../../../../../packages/contracts/tuition';
+import { studentIdSchema } from '../../../../../../packages/contracts/tuition';
 import { TuitionLookupHandler } from '../../application/queries/tuition-lookup.handler';
 
-@Controller('v1/students')
-export class TuitionController {
-  private readonly credential: Buffer;
+import { validPartnerToken } from '../../../../../../packages/runtime/partner-identity';
 
+@Controller('v1')
+export class TuitionController {
   constructor(
     private readonly handler: TuitionLookupHandler,
-    @Inject(SERVICE_CONFIG) config: ServiceConfig,
-  ) {
-    this.credential = Buffer.from(config.BANK_PARTNER_TOKEN);
+    @Inject(SERVICE_CONFIG) private readonly config: ServiceConfig,
+  ) {}
+
+  @Get('obligations/:id')
+  async byObligation(@Param('id') id: string, @Headers('authorization') authorization?: string) {
+    this.authorize(authorization);
+    const input = z.uuid().safeParse(id);
+    if (!input.success) throw apiError(400, 'VALIDATION_ERROR', 'Invalid obligation ID');
+    const result = await this.handler.byObligation(input.data);
+    if (result.kind === 'missing') throw apiError(404, result.code, 'Tuition obligation not found');
+    return result.obligation;
   }
 
-  @Get(':studentId/tuition')
+  @Get('students/:studentId/tuition')
   async lookup(@Param('studentId') studentId: string, @Headers('authorization') authorization?: string) {
-    const provided = Buffer.from(bearerToken(authorization) ?? '');
-    if (provided.length !== this.credential.length || !timingSafeEqual(provided, this.credential)) {
-      throw apiError(401, 'UNAUTHENTICATED', 'Banking partner credentials required');
-    }
+    this.authorize(authorization);
     const input = studentIdSchema.safeParse(studentId);
     if (!input.success) throw apiError(400, 'VALIDATION_ERROR', 'Enter a valid student ID');
     const result = await this.handler.execute(input.data);
     if (result.kind === 'missing') throw apiError(404, result.code, 'Student or tuition obligation not found');
     return result.obligation;
+  }
+
+  private authorize(authorization: string | undefined) {
+    if (!validPartnerToken(authorization, this.config.BANK_PARTNER_TOKEN)) {
+      throw apiError(401, 'UNAUTHENTICATED', 'Banking partner credentials required');
+    }
   }
 }

@@ -32,7 +32,7 @@ Table bank.payments {
   dispatch_permitted_at timestamptz
   accept_until timestamptz
   request_envelope text [note: 'Pinned serialized University payload after hold commit']
-  request_fingerprint bytea
+  request_fingerprint text
   outcome_evidence jsonb
   created_at timestamptz [not null]
   completed_at timestamptz
@@ -52,18 +52,17 @@ Table bank.otp_challenges {
 }
 Table bank.journals {
   id uuid [pk]
-  payment_id uuid [not null, ref: > bank.payments.id]
-  operation text [not null]
+  payment_id uuid [not null, unique, ref: - bank.payments.id]
+  operation text [not null, note: 'CAPTURE']
   created_at timestamptz [not null]
-  indexes {
-    (payment_id, operation) [unique]
-  }
 }
 Table bank.journal_entries {
-  id uuid [pk]
   journal_id uuid [not null, ref: > bank.journals.id]
   account_id uuid [not null, ref: > bank.accounts.id]
   signed_amount_vnd bigint [not null, note: 'Balanced per journal']
+  indexes {
+    (journal_id, account_id) [pk]
+  }
 }
 Table bank.operations {
   payer_id uuid [not null, ref: > bank.customers.id]
@@ -83,7 +82,7 @@ Table bank.outbox {
   attempts integer [not null]
   lease_until timestamptz
   claim_token uuid
-  next_attempt_at timestamptz
+  next_attempt_at timestamptz [not null]
   indexes {
     (payment_id, operation) [unique]
   }
@@ -102,7 +101,7 @@ Table university.obligations {
 Table university.confirmation_operations {
   bank_id text [not null]
   payment_id uuid [not null]
-  fingerprint bytea [not null]
+  fingerprint text [not null]
   accept_until timestamptz [not null]
   request_envelope jsonb [not null]
   outcome text [not null, note: 'QUEUED or immutable terminal']
@@ -133,21 +132,20 @@ Table bank.holds {
 Table bank.university_inbox {
   event_id uuid [pk]
   payment_id uuid [not null, ref: > bank.payments.id]
-  payload_fingerprint bytea [not null]
   evidence jsonb [not null]
 }
 Table university.work {
+  id uuid [pk, note: 'Stable callback event ID when operation is CALLBACK']
   bank_id text [not null]
   payment_id uuid [not null]
   operation text [not null, note: 'DECIDE or CALLBACK']
-  event_id uuid [unique]
   attempts integer [not null]
   next_attempt_at timestamptz
   lease_until timestamptz
   claim_token uuid
   status text [not null]
   indexes {
-    (bank_id, payment_id, operation) [pk]
+    (bank_id, payment_id, operation) [unique]
   }
 }
 Ref: university.work.(bank_id, payment_id) > university.confirmation_operations.(bank_id, payment_id)

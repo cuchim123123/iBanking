@@ -2,7 +2,10 @@ import { useRef, useState, type FormEvent } from 'react';
 import { PAYMENT_TERMS } from '../../../../../packages/contracts/payment-terms';
 import { describeError, initiatePayment, paymentStatus, verifyOtp } from '../../api/banking';
 
-export function PaymentPanel({ token, invoiceId, studentId }: { token: string; invoiceId: string; studentId: string }) {
+export function PaymentPanel({ token, invoiceId, studentId, onStatus }: {
+  token: string; invoiceId: string; studentId: string;
+  onStatus(status: Awaited<ReturnType<typeof paymentStatus>>['status']): Promise<void>;
+}) {
   const [attempt, setAttempt] = useState<Awaited<ReturnType<typeof initiatePayment>> | null>(null);
   const [status, setStatus] = useState<Awaited<ReturnType<typeof paymentStatus>> | null>(null);
   const [pending, setPending] = useState(false);
@@ -42,8 +45,15 @@ export function PaymentPanel({ token, invoiceId, studentId }: { token: string; i
       await verifyOtp(token, attempt.paymentId, otp, key);
       verifyKey.current = null;
       setMessage('Payment authorized. Processing.');
-      setStatus(await paymentStatus(token, attempt.paymentId));
+      await refresh(attempt.paymentId);
     });
+  }
+
+  async function refresh(paymentId: string) {
+    const current = await paymentStatus(token, paymentId);
+    setStatus(current);
+    setMessage('');
+    await onStatus(current.status);
   }
 
   const awaiting = !status || status.status === 'PENDING_OTP';
@@ -65,9 +75,7 @@ export function PaymentPanel({ token, invoiceId, studentId }: { token: string; i
           )}
           {status && <p>Payment status: {status.status.replaceAll('_', ' ').toLowerCase()}</p>}
           {status?.deliveryStatus === 'UNKNOWN' && <p>Email delivery is unconfirmed. Check your inbox.</p>}
-          <button disabled={pending} onClick={() => void run(async () => {
-            setStatus(await paymentStatus(token, attempt.paymentId));
-          })}>Refresh payment status</button>
+          <button disabled={pending} onClick={() => void run(() => refresh(attempt.paymentId))}>Refresh payment status</button>
           {(status?.status === 'EXPIRED' || status?.status === 'FAILED') && (
             <button disabled={pending} onClick={() => {
               setAttempt(null);

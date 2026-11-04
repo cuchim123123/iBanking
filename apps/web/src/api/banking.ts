@@ -55,6 +55,17 @@ const paymentSchema = z.object({
   status: z.enum(['PENDING_OTP', 'PROCESSING', 'SUCCEEDED', 'FAILED', 'EXPIRED']),
   deliveryStatus: z.enum(['REQUESTED', 'ACCEPTED_BY_SMTP', 'FAILED', 'UNKNOWN']),
 });
+const historySchema = z.object({
+  items: z.array(z.object({
+    paymentId: z.uuid(), invoiceId: z.uuid(), amountVnd: amount, postedAt: z.iso.datetime(),
+  })),
+  nextCursor: z.string().nullable(),
+});
+
+export function paymentHistory(token: string, cursor?: string) {
+  const query = cursor ? '?' + new URLSearchParams({ cursor }) : '';
+  return request('/payments' + query, historySchema, { headers: { authorization: 'Bearer ' + token } });
+}
 
 function paymentCommand(token: string, key: string, body: object): RequestInit {
   return {

@@ -31,6 +31,14 @@ export class OtpMailer implements OtpMailPort, OnApplicationShutdown {
     }
   }
 
+  async sendReceipt(recipient: string, paymentId: string, amountVnd: string): Promise<void> {
+    const response = await this.transport.sendMail({
+      from: this.config.SMTP_FROM, to: recipient, subject: 'iBanking tuition payment receipt',
+      text: `Payment ${paymentId} succeeded. Amount: ${amountVnd} VND.`,
+    });
+    if (!response.accepted.length) throw new Error('Receipt not accepted by SMTP');
+  }
+
   onApplicationShutdown(): void {
     this.transport.close();
   }

@@ -1,6 +1,6 @@
 # iBanking Tuition Payment — Agent-Ready Specification Pack
 
-**Status:** Phase 4 payment initiation and OTP authorization. Banking and University run independently with their own PostgreSQL databases.  
+**Status:** Phase 5 settlement is ready for code review. Banking and University run independently with their own PostgreSQL databases.  
 **Scope:** Simulated iBanking tuition-payment subsystem for TDTU, based on the three assignment screenshots and SOA Midterm Rubric (CS504070, Fall 2026).  
 **Required implementation style (user-imposed):** DDD, use-case-level CQRS, Clean/Hexagonal Architecture, SOLID, typed configuration and explicit service boundaries.
 
@@ -49,7 +49,7 @@ Markers in these documents:
 - Every service must have a clearly documented owner for each domain datum. No shared tables/ORM entities across services.
 - Banking and University Tuition independently own their data under ADR-0006. See the [editable diagrams](docs/diagrams/README.md) and [API contracts](docs/06-api-design.md).
 
-## Run the local foundation
+## Run locally
 
 Install Node.js 22.13 or newer on the 22.x line, pnpm 10.33.2, and Docker with Compose. From the repository root:
 
@@ -64,7 +64,11 @@ pnpm seed:local
 pnpm test:integration
 ```
 
-For the local demo, sign in as **demo** with password **local-tuition-demo**, then look up **DEMO001**, accept the terms and request a verification code. Open Mailpit, enter the code and verify. The payment appears as Processing after durable authorization. Phase 5 implements settlement. The seed command inserts disposable fixtures without overwriting existing rows. The defaults expose the web shell at http://localhost:3100, Banking at http://localhost:3101, University at http://localhost:3102, and Mailpit at http://localhost:8125. The services apply their own initial migrations on startup. The PostgreSQL instances have distinct volumes, credentials, and isolated data networks. The integration suite temporarily stops and restores University to check how Banking reports a partner outage.
+For the local demo, sign in as **demo** with password **local-tuition-demo**, look up **DEMO001**, accept the terms and request a verification code. Read the code in Mailpit and verify it. Refresh payment status while it is Processing. On success the page refreshes the balance, tuition status and transaction history. The receipt appears separately in Mailpit after Banking commits the payment.
+
+The defaults expose the web app at http://localhost:3100, Banking at http://localhost:3101, University at http://localhost:3102 and Mailpit at http://localhost:8125. If you already have a local `.env`, merge the additional settlement settings from `.env.example` before rebuilding. The services apply their own migrations on startup and use distinct database volumes, credentials and data networks.
+
+Run integration tests in a disposable Compose project. They restart services and create payment fixtures. The suite expects an unpaid, seeded DEMO001 at the start. The seed command preserves existing rows.
 
 Use `docker compose down` to stop the stack and retain local data. The example credentials and Vite preview server are for local use. For credentials containing reserved URL characters, use URL-safe development values in this Compose configuration.
 
@@ -74,6 +78,6 @@ Banking groups code into customer, tuition lookup and payment features. Universi
 
 ## Current work order
 
-Review the Phase 4 OTP authorization slice before starting Phase 5 settlement. Implement incrementally in the order in docs/11-implementation-plan.md. Update PROGRESS.md after each task and pause at the end of each phase for owner review.
+Review Phase 5 before starting Phase 6 financial concurrency and fault-injection tests. Follow the [implementation plan](docs/11-implementation-plan.md) and record each review checkpoint in [PROGRESS.md](PROGRESS.md).
 
 **Not a promise of 10/10:** Rubric performance and the lecturer's judgment depend on the completed working system, correct demonstrations and defense of design.

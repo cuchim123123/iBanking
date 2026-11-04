@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 
 function compose(...args) {
@@ -42,8 +44,8 @@ test('independent PostgreSQL databases contain only their own initial migrations
   const tables = "SELECT coalesce(to_regclass('customers')::text, '-') || ':' || coalesce(to_regclass('students')::text, '-')";
   assert.equal(sql('banking-db', tables), 'customers:-');
   assert.equal(sql('university-db', tables), '-:students');
-  assert.equal(sql('banking-db', 'SELECT name FROM schema_migrations ORDER BY name'), ['0001_customers.sql', '0002_accounts.sql', '0003_payment_authorization.sql'].join('\n'));
-  assert.equal(sql('university-db', 'SELECT name FROM schema_migrations ORDER BY name'), '0001_students.sql' + String.fromCharCode(10) + '0002_obligations.sql');
+  assert.equal(sql('banking-db', 'SELECT name FROM schema_migrations ORDER BY name'), ['0001_customers.sql', '0002_accounts.sql', '0003_payment_authorization.sql', '0004_settlement.sql'].join('\n'));
+  assert.equal(sql('university-db', 'SELECT name FROM schema_migrations ORDER BY name'), ['0001_students.sql', '0002_obligations.sql', '0003_confirmation.sql'].join('\n'));
 });
 
 test('web shell and Mailpit are reachable', async () => {
@@ -69,7 +71,7 @@ test('Banking stays ready when University is down and recovers after restart', a
   const recovered = await request('banking', '/health/university');
   assert.equal(recovered.status, 200);
   assert.deepEqual(await recovered.json(), { status: 'ok' });
-  assert.equal(sql('university-db', 'SELECT count(*) FROM schema_migrations'), '2');
+  assert.equal(sql('university-db', 'SELECT count(*) FROM schema_migrations'), '3');
 });
 
 test('seeded login, account reads and authoritative tuition lookup work through the web proxy', async () => {
@@ -138,10 +140,35 @@ test('seeded login, account reads and authoritative tuition lookup work through 
   assert.equal((await direct.json()).code, 'UNAUTHENTICATED');
 });
 
-test('OTP email, concurrent authorization, idempotency and expiry use durable Banking state', async () => {
+function paymentFixture() {
+  const payerId = crypto.randomUUID();
+  const accountId = crypto.randomUUID();
+  const invoiceId = crypto.randomUUID();
+  const username = 'test-' + payerId;
+  const studentId = 'T-' + invoiceId;
+  sql('banking-db', `INSERT INTO customers (id, username, password_hash, full_name, phone, email)
+    SELECT '${payerId}', '${username}', password_hash, 'Payment Test', phone, email FROM customers WHERE username = 'demo';
+    INSERT INTO accounts (id, customer_id, role, posted_balance_vnd)
+    VALUES ('${accountId}', '${payerId}', 'PAYER', 1000000)`);
+  sql('university-db', `INSERT INTO students (mssv, full_name) VALUES ('${studentId}', 'Payment Test Student');
+    INSERT INTO obligations (id, mssv, amount_vnd, version, status)
+    VALUES ('${invoiceId}', '${studentId}', 800000, '1', 'OPEN')`);
+  return { payerId, accountId, invoiceId, username, studentId, acceptedTermsVersion: 'v1' };
+}
+
+async function eventually(check) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise(resolve => setTimeout(resolve, 200));
+  }
+  assert.fail('Expected committed payment state did not arrive');
+}
+
+async function paymentClient(fixture) {
   const login = await fetch(endpoint('banking', '/api/v1/auth/login'), {
     method: 'POST', headers: { 'content-type': 'application/json', connection: 'close' },
-    body: JSON.stringify({ username: 'demo', password: 'local-tuition-demo' }),
+    body: JSON.stringify({ username: fixture.username, password: 'local-tuition-demo' }),
     signal: AbortSignal.timeout(5000),
   });
   assert.equal(login.status, 200);
@@ -165,14 +192,13 @@ test('OTP email, concurrent authorization, idempotency and expiry use durable Ba
     return (await result.json()).messages;
   }
 
-  const fixture = {
-    studentId: 'DEMO001', invoiceId: 'fbf6a0bf-33ad-460a-938a-f348ae5f56f5', acceptedTermsVersion: 'v1',
-  };
+  const { studentId, invoiceId, acceptedTermsVersion } = fixture;
+  const initiation = { studentId, invoiceId, acceptedTermsVersion };
   async function issue() {
     const before = new Set((await messages()).map(message => message.ID));
     const key = crypto.randomUUID();
     const [first, duplicate] = await Promise.all([
-      command('', fixture, key), command('', fixture, key),
+      command('', initiation, key), command('', initiation, key),
     ]);
     assert.equal(first.status, 201);
     assert.equal(duplicate.status, 201);
@@ -190,11 +216,17 @@ test('OTP email, concurrent authorization, idempotency and expiry use durable Ba
     assert.match(payment.paymentId, /^[a-f0-9-]{36}$/);
     return { paymentId: payment.paymentId, key, code };
   }
+  return { accessToken, base, command, issue, messages, initiation };
+}
+
+test('OTP replay and restart lead to one successful capture, history entry and receipt', async () => {
+  const fixture = paymentFixture();
+  const { accessToken, base, command, issue, messages, initiation } = await paymentClient(fixture);
 
   const first = await issue();
   const second = await issue();
   assert.ok(first.code !== second.code, 'concurrent active challenges must have distinct codes');
-  const conflict = await command('', { ...fixture, acceptedTermsVersion: 'other' }, first.key);
+  const conflict = await command('', { ...initiation, acceptedTermsVersion: 'other' }, first.key);
   assert.equal(conflict.status, 409);
   assert.equal((await conflict.json()).error.code, 'IDEMPOTENCY_KEY_CONFLICT');
 
@@ -235,5 +267,94 @@ test('OTP email, concurrent authorization, idempotency and expiry use durable Ba
   });
   assert.equal(status.status, 200);
   assert.equal((await status.json()).status, 'EXPIRED');
-  assert.equal(sql('banking-db', "SELECT posted_balance_vnd || ':' || reserved_vnd FROM accounts WHERE role = 'PAYER'"), '1000000:0');
+  await eventually(() => sql('banking-db', "SELECT status FROM payments WHERE id = '" + first.paymentId + "'") === 'SUCCEEDED');
+  assert.equal(sql('banking-db', "SELECT posted_balance_vnd || ':' || reserved_vnd FROM accounts WHERE id = '" + fixture.accountId + "'"), '200000:0');
+  assert.equal(sql('university-db', "SELECT status FROM obligations WHERE id = '" + fixture.invoiceId + "'"), 'PAID');
+  assert.equal(sql('banking-db', `SELECT count(*) || ':' || sum(e.signed_amount_vnd) FROM journals j
+    JOIN journal_entries e ON e.journal_id = j.id WHERE j.payment_id = '${first.paymentId}'`), '2:0');
+
+  const history = await fetch(base, { headers: { authorization: 'Bearer ' + accessToken } });
+  assert.equal(history.status, 200);
+  const { items } = await history.json();
+  assert.equal(items.length, 1);
+  assert.equal(items[0].paymentId, first.paymentId);
+
+  await eventually(async () => (await messages()).some(message =>
+    message.Subject === 'iBanking tuition payment receipt' &&
+    message.Snippet.includes(first.paymentId)));
+
+  const settings = JSON.parse(compose('config', '--format', 'json')).services.banking.environment;
+  const stored = JSON.parse(sql('university-db', `SELECT json_build_object('eventId', w.id, 'result', o.result)
+    FROM work w JOIN confirmation_operations o USING (bank_id, payment_id)
+    WHERE w.payment_id = '${first.paymentId}' AND w.operation = 'CALLBACK'`));
+  for (let i = 0; i < 2; i++) {
+    const replay = await fetch(endpoint('banking', '/internal/v1/university/tuition-outcomes'), {
+      method: 'POST', headers: { authorization: 'Bearer ' + settings.UNIVERSITY_CALLBACK_TOKEN,
+        'content-type': 'application/json', connection: 'close' },
+      body: JSON.stringify(stored), signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(replay.status, 204);
+  }
+  assert.equal(sql('banking-db', "SELECT count(*) FROM journals WHERE payment_id = '" + first.paymentId + "'"), '1');
+});
+
+test('University rejects a version change after Banking holds funds and Banking releases without posting', async () => {
+  const fixture = paymentFixture();
+  const { command, issue, base, accessToken } = await paymentClient(fixture);
+  const { paymentId, code } = await issue();
+  const writer = spawn('docker', ['compose', '--env-file', '.env', 'exec', '-T', 'university-db', 'sh', '-c',
+    'exec psql -X -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB"'],
+  { stdio: ['pipe', 'pipe', 'inherit'] });
+  const exited = once(writer, 'exit');
+  const lines = createInterface({ input: writer.stdout });
+  try {
+    const acquired = once(lines, 'line', { signal: AbortSignal.timeout(5000) });
+    writer.stdin.write("BEGIN; UPDATE obligations SET version = '2' WHERE id = '" + fixture.invoiceId + "';\n");
+    assert.deepEqual(await acquired, ['BEGIN']);
+    await eventually(() => sql('university-db', "SELECT count(*) FROM pg_locks WHERE locktype = 'relation' AND granted AND relation = 'obligations'::regclass AND mode = 'RowExclusiveLock'") === '1');
+    const authorized = await command('/' + paymentId + '/verify-otp', { otp: code }, crypto.randomUUID());
+    assert.equal(authorized.status, 202);
+    await eventually(() => sql('banking-db', "SELECT status FROM holds WHERE payment_id = '" + paymentId + "'") === 'ACTIVE');
+    assert.equal(sql('banking-db', "SELECT posted_balance_vnd || ':' || reserved_vnd FROM accounts WHERE id = '" + fixture.accountId + "'"), '1000000:800000');
+    writer.stdin.end('COMMIT;\n');
+    assert.deepEqual(await exited, [0, null]);
+  } finally {
+    lines.close();
+    if (!writer.stdin.destroyed) writer.stdin.end();
+    await exited;
+  }
+  await eventually(() => sql('banking-db', "SELECT status FROM holds WHERE payment_id = '" + paymentId + "'") === 'RELEASED');
+  assert.equal(sql('banking-db', "SELECT status || ':' || failure_code FROM payments WHERE id = '" + paymentId + "'"), 'FAILED:OBLIGATION_CHANGED');
+  assert.equal(sql('banking-db', "SELECT posted_balance_vnd || ':' || reserved_vnd FROM accounts WHERE id = '" + fixture.accountId + "'"), '1000000:0');
+  assert.equal(sql('banking-db', "SELECT count(*) FROM journals WHERE payment_id = '" + paymentId + "'"), '0');
+  assert.equal(sql('banking-db', "SELECT count(*) FROM obligation_guards WHERE payment_id = '" + paymentId + "'"), '0');
+  assert.equal(sql('university-db', "SELECT status FROM obligations WHERE id = '" + fixture.invoiceId + "'"), 'OPEN');
+  const history = await fetch(base, { headers: { authorization: 'Bearer ' + accessToken } });
+  assert.deepEqual(await history.json(), { items: [], nextCursor: null });
+});
+
+test('University closure is durable and fences a delayed identical submission', async () => {
+  const fixture = paymentFixture();
+  const settings = JSON.parse(compose('config', '--format', 'json')).services.university.environment;
+  const paymentId = crypto.randomUUID();
+  const url = endpoint('university', '/v1/banks/' + settings.PARTNER_BANK_ID + '/tuition-confirmations/' + paymentId);
+  const headers = { authorization: 'Bearer ' + settings.BANK_PARTNER_TOKEN, 'content-type': 'application/json' };
+  const envelope = { obligationId: fixture.invoiceId, expectedVersion: '1', amountVnd: '800000',
+    currency: 'VND', acceptUntil: new Date(Date.now() - 60_000).toISOString() };
+  const send = (target, body) => fetch(target, { method: 'PUT', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) });
+  const close = await send(url.href + '/closure', envelope);
+  assert.equal(close.status, 200);
+  const evidence = await close.json();
+  assert.equal(evidence.outcome, 'CLOSED');
+  const late = await send(url, envelope);
+  assert.equal(late.status, 200);
+  assert.deepEqual(await late.json(), evidence);
+  const changed = await send(url, { ...envelope, amountVnd: '810000' });
+  assert.equal(changed.status, 409);
+  const malformed = await send(url, { ...envelope, amountVnd: 'bad' });
+  assert.equal(malformed.status, 400);
+  const inquiry = await fetch(url, { headers, signal: AbortSignal.timeout(5000) });
+  assert.equal(inquiry.status, 200);
+  assert.deepEqual(await inquiry.json(), evidence);
+  assert.equal(sql('university-db', "SELECT status FROM obligations WHERE id = '" + fixture.invoiceId + "'"), 'OPEN');
 });
