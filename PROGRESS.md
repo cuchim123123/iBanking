@@ -1,8 +1,8 @@
 # Implementation Progress
 
-**Current phase:** Phase 1 revised design review.
+**Current phase:** Phase 2 foundation complete, awaiting owner review.
 
-The owner approved the hold-first, asynchronous University workflow, bounded University acceptance with durable closure, and evidence-gated Kafka and history projection. ADR-0006 is the active workflow ADR. Phase 2 follows owner review of the revised design.
+The owner approved the hold-first, asynchronous University workflow, bounded University acceptance with durable closure, and evidence-gated Kafka and history projection. ADR-0006 is the active workflow ADR. Phase 3 follows owner review of the runtime foundation.
 
 ## Task log
 
@@ -109,3 +109,13 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 
 - Owner approved starting runtime implementation. The current scope uses two independent PostgreSQL databases, one per system. ADR-0007 remains a future production policy. HA, replication, automatic failover and production topology selection are outside this implementation.
 - Next action: Phase 2 foundation and database bootstrap, followed by the owner phase review.
+
+### Phase 2 — Runnable foundation
+
+- Built a strict TypeScript pnpm workspace with separate NestJS Banking and University entry points, a React/Vite web shell, Zod configuration via NestJS DI, and Compose with Mailpit. Shared runtime code contains only bootstrap, health and PostgreSQL infrastructure.
+- Banking and University use independent PostgreSQL 16 databases, volumes and data networks. Each applies its own transactional migration under a database lock. Initial migrations create Banking customers and University students.
+- Added liveness and local readiness checks. Banking checks University readiness over HTTP separately, so an outage does not take Banking readiness down.
+- Verification passed: pnpm lint, pnpm typecheck, pnpm test (3 configuration tests), docker compose config --quiet, docker compose up --build --wait --wait-timeout 120, docker compose up --wait --wait-timeout 30, and pnpm test:integration (4 checks against the Compose stack). The suite verified database ownership, service communication, the web shell and Mailpit, and University outage and restart without duplicate migrations.
+- Build verification exposed a noninteractive pnpm prune failure and a Vite preview cache permission error. Both were corrected. The outage test now closes its HTTP connections across stop/restart so a stale keep-alive socket does not obscure recovery.
+- HA, replication, automatic failover and production topology selection remain future work under ADR-0007. No payment or financial concurrency verification is claimed at this phase.
+- Next action after Phase 2 review: implement Phase 3 login, payer profile/balance, authoritative MSSV lookup and seeded UI flow.

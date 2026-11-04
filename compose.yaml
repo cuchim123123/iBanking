@@ -1,0 +1,102 @@
+name: ibanking
+
+x-postgres-health: &postgres-health
+  test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+  interval: 2s
+  timeout: 2s
+  retries: 20
+
+x-service-health: &service-health
+  test: [CMD, node, -e, "fetch('http://127.0.0.1:' + process.env.PORT + '/health/ready').then(r => { if (!r.ok) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })"]
+  interval: 3s
+  timeout: 3s
+  retries: 15
+
+services:
+  banking-db:
+    image: ${POSTGRES_IMAGE:?Set POSTGRES_IMAGE}
+    environment:
+      POSTGRES_DB: ${BANKING_DB_NAME:?Set BANKING_DB_NAME}
+      POSTGRES_USER: ${BANKING_DB_USER:?Set BANKING_DB_USER}
+      POSTGRES_PASSWORD: ${BANKING_DB_PASSWORD:?Set BANKING_DB_PASSWORD}
+    volumes:
+      - banking-data:/var/lib/postgresql/data
+    networks: [banking-data]
+    healthcheck: *postgres-health
+
+  university-db:
+    image: ${POSTGRES_IMAGE:?Set POSTGRES_IMAGE}
+    environment:
+      POSTGRES_DB: ${UNIVERSITY_DB_NAME:?Set UNIVERSITY_DB_NAME}
+      POSTGRES_USER: ${UNIVERSITY_DB_USER:?Set UNIVERSITY_DB_USER}
+      POSTGRES_PASSWORD: ${UNIVERSITY_DB_PASSWORD:?Set UNIVERSITY_DB_PASSWORD}
+    volumes:
+      - university-data:/var/lib/postgresql/data
+    networks: [university-data]
+    healthcheck: *postgres-health
+
+  banking:
+    build:
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:?Set NODE_IMAGE}
+      target: banking
+    environment:
+      PORT: ${BANKING_PORT:?Set BANKING_PORT}
+      DATABASE_URL: postgresql://${BANKING_DB_USER}:${BANKING_DB_PASSWORD}@banking-db/${BANKING_DB_NAME}
+      DATABASE_TIMEOUT_MS: ${DATABASE_TIMEOUT_MS:?Set DATABASE_TIMEOUT_MS}
+      UNIVERSITY_BASE_URL: http://university:${UNIVERSITY_PORT}
+      UNIVERSITY_TIMEOUT_MS: ${UNIVERSITY_TIMEOUT_MS:?Set UNIVERSITY_TIMEOUT_MS}
+    ports: ["127.0.0.1:${BANKING_PORT}:${BANKING_PORT}"]
+    depends_on:
+      banking-db:
+        condition: service_healthy
+    networks: [banking-data, partner, web]
+    healthcheck: *service-health
+
+  university:
+    build:
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:?Set NODE_IMAGE}
+      target: university
+    environment:
+      PORT: ${UNIVERSITY_PORT:?Set UNIVERSITY_PORT}
+      DATABASE_URL: postgresql://${UNIVERSITY_DB_USER}:${UNIVERSITY_DB_PASSWORD}@university-db/${UNIVERSITY_DB_NAME}
+      DATABASE_TIMEOUT_MS: ${DATABASE_TIMEOUT_MS:?Set DATABASE_TIMEOUT_MS}
+    ports: ["127.0.0.1:${UNIVERSITY_PORT}:${UNIVERSITY_PORT}"]
+    depends_on:
+      university-db:
+        condition: service_healthy
+    networks: [university-data, partner]
+    healthcheck: *service-health
+
+  web:
+    build:
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:?Set NODE_IMAGE}
+      target: web
+    environment:
+      PORT: ${WEB_PORT:?Set WEB_PORT}
+      BANKING_BASE_URL: http://banking:${BANKING_PORT}
+    command: [node, node_modules/vite/bin/vite.js, preview, --host, 0.0.0.0, --port, "${WEB_PORT:?Set WEB_PORT}", --strictPort]
+    ports: ["127.0.0.1:${WEB_PORT}:${WEB_PORT}"]
+    networks: [web]
+    healthcheck:
+      <<: *service-health
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:' + process.env.PORT).then(r => { if (!r.ok) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })"]
+
+  mailpit:
+    image: ${MAILPIT_IMAGE:?Set MAILPIT_IMAGE}
+    ports: ["127.0.0.1:${MAILPIT_UI_PORT:?Set MAILPIT_UI_PORT}:8025"]
+    networks: [web]
+
+networks:
+  banking-data:
+    internal: true
+  university-data:
+    internal: true
+  partner:
+  web:
+
+volumes:
+  banking-data:
+  university-data:

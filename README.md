@@ -1,6 +1,6 @@
 # iBanking Tuition Payment — Agent-Ready Specification Pack
 
-**Status:** Two-system design approved. Hold-first and asynchronous University design approved. Revised Phase 1 artifacts are ready for review.  
+**Status:** Phase 2 foundation. Banking and University run independently with their own PostgreSQL databases.  
 **Scope:** Simulated iBanking tuition-payment subsystem for TDTU, based on the three assignment screenshots and SOA Midterm Rubric (CS504070, Fall 2026).  
 **Required implementation style (user-imposed):** DDD, use-case-level CQRS, Clean/Hexagonal Architecture, SOLID, typed configuration and explicit service boundaries.
 
@@ -49,8 +49,26 @@ Markers in these documents:
 - Every service must have a clearly documented owner for each domain datum. No shared tables/ORM entities across services.
 - Banking and University Tuition independently own their data under ADR-0006. See the [editable diagrams](docs/diagrams/README.md) and [API contracts](docs/06-api-design.md).
 
+## Run the local foundation
+
+Install Node.js 22.13 or newer on the 22.x line, pnpm 10.33.2, and Docker with Compose. From the repository root:
+
+```powershell
+Copy-Item .env.example .env
+docker compose up --build --wait
+pnpm install --frozen-lockfile
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm test:integration
+```
+
+The defaults expose the web shell at http://localhost:3100, Banking at http://localhost:3101, University at http://localhost:3102, and Mailpit at http://localhost:8125. The services apply their own initial migrations on startup. The PostgreSQL instances have distinct volumes, credentials, and isolated data networks. The integration suite temporarily stops and restores University to check how Banking reports a partner outage.
+
+Use `docker compose down` to stop the stack and retain local data. The example credentials and Vite preview server are for local use. For credentials containing reserved URL characters, use URL-safe development values in this Compose configuration.
+
 ## Current work order
 
-Review Phase 1 ownership, diagrams and API before scaffolding. Implement incrementally in the order in docs/11-implementation-plan.md. Update PROGRESS.md after each task and pause at the end of each phase for owner review.
+Review the Phase 2 foundation before starting Phase 3 login and tuition lookup. Implement incrementally in the order in docs/11-implementation-plan.md. Update PROGRESS.md after each task and pause at the end of each phase for owner review.
 
 **Not a promise of 10/10:** Rubric performance and the lecturer's judgment depend on the completed working system, correct demonstrations and defense of design.
