@@ -11,6 +11,7 @@ RUN pnpm install --frozen-lockfile
 FROM tooling AS services-build
 COPY tsconfig.services.json ./
 COPY packages/runtime packages/runtime
+COPY packages/contracts packages/contracts
 COPY apps/banking/src apps/banking/src
 COPY apps/university-tuition/src apps/university-tuition/src
 RUN pnpm build:services
@@ -36,7 +37,7 @@ COPY apps/university-tuition/migrations apps/university-tuition/migrations
 CMD ["node", "dist/apps/university-tuition/src/main.js"]
 
 FROM tooling AS web
-COPY packages/runtime/payment-terms.ts packages/runtime/payment-terms.ts
+COPY packages/contracts/payment-terms.ts packages/contracts/payment-terms.ts
 COPY apps/web apps/web
 RUN pnpm --filter @ibanking/web build
 WORKDIR /workspace/apps/web

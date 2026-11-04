@@ -136,3 +136,10 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 - Verification passed: pnpm lint, pnpm typecheck, pnpm test (6), docker compose up --build --wait --wait-timeout 120, pnpm seed:local, pnpm test:integration (6), pnpm exec node --test --test-name-pattern='OTP email' tests/compose.test.mjs (with Banking restart and replay), Redocly lint of Banking OpenAPI, DBML PostgreSQL export, and Chromium UI smoke for terms, Mailpit OTP and Processing status.
 - Real PostgreSQL checks covered overlapping same-key initiation, distinct active codes, wrong-code replay, two concurrent verification requests, expiry and durable replay after Banking restart. Posted and reserved balances remained unchanged. Phase 5 will consume REVALIDATE work and settle the payment.
 - Next action after Phase 4 review: guarded hold, University admission and closure, callbacks, capture/release, posted history and success receipt.
+
+### Feature-oriented repository layout
+
+- Used the SOA-Seminar-Kafka app layout as a reference. Banking now owns customers, tuition-lookup and payments feature modules. University owns its tuition feature. Commands, queries, ports, adapters and HTTP interfaces live within the relevant feature. Payment status now uses an application query and read port.
+- Reduced service entry points to bootstrap and moved provider wiring into app/feature modules. Separated shared contracts and terms from runtime infrastructure. Split the web entry point, session composition, sign-in, dashboard, payment component and API adapter. Renamed unit suites by feature and updated build paths and the folder map.
+- Verification passed: pnpm typecheck, pnpm lint, pnpm test (6), docker compose up --build --wait --wait-timeout 120, pnpm seed:local, pnpm test:integration (6), Chromium UI smoke through Mailpit to Processing, and git -c core.whitespace=-blank-at-eol diff --cached --check. Reviewed the diff against existing routes, migrations and database ownership.
+- Next action: Phase 5 hold and settlement implementation after review of this structural commit.

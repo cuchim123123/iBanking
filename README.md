@@ -68,6 +68,10 @@ For the local demo, sign in as **demo** with password **local-tuition-demo**, th
 
 Use `docker compose down` to stop the stack and retain local data. The example credentials and Vite preview server are for local use. For credentials containing reserved URL characters, use URL-safe development values in this Compose configuration.
 
+## Code layout
+
+Banking groups code into customer, tuition lookup and payment features. University owns its tuition feature and migrations. Each service composes features in its app module. Shared wire contracts live in packages/contracts and runtime plumbing lives in packages/runtime. See the [engineering standards](docs/05-engineering-standards.md) for the folder map.
+
 ## Current work order
 
 Review the Phase 4 OTP authorization slice before starting Phase 5 settlement. Implement incrementally in the order in docs/11-implementation-plan.md. Update PROGRESS.md after each task and pause at the end of each phase for owner review.

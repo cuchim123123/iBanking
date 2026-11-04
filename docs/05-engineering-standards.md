@@ -62,23 +62,20 @@ Command handlers use aggregate behavior and domain/application repository ports.
 - Distinguish retriable infrastructure failures from permanent business rejections.
 - Use optimistic/atomic SQL or explicit locking deliberately and document ordering; never claim an application-level `if` check prevents a concurrency race.
 
-## 7. Repo and tools — proposed defaults
+## 7. Repository layout
 
-```text
-apps/
-  banking/
-  university-tuition/
-  web/
-packages/
-  contracts/             # Versioned transport/event schemas, NO entities
-  tooling/               # Lint/tsconfig/test setup
-  test-support/          # Fixtures and fake adapters
-infra/
-  docker/
-docs/
-  ...
-```
+Each deployable keeps a small entry point and an app module. Organize business code by feature, with application commands, queries and ports, domain logic where needed, infrastructure adapters and HTTP interfaces inside the feature. Keep migrations with the service that owns the data.
 
+| Location | Responsibility |
+|---|---|
+| apps/banking/src/customers | Login, payer identity, profile and balances |
+| apps/banking/src/tuition-lookup | Banking lookup API and University HTTP client |
+| apps/banking/src/payments | Initiation, OTP, payment status and future settlement |
+| apps/university-tuition/src/tuition | University-owned student and obligation lookup, with settlement to follow |
+| apps/web/src | Entry point, app composition, pages, feature components and Banking HTTP client |
+| packages/contracts | Shared wire validation and versioned terms |
+| packages/runtime | NestJS bootstrap, typed config, PostgreSQL and operational HTTP plumbing |
+| tests | Feature unit tests and cross-service Compose tests |
 - pnpm workspace, TypeScript strict mode, NestJS, PostgreSQL, Zod, Vitest, Testcontainers, React, Docker Compose are **proposals** consistent with user experience.
 - Use one formatting/linting policy, typecheck in CI, and disallow unsafe `any` at core domain boundaries.
 - Validate incoming contracts at trust boundaries with Zod; DB constraints are additional protection, not redundant noise.
