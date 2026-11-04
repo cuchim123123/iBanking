@@ -111,6 +111,13 @@ Kafka decouples producers and readers. It does not improve a University queue wh
 
 For a public history projection, use a Banking-assigned payer-scoped committed history sequence or an equivalent authoritative coverage mechanism. Advance projected coverage only across a contiguous prefix and keep each posting idempotent. A current-status response or read-your-writes token can carry the required sequence. Serve a projected page only when coverage meets the required boundary, or route the whole page to the primary using the same cursor order. If the contract requires latest committed history across sessions, obtain the required sequence from Banking on each read or use the primary. Measure fallback load under outage and bound it so it does not overwhelm settlement. Preserve the visible success and receipt workflow independently of projector health.
 
+
+### Candidate coverage mechanism for conditional adoption
+
+Use a transactional per-payer cursor row. Increment it with an UPDATE returning the next value in the same transaction as the posted history and outbox event. A second writer waits on that row, and an aborted posting rolls back the increment. Allocate positions only for posted-history events. A PostgreSQL sequence or maximum observed Kafka offset cannot represent a gap-free committed payer prefix. Keep the per-payer serialization cost in the load benchmark.
+
+The projection commits the idempotent history row and its coverage in one transaction. It advances only through a contiguous set of durably applied positions, including when events arrive out of order. Initialize coverage from a consistent snapshot and replay from a verified boundary. Bind coverage to an active projection generation. On restore or unverified rebuild, disable projected reads until reconciled so a reused cursor value cannot make old coverage appear current. For a page that requires the latest committed state, obtain the payer's required position from Banking and serve the projection only when coverage and the page are read from the same snapshot. Keep the primary path until load and correctness gates pass.
+
 ## Decisions and implementation sequence
 
 ADR-0006 revises ADR-0005 and D-03/D-14 settlement semantics while preserving ownership, update D-04 authorization recovery and retain D-09 receipt independence. Amend the SRS, audit findings, architecture, ERD, state and sequence diagrams, both OpenAPI contracts, work leases, tests and milestone plan. ADR-0002 keeps repository/DAO separation and defines the conditions for a dedicated projection.

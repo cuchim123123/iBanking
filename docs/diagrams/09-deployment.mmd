@@ -4,19 +4,21 @@ flowchart TB
     BI["Banking HTTPS ingress"]
     BA["Banking API instances"]
     BW["Banking worker instances"]
-    BDB[("Banking PostgreSQL<br/>Authoritative reads and writes")]
+    BDB[("Banking PostgreSQL<br/>Authoritative reads and writes<br/>Require proven commit continuity")]
     BI --> BA
     BA --> BDB
     BW --> BDB
+  BG["Unproven continuity<br/>Freeze affected writes and reconcile"] -.-> BDB
   end
   subgraph uni["University operational boundary"]
     UI["University HTTPS ingress"]
     UA["University API instances"]
     UW["University worker instances"]
-    UDB[("University PostgreSQL<br/>Authoritative reads and writes")]
+    UDB[("University PostgreSQL<br/>Authoritative reads and writes<br/>Require proven commit continuity")]
     UI --> UA
     UA --> UDB
     UW --> UDB
+  UG["Unproven continuity<br/>Freeze affected writes and reconcile"] -.-> UDB
   end
   M[Mail provider]
   W --> BI

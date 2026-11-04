@@ -11,6 +11,7 @@ stateDiagram-v2
   note right of ACCEPTED
     Settlement and PAID commit with outcome and callback work.
   end note
-  note right of CLOSED
+  note right of QUEUED
     Changed fingerprint conflicts in any existing state.
+    Early close without terminal evidence returns 409 TOO_EARLY.
   end note

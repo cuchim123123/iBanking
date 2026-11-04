@@ -1,10 +1,19 @@
 sequenceDiagram
+  actor P as Customer
+  participant I as Banking API
   participant B as Banking worker
   participant U as University
-  participant I as Banking callback API
-  B->>B: Commit hold and dispatch intent
+  opt OTP email handoff fails or is unknown
+    I->>I: Challenge and verifier committed before send
+    I->>I: Crash before send or before delivery status update
+    P->>I: Read status and OTP expiry
+    I-->>P: Current attempt and delivery state
+    Note over P,I: Same-key replay does not resend the OTP.<br/>Use a fresh attempt after expiry or lock.
+  end
+  Note over B,U: For an authorized attempt with a committed hold
+  B->>B: Commit dispatch permission
   opt Banking crashes before submit
-    B->>B: Recover committed work and stable ID
+    B->>B: Recover work and pinned operation
   end
   B->>U: Submit immutable operation
   U->>U: Commit QUEUED and work

@@ -1,13 +1,15 @@
 sequenceDiagram
   actor P as Customer
-  participant B as Banking
-  participant U as University
+  participant B as Banking API
+  participant W as Banking worker
+  participant U as University API
+  participant D as University worker
   participant M as Email provider
   P->>B: Sign in and look up MSSV
   B->>U: GET canonical tuition by MSSV
   U-->>B: Obligation ID, version and full amount
   B-->>P: Tuition and available balance
-  P->>B: Initiate payment with terms and idempotency key
+  P->>B: Initiate with terms and idempotency key
   B->>U: Re-fetch canonical tuition
   B->>B: Commit attempt and OTP verifier
   B->>M: Request OTP delivery after commit
@@ -16,20 +18,24 @@ sequenceDiagram
   P->>B: Verify OTP with operation key
   B->>B: Consume OTP and commit authorization work
   B-->>P: 202 Processing and status URL
-  B->>U: Revalidate canonical obligation
-  B->>B: Commit guard, hold and immutable submission work
-  B->>U: PUT same bank and payment operation
+  W->>W: Claim committed authorization work
+  W->>U: Revalidate canonical obligation
+  U-->>W: Current obligation
+  W->>W: Commit guard, hold and immutable dispatch work
+  W->>W: Commit dispatch permission under attempt lock
+  W->>U: PUT stable operation and pinned envelope
   U->>U: Commit QUEUED and decision work
-  U-->>B: 202 and inquiry URL
-  U->>U: Commit terminal outcome and callback intent
-  U->>B: POST authenticated terminal callback
+  U-->>W: 202 and inquiry URL
+  D->>D: Claim decision work and commit terminal outcome + callback intent
+  D->>B: POST authenticated terminal callback
   B->>B: Commit inbox and finalization work
-  B-->>U: 204 acknowledgment
+  B-->>D: 204 acknowledgment
+  W->>W: Claim committed finalization work
   alt ACCEPTED
-    B->>B: Capture and commit journal, success and receipt intent
-    B->>M: Send success receipt
+    W->>W: Capture and commit journal, success and receipt work
+    W->>M: Send receipt from committed work
   else REJECTED or CLOSED
-    B->>B: Release and commit Failed
+    W->>W: Release and commit Failed
   end
   P->>B: GET payment status, balance and posted history
   B-->>P: Committed customer-visible result

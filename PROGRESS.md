@@ -89,3 +89,23 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 - Cross-checked ADR-0006, API boundaries, settlement and closure, ledger effects, the one-bank scope, and conditional Kafka/history infrastructure. Capacity and deployment sizing remain subject to production evidence.
 - Rendered all Mermaid sources with mmdc using docs/diagrams/mermaid-config.json, the use case with PlantUML SVG output, and both ERDs with Graphviz. DBML PostgreSQL export passed. Loaded and visually reviewed all 21 previews in Chromium, parsed all SVGs, checked 111 local links and ran git -c core.whitespace=-blank-at-eol diff --check. Runtime verification remains pending.
 - Next action: owner reviews the Phase 1 design package before scaffolding. Diagram changes and previews are local.
+
+### Independent technical diagram review
+
+- Verified GitHub main at 5629926. Added docs/architecture-diagrams-technical-review.md with prioritized findings, rejected claims, corrective actions and the production failover decision.
+- Refined the Banking ERD, payment and failure sequences, local transaction boundaries, University states, deployment, backpressure and optional projection views. Aligned API prose, persistence, OTP recovery, projection rationale and test plan. ADRs and OpenAPI schemas remain at the approved versions.
+- Verified PostgreSQL 16.15 in an isolated Docker probe: nextval left a rollback gap and a transactional payer cursor update rolled back. This did not exercise the application or failover.
+- Checks passed: Redocly lint for all three OpenAPI files, DBML PostgreSQL export, mmdc and Graphviz rendering of all eight changed previews, Chromium visual review and XML parsing of all 21 SVGs, 127 local links, and git -c core.whitespace=-blank-at-eol diff --check.
+- Phase 1 remains at owner review. Approve the production acknowledged-commit durability and failover policy before selecting production topology. Changes are local and runtime work remains pending.
+
+### Financial failover policy and PostgreSQL HA evaluation
+
+- Recorded owner approval in ADR-0007. Automatic failover requires preservation of acknowledged financial commits and reliable writer fencing. Unproven continuity suspends affected writes and outward workflow effects pending reconciliation.
+- Compared managed synchronous HA, self-managed strict synchronous HA, operator-led failover and asynchronous/PITR disaster recovery in docs/postgresql-ha-and-recovery-review.md. Added a recovery gate and fault-injection qualification cases. Linked the decision from the persistence, diagram review and test documents.
+- Verified local Markdown links and git -c core.whitespace=-blank-at-eol diff --check. HA, fencing and restore drills remain pending.
+- Next action: agree on hosting constraints, write-outage and recovery-time targets, and operational ownership before selecting a production topology. Phase 1 remains at design review.
+
+### Implementation authorization
+
+- Owner approved starting runtime implementation. The current scope uses two independent PostgreSQL databases, one per system. ADR-0007 remains a future production policy. HA, replication, automatic failover and production topology selection are outside this implementation.
+- Next action: Phase 2 foundation and database bootstrap, followed by the owner phase review.

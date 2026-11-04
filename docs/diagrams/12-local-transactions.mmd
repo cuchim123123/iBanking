@@ -7,7 +7,8 @@ sequenceDiagram
   end
   B->>B: B1 commit OTP consume, result and work
   B->>B: B2 commit hold, guard, envelope and work
-  B->>U: HTTPS submit after B2 commits
+  B->>B: B2a commit dispatch permission under attempt lock
+  B->>U: HTTPS submit after B2a commits
   U->>U: U1 commit queue operation and work
   U-->>B: 202 durable admission
   U->>U: U2 commit terminal outcome and callback work

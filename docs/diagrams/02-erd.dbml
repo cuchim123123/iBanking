@@ -30,6 +30,7 @@ Table bank.payments {
   status text [not null]
   dispatch_permitted_at timestamptz
   accept_until timestamptz
+  request_envelope text [note: 'Pinned serialized University payload after hold commit']
   request_fingerprint bytea
   outcome_evidence jsonb
   created_at timestamptz [not null]

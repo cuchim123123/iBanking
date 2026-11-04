@@ -1,13 +1,13 @@
 flowchart TB
-  subgraph rebuild["Projection build and recovery"]
-    A[("Authoritative Banking history")]
+  subgraph rebuild["Conditional projection build and recovery"]
+    A[("Banking PostgreSQL<br/>Posting, payer cursor and outbox co-commit")]
     E["Replay retained events or snapshot<br/>plus verified catch-up"]
-    P["Idempotent apply<br/>Track contiguous payer coverage"]
+    P["Apply idempotently<br/>Commit rows and contiguous coverage"]
     D[("Dedicated PostgreSQL projection")]
     A --> E --> P --> D
   end
   subgraph read["History query routing"]
-    C["Payer, required sequence<br/>and stable cursor"] --> G{"Coverage verified?"}
+    C["Payer, required sequence<br/>and stable cursor"] --> G{"Coverage verified<br/>in active generation?"}
     G -->|"Yes"| R["Serve projected page"]
     G -->|"Gap, outage or rebuild"| F["Serve whole page from authority"]
   end
