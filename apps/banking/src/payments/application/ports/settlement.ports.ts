@@ -1,4 +1,4 @@
-import type { Callback, OperationStatus, TerminalResult } from '../../../../../../packages/contracts/settlement';
+import type { OperationStatus, TerminalResult } from '../../../../../../packages/contracts/settlement';
 import type { TuitionResult } from '../../../tuition-lookup/application/ports/tuition-read.port';
 
 export interface HoldRequest {
@@ -15,18 +15,22 @@ export interface Dispatch {
   acceptUntil: Date;
 }
 
+export type EvidenceContext =
+  | { source: 'CALLBACK'; eventId: string }
+  | { source: 'INQUIRY' | 'EXPORT'; expectedPaymentId: string };
+
 export interface SettlementPort {
   awaitingHold(paymentId: string): Promise<HoldRequest | null>;
   failBeforeHold(paymentId: string, code: string): Promise<void>;
   reserve(paymentId: string): Promise<void>;
   permitDispatch(paymentId: string): Promise<Dispatch | null>;
-  apply(result: TerminalResult, callback?: Callback): Promise<boolean>;
+  apply(result: TerminalResult, context: EvidenceContext): Promise<boolean>;
   receipt(paymentId: string): Promise<{ email: string; amount: string } | null>;
 }
 
 export interface UniversitySettlementPort {
   lookupObligation(obligationId: string): Promise<TuitionResult>;
-  resolve(dispatch: Dispatch): Promise<OperationStatus | null>;
+  resolve(dispatch: Dispatch): Promise<{ result: OperationStatus | null; retryAfterMs?: number }>;
 }
 
 export interface ReceiptMailPort {

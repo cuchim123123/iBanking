@@ -5,6 +5,6 @@ export class ReceiveUniversityOutcomeHandler {
   constructor(private readonly settlement: SettlementPort) {}
 
   execute(callback: Callback): Promise<boolean> {
-    return this.settlement.apply(callback.result, callback);
+    return this.settlement.apply(callback.result, { source: 'CALLBACK', eventId: callback.eventId });
   }
 }

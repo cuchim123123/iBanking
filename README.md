@@ -1,6 +1,6 @@
 # iBanking Tuition Payment — Agent-Ready Specification Pack
 
-**Status:** Phase 6 settlement concurrency and recovery tests are ready for code review. Banking and University run independently with their own PostgreSQL databases.  
+**Status:** Phase 7 adds audited work recovery, terminal reconciliation and receipt fault tests. Banking and University run independently with their own PostgreSQL databases.  
 **Scope:** Simulated iBanking tuition-payment subsystem for TDTU, based on the three assignment screenshots and SOA Midterm Rubric (CS504070, Fall 2026).  
 **Required implementation style (user-imposed):** DDD, use-case-level CQRS, Clean/Hexagonal Architecture, SOLID, typed configuration and explicit service boundaries.
 
@@ -21,6 +21,7 @@
 13. [`docs/11-implementation-plan.md`](docs/11-implementation-plan.md) — phases, task dependencies, definitions of done.
 14. [`docs/12-rubric-traceability.md`](docs/12-rubric-traceability.md) — coverage matrix and score caps.
 15. [`PROGRESS.md`](PROGRESS.md) — implementation checkpoint, update after every completed unit.
+16. [`docs/13-operations-runbook.md`](docs/13-operations-runbook.md) — inspect stalled work, reconcile terminal results and re-drive work.
 
 ## Source hierarchy
 
@@ -78,6 +79,6 @@ Banking groups code into customer, tuition lookup and payment features. Universi
 
 ## Current work order
 
-Review Phase 6 before starting Phase 7 operational recovery and receipt testing. See the [fault-suite setup](docs/10-testing-and-demo.md#run-the-settlement-fault-suite) and the review checkpoint in [PROGRESS.md](PROGRESS.md).
+Review Phase 7 before starting Phase 8. See the [fault-suite setup](docs/10-testing-and-demo.md#run-the-settlement-fault-suite) and the review checkpoint in [PROGRESS.md](PROGRESS.md).
 
 **Not a promise of 10/10:** Rubric performance and the lecturer's judgment depend on the completed working system, correct demonstrations and defense of design.

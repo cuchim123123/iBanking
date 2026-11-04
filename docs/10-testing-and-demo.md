@@ -46,9 +46,12 @@ docker compose up --build --wait --wait-timeout 120
 pnpm seed:local
 pnpm test:integration
 pnpm test:settlement
+$env:PHASE7_CALLBACK_ATTEMPTS = '6'
+docker compose up --wait --wait-timeout 45 university
+pnpm test:operations
 ```
 
-Use a colon to separate the two `COMPOSE_FILE` paths on Linux or macOS. Run the two test commands sequentially because each controls service lifecycle. To repeat a subset, run `pnpm exec node --test --test-name-pattern='TC-CON' tests/settlement.test.mjs`.
+Use a colon to separate the two `COMPOSE_FILE` paths on Linux or macOS. Run the test commands sequentially because they control service lifecycle. The operations suite uses a shorter University callback budget to exercise exhaustion. Clear `PHASE7_CALLBACK_ATTEMPTS` and run the University service command again before repeating settlement tests. To repeat a subset, run `pnpm exec node --test --test-name-pattern='TC-CON' tests/settlement.test.mjs`.
 
 The Phase 6 override adds a local test proxy that drops requests or discards real responses. It uses a short acceptance window and retry budget. Tests use unique payer and obligation fixtures, hold PostgreSQL locks to prove overlap, and kill and restart the test Banking container at selected commit boundaries. The second worker connects only to its service's own database. Keep the fault override out of the normal demo and deployment configuration.
 
@@ -57,7 +60,7 @@ The Phase 6 override adds a local test proxy that drops requests or discards rea
 | Both required Banking races and independent University contention | Two PostgreSQL lock waiters, one covered hold, one University settlement, one journal and one posted history entry. No hold or dispatch work for the losing Banking attempt. |
 | Early close, delayed worker, decision cutoff, and in-flight rollback | The database clock is sampled after lock acquisition. Terminal acceptance or closure wins according to transaction order. A rolled-back decision leaves tuition OPEN. |
 | Crashes before hold commit, after dispatch permission, and during and after capture | Uncommitted Banking effects roll back together. Committed holds and pinned envelopes survive restart. Recovery applies one capture with the exact payer and offset amounts and one receipt intent. |
-| Lost admission response, callback, callback acknowledgment, and closure response | Inquiry and callback converge on one terminal effect. Invalid credentials and changed terminal payload are rejected. An overdue hold survives retry exhaustion and is released only after durable closure. The test reschedules the stalled fixture row directly until audited re-drive is implemented. |
+| Lost admission response, callback, callback acknowledgment, and closure response | Inquiry and callback converge on one terminal effect. Invalid credentials and changed terminal payload are rejected. An overdue hold survives retry exhaustion. Audited re-drive resumes inquiry and closure and funds release only after durable closure. |
 | Reclaimed lease, deadlock, OTP ownership, attempt limit and expiry | An expired claimant cannot acknowledge its replacement's work. PostgreSQL aborts a deadlocked transaction and the worker retries it. Cross-payer verification, a locked challenge, and a challenge that expires while waiting for its lock cannot authorize payment. |
 
-Pre-dispatch cancellation is a design-only path with no runtime entry point. Audited re-drive, durable evidence quarantine, reconciliation, and SMTP outage testing follow in Phase 7. Production HA and failover remain future work.
+The operations suite also exercises export pagination during a concurrent terminal commit, reconciliation after both inquiry and callback retry exhaustion, deduplicated evidence quarantine, persisted Retry-After, and receipt re-drive after an actual SMTP outage. Use the [operator runbook](13-operations-runbook.md) for command details. Pre-dispatch cancellation is a design-only path with no runtime entry point. Production HA and failover remain future work.

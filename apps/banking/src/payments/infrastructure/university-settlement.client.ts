@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { operationStatusSchema } from '../../../../../packages/contracts/settlement';
 import { SERVICE_CONFIG, type BankingConfig } from '../../../../../packages/runtime/config';
+import { checkRetryAfter, retryAfterMs } from '../../../../../packages/runtime/retry-after';
 import { UniversityTuitionClient } from '../../tuition-lookup/infrastructure/university-tuition.client';
 import type { Dispatch, UniversitySettlementPort } from '../application/ports/settlement.ports';
 
@@ -23,14 +24,15 @@ export class UniversitySettlementClient implements UniversitySettlementPort {
     const current = inquire.ok ? operationStatusSchema.parse(await inquire.json()) : null;
     if (!inquire.ok) {
       await inquire.body?.cancel();
+      checkRetryAfter(inquire);
       if (inquire.status !== 404) throw new Error('University inquiry unavailable');
     }
     if (current) {
+      if (current.outcome !== 'QUEUED') return { result: current };
       this.checkIdentity(dispatch, current);
-      if (current.outcome !== 'QUEUED') return current;
     }
     const due = Date.now() >= dispatch.acceptUntil.getTime();
-    if (!due && current) return current;
+    if (!due && current) return { result: current, retryAfterMs: retryAfterMs(inquire) };
     if (due) base.pathname += '/closure';
     const response = await fetch(base, {
       method: 'PUT', redirect: 'error', headers: { ...headers, 'content-type': 'application/json' },
@@ -39,15 +41,21 @@ export class UniversitySettlementClient implements UniversitySettlementPort {
     if (!response.ok) {
       if (due && response.status === 409) {
         const body: unknown = await response.json();
-        if (typeof body === 'object' && body !== null && 'code' in body && body.code === 'TOO_EARLY') return null;
+        if (typeof body === 'object' && body !== null && 'code' in body && body.code === 'TOO_EARLY') {
+          return { result: null, retryAfterMs: retryAfterMs(response) };
+        }
       } else {
         await response.body?.cancel();
       }
+      checkRetryAfter(response);
       throw new Error('University operation unavailable or conflicted');
     }
     const outcome = operationStatusSchema.parse(await response.json());
-    this.checkIdentity(dispatch, outcome);
-    return outcome;
+    if (outcome.outcome === 'QUEUED') {
+      this.checkIdentity(dispatch, outcome);
+      if (due) throw new Error('University closure returned a nonterminal result');
+    }
+    return { result: outcome, retryAfterMs: retryAfterMs(response) };
   }
 
   private checkIdentity(dispatch: Dispatch, result: ReturnType<typeof operationStatusSchema.parse>) {

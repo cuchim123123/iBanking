@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Inject, Param, Put, Res } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Inject, Param, Put, Query, Res } from '@nestjs/common';
 import { z } from 'zod';
 import { submissionSchema } from '../../../../../../packages/contracts/settlement';
 import { SERVICE_CONFIG, type UniversityConfig } from '../../../../../../packages/runtime/config';
@@ -6,6 +6,23 @@ import { apiError } from '../../../../../../packages/runtime/http-errors';
 import { validPartnerToken } from '../../../../../../packages/runtime/partner-identity';
 import { ConfirmationHandler } from '../../application/commands/confirmation.handler';
 import { ConfirmationStatusHandler } from '../../application/queries/confirmation-status.handler';
+import { TerminalExportHandler, type ExportPosition } from '../../application/queries/terminal-export.handler';
+
+const positionSchema = z.string().regex(/^(0|[1-9][0-9]{0,18})$/)
+  .pipe(z.string().refine(value => BigInt(value) <= 9_223_372_036_854_775_807n));
+const cursorSchema = z.tuple([z.literal(1), z.string(), positionSchema, positionSchema]);
+const limitSchema = z.string().regex(/^[1-9][0-9]{0,2}$/).transform(Number).pipe(z.number().max(100));
+
+function decodeCursor(value: unknown, bankId: string): ExportPosition {
+  try {
+    const encoded = z.string().max(512).regex(/^[A-Za-z0-9_-]+$/).parse(value);
+    const [, scope, upper, after] = cursorSchema.parse(JSON.parse(Buffer.from(encoded, 'base64url').toString()));
+    if (scope === bankId && BigInt(after) <= BigInt(upper)) return { upper, after };
+  } catch {
+    // All malformed cursors use the same partner error.
+  }
+  throw apiError(400, 'VALIDATION_ERROR', 'Invalid export cursor');
+}
 
 interface ResponseControl {
   status(code: number): void;
@@ -15,6 +32,7 @@ interface ResponseControl {
 @Controller('v1/banks/:bankId/tuition-confirmations')
 export class ConfirmationController {
   constructor(private readonly command: ConfirmationHandler, private readonly query: ConfirmationStatusHandler,
+    private readonly terminalExport: TerminalExportHandler,
     @Inject(SERVICE_CONFIG) private readonly config: UniversityConfig) {}
 
   @Put(':paymentId')
@@ -45,11 +63,29 @@ export class ConfirmationController {
     return result;
   }
 
-  private authorize(bankId: string, paymentId: string, auth: string | undefined) {
+  @Get()
+  async exportResults(@Param('bankId') bankId: string, @Headers('authorization') auth: string | undefined,
+    @Query('cursor') cursor: unknown, @Query('limit') rawLimit: unknown) {
+    this.authorizeBank(bankId, auth);
+    const limit = limitSchema.safeParse(rawLimit ?? '50');
+    if (!limit.success) throw apiError(400, 'VALIDATION_ERROR', 'Invalid export page size');
+    const position = cursor === undefined ? null : decodeCursor(cursor, bankId);
+    const { items, nextPosition } = await this.terminalExport.execute(bankId, position, limit.data);
+    const nextCursor = nextPosition
+      ? Buffer.from(JSON.stringify([1, bankId, nextPosition.upper, nextPosition.after])).toString('base64url')
+      : null;
+    return { items, nextCursor };
+  }
+
+  private authorizeBank(bankId: string, auth: string | undefined) {
     if (!validPartnerToken(auth, this.config.BANK_PARTNER_TOKEN)) {
       throw apiError(401, 'UNAUTHENTICATED', 'Banking partner credentials required');
     }
     if (bankId !== this.config.PARTNER_BANK_ID) throw apiError(403, 'FORBIDDEN', 'Unknown Banking partner');
+  }
+
+  private authorize(bankId: string, paymentId: string, auth: string | undefined) {
+    this.authorizeBank(bankId, auth);
     const id = z.uuid().safeParse(paymentId);
     if (!id.success) throw apiError(400, 'VALIDATION_ERROR', 'Invalid payment ID');
     return id.data.toLowerCase();

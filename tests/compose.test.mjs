@@ -28,8 +28,8 @@ test('independent PostgreSQL databases contain only their own initial migrations
   const tables = "SELECT coalesce(to_regclass('customers')::text, '-') || ':' || coalesce(to_regclass('students')::text, '-')";
   assert.equal(sql('banking-db', tables), 'customers:-');
   assert.equal(sql('university-db', tables), '-:students');
-  assert.equal(sql('banking-db', 'SELECT name FROM schema_migrations ORDER BY name'), ['0001_customers.sql', '0002_accounts.sql', '0003_payment_authorization.sql', '0004_settlement.sql'].join('\n'));
-  assert.equal(sql('university-db', 'SELECT name FROM schema_migrations ORDER BY name'), ['0001_students.sql', '0002_obligations.sql', '0003_confirmation.sql'].join('\n'));
+  assert.equal(sql('banking-db', 'SELECT name FROM schema_migrations ORDER BY name'), ['0001_customers.sql', '0002_accounts.sql', '0003_payment_authorization.sql', '0004_settlement.sql', '0005_operations.sql'].join('\n'));
+  assert.equal(sql('university-db', 'SELECT name FROM schema_migrations ORDER BY name'), ['0001_students.sql', '0002_obligations.sql', '0003_confirmation.sql', '0004_operations.sql'].join('\n'));
 });
 
 test('web shell and Mailpit are reachable', async () => {
@@ -55,7 +55,7 @@ test('Banking stays ready when University is down and recovers after restart', a
   const recovered = await request('banking', '/health/university');
   assert.equal(recovered.status, 200);
   assert.deepEqual(await recovered.json(), { status: 'ok' });
-  assert.equal(sql('university-db', 'SELECT count(*) FROM schema_migrations'), '3');
+  assert.equal(sql('university-db', 'SELECT count(*) FROM schema_migrations'), '4');
 });
 
 test('seeded login, account reads and authoritative tuition lookup work through the web proxy', async () => {

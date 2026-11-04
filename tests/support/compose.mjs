@@ -34,11 +34,12 @@ export async function eventually(check, description = 'Expected committed state 
 }
 
 // Use a psql command marker so the test starts only after the transaction holds its lock.
-export async function withSqlBarrier(service, statements, run) {
+export async function withSqlBarrier(service, statements, run, { commit = false } = {}) {
   const child = spawn('docker', ['compose', '--env-file', '.env', 'exec', '-T', service, 'sh', '-c', psql],
     { stdio: ['pipe', 'pipe', 'inherit'], timeout: 60_000 });
   const exited = once(child, 'exit');
   const lines = createInterface({ input: child.stdout });
+  let finish = 'ROLLBACK';
   try {
     const marker = async () => {
       for await (const line of lines) {
@@ -52,8 +53,9 @@ export async function withSqlBarrier(service, statements, run) {
     // Breaking a readline iterator closes the reader, so retain a data listener for psql's remaining output.
     child.stdout.resume();
     await run();
+    if (commit) finish = 'COMMIT';
   } finally {
-    if (!child.stdin.destroyed) child.stdin.end('ROLLBACK;\n');
+    if (!child.stdin.destroyed) child.stdin.end(finish + ';\n');
     const [code] = await exited;
     assert.equal(code, 0, 'PostgreSQL barrier process');
     lines.close();
@@ -62,4 +64,9 @@ export async function withSqlBarrier(service, statements, run) {
 
 export function restart(service) {
   compose('up', '-d', '--wait', '--wait-timeout', '25', service);
+}
+
+export function operations(service, ...args) {
+  const app = service === 'banking' ? 'banking' : 'university-tuition';
+  return JSON.parse(compose('exec', '-T', service, 'node', 'dist/apps/' + app + '/src/ops.js', ...args));
 }

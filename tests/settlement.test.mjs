@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { afterEach, before, test } from 'node:test';
-import { compose, endpoint, eventually, restart, sql, withSqlBarrier } from './support/compose.mjs';
+import { compose, endpoint, eventually, operations, restart, sql, withSqlBarrier } from './support/compose.mjs';
 import { obligationFixture, payerFixture, paymentClient, paymentFixture } from './support/payments.mjs';
 
 const callbackPath = '/internal/v1/university/tuition-outcomes';
@@ -359,7 +359,7 @@ test('Banking crash during journal posting rolls back the capture and recovers f
 
 function sendCallback(message, token = partner.UNIVERSITY_CALLBACK_TOKEN) {
   return fetch(endpoint('banking', callbackPath), {
-    method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', connection: 'close' },
     body: JSON.stringify(message), signal: AbortSignal.timeout(5000),
   });
 }
@@ -450,10 +450,13 @@ test('a University outage past the cutoff retains funds until authoritative clos
   assert.equal((await status.json()).status, 'PROCESSING');
   assert.equal((await requestUniversity(id)).status, 404);
 
-  // Phase 7 will expose an audited re-drive. Here only the fixture's stalled work is rescheduled.
   await fault(inquiry, 'forward');
-  sql(bankDb, `UPDATE outbox SET status = 'PENDING', attempts = 0, next_attempt_at = clock_timestamp()
-    WHERE payment_id = '${id}' AND operation = 'RESOLVE' AND status = 'STALLED'`);
+  const workId = sql(bankDb, `SELECT id FROM outbox WHERE payment_id = '${id}' AND operation = 'RESOLVE'`);
+  assert.ok(operations('banking', 'status').overdue.some(item =>
+    item.paymentId === id && item.workId === workId && item.workStatus === 'STALLED'));
+  assert.deepEqual(operations('banking', 'redrive', workId, 'fault-suite', 'University connectivity restored'),
+    { workId, rescheduled: true });
+  assert.equal(sql(bankDb, `SELECT actor FROM work_redrives WHERE work_id = '${workId}'`), 'fault-suite');
   await eventually(() => state(id) === 'FAILED:ACCEPTANCE_WINDOW_ELAPSED');
   assert.equal((await control('GET'))[close].droppedResponses, 1);
   assert.equal(balance(payment.accountId), '1000000:0');

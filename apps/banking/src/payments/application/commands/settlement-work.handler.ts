@@ -7,7 +7,7 @@ export class SettlementWorkHandler {
     private readonly mail: ReceiptMailPort,
   ) {}
 
-  async execute(item: { payment_id: string; operation: string }): Promise<'done' | 'waiting'> {
+  async execute(item: { payment_id: string; operation: string }): Promise<'done' | 'waiting' | { retryAfterMs: number }> {
     const id = item.payment_id;
     if (item.operation === 'RECEIPT') {
       const receipt = await this.store.receipt(id);
@@ -35,9 +35,13 @@ export class SettlementWorkHandler {
 
     const dispatch = await this.store.permitDispatch(id);
     if (!dispatch) return 'done';
-    const outcome = await this.university.resolve(dispatch);
-    if (!outcome || outcome.outcome === 'QUEUED') return 'waiting';
-    if (!await this.store.apply(outcome)) throw new Error('University evidence conflicts with payment');
+    const { result: outcome, retryAfterMs } = await this.university.resolve(dispatch);
+    if (!outcome || outcome.outcome === 'QUEUED') {
+      return retryAfterMs === undefined ? 'waiting' : { retryAfterMs };
+    }
+    if (!await this.store.apply(outcome, { source: 'INQUIRY', expectedPaymentId: id })) {
+      throw new Error('University evidence conflicts with payment');
+    }
     return 'done';
   }
 }

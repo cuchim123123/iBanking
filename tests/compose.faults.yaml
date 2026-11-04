@@ -13,6 +13,7 @@ services:
       BANKING_BASE_URL: http://settlement-proxy:${PHASE6_PROXY_PORT:?Set PHASE6_PROXY_PORT}
       DATABASE_TIMEOUT_MS: 15000
       WORK_LEASE_MS: 5000
+      WORK_ATTEMPT_LIMIT: ${PHASE7_CALLBACK_ATTEMPTS:-20}
       WORK_POLL_MS: 200
   settlement-proxy:
     image: ${NODE_IMAGE:?Set NODE_IMAGE}

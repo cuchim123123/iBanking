@@ -20,7 +20,9 @@ async function handle(request, response) {
   if (path === '/__faults') {
     if (method === 'POST') {
       const { key, mode } = JSON.parse(body);
-      if (!['drop-request', 'drop-response', 'forward'].includes(mode)) throw new Error('Invalid fault mode');
+      if (!['drop-request', 'drop-response', 'drop-terminal', 'overloaded', 'forward'].includes(mode)) {
+        throw new Error('Invalid fault mode');
+      }
       const rule = rules.get(key) ?? { received: 0, droppedRequests: 0, droppedResponses: 0, statuses: [] };
       rules.set(key, { ...rule, mode });
     }
@@ -38,6 +40,11 @@ async function handle(request, response) {
     response.destroy();
     return;
   }
+  if (rule?.mode === 'overloaded') {
+    response.writeHead(503, { 'retry-after': '5' });
+    response.end();
+    return;
+  }
   const upstream = await fetch(new URL(path, target), {
     method, headers: {
       ...(request.headers.authorization && { authorization: request.headers.authorization }),
@@ -46,7 +53,8 @@ async function handle(request, response) {
   });
   const payload = Buffer.from(await upstream.arrayBuffer());
   if (rule) rule.statuses.push(upstream.status);
-  if (rule?.mode === 'drop-response') {
+  const terminal = rule?.mode === 'drop-terminal' && upstream.ok && JSON.parse(payload).outcome !== 'QUEUED';
+  if (rule?.mode === 'drop-response' || terminal) {
     rule.droppedResponses++;
     response.destroy();
     return;

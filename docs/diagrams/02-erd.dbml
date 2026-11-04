@@ -106,6 +106,7 @@ Table university.confirmation_operations {
   request_envelope jsonb [not null]
   outcome text [not null, note: 'QUEUED or immutable terminal']
   result jsonb
+  export_position bigint [note: 'Assigned at terminal publication under bank-scoped transaction lock']
   indexes {
     (bank_id, payment_id) [pk]
   }
@@ -149,3 +150,41 @@ Table university.work {
   }
 }
 Ref: university.work.(bank_id, payment_id) > university.confirmation_operations.(bank_id, payment_id)
+
+Table bank.settlement_quarantine {
+  digest text [pk]
+  payment_id uuid [not null, note: 'May refer to evidence for an unknown payment']
+  source text [not null]
+  reason text [not null]
+  event_id uuid
+  evidence jsonb [not null]
+  recorded_at timestamptz [not null]
+}
+
+Table bank.work_redrives {
+  id uuid [pk]
+  work_id uuid [not null, ref: > bank.outbox.id]
+  actor text [not null]
+  reason text [not null]
+  previous_attempts integer [not null]
+  recorded_at timestamptz [not null]
+}
+
+Table university.work_redrives {
+  id uuid [pk]
+  work_id uuid [not null, ref: > university.work.id]
+  actor text [not null]
+  reason text [not null]
+  previous_attempts integer [not null]
+  recorded_at timestamptz [not null]
+}
+
+Table bank.reconciliation_pages {
+  id uuid [pk]
+  actor text [not null]
+  input_cursor text
+  next_cursor text
+  matched integer [not null]
+  quarantined integer [not null]
+  recorded_at timestamptz [not null]
+}

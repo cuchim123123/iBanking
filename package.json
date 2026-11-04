@@ -13,7 +13,8 @@
     "lint": "eslint .",
     "test": "pnpm build:services && node --test tests/config.test.mjs tests/customer-tuition.test.mjs tests/otp.test.mjs",
     "test:integration": "node --test tests/compose.test.mjs",
-    "test:settlement": "node --test tests/settlement.test.mjs"
+    "test:settlement": "node --test tests/settlement.test.mjs",
+    "test:operations": "node --test tests/operations.test.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^11",

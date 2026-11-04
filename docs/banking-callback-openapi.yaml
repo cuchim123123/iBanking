@@ -24,7 +24,7 @@
             "description": "Durably recorded or identical replay"
           },
           "409": {
-            "description": "Event identity or request mismatch",
+            "description": "Conflicting authenticated terminal evidence was quarantined for review",
             "content": {
               "application/json": {
                 "schema": {

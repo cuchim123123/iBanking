@@ -26,6 +26,9 @@ export const operationStatusSchema = z.union([
 ]);
 
 export const callbackSchema = z.strictObject({ eventId: z.uuid(), result: terminalSchema });
+export const terminalPageSchema = z.strictObject({
+  items: z.array(terminalSchema).max(100), nextCursor: z.string().min(1).max(512).nullable(),
+});
 
 export type Submission = z.infer<typeof submissionSchema>;
 export type TerminalResult = z.infer<typeof terminalSchema>;

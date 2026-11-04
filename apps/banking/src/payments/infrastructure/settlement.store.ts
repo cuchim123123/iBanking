@@ -1,16 +1,18 @@
-import { randomUUID } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
+import { createHash, randomUUID } from 'node:crypto';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { PoolClient } from 'pg';
-import type { Callback, Submission, TerminalResult } from '../../../../../packages/contracts/settlement';
+import type { Submission, TerminalResult } from '../../../../../packages/contracts/settlement';
 import { SERVICE_CONFIG, type BankingConfig } from '../../../../../packages/runtime/config';
 import { submissionFingerprint } from '../../../../../packages/runtime/partner-identity';
 import { Postgres } from '../../../../../packages/runtime/postgres';
-import type { Dispatch, HoldRequest, SettlementPort } from '../application/ports/settlement.ports';
+import type { Dispatch, EvidenceContext, HoldRequest, SettlementPort } from '../application/ports/settlement.ports';
 
 type Payment = HoldRequest & { status: string; accountId: string; fingerprint: string | null; dispatchPermitted: boolean };
 
 @Injectable()
 export class SettlementStore implements SettlementPort {
+  private readonly logger = new Logger(SettlementStore.name);
+
   constructor(private readonly db: Postgres, @Inject(SERVICE_CONFIG) private readonly config: BankingConfig) {}
 
   async awaitingHold(paymentId: string): Promise<HoldRequest | null> {
@@ -77,26 +79,34 @@ export class SettlementStore implements SettlementPort {
     return row ?? null;
   }
 
-  async apply(result: TerminalResult, callback?: Callback): Promise<boolean> {
-    if (result.bankId !== this.config.PARTNER_BANK_ID) return false;
+  async apply(result: TerminalResult, context: EvidenceContext): Promise<boolean> {
+    const paymentId = context.source === 'CALLBACK' ? result.paymentId : context.expectedPaymentId;
+    const eventId = context.source === 'CALLBACK' ? context.eventId : null;
     return this.db.transaction(async client => {
-      const payment = await this.lockPayment(client, result.paymentId);
-      if (!payment || !payment.dispatchPermitted || payment.fingerprint !== result.requestFingerprint) return false;
+      const reject = (reason: string) => this.quarantine(client, paymentId, context.source, reason, eventId, result);
+      if (result.bankId !== this.config.PARTNER_BANK_ID || result.paymentId !== paymentId) return reject('IDENTITY_MISMATCH');
+      const payment = await this.lockPayment(client, paymentId);
+      if (!payment) return reject('PAYMENT_MISSING');
+      if (!payment.dispatchPermitted) return reject('DISPATCH_NOT_PERMITTED');
+      if (payment.fingerprint !== result.requestFingerprint) return reject('FINGERPRINT_MISMATCH');
 
       if (payment.status !== 'AWAITING_UNIVERSITY') {
         const { rows: [evidence] } = await client.query<{ matches: boolean }>(
           'SELECT outcome_evidence = $2::jsonb AS matches FROM payments WHERE id = $1', [result.paymentId, result],
         );
-        if (!evidence.matches) return false;
+        if (!evidence.matches) return reject('TERMINAL_MISMATCH');
       }
-      if (callback && !await this.recordCallback(client, callback)) return false;
-      if (payment.status !== 'AWAITING_UNIVERSITY') return true;
+      if (eventId && !await this.recordCallback(client, eventId, result)) return reject('EVENT_ID_CONFLICT');
+      if (payment.status !== 'AWAITING_UNIVERSITY') {
+        await this.completeResolve(client, paymentId);
+        return true;
+      }
 
       const { rows: [hold] } = await client.query<{ amount: string }>(
         "SELECT amount_vnd::text AS amount FROM holds WHERE payment_id = $1 AND status = 'ACTIVE' FOR UPDATE",
         [result.paymentId],
       );
-      if (!hold || hold.amount !== payment.amountVnd) throw new Error('Payment has no matching active hold');
+      if (!hold || hold.amount !== payment.amountVnd) return reject('HOLD_MISMATCH');
 
       const accepted = result.outcome === 'ACCEPTED';
       if (accepted) {
@@ -106,7 +116,7 @@ export class SettlementStore implements SettlementPort {
           'UPDATE accounts SET reserved_vnd = reserved_vnd - $2 WHERE id = $1 AND reserved_vnd >= $2',
           [payment.accountId, hold.amount],
         );
-        if (released.rowCount !== 1) throw new Error('Hold is not covered');
+        if (released.rowCount !== 1) return reject('HOLD_NOT_COVERED');
         await client.query('DELETE FROM obligation_guards WHERE payment_id = $1', [result.paymentId]);
       }
       await client.query('UPDATE holds SET status = $2, resolved_at = clock_timestamp() WHERE payment_id = $1',
@@ -116,6 +126,7 @@ export class SettlementStore implements SettlementPort {
         [result.paymentId, accepted ? 'SUCCEEDED' : 'FAILED', result.outcome === 'ACCEPTED' ? null : result.code, result],
       );
       if (accepted) await this.enqueue(client, result.paymentId, 'RECEIPT');
+      await this.completeResolve(client, paymentId);
       return true;
     });
   }
@@ -128,14 +139,26 @@ export class SettlementStore implements SettlementPort {
     return row ?? null;
   }
 
-  private async recordCallback(client: PoolClient, callback: Callback): Promise<boolean> {
+  private async quarantine(client: PoolClient, paymentId: string, source: EvidenceContext['source'],
+    reason: string, eventId: string | null, evidence: TerminalResult): Promise<false> {
+    const digest = createHash('sha256').update(JSON.stringify([paymentId, source, reason, eventId, evidence])).digest('hex');
+    const { rowCount } = await client.query(
+      `INSERT INTO settlement_quarantine (digest, payment_id, source, reason, event_id, evidence)
+       VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (digest) DO NOTHING`,
+      [digest, paymentId, source, reason, eventId, evidence],
+    );
+    if (rowCount) this.logger.error({ event: 'settlement_evidence_quarantined', paymentId, source, reason });
+    return false;
+  }
+
+  private async recordCallback(client: PoolClient, eventId: string, result: TerminalResult): Promise<boolean> {
     await client.query(
       'INSERT INTO university_inbox (event_id, payment_id, evidence) VALUES ($1, $2, $3) ON CONFLICT (event_id) DO NOTHING',
-      [callback.eventId, callback.result.paymentId, callback.result],
+      [eventId, result.paymentId, result],
     );
     const { rows: [{ matches }] } = await client.query<{ matches: boolean }>(
       'SELECT evidence = $2::jsonb AS matches FROM university_inbox WHERE event_id = $1',
-      [callback.eventId, callback.result],
+      [eventId, result],
     );
     return matches;
   }
@@ -153,6 +176,13 @@ export class SettlementStore implements SettlementPort {
   private async fail(client: PoolClient, paymentId: string, code: string) {
     await client.query("UPDATE payments SET status = 'FAILED', failure_code = $2, completed_at = clock_timestamp() WHERE id = $1",
       [paymentId, code]);
+  }
+
+  private async completeResolve(client: PoolClient, paymentId: string) {
+    await client.query(
+      `UPDATE outbox SET status = 'DONE', lease_until = NULL, claim_token = NULL
+       WHERE payment_id = $1 AND operation = 'RESOLVE' AND status <> 'DONE'`, [paymentId],
+    );
   }
 
   private async enqueue(client: PoolClient, paymentId: string, operation: 'RESOLVE' | 'RECEIPT') {

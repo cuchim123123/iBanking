@@ -1,8 +1,8 @@
 # Implementation Progress
 
-**Current phase:** Phase 6 complete, awaiting owner code review.
+**Current phase:** Phase 7 complete, awaiting owner code review.
 
-The owner approved the hold-first, asynchronous University workflow, bounded University acceptance with durable closure, and evidence-gated Kafka and history projection. ADR-0006 is the active workflow ADR. Phase 7 operational recovery and receipt testing follows owner review of the Phase 6 results.
+The owner approved the hold-first, asynchronous University workflow, bounded University acceptance with durable closure, and evidence-gated Kafka and history projection. ADR-0006 is the active workflow ADR. Phase 8 web completion, demo evidence and benchmark follows owner review of Phase 7.
 
 ## Task log
 
@@ -162,3 +162,13 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 - Touched `tests/settlement.test.mjs`, `tests/compose.faults.yaml`, `tests/compose.test.mjs`, the four helpers in `tests/support/`, `package.json`, `README.md` and `docs/10-testing-and-demo.md`.
 - Verification passed: `pnpm lint`, `pnpm typecheck`, `pnpm test` (6), `pnpm build`, `docker compose config --quiet`, `docker compose up --build --wait --wait-timeout 120`, `pnpm seed:local`, `pnpm test:settlement` (17) and `pnpm test:integration` (8). Repeated the fault checks across isolated projects, including a fresh build with both databases empty before seeding. The build reported existing Zod annotation warnings.
 - The fault suite uses a shorter test acceptance window, a controlled lease expiry and a direct reschedule of one stalled fixture row. Phase 7 still needs audited re-drive, durable evidence quarantine, terminal export and reconciliation, and email delivery fault testing. Pre-dispatch cancellation has no runtime entry point. No new business decision is pending.
+
+### Phase 7 — Operational recovery and receipt delivery
+
+- University exports authenticated terminal results through stable snapshot pages. A bank-scoped PostgreSQL transaction lock orders final publication, and a fresh scan includes decisions committed after a prior scan began. The migration backfilled unique positions for all 18 terminal records on the existing test stack.
+- Banking applies exported evidence through the same guarded settlement transaction as callbacks and inquiry. It closes redundant resolve work on a matched terminal result, and stores conflicting evidence with deduplication and an incident log. A page records the operator and its match and quarantine counts.
+- Both services have local `ops status` and `ops redrive` commands. Banking also has `ops reconcile`. Re-drive commits its audit row with the queue update. Banking reports overdue holds and recent conflicts. The platform shell authenticates operators and the commands record the supplied actor label. Retry-After hints on supported partner responses are bounded by configuration and persisted in the work schedule.
+- Changed both service migrations and recovery adapters, the shared work runner and CLI, configuration, partner contracts, ERDs, runbook and PostgreSQL suites. The fault suite uses the audited command in place of its prior direct SQL requeue.
+- Verification passed: `pnpm lint`, `pnpm typecheck`, `pnpm test` (6), `pnpm build`, `docker compose config --quiet`, `docker compose up --build --wait --wait-timeout 120`, `pnpm seed:local`, `pnpm test:operations` (4), `pnpm test:settlement` (17), and `pnpm test:integration` (8). The real PostgreSQL runs covered a fresh setup and an upgrade from Phase 6 data. Redocly lint of all three contracts, DBML PostgreSQL export, Graphviz rendering and SVG XML parsing also passed.
+- The fault runs separated the University callback exhaustion budget from the normal settlement regression budget and used fresh HTTP connections for direct callback replay. Final runs verified a stable export during concurrent commits, recovery after lost delivery, repeat reconciliation and deduplicated quarantine, a persisted retry hint, and one receipt after an audited SMTP re-drive. The duplicate receipt re-drive was rejected.
+- Remaining operational work includes platform alert delivery, load-based admission thresholds and production topology. Receipt delivery can still repeat after an ambiguous SMTP acknowledgment. Review Phase 7 before starting Phase 8.

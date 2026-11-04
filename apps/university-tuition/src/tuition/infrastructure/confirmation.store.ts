@@ -128,11 +128,11 @@ export class ConfirmationStore implements ConfirmationPort, ConfirmationReadPort
   private async finish(client: PoolClient, bankId: string, paymentId: string, requestFingerprint: string,
     now: Date, decision: Decision): Promise<TerminalResult> {
     const result = { ...decision, bankId, paymentId, requestFingerprint, recordedAt: now.toISOString() };
+    await this.enqueue(client, bankId, paymentId, 'CALLBACK');
     await client.query(
       'UPDATE confirmation_operations SET outcome = $3, result = $4 WHERE bank_id = $1 AND payment_id = $2',
       [bankId, paymentId, result.outcome, result],
     );
-    await this.enqueue(client, bankId, paymentId, 'CALLBACK');
     return result;
   }
 }

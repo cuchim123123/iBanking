@@ -7,6 +7,7 @@ export const serviceSchema = z.object({
   WORK_LEASE_MS: z.coerce.number().int().positive(),
   WORK_ATTEMPT_LIMIT: z.coerce.number().int().positive(),
   WORK_INQUIRY_MS: z.coerce.number().int().positive(),
+  WORK_MAX_RETRY_AFTER_MS: z.coerce.number().int().min(1000).max(900_000).default(60_000),
   BANK_PARTNER_TOKEN: z.string().min(32).regex(/^[A-Za-z0-9._~-]+$/),
   PORT: z.coerce.number().int().min(1).max(65_535),
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),

@@ -11,11 +11,18 @@ import { ConfirmationStatusHandler } from './application/queries/confirmation-st
 import { ConfirmationStore } from './infrastructure/confirmation.store';
 import { BankingCallbackClient } from './infrastructure/banking-callback.client';
 import { ConfirmationController } from './interfaces/http/confirmation.controller';
+import { TerminalExportHandler } from './application/queries/terminal-export.handler';
+import { TerminalExportDao } from './infrastructure/terminal-export.dao';
 
 @Module({
   controllers: [TuitionController, ConfirmationController],
   providers: [
-    ObligationDao, ConfirmationStore, BankingCallbackClient,
+    ObligationDao, ConfirmationStore, BankingCallbackClient, TerminalExportDao,
+    {
+      provide: TerminalExportHandler,
+      useFactory: (dao: TerminalExportDao) => new TerminalExportHandler(dao),
+      inject: [TerminalExportDao],
+    },
     ...[ConfirmationHandler, ConfirmationStatusHandler].map(handler => ({
       provide: handler,
       useFactory: (store: ConfirmationStore) => new handler(store),

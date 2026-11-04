@@ -494,7 +494,7 @@
         "summary": "Read bank-scoped terminal results through a stable export cursor",
         "responses": {
           "200": {
-            "description": "Terminal results ordered by a stable export cursor",
+            "description": "Terminal results ordered by publication position. The first page fixes a snapshot boundary. Pass nextCursor until null and omit cursor to begin a fresh scan.",
             "content": {
               "application/json": {
                 "schema": {
