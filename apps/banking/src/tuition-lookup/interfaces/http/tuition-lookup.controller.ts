@@ -1,28 +1,26 @@
-import { Controller, Get, Headers, Param } from '@nestjs/common';
-import { studentIdSchema } from '../../../../../../packages/contracts/tuition';
-import { apiError } from '../../../../../../packages/runtime/http-errors';
-import { Authentication } from '../../../customers/infrastructure/authentication';
-import { authenticatedPayer } from '../../../customers/interfaces/http/payer';
+import { Controller, Get, Param, UseGuards } from '@nestjs/common';
+import { studentIdSchema } from '@ibanking/contracts/tuition';
+import { apiError } from '@ibanking/runtime/http-errors';
+import { ZodValidationPipe } from '@ibanking/runtime/zod-validation.pipe';
+import { JwtAuthGuard } from '../../../customers/interfaces/http/jwt-auth.guard';
 import { TuitionQueryHandler } from '../../application/queries/tuition-query.handler';
 
 @Controller('api/v1/students')
+@UseGuards(JwtAuthGuard)
 export class TuitionLookupController {
-  constructor(
-    private readonly tuition: TuitionQueryHandler,
-    private readonly auth: Authentication,
-  ) {}
+  constructor(private readonly tuition: TuitionQueryHandler) {}
 
   @Get(':studentId/tuition')
-  async lookup(@Param('studentId') studentId: string, @Headers('authorization') authorization?: string) {
-    await authenticatedPayer(this.auth, authorization);
-    const input = studentIdSchema.safeParse(studentId);
-    if (!input.success) throw apiError(400, 'VALIDATION_ERROR', 'Enter a valid student ID');
-    const result = await this.tuition.execute(input.data);
+  async lookup(
+    @Param('studentId', new ZodValidationPipe(studentIdSchema, 'Enter a valid student ID'))
+    studentId: string,
+  ) {
+    const result = await this.tuition.execute(studentId);
     if (result.kind === 'unavailable') {
       throw apiError(503, 'DEPENDENCY_UNAVAILABLE', 'Tuition lookup is temporarily unavailable');
     }
-    if (result.kind === 'missing') throw apiError(404, result.code, 'Student or tuition obligation not found');
+    if (result.kind === 'missing')
+      throw apiError(404, result.code, 'Student or tuition obligation not found');
     return result.tuition;
   }
-
 }

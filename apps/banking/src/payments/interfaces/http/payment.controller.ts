@@ -1,23 +1,68 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Post, Query, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ExecutionContext,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Query,
+  Res,
+  UseGuards,
+  createParamDecorator,
+} from '@nestjs/common';
 import { z } from 'zod';
-import { apiError } from '../../../../../../packages/runtime/http-errors';
-import { studentIdSchema } from '../../../../../../packages/contracts/tuition';
-import { InitiatePaymentCommand } from '../../application/commands/initiate-payment/initiate-payment.command';
-import { InitiatePaymentHandler } from '../../application/commands/initiate-payment/initiate-payment.handler';
-import { VerifyOtpCommand } from '../../application/commands/verify-otp/verify-otp.command';
-import { VerifyOtpHandler } from '../../application/commands/verify-otp/verify-otp.handler';
+import { apiError } from '@ibanking/runtime/http-errors';
+import { ZodValidationPipe } from '@ibanking/runtime/zod-validation.pipe';
+import { studentIdSchema } from '@ibanking/contracts/tuition';
+import {
+  InitiatePaymentCommand,
+  InitiatePaymentHandler,
+  VerifyOtpCommand,
+  VerifyOtpHandler,
+} from '../../application/commands';
 import type { Failure, PaymentError } from '../../application/ports/payment.ports';
-import { Authentication } from '../../../customers/infrastructure/authentication';
 import { PaymentHistoryHandler } from '../../application/queries/payment-history.handler';
 import { PaymentStatusHandler } from '../../application/queries/payment-status.handler';
-import { authenticatedPayer } from '../../../customers/interfaces/http/payer';
+import { CurrentUser } from '../../../customers/interfaces/http/current-user.decorator';
+import { JwtAuthGuard } from '../../../customers/interfaces/http/jwt-auth.guard';
+
+export const IdempotencyKey = createParamDecorator(
+  (_data: unknown, ctx: ExecutionContext): string => {
+    const request = ctx.switchToHttp().getRequest();
+    return request.headers?.['idempotency-key'];
+  },
+);
 
 const initiateSchema = z.strictObject({
-  invoiceId: z.uuid(), studentId: studentIdSchema, acceptedTermsVersion: z.string().min(1).max(64),
+  invoiceId: z.uuid(),
+  studentId: studentIdSchema,
+  acceptedTermsVersion: z.string().min(1).max(64),
 });
+type InitiatePaymentDto = z.infer<typeof initiateSchema>;
+
 const verificationSchema = z.strictObject({ otp: z.string().regex(/^[0-9]{6}$/) });
+type VerifyOtpDto = z.infer<typeof verificationSchema>;
+
 const keySchema = z.string().min(1).max(128);
 const paymentIdSchema = z.uuid();
+const limitSchema = z.coerce.number().int().min(1).max(100);
+const cursorPatternSchema = z.string().regex(/^[A-Za-z0-9_-]+$/).max(256);
+const positionSchema = z.strictObject({ postedAt: z.iso.datetime(), paymentId: z.uuid() });
+
+function decodeHistoryCursor(cursor: string | undefined) {
+  if (cursor === undefined) return null;
+  let decoded: unknown;
+  try {
+    const valid = cursorPatternSchema.parse(cursor);
+    decoded = JSON.parse(Buffer.from(valid, 'base64url').toString());
+  } catch {
+    throw apiError(400, 'VALIDATION_ERROR', 'Invalid history cursor');
+  }
+  const result = positionSchema.safeParse(decoded);
+  if (!result.success) throw apiError(400, 'VALIDATION_ERROR', 'Invalid history cursor');
+  return result.data;
+}
 
 const errors: Record<PaymentError, [number, string]> = {
   INVALID_TERMS_VERSION: [400, 'Review the current payment terms'],
@@ -44,38 +89,40 @@ function unwrap<T extends object>(result: T | Failure): T {
   return result;
 }
 
-function parse<T>(schema: z.ZodType<T>, value: unknown): T {
-  const result = schema.safeParse(value);
-  if (!result.success) throw apiError(400, 'VALIDATION_ERROR', 'Invalid payment request');
-  return result.data;
-}
-
 interface ResponseHeaders {
   setHeader(name: string, value: string): void;
 }
 
 @Controller('api/v1/payments')
+@UseGuards(JwtAuthGuard)
 export class PaymentController {
   constructor(
     private readonly initiateHandler: InitiatePaymentHandler,
     private readonly verifyHandler: VerifyOtpHandler,
     private readonly history: PaymentHistoryHandler,
     private readonly statuses: PaymentStatusHandler,
-    private readonly auth: Authentication,
   ) {}
 
   @Post()
   async initiate(
-    @Headers('authorization') authorization: string | undefined,
-    @Headers('idempotency-key') key: string | undefined,
-    @Body() body: unknown,
+    @CurrentUser() payerId: string,
+    @IdempotencyKey(new ZodValidationPipe(keySchema, 'Invalid payment request'))
+    key: string,
+    @Body(new ZodValidationPipe(initiateSchema, 'Invalid payment request'))
+    body: InitiatePaymentDto,
     @Res({ passthrough: true }) response: ResponseHeaders,
   ) {
-    const payerId = await authenticatedPayer(this.auth, authorization);
-    const { invoiceId, studentId, acceptedTermsVersion } = parse(initiateSchema, body);
-    const pending = unwrap(await this.initiateHandler.execute(new InitiatePaymentCommand({
-      payerId, key: parse(keySchema, key), invoiceId, studentId, termsVersion: acceptedTermsVersion,
-    })));
+    const pending = unwrap(
+      await this.initiateHandler.execute(
+        new InitiatePaymentCommand({
+          payerId,
+          key,
+          invoiceId: body.invoiceId,
+          studentId: body.studentId,
+          termsVersion: body.acceptedTermsVersion,
+        }),
+      ),
+    );
     response.setHeader('Location', '/api/v1/payments/' + pending.paymentId);
     return pending;
   }
@@ -83,43 +130,50 @@ export class PaymentController {
   @Post(':paymentId/verify-otp')
   @HttpCode(202)
   async verify(
-    @Headers('authorization') authorization: string | undefined,
-    @Headers('idempotency-key') key: string | undefined,
-    @Param('paymentId') paymentId: string,
-    @Body() body: unknown,
+    @CurrentUser() payerId: string,
+    @IdempotencyKey(new ZodValidationPipe(keySchema, 'Invalid payment request'))
+    key: string,
+    @Param('paymentId', new ZodValidationPipe(paymentIdSchema, 'Invalid payment request'))
+    paymentId: string,
+    @Body(new ZodValidationPipe(verificationSchema, 'Invalid payment request'))
+    body: VerifyOtpDto,
     @Res({ passthrough: true }) response: ResponseHeaders,
   ) {
-    const payerId = await authenticatedPayer(this.auth, authorization);
-    const { otp } = parse(verificationSchema, body);
-    const result = unwrap(await this.verifyHandler.execute(new VerifyOtpCommand({
-      payerId, key: parse(keySchema, key), paymentId: parse(paymentIdSchema, paymentId), otp,
-    })));
+    const result = unwrap(
+      await this.verifyHandler.execute(
+        new VerifyOtpCommand({
+          payerId,
+          key,
+          paymentId,
+          otp: body.otp,
+        }),
+      ),
+    );
     response.setHeader('Location', '/api/v1/payments/' + result.paymentId);
     return result;
   }
 
   @Get()
-  async list(@Headers('authorization') authorization: string | undefined,
-    @Query('limit') limit: string | undefined, @Query('cursor') cursor: string | undefined) {
-    const payerId = await authenticatedPayer(this.auth, authorization);
-    const size = limit === undefined ? 20 : parse(z.coerce.number().int().min(1).max(100), limit);
-    let position = null;
-    if (cursor !== undefined) {
-      let decoded: unknown;
-      try {
-        decoded = JSON.parse(Buffer.from(parse(z.string().regex(/^[A-Za-z0-9_-]+$/).max(256), cursor), 'base64url').toString());
-      } catch {
-        throw apiError(400, 'VALIDATION_ERROR', 'Invalid history cursor');
-      }
-      position = parse(z.strictObject({ postedAt: z.iso.datetime(), paymentId: z.uuid() }), decoded);
-    }
+  async list(
+    @CurrentUser() payerId: string,
+    @Query('limit') rawLimit: string | undefined,
+    @Query('cursor') rawCursor: string | undefined,
+  ) {
+    const size =
+      rawLimit === undefined
+        ? 20
+        : new ZodValidationPipe(limitSchema, 'Invalid payment request').transform(rawLimit);
+    const position = decodeHistoryCursor(rawCursor);
     return this.history.execute(payerId, position, size);
   }
 
   @Get(':paymentId')
-  async status(@Headers('authorization') authorization: string | undefined, @Param('paymentId') paymentId: string) {
-    const payerId = await authenticatedPayer(this.auth, authorization);
-    const result = await this.statuses.execute(payerId, parse(paymentIdSchema, paymentId));
+  async status(
+    @CurrentUser() payerId: string,
+    @Param('paymentId', new ZodValidationPipe(paymentIdSchema, 'Invalid payment request'))
+    paymentId: string,
+  ) {
+    const result = await this.statuses.execute(payerId, paymentId);
     if (!result) throw apiError(404, 'PAYMENT_NOT_FOUND', 'Payment not found');
     return result;
   }

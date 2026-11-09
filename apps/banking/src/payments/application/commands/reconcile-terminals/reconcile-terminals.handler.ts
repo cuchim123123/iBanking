@@ -1,4 +1,4 @@
-import type { TerminalResult } from '../../../../../../../packages/contracts/settlement';
+import type { TerminalResult } from '@ibanking/contracts/settlement';
 import { FinalizePaymentCommand } from '../finalize-payment/finalize-payment.command';
 import type { FinalizePaymentHandler } from '../finalize-payment/finalize-payment.handler';
 import type { ReconcileTerminalsCommand } from './reconcile-terminals.command';

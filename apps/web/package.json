@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@ibanking/contracts": "workspace:*",
     "react": "^19",
     "react-dom": "^19"
   },

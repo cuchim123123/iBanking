@@ -6,7 +6,12 @@
     "strict": true,
     "jsx": "react-jsx",
     "lib": ["ES2023", "DOM"],
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "baseUrl": ".",
+    "paths": {
+      "@ibanking/contracts": ["../../packages/contracts/index.ts"],
+      "@ibanking/contracts/*": ["../../packages/contracts/*"]
+    }
   },
   "include": ["src", "vite.config.mts"]
 }

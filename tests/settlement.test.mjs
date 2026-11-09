@@ -415,7 +415,7 @@ test('callback and inquiry contend on one capture that survives a crash after th
     await eventually(() => state(id) === 'AWAITING_UNIVERSITY');
     await withSqlBarrier(bankDb, `SELECT id FROM accounts WHERE id = '${payment.accountId}' FOR UPDATE;`, async () => {
       await fault(inquiry, 'forward');
-      await waitOnLock(bankDb, "query LIKE 'SELECT post_tuition_capture%'");
+      await waitOnLock(bankDb, "query LIKE 'UPDATE accounts SET posted_balance_vnd%'");
       await waitOnLock(bankDb, `query LIKE 'SELECT id AS "paymentId", obligation_id%' AND query LIKE '%FOR UPDATE%'`);
       assert.equal(state(id), 'AWAITING_UNIVERSITY');
       assert.equal(balance(payment.accountId), '1000000:800000');

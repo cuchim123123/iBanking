@@ -1,6 +1,11 @@
-import type { OperationStatus, Submission, TerminalResult } from '../../../../../../packages/contracts/settlement';
+import type { OperationStatus, Submission, TerminalResult } from '@ibanking/contracts/settlement';
 
-export type Admission = OperationStatus | { error: 'TOO_EARLY' | 'IDEMPOTENCY_CONFLICT' | 'INVALID_WINDOW' };
+export type Admission =
+  OperationStatus | { error: 'TOO_EARLY' | 'IDEMPOTENCY_CONFLICT' | 'INVALID_WINDOW' };
+
+export const CONFIRMATION_READ_PORT = Symbol('CONFIRMATION_READ_PORT');
+export const CONFIRMATION_PORT = Symbol('CONFIRMATION_PORT');
+export const CALLBACK_PORT = Symbol('CALLBACK_PORT');
 
 export interface ConfirmationReadPort {
   inquire(bankId: string, paymentId: string): Promise<OperationStatus | null>;

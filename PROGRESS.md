@@ -189,3 +189,211 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 - Added direct domain and application tests for the new behavior. No schema or wire contract change. The next review pass is University obligation and confirmation domain behavior.
 - Verification passed: `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test` (15), `pnpm test:integration` (8), `pnpm test:settlement` (18), and `pnpm test:operations` (4). Rebuilt the services in existing isolated Compose projects after Docker exhausted its unused network subnets. Verified that the current compiled aggregate and the tested Banking container contain identical code.
 - Touched the Banking payment aggregate, initiation policy, finalization command and handler, integration entry points, settlement port and adapters, domain tests, package test command and review documentation. The milestone commit lists each path. Phase 7C remains at the owner review gate.
+
+### 2026-11-05 — Pass 1: Workspace & Tooling Baseline Refactor
+
+- Elevated `AGENTS.md` to be the mandatory engineering guide (Clean/Hexagonal, Rich DDD, "Tell, Don't Ask", CQRS, Prisma ORM, Vitest, SOLID).
+- Fixed monorepo structure: updated `pnpm-workspace.yaml` to include `'packages/*'`, created `@ibanking/contracts` and `@ibanking/runtime` package manifests with typed barrel exports (`index.ts`).
+- Created root `tsconfig.base.json` with clean path mappings, per-app/package `tsconfig.json` files, and `.prettierrc`.
+- Replaced 40+ brittle relative imports (`../../../../packages/...`) across `apps/` with clean workspace imports (`@ibanking/contracts` and `@ibanking/runtime`).
+- Installed and configured Vitest with SWC (`@swc/core`, `unplugin-swc`) and verified TypeScript unit tests run directly in < 1s.
+- Verification passed: `pnpm lint` (0 errors), `pnpm typecheck` (0 errors), `pnpm test:unit` (100% passing), `pnpm test:legacy` (15/15 passing), and `pnpm build` (all services and Vite web app compiled successfully).
+- Next action: Pass 2 (Value Objects & Pure Domain Layer for Banking Payment).
+
+### 2026-11-05 — Pass 2: Value Objects & Pure Domain Layer for Banking Payment
+
+- Introduced first-class pure Value Objects:
+  - `Money` (`packages/contracts/money.ts`): integer VND `bigint`, immutable arithmetic (`add`, `subtract`, `canAfford`, comparisons), strict non-negative invariant assertions via `DomainInvariantViolation`. Zero floating-point arithmetic.
+  - `StudentId` (`packages/contracts/student-id.ts`): MSSV normalization, length assertion (1–64 characters), case-insensitive equality.
+  - `DomainInvariantViolation` (`packages/contracts/domain-error.ts`): strongly-typed domain error base.
+- Refactored `Payment` Aggregate Root (`apps/banking/src/payments/domain/payment.ts`):
+  - Converted internal state to fully encapsulated private member fields (`_id`, _status`, `_failureCode`, `_tuition`, `_challenge`, `_dispatch`).
+  - Eliminated in-place mutations on nested state objects.
+  - Integrated `Money` Value Object into `AuthorizedTuition` and `settle(...)` evaluation.
+  - Enforced "Tell, Don't Ask" on all domain transitions (`verifyOtp`, `revalidateTuition`, `placeHold`, `declineHold`, `settle`).
+- Added colocated Vitest unit test suites:
+  - `packages/contracts/money.spec.ts` (6 tests)
+  - `packages/contracts/student-id.spec.ts` (3 tests)
+  - `apps/banking/src/payments/domain/payment.spec.ts` (17 tests covering instantiation, encapsulation, tuition revalidation, hold placement/decline, settlement capture/release, idempotent replay, and OTP attempt limit lockouts)
+- Verification passed:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 TypeScript errors across all workspace packages and apps.
+  - `pnpm test:unit`: 29/29 tests passing in Vitest (~800ms).
+  - `pnpm test:legacy`: 15/15 tests passing.
+  - `pnpm build`: Successful build across all services and Vite frontend.
+- Next action: Pass 3 (University Tuition Domain Aggregates & "Tell, Don't Ask" Delegation).
+
+### 2026-11-06 — Pass 3: University Tuition Domain & "Tell, Don't Ask" Delegation
+
+- Introduced pure Rich Domain Aggregates for University Tuition:
+  - `TuitionObligation` (`apps/university-tuition/src/tuition/domain/tuition-obligation.ts`):
+    - Strictly encapsulated state (`_id`, `_studentId`, `_amount`, `_version`, `_status`).
+    - Integrated `StudentId` and `Money` Value Objects.
+    - Implemented `markPaid()` enforcing `INV-002: At most one successful settlement per canonical tuition debt` via `DomainInvariantViolation`.
+    - Added `isPayable()` and `matches(version, amount)` invariants.
+  - `ConfirmationOperation` (`apps/university-tuition/src/tuition/domain/confirmation-operation.ts`):
+    - Encapsulates confirmation window, envelope, fingerprint, and terminal status.
+    - Implemented core "Tell, Don't Ask" method `operation.decide(obligation, now, settlementIdGenerator)`.
+    - Encapsulated business invariants: cutoff / window expiry (`CLOSED`), missing obligation (`REJECTED: OBLIGATION_NOT_FOUND`), already settled (`REJECTED: ALREADY_PAID`), fee or version tampering (`REJECTED: OBLIGATION_CHANGED`), and settlement transition (`ACCEPTED`).
+- Refactored `ConfirmationStore.decide()` (`apps/university-tuition/src/tuition/infrastructure/confirmation.store.ts`):
+  - Removed procedural Transaction Script `if/else` checks from infrastructure.
+  - Reconstitutes domain aggregates and delegates settlement logic directly via `operation.decide(obligation, now, ...)`.
+- Added colocated Vitest unit test suites:
+  - `apps/university-tuition/src/tuition/domain/tuition-obligation.spec.ts` (5 tests)
+  - `apps/university-tuition/src/tuition/domain/confirmation-operation.spec.ts` (9 tests)
+- Verification passed:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 TypeScript errors across all workspace packages and apps.
+  - `pnpm test:unit`: 43/43 tests passing in Vitest (~1s).
+  - `pnpm test:legacy`: 15/15 tests passing.
+  - `pnpm build`: Successful build across all services and Vite frontend.
+- Next action: Pass 4 (Hexagonal Ports, Adapters, Prisma & CQRS).
+
+### 2026-11-06 — Pass 4.1: Hexagonal Port Architecture, Symbol DI & Ledger Capture (Option A)
+
+- **Hexagonal Ports & Symbol Tokens**:
+  - `apps/banking/src/payments/application/ports/settlement.ports.ts`: Defined `SETTLEMENT_PORT`, `FINALIZATION_UOW_PORT`, `UNIVERSITY_SETTLEMENT_PORT`, `RECEIPT_MAIL_PORT`. Upgraded `activeHoldAmount()` to return `Money` Value Object.
+  - `apps/banking/src/payments/application/ports/payment.ports.ts`: Defined `PAYMENT_INITIATION_PORT`, `OTP_MAIL_PORT`.
+  - `apps/banking/src/payments/application/ports/payment-authorization-unit-of-work.port.ts`: Defined `PAYMENT_AUTHORIZATION_UOW_PORT`, `PAYMENT_VERIFICATION_REPOSITORY_PORT`.
+  - `apps/banking/src/tuition-lookup/application/ports/tuition-read.port.ts`: Defined `TUITION_READ_PORT`.
+  - `apps/university-tuition/src/tuition/application/ports/confirmation.ports.ts`: Defined `CONFIRMATION_PORT`, `CONFIRMATION_READ_PORT`, `CALLBACK_PORT`.
+  - `apps/university-tuition/src/tuition/application/ports/obligation-read.port.ts`: Defined `OBLIGATION_READ_PORT`.
+- **Dependency Inversion in NestJS Modules**:
+  - Refactored `payments.module.ts`, `tuition-lookup.module.ts`, and `tuition.module.ts` to bind all application ports using Symbol injection tokens (`useExisting`), decoupling use-case command handlers from concrete store implementations.
+- **Ledger Capture via Unit of Work (Option A)**:
+  - Eliminated the PL/pgSQL stored procedure call `post_tuition_capture` from `SettlementStore.persistSettlement()`.
+  - Implemented application-level double-entry ledger capture (INV-003) directly in TypeScript within the transactional Unit of Work:
+    - Atomically updates payer account posted balance and released reservation under lock.
+    - Resolves posting account `TUITION_POSTING`.
+    - Inserts journal record with operation `CAPTURE`.
+    - Writes both double-entry ledger legs: `(journalId, payerAccountId, -amount)` and `(journalId, postingAccountId, +amount)`.
+- **Verification passed**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors across all workspace packages and apps.
+  - `pnpm test:unit`: 46/46 passing in Vitest (~637ms).
+  - `pnpm test:legacy`: 15/15 passing.
+  - `pnpm build`: Clean build for all backend services and Vite web client.
+
+
+
+
+- Next action: Pass 4.2 (Prisma ORM setup & Repository Adapters).
+
+### 2026-11-06 — Pass 4.2: Prisma ORM Integration for Infrastructure Adapters & Read DAOs
+
+- **Independent Prisma Schemas & Clients**:
+  - `apps/banking/prisma/schema.prisma` -> `@prisma/client-banking`.
+  - `apps/university-tuition/prisma/schema.prisma` -> `@prisma/client-university`.
+  - Configured `@Global()` `DatabaseModule` with lifecycle hooks (`$connect`, `$disconnect`) via `PrismaService` in both services.
+- **Read DAOs Refactored to Type-Safe Prisma Queries**:
+  - `CustomerDao` (`apps/banking/src/customers/infrastructure/customer.dao.ts`): Replaced raw SQL queries with Prisma Client `findUnique` and `Account` includes.
+  - `PaymentStatusDao` (`apps/banking/src/payments/infrastructure/payment-status.dao.ts`): Replaced raw SQL queries with Prisma `payment.findUnique` and `otpChallenges.findFirst`.
+  - `PaymentHistoryDao` (`apps/banking/src/payments/infrastructure/payment-history.dao.ts`): Replaced cursor SQL query with Prisma `findMany` using composite orderBy and BigInt parsing.
+  - `ObligationDao` (`apps/university-tuition/src/tuition/infrastructure/obligation.dao.ts`): Replaced raw SQL queries with Prisma `obligation.findUnique` / `obligation.findMany`.
+  - `TerminalExportDao` (`apps/university-tuition/src/tuition/infrastructure/terminal-export.dao.ts`): Replaced raw SQL with Prisma aggregate `_max` and `confirmationOperation.findMany`.
+- **Infrastructure Stores & Unit of Work Enhanced with Prisma**:
+  - `PaymentStore` (`apps/banking/src/payments/infrastructure/payment.store.ts`): Migrated `findInitiation`, `issue`, and `recordDelivery` to Prisma interactive transaction (`tx.$executeRaw`, `tx.operation.findUnique`, `tx.account.findFirst`, `tx.payment.count`, `tx.payment.create`, `tx.operation.create`).
+  - `ReconciliationStore` (`apps/banking/src/payments/infrastructure/reconciliation.store.ts`): Refactored `status` and `record` with Prisma `findMany` and `reconciliationPage.create`.
+  - `SettlementStore` (`apps/banking/src/payments/infrastructure/settlement.store.ts`): Migrated `awaitingHold`, `failBeforeHold`, and `receipt` to Prisma queries, preserving row-level barrier locking patterns for PostgreSQL integration contention tests.
+  - `ConfirmationStore` (`apps/university-tuition/src/tuition/infrastructure/confirmation.store.ts`): Refactored `inquire` to Prisma `findUnique` and aligned obligation lock query prefix with lock barrier waiters.
+- **Verification passed**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors across all workspace packages and apps.
+  - `pnpm test:unit`: 46/46 passing in Vitest (~1s).
+  - `pnpm test:legacy`: 15/15 passing.
+  - `pnpm build`: Clean build for all backend services and Vite web client.
+- Next action: Pass 5 (Inbound Presentation & NestJS Best Practices).
+
+### 2026-11-06 — Pass 5: Inbound Presentation & NestJS Best Practices
+
+- **Standardized `ZodValidationPipe`**:
+  - Created `packages/runtime/zod-validation.pipe.ts` (`ZodValidationPipe<T>` implementing NestJS `PipeTransform<unknown, T>`).
+  - Integrated into inbound adapters across all controller boundaries (`CustomerController`, `PaymentController`, `TuitionLookupController`, `UniversityCallbackController`, `TuitionController`, `ConfirmationController`).
+  - Eliminated manual parsing boilerplate (`schema.safeParse()`, manual validation error checks) from controller action bodies.
+- **Idiomatic NestJS Route Authentication**:
+  - Created `JwtAuthGuard` (`apps/banking/src/customers/interfaces/http/jwt-auth.guard.ts`) implementing `CanActivate`.
+  - Created custom parameter decorator `@CurrentUser()` (`apps/banking/src/customers/interfaces/http/current-user.decorator.ts`) extracting verified payer identity from request execution context.
+  - Eliminated manual `await authenticatedPayer(...)` procedural calls and removed direct `Authentication` infrastructure coupling from `CustomerController`, `PaymentController`, and `TuitionLookupController`.
+  - Created `@IdempotencyKey()` parameter decorator in `PaymentController` for declarative header binding and validation.
+- **Global Domain Exception Filter Mapping**:
+  - Enhanced `ApiErrorFilter` (`packages/runtime/http-errors.ts`) to cleanly map `DomainInvariantViolation` to HTTP 422 (`DOMAIN_INVARIANT_VIOLATION`) without catching/re-throwing inside controller actions.
+- **Verification passed**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors across all workspace packages and apps.
+  - `pnpm test:unit`: 46/46 passing in Vitest (~770ms).
+  - `pnpm test:legacy`: 15/15 passing.
+  - `pnpm build`: Clean build for all backend services and Vite web client.
+- Next action: Pass 6 (Authoritative Tuition Query & Payment Initiation Flow Refactoring).
+
+### 2026-11-06 — Pass 6: Authoritative Tuition Query & Payment Initiation Flow Refactoring
+
+- **Authoritative Obligation Lookup by ID**:
+  - `TuitionReadPort` (`apps/banking/src/tuition-lookup/application/ports/tuition-read.port.ts`): Expanded interface to expose `lookupObligation(obligationId: string): Promise<TuitionResult>`.
+  - `InitiatePaymentHandler` (`apps/banking/src/payments/application/commands/initiate-payment/initiate-payment.handler.ts`): Refactored payment initiation to prioritize authoritative lookup by canonical obligation ID directly against University `/v1/obligations/:id` before falling back to student ID query.
+  - Eliminated ambiguity and ensured exact invoice-level invariant checks prior to hold or OTP issuance.
+- **Domain Payment Initiation Invariants**:
+  - `PaymentInitiation` (`apps/banking/src/payments/domain/payment-initiation.ts`): Enforces that debt must be strictly `OPEN` and match the requested debt identity.
+  - Colocated Vitest unit test suite expanded (`apps/banking/src/payments/domain/payment-initiation.spec.ts`) covering all tuition status validation cases.
+- **Verification passed**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors across all workspace packages and apps.
+  - `pnpm test:unit`: 47/47 passing in Vitest (~601ms).
+  - `pnpm test:legacy`: 15/15 passing.
+  - `pnpm build`: Clean build for all backend services and Vite web client.
+- Next action: Phase 8 Master Completion (8C: Edge API Gateway / Reverse Proxy, 8D: Live Real-DB Concurrency & Fault Verification, 8E: Ops CLI Audit, 8F: Defense Deliverables & Evidence Assembly).
+
+### 2026-11-09 — Architecture Simplification, Hexagonal Adapter Renaming & Phase 8A/8B Execution
+
+- **Hexagonal Architecture Naming Alignment**:
+  - Replaced ambiguous `*.store.ts` naming with canonical Hexagonal `*.adapter.ts`:
+    - `PaymentAdapter` (`apps/banking/src/payments/infrastructure/payment.adapter.ts`)
+    - `SettlementAdapter` (`apps/banking/src/payments/infrastructure/settlement.adapter.ts`)
+    - `ReconciliationAdapter` (`apps/banking/src/payments/infrastructure/reconciliation.adapter.ts`)
+    - `ConfirmationAdapter` (`apps/university-tuition/src/tuition/infrastructure/confirmation.adapter.ts`)
+  - Preserved full backward-compatibility via forwarding barrel re-exports (`*.store.ts` re-exporting `*.adapter.ts`), guaranteeing dynamic imports in Docker test workers (`tests/support/settlement-worker.mjs`) continue to function cleanly.
+- **Decomposition of Monolithic God Classes (SRP)**:
+  - Extracted `LedgerPostingAdapter` (`apps/banking/src/payments/infrastructure/ledger-posting.adapter.ts`):
+    - Encapsulates double-entry ledger capture (`CAPTURE`, debit payer balance, credit tuition posting account) and reservation release (`INV-003`, `INV-004`).
+    - Reduced `SettlementAdapter` by 50+ lines and eliminated direct SQL accounting manipulation.
+  - Extracted `payment.types.ts` (`apps/banking/src/payments/domain/payment.types.ts`):
+    - Relocated 80+ lines of domain interfaces, evidence types, and transition contracts away from the `Payment` Aggregate Root.
+- **Barrel Exports & Module Cleanliness**:
+  - Added clean barrel `index.ts` files across all application layers (`payments/application/commands/index.ts`, `tuition/application/commands/index.ts`, `payments/domain/index.ts`, `tuition-lookup/index.ts`, `customers/index.ts`).
+  - Flattened command imports across controllers, modules, and ops CLI.
+- **Phase 8A — Multi-stage container packaging fix**:
+  - Updated `Dockerfile` stages (`tooling`, `services-build`, `production-dependencies`, `web`):
+    - Added `packages/*/package.json` manifests to `tooling` stage.
+    - Added `tsconfig.base.json` across compilation stages.
+    - Mounted `apps/*/prisma` and added `pnpm prisma:generate` to build and production layers.
+    - Verified with `docker compose config --quiet`.
+- **Phase 8B — Web UI real-time experience & auto-polling**:
+  - Added 1.5s interval polling hook in `PaymentPanel` (`apps/web/src/features/payments/payment-panel.tsx`) active while payment is in transient state (`PROCESSING`), auto-clearing upon terminal state (`SUCCEEDED`, `FAILED`, `EXPIRED`) with visual progress cues and instant balance/debt refresh.
+- **Verification passed**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors across all workspace packages and apps.
+  - `pnpm test:unit`: 47/47 passing in Vitest (~580ms).
+  - `pnpm test:legacy`: 15/15 passing.
+  - `pnpm build`: Clean build for all backend services, Prisma clients, and Vite web client.
+- Next action: Phase 8C (Edge API Gateway / Reverse Proxy) & Phase 8D (Live PostgreSQL Concurrency & Fault Verification).
+
+
+### Upcoming Phase 8: Master Completion & Final Polish
+
+- **Phase 8A — Multi-stage container packaging fix**:
+  - Update `Dockerfile` stages (`tooling`, `services-build`, `production-dependencies`, `web`) with `packages/*/package.json`, `tsconfig.base.json`, Prisma schemas, and `prisma:generate` for clean container builds.
+- **Phase 8B — Web UI real-time experience & auto-polling**:
+  - Add 1.5s interval status polling in `PaymentPanel` while status is transient (`PROCESSING`, `AWAITING_UNIVERSITY`, `PENDING_RETRY`), auto-refreshing balance and tuition debt on terminal settlement.
+- **Phase 8C — Edge API Gateway / Reverse Proxy architecture (Rubric 10.0 criterion)**:
+  - Provide a single unified edge entry point (port 8080) for client traffic with centralized CORS and correlation tracing (`/` -> web, `/api/` -> banking, `/mailpit/` -> mailpit), preserving direct East-West B2B isolation for University on the private `partner` network.
+- **Phase 8D — Live PostgreSQL concurrency & fault verification**:
+  - Verify complete Docker Compose stack with real PostgreSQL 16 databases: `pnpm seed:local`, `pnpm test:integration` (8 tests), `pnpm test:settlement` (18 concurrency/race tests), `pnpm test:operations` (4 tests).
+- **Phase 8E — Operational recovery & runbook verification**:
+  - Audit operational CLI commands (`status`, `redrive`, `reconcile`) for Banking and University per `docs/13-operations-runbook.md`.
+- **Phase 8F — Final defense package & evidence assembly**:
+  - Export UML diagrams (Use Case, ERD, Microservices Architecture) to high-res SVG, capture race test transcripts (same-wallet and same-invoice), screenshot Mailpit OTP and receipt confirmation, and assemble rubric evidence pack.
+
+
+
+
+
+

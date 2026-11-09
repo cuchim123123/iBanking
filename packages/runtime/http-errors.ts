@@ -25,9 +25,16 @@ export class ApiErrorFilter implements ExceptionFilter {
       const details = error.getResponse();
       code = 'HTTP_' + status;
       message = error.message;
-      if (typeof details === 'object' && 'code' in details && typeof details.code === 'string') {
+      if (typeof details === 'object' && details !== null && 'code' in details && typeof details.code === 'string') {
         code = details.code;
       }
+      if (typeof details === 'object' && details !== null && 'message' in details && typeof details.message === 'string') {
+        message = details.message;
+      }
+    } else if (error instanceof Error && error.name === 'DomainInvariantViolation') {
+      status = 422;
+      code = 'DOMAIN_INVARIANT_VIOLATION';
+      message = error.message;
     } else {
       Logger.error(`Unhandled request failure (${correlationId})`, 'HTTP');
     }

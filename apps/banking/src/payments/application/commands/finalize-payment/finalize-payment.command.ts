@@ -1,4 +1,4 @@
-import type { TerminalResult } from '../../../../../../../packages/contracts/settlement';
+import type { TerminalResult } from '@ibanking/contracts/settlement';
 import type { EvidenceContext } from '../../ports/settlement.ports';
 
 export class FinalizePaymentCommand {

@@ -3,58 +3,96 @@ import { TuitionLookupHandler } from './application/queries/tuition-lookup.handl
 import { ObligationDao } from './infrastructure/obligation.dao';
 import { TuitionController } from './interfaces/http/tuition.controller';
 
-import { SERVICE_CONFIG, type UniversityConfig } from '../../../../packages/runtime/config';
-import { Postgres } from '../../../../packages/runtime/postgres';
-import { WorkRunner } from '../../../../packages/runtime/work-runner';
-import { CloseConfirmationHandler } from './application/commands/close-confirmation/close-confirmation.handler';
-import { DecideConfirmationCommand } from './application/commands/decide-confirmation/decide-confirmation.command';
-import { DecideConfirmationHandler } from './application/commands/decide-confirmation/decide-confirmation.handler';
-import { DeliverConfirmationCallbackCommand } from './application/commands/deliver-confirmation-callback/deliver-confirmation-callback.command';
-import { DeliverConfirmationCallbackHandler } from './application/commands/deliver-confirmation-callback/deliver-confirmation-callback.handler';
-import { SubmitConfirmationHandler } from './application/commands/submit-confirmation/submit-confirmation.handler';
+import { SERVICE_CONFIG, type UniversityConfig } from '@ibanking/runtime/config';
+import { Postgres } from '@ibanking/runtime/postgres';
+import { WorkRunner } from '@ibanking/runtime/work-runner';
+import {
+  CloseConfirmationHandler,
+  DecideConfirmationCommand,
+  DecideConfirmationHandler,
+  DeliverConfirmationCallbackCommand,
+  DeliverConfirmationCallbackHandler,
+  SubmitConfirmationHandler,
+} from './application/commands';
 import { ConfirmationStatusHandler } from './application/queries/confirmation-status.handler';
-import { ConfirmationStore } from './infrastructure/confirmation.store';
+import { ConfirmationAdapter } from './infrastructure/confirmation.adapter';
 import { BankingCallbackClient } from './infrastructure/banking-callback.client';
 import { ConfirmationController } from './interfaces/http/confirmation.controller';
 import { TerminalExportHandler } from './application/queries/terminal-export.handler';
 import { TerminalExportDao } from './infrastructure/terminal-export.dao';
+import {
+  CALLBACK_PORT,
+  CONFIRMATION_PORT,
+  CONFIRMATION_READ_PORT,
+  type CallbackPort,
+  type ConfirmationPort,
+  type ConfirmationReadPort,
+} from './application/ports/confirmation.ports';
+import {
+  OBLIGATION_READ_PORT,
+  type ObligationReadPort,
+} from './application/ports/obligation-read.port';
 
 @Module({
   controllers: [TuitionController, ConfirmationController],
   providers: [
-    ObligationDao, ConfirmationStore, BankingCallbackClient, TerminalExportDao,
+    ObligationDao,
+    ConfirmationAdapter,
+    BankingCallbackClient,
+    TerminalExportDao,
+    { provide: CONFIRMATION_PORT, useExisting: ConfirmationAdapter },
+    { provide: CONFIRMATION_READ_PORT, useExisting: ConfirmationAdapter },
+    { provide: OBLIGATION_READ_PORT, useExisting: ObligationDao },
+    { provide: CALLBACK_PORT, useExisting: BankingCallbackClient },
     {
       provide: TerminalExportHandler,
       useFactory: (dao: TerminalExportDao) => new TerminalExportHandler(dao),
       inject: [TerminalExportDao],
     },
-    ...[SubmitConfirmationHandler, CloseConfirmationHandler, ConfirmationStatusHandler].map(handler => ({
-      provide: handler,
-      useFactory: (store: ConfirmationStore) => new handler(store),
-      inject: [ConfirmationStore],
-    })),
+    {
+      provide: SubmitConfirmationHandler,
+      useFactory: (store: ConfirmationPort) => new SubmitConfirmationHandler(store),
+      inject: [CONFIRMATION_PORT],
+    },
+    {
+      provide: CloseConfirmationHandler,
+      useFactory: (store: ConfirmationPort) => new CloseConfirmationHandler(store),
+      inject: [CONFIRMATION_PORT],
+    },
+    {
+      provide: ConfirmationStatusHandler,
+      useFactory: (store: ConfirmationReadPort) => new ConfirmationStatusHandler(store),
+      inject: [CONFIRMATION_READ_PORT],
+    },
     {
       provide: Symbol('DECIDE'),
-      useFactory: (db: Postgres, config: UniversityConfig, store: ConfirmationStore) => {
+      useFactory: (db: Postgres, config: UniversityConfig, store: ConfirmationPort) => {
         const handler = new DecideConfirmationHandler(store);
-        return new WorkRunner(db, config, 'work', ['DECIDE'],
-          item => handler.execute(new DecideConfirmationCommand(item.payment_id)));
+        return new WorkRunner(db, config, 'work', ['DECIDE'], (item) =>
+          handler.execute(new DecideConfirmationCommand(item.payment_id)),
+        );
       },
-      inject: [Postgres, SERVICE_CONFIG, ConfirmationStore],
+      inject: [Postgres, SERVICE_CONFIG, CONFIRMATION_PORT],
     },
     {
       provide: Symbol('CALLBACK'),
-      useFactory: (db: Postgres, config: UniversityConfig, store: ConfirmationStore, callbacks: BankingCallbackClient) => {
+      useFactory: (
+        db: Postgres,
+        config: UniversityConfig,
+        store: ConfirmationPort,
+        callbacks: CallbackPort,
+      ) => {
         const handler = new DeliverConfirmationCallbackHandler(store, callbacks);
-        return new WorkRunner(db, config, 'work', ['CALLBACK'],
-          item => handler.execute(new DeliverConfirmationCallbackCommand(item.payment_id)));
+        return new WorkRunner(db, config, 'work', ['CALLBACK'], (item) =>
+          handler.execute(new DeliverConfirmationCallbackCommand(item.payment_id)),
+        );
       },
-      inject: [Postgres, SERVICE_CONFIG, ConfirmationStore, BankingCallbackClient],
+      inject: [Postgres, SERVICE_CONFIG, CONFIRMATION_PORT, CALLBACK_PORT],
     },
     {
       provide: TuitionLookupHandler,
-      useFactory: (obligations: ObligationDao) => new TuitionLookupHandler(obligations),
-      inject: [ObligationDao],
+      useFactory: (obligations: ObligationReadPort) => new TuitionLookupHandler(obligations),
+      inject: [OBLIGATION_READ_PORT],
     },
   ],
 })

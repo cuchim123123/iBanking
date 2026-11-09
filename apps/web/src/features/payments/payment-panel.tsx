@@ -1,9 +1,16 @@
-import { useRef, useState, type FormEvent } from 'react';
-import { PAYMENT_TERMS } from '../../../../../packages/contracts/payment-terms';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { PAYMENT_TERMS } from '@ibanking/contracts/payment-terms';
 import { describeError, initiatePayment, paymentStatus, verifyOtp } from '../../api/banking';
 
-export function PaymentPanel({ token, invoiceId, studentId, onStatus }: {
-  token: string; invoiceId: string; studentId: string;
+export function PaymentPanel({
+  token,
+  invoiceId,
+  studentId,
+  onStatus,
+}: {
+  token: string;
+  invoiceId: string;
+  studentId: string;
   onStatus(status: Awaited<ReturnType<typeof paymentStatus>>['status']): Promise<void>;
 }) {
   const [attempt, setAttempt] = useState<Awaited<ReturnType<typeof initiatePayment>> | null>(null);
@@ -28,7 +35,7 @@ export function PaymentPanel({ token, invoiceId, studentId, onStatus }: {
 
   function start(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const key = issueKey.current ??= crypto.randomUUID();
+    const key = (issueKey.current ??= crypto.randomUUID());
     void run(async () => {
       setAttempt(await initiatePayment(token, invoiceId, studentId, key));
       setMessage('Check your email for the verification code.');
@@ -44,7 +51,7 @@ export function PaymentPanel({ token, invoiceId, studentId, onStatus }: {
     void run(async () => {
       await verifyOtp(token, attempt.paymentId, otp, key);
       verifyKey.current = null;
-      setMessage('Payment authorized. Processing.');
+      setMessage('Payment authorized. Processing settlement with University...');
       await refresh(attempt.paymentId);
     });
   }
@@ -52,39 +59,81 @@ export function PaymentPanel({ token, invoiceId, studentId, onStatus }: {
   async function refresh(paymentId: string) {
     const current = await paymentStatus(token, paymentId);
     setStatus(current);
-    setMessage('');
+    if (current.status === 'SUCCEEDED') {
+      setMessage('Payment completed successfully. Receipt has been queued for email delivery.');
+    } else {
+      setMessage('');
+    }
     await onStatus(current.status);
   }
 
+  useEffect(() => {
+    if (!attempt || !status) return;
+    const isTransient = status.status === 'PROCESSING';
+    if (!isTransient) return;
+
+    const timer = setInterval(() => {
+      void refresh(attempt.paymentId);
+    }, 1500);
+
+    return () => clearInterval(timer);
+  }, [attempt?.paymentId, status?.status]);
+
   const awaiting = !status || status.status === 'PENDING_OTP';
+  const isSettling = status?.status === 'PROCESSING';
 
   return (
     <section aria-label="Payment authorization">
       {!attempt ? (
         <form onSubmit={start}>
-          <label><input type="checkbox" required /> {PAYMENT_TERMS}</label>
+          <label>
+            <input type="checkbox" required /> {PAYMENT_TERMS}
+          </label>
           <button disabled={pending}>Email verification code</button>
         </form>
       ) : (
         <>
           {awaiting && (
             <form onSubmit={verify}>
-              <label>Verification code <input name="otp" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required /></label>
+              <label>
+                Verification code{' '}
+                <input
+                  name="otp"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]{6}"
+                  required
+                />
+              </label>
               <button disabled={pending}>Verify code</button>
             </form>
           )}
-          {status && <p>Payment status: {status.status.replaceAll('_', ' ').toLowerCase()}</p>}
-          {status?.deliveryStatus === 'UNKNOWN' && <p>Email delivery is unconfirmed. Check your inbox.</p>}
-          <button disabled={pending} onClick={() => void run(() => refresh(attempt.paymentId))}>Refresh payment status</button>
+          {status && (
+            <p>
+              Payment status: <strong>{status.status.replaceAll('_', ' ').toLowerCase()}</strong>
+              {isSettling && ' ⏳ (settling asynchronously with University...)'}
+            </p>
+          )}
+          {status?.deliveryStatus === 'UNKNOWN' && (
+            <p>Email delivery is unconfirmed. Check your inbox.</p>
+          )}
+          <button disabled={pending} onClick={() => void run(() => refresh(attempt.paymentId))}>
+            Refresh payment status
+          </button>
           {(status?.status === 'EXPIRED' || status?.status === 'FAILED') && (
-            <button disabled={pending} onClick={() => {
-              setAttempt(null);
-              setStatus(null);
-              setMessage('');
-              setError('');
-              issueKey.current = null;
-              verifyKey.current = null;
-            }}>Start a fresh attempt</button>
+            <button
+              disabled={pending}
+              onClick={() => {
+                setAttempt(null);
+                setStatus(null);
+                setMessage('');
+                setError('');
+                issueKey.current = null;
+                verifyKey.current = null;
+              }}
+            >
+              Start a fresh attempt
+            </button>
           )}
         </>
       )}

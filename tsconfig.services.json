@@ -1,14 +1,13 @@
 {
+  "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "target": "ES2023",
-    "module": "NodeNext",
-    "strict": true,
-    "experimentalDecorators": true,
-    "emitDecoratorMetadata": true,
-    "esModuleInterop": true,
-    "skipLibCheck": true,
     "rootDir": ".",
     "outDir": "dist"
   },
-  "include": ["apps/banking/src/**/*.ts", "apps/university-tuition/src/**/*.ts", "packages/runtime/**/*.ts", "packages/contracts/**/*.ts"]
+  "include": [
+    "apps/banking/src/**/*.ts",
+    "apps/university-tuition/src/**/*.ts",
+    "packages/runtime/**/*.ts",
+    "packages/contracts/**/*.ts"
+  ]
 }

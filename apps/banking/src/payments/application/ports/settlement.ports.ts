@@ -1,6 +1,12 @@
-import type { OperationStatus, TerminalResult } from '../../../../../../packages/contracts/settlement';
+import type { OperationStatus, TerminalResult } from '@ibanking/contracts/settlement';
 import type { TuitionResult } from '../../../tuition-lookup/application/ports/tuition-read.port';
+import { Money } from '../../domain/money';
 import type { Payment, SettlementConflict, SettlementTransition } from '../../domain/payment';
+
+export const SETTLEMENT_PORT = Symbol('SETTLEMENT_PORT');
+export const FINALIZATION_UOW_PORT = Symbol('FINALIZATION_UOW_PORT');
+export const UNIVERSITY_SETTLEMENT_PORT = Symbol('UNIVERSITY_SETTLEMENT_PORT');
+export const RECEIPT_MAIL_PORT = Symbol('RECEIPT_MAIL_PORT');
 
 export interface HoldRequest {
   paymentId: string;
@@ -31,7 +37,7 @@ export interface SettlementPort {
 export interface FinalizationContext {
   loadPayment(): Promise<Payment | null>;
   recordCallback(eventId: string): Promise<boolean>;
-  activeHoldAmount(): Promise<string | null>;
+  activeHoldAmount(): Promise<Money | null>;
   persist(transition: SettlementTransition): Promise<boolean>;
   completeResolve(): Promise<void>;
   quarantine(reason: SettlementConflict): Promise<false>;

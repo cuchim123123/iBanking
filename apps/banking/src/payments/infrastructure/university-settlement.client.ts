@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { operationStatusSchema } from '../../../../../packages/contracts/settlement';
-import { SERVICE_CONFIG, type BankingConfig } from '../../../../../packages/runtime/config';
-import { checkRetryAfter, retryAfterMs } from '../../../../../packages/runtime/retry-after';
+import { operationStatusSchema } from '@ibanking/contracts/settlement';
+import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
+import { checkRetryAfter, retryAfterMs } from '@ibanking/runtime/retry-after';
 import { UniversityTuitionClient } from '../../tuition-lookup/infrastructure/university-tuition.client';
 import type { Dispatch, UniversitySettlementPort } from '../application/ports/settlement.ports';
 

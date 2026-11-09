@@ -1,3 +1,6 @@
+export const CUSTOMER_READ_PORT = Symbol('CUSTOMER_READ_PORT');
+export const AUTHENTICATION_PORT = Symbol('AUTHENTICATION_PORT');
+
 export interface CustomerProfile {
   fullName: string;
   phone: string;

@@ -1,1 +1,27 @@
-{"name":"@ibanking/banking","private":true}
+{
+  "name": "@ibanking/banking",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test:unit": "vitest run"
+  },
+  "dependencies": {
+    "@ibanking/contracts": "workspace:*",
+    "@ibanking/runtime": "workspace:*",
+    "@nestjs/common": "^11",
+    "@nestjs/core": "^11",
+    "@nestjs/jwt": "^11.0.2",
+    "@nestjs/platform-express": "^11",
+    "nodemailer": "^7.0.13",
+    "pg": "^8",
+    "reflect-metadata": "^0.2",
+    "rxjs": "^7",
+    "zod": "^4"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8"
+  }
+}

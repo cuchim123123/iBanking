@@ -1,8 +1,8 @@
 import 'reflect-metadata';
 import { resolve } from 'node:path';
-import { startService, reportStartupError } from '../../../packages/runtime/bootstrap';
-import { loadConfig } from '../../../packages/runtime/config';
-import { ApiErrorFilter } from '../../../packages/runtime/http-errors';
+import { startService, reportStartupError } from '@ibanking/runtime/bootstrap';
+import { loadConfig } from '@ibanking/runtime/config';
+import { ApiErrorFilter } from '@ibanking/runtime/http-errors';
 import { UniversityAppModule } from './app.module';
 
 async function main(): Promise<void> {

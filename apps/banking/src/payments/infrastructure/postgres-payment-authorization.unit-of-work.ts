@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import { SERVICE_CONFIG, type BankingConfig } from '../../../../../packages/runtime/config';
-import { Postgres } from '../../../../../packages/runtime/postgres';
+import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
+import { Postgres } from '@ibanking/runtime/postgres';
 import type { VerifyOtpCommand } from '../application/commands/verify-otp/verify-otp.command';
 import type {
   AuthorizationResult, PaymentAuthorizationContext, PaymentAuthorizationUnitOfWork,

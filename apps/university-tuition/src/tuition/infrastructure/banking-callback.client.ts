@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { Callback } from '../../../../../packages/contracts/settlement';
-import { SERVICE_CONFIG, type UniversityConfig } from '../../../../../packages/runtime/config';
-import { checkRetryAfter } from '../../../../../packages/runtime/retry-after';
+import type { Callback } from '@ibanking/contracts/settlement';
+import { SERVICE_CONFIG, type UniversityConfig } from '@ibanking/runtime/config';
+import { checkRetryAfter } from '@ibanking/runtime/retry-after';
 import type { CallbackPort } from '../application/ports/confirmation.ports';
 
 @Injectable()

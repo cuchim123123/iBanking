@@ -1,6 +1,6 @@
-import { loadConfig } from '../../../packages/runtime/config';
-import { runOperations } from '../../../packages/runtime/operations-cli';
-import { reportStartupError } from '../../../packages/runtime/bootstrap';
+import { loadConfig } from '@ibanking/runtime/config';
+import { runOperations } from '@ibanking/runtime/operations-cli';
+import { reportStartupError } from '@ibanking/runtime/bootstrap';
 
 async function main() {
   await runOperations(loadConfig('university'), 'work');

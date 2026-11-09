@@ -6,21 +6,29 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "build": "pnpm build:services && pnpm --filter @ibanking/web build",
+    "prisma:generate": "prisma generate --schema apps/banking/prisma/schema.prisma && prisma generate --schema apps/university-tuition/prisma/schema.prisma",
+    "build": "pnpm prisma:generate && pnpm build:services && pnpm --filter @ibanking/web build",
     "build:services": "tsc -p tsconfig.services.json",
     "typecheck": "tsc -p tsconfig.services.json --noEmit && pnpm --filter @ibanking/web typecheck",
     "seed:local": "node scripts/seed-local.mjs",
     "lint": "eslint .",
-    "test": "pnpm build:services && node --test tests/config.test.mjs tests/customer-tuition.test.mjs tests/otp.test.mjs tests/payment-domain.test.mjs",
+    "format": "prettier --write \"**/*.{ts,tsx,json,md}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,json,md}\"",
+    "test:unit": "vitest run",
+    "test": "vitest run",
+    "test:legacy": "pnpm build:services && node --test tests/config.test.mjs tests/customer-tuition.test.mjs tests/otp.test.mjs tests/payment-domain.test.mjs",
     "test:integration": "node --test tests/compose.test.mjs",
     "test:settlement": "node --test tests/settlement.test.mjs",
     "test:operations": "node --test tests/operations.test.mjs"
   },
   "dependencies": {
+    "@ibanking/contracts": "workspace:*",
+    "@ibanking/runtime": "workspace:*",
     "@nestjs/common": "^11",
     "@nestjs/core": "^11",
     "@nestjs/jwt": "^11.0.2",
     "@nestjs/platform-express": "^11",
+    "@prisma/client": "6.4.1",
     "nodemailer": "^7.0.13",
     "pg": "^8",
     "reflect-metadata": "^0.2",
@@ -29,12 +37,17 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@swc/core": "^1.16.21",
     "@types/node": "^22",
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8",
     "eslint": "^10.14.0",
     "globals": "^16",
+    "prettier": "^3.9.10",
+    "prisma": "6.4.1",
     "typescript": "~5.9.3",
-    "typescript-eslint": "^8"
+    "typescript-eslint": "^8",
+    "unplugin-swc": "^2.0.0",
+    "vitest": "^5.1.0"
   }
 }

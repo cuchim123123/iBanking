@@ -1,6 +1,6 @@
 import { Inject, Injectable, type OnApplicationShutdown } from '@nestjs/common';
 import { createTransport } from 'nodemailer';
-import { SERVICE_CONFIG, type BankingConfig } from '../../../../../packages/runtime/config';
+import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
 import type { DeliveryStatus, OtpMailPort } from '../application/ports/payment.ports';
 
 @Injectable()

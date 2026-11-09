@@ -3,21 +3,31 @@ FROM ${NODE_IMAGE} AS tooling
 WORKDIR /workspace
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/contracts/package.json packages/contracts/package.json
+COPY packages/runtime/package.json packages/runtime/package.json
 COPY apps/banking/package.json apps/banking/package.json
 COPY apps/university-tuition/package.json apps/university-tuition/package.json
 COPY apps/web/package.json apps/web/package.json
 RUN pnpm install --frozen-lockfile
 
 FROM tooling AS services-build
-COPY tsconfig.services.json ./
-COPY packages/runtime packages/runtime
+COPY tsconfig.base.json tsconfig.services.json ./
 COPY packages/contracts packages/contracts
+COPY packages/runtime packages/runtime
+COPY apps/banking/prisma apps/banking/prisma
+COPY apps/banking/tsconfig.json apps/banking/tsconfig.json
 COPY apps/banking/src apps/banking/src
+COPY apps/university-tuition/prisma apps/university-tuition/prisma
+COPY apps/university-tuition/tsconfig.json apps/university-tuition/tsconfig.json
 COPY apps/university-tuition/src apps/university-tuition/src
+RUN pnpm prisma:generate
 RUN pnpm build:services
 
 FROM tooling AS production-dependencies
+COPY apps/banking/prisma apps/banking/prisma
+COPY apps/university-tuition/prisma apps/university-tuition/prisma
 RUN CI=true pnpm install --prod --frozen-lockfile --filter ibanking
+RUN pnpm prisma:generate
 
 FROM ${NODE_IMAGE} AS service-runtime
 WORKDIR /workspace
@@ -37,7 +47,8 @@ COPY apps/university-tuition/migrations apps/university-tuition/migrations
 CMD ["node", "dist/apps/university-tuition/src/main.js"]
 
 FROM tooling AS web
-COPY packages/contracts/payment-terms.ts packages/contracts/payment-terms.ts
+COPY tsconfig.base.json ./
+COPY packages/contracts packages/contracts
 COPY apps/web apps/web
 RUN pnpm --filter @ibanking/web build
 WORKDIR /workspace/apps/web

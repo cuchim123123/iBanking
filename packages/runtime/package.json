@@ -1,0 +1,13 @@
+{
+  "name": "@ibanking/runtime",
+  "version": "0.0.0",
+  "private": true,
+  "main": "./index.cjs",
+  "types": "./index.ts",
+  "dependencies": {
+    "@nestjs/common": "^11",
+    "@nestjs/core": "^11",
+    "pg": "^8",
+    "zod": "^4"
+  }
+}

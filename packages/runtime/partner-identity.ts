@@ -1,6 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { bearerToken } from '../contracts/tuition';
-import type { Submission } from '../contracts/settlement';
+import { bearerToken, type Submission } from '@ibanking/contracts';
 
 export function validPartnerToken(header: string | undefined, secret: string): boolean {
   const token = Buffer.from(bearerToken(header) ?? '');

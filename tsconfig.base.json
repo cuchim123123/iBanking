@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "noImplicitReturns": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "baseUrl": ".",
+    "paths": {
+      "@ibanking/contracts": ["packages/contracts/index.ts"],
+      "@ibanking/contracts/*": ["packages/contracts/*"],
+      "@ibanking/runtime": ["packages/runtime/index.ts"],
+      "@ibanking/runtime/*": ["packages/runtime/*"],
+      "@prisma/client-banking": ["apps/banking/node_modules/@prisma/client-banking"],
+      "@prisma/client-university": ["apps/university-tuition/node_modules/@prisma/client-university"]
+    }
+  }
+}

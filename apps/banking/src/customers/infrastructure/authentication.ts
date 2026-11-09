@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { Inject, Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { z } from 'zod';
-import { SERVICE_CONFIG, type BankingConfig } from '../../../../../packages/runtime/config';
+import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
 import type { AccessToken, AuthenticationPort } from '../application/ports/customer.ports';
 
 const deriveKey = promisify(scrypt);

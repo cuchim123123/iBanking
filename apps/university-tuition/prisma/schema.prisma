@@ -1,0 +1,87 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("UNIVERSITY_DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../node_modules/@prisma/client-university"
+}
+
+model Student {
+  mssv        String       @id
+  fullName    String       @map("full_name")
+  obligations Obligation[]
+
+  @@map("students")
+}
+
+model Obligation {
+  id         String      @id @db.Uuid
+  mssv       String      @unique
+  student    Student     @relation(fields: [mssv], references: [mssv])
+  amountVnd  BigInt      @map("amount_vnd")
+  version    String
+  status     String
+  settlement Settlement?
+
+  @@map("obligations")
+}
+
+model ConfirmationOperation {
+  bankId          String      @map("bank_id")
+  paymentId       String      @map("payment_id") @db.Uuid
+  fingerprint     String
+  acceptUntil     DateTime    @map("accept_until") @db.Timestamptz
+  requestEnvelope Json        @map("request_envelope")
+  outcome         String
+  result          Json?
+  exportPosition  BigInt?     @map("export_position")
+  settlement      Settlement?
+  workItems       Work[]
+
+  @@id([bankId, paymentId])
+  @@map("confirmation_operations")
+}
+
+model Settlement {
+  id                    String                @id @db.Uuid
+  obligationId          String                @unique @map("obligation_id") @db.Uuid
+  obligation            Obligation            @relation(fields: [obligationId], references: [id])
+  bankId                String                @map("bank_id")
+  paymentId             String                @map("payment_id") @db.Uuid
+  acceptedAt            DateTime              @map("accepted_at") @db.Timestamptz
+  confirmationOperation ConfirmationOperation @relation(fields: [bankId, paymentId], references: [bankId, paymentId])
+
+  @@unique([bankId, paymentId])
+  @@map("settlements")
+}
+
+model Work {
+  id                    String                @id @db.Uuid
+  bankId                String                @map("bank_id")
+  paymentId             String                @map("payment_id") @db.Uuid
+  operation             String
+  status                String                @default("PENDING")
+  attempts              Int                   @default(0)
+  nextAttemptAt         DateTime              @default(now()) @map("next_attempt_at") @db.Timestamptz
+  leaseUntil            DateTime?             @map("lease_until") @db.Timestamptz
+  claimToken            String?               @map("claim_token") @db.Uuid
+  confirmationOperation ConfirmationOperation @relation(fields: [bankId, paymentId], references: [bankId, paymentId])
+  workRedrives          WorkRedrive[]
+
+  @@unique([bankId, paymentId, operation])
+  @@map("work")
+}
+
+model WorkRedrive {
+  id               String   @id @db.Uuid
+  workId           String   @map("work_id") @db.Uuid
+  work             Work     @relation(fields: [workId], references: [id])
+  actor            String
+  reason           String
+  previousAttempts Int      @map("previous_attempts")
+  recordedAt       DateTime @default(now()) @map("recorded_at") @db.Timestamptz
+
+  @@map("work_redrives")
+}

@@ -1,20 +1,63 @@
 import { Injectable } from '@nestjs/common';
-import { Postgres } from '../../../../../packages/runtime/postgres';
+import { PrismaService } from '../../database/prisma.service';
 import type { HistoryCursor, HistoryEntry, PaymentHistoryReadPort } from '../application/queries/payment-history.handler';
 
 @Injectable()
 export class PaymentHistoryDao implements PaymentHistoryReadPort {
-  constructor(private readonly db: Postgres) {}
+  constructor(private readonly prisma: PrismaService) {}
 
-  list(payerId: string, cursor: HistoryCursor | null, limit: number): Promise<HistoryEntry[]> {
-    return this.db.read<HistoryEntry>(
-      `SELECT p.id AS "paymentId", p.obligation_id AS "invoiceId", p.amount_vnd::text AS "amountVnd",
-        to_char(p.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "postedAt"
-       FROM payments p JOIN accounts a ON a.id = p.account_id
-       WHERE a.customer_id = $1 AND p.status = 'SUCCEEDED'
-       AND ($2::timestamptz IS NULL OR (p.completed_at, p.id) < ($2::timestamptz, $3::uuid))
-       ORDER BY p.completed_at DESC, p.id DESC LIMIT $4`,
-      [payerId, cursor?.postedAt ?? null, cursor?.paymentId ?? null, limit],
-    );
+  async list(payerId: string, cursor: HistoryCursor | null, limit: number): Promise<HistoryEntry[]> {
+    const where: {
+      status: string;
+      account: { customerId: string };
+      OR?: Array<
+        | { completedAt: { lt: Date } }
+        | { completedAt: Date; id: { lt: string } }
+      >;
+    } = {
+      status: 'SUCCEEDED',
+      account: {
+        customerId: payerId,
+      },
+    };
+
+    if (cursor) {
+      const cursorDate = new Date(cursor.postedAt);
+      where.OR = [
+        {
+          completedAt: {
+            lt: cursorDate,
+          },
+        },
+        {
+          completedAt: cursorDate,
+          id: {
+            lt: cursor.paymentId,
+          },
+        },
+      ];
+    }
+
+    const rows = await this.prisma.payment.findMany({
+      where,
+      orderBy: [
+        { completedAt: 'desc' },
+        { id: 'desc' },
+      ],
+      take: limit,
+      select: {
+        id: true,
+        obligationId: true,
+        amountVnd: true,
+        completedAt: true,
+      },
+    });
+
+    return rows.map((r) => ({
+      paymentId: r.id,
+      invoiceId: r.obligationId,
+      amountVnd: r.amountVnd.toString(),
+      postedAt: r.completedAt ? r.completedAt.toISOString() : new Date().toISOString(),
+    }));
   }
 }

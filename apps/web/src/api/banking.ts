@@ -1,4 +1,4 @@
-import { PAYMENT_TERMS_VERSION } from '../../../../packages/contracts/payment-terms';
+import { PAYMENT_TERMS_VERSION } from '@ibanking/contracts/payment-terms';
 import { z } from 'zod';
 
 const amount = z.string().regex(/^(0|[1-9][0-9]{0,18})$/);

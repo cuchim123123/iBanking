@@ -1,4 +1,4 @@
-import type { TerminalResult } from '../../../../../../packages/contracts/settlement';
+import type { TerminalResult } from '@ibanking/contracts/settlement';
 
 export type ExportPosition = { upper: string; after: string };
 

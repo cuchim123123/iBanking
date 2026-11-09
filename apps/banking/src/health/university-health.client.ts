@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
-import { SERVICE_CONFIG, type BankingConfig } from '../../../../packages/runtime/config';
+import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
 
 const ready = z.object({ status: z.literal('ok') });
 

@@ -1,5 +1,5 @@
-import { apiError } from '../../../../../../packages/runtime/http-errors';
-import { bearerToken } from '../../../../../../packages/contracts/tuition';
+import { apiError } from '@ibanking/runtime/http-errors';
+import { bearerToken } from '@ibanking/contracts/tuition';
 import type { Authentication } from '../../infrastructure/authentication';
 
 export async function authenticatedPayer(auth: Authentication, header: string | undefined): Promise<string> {

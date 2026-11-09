@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
-import { SERVICE_CONFIG, type BankingConfig } from '../../../../../packages/runtime/config';
-import { tuitionLookupSchema } from '../../../../../packages/contracts/tuition';
+import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
+import { tuitionLookupSchema } from '@ibanking/contracts/tuition';
 import type { TuitionReadPort, TuitionResult } from '../application/ports/tuition-read.port';
 
 const missing = z.object({ code: z.enum(['STUDENT_NOT_FOUND', 'OBLIGATION_NOT_FOUND']) });
