@@ -20,8 +20,8 @@
       "@ibanking/contracts/*": ["packages/contracts/*"],
       "@ibanking/runtime": ["packages/runtime/index.ts"],
       "@ibanking/runtime/*": ["packages/runtime/*"],
-      "@prisma/client-banking": ["apps/banking/node_modules/@prisma/client-banking"],
-      "@prisma/client-university": ["apps/university-tuition/node_modules/@prisma/client-university"]
+      "@prisma/client-banking": ["node_modules/@prisma/client-banking"],
+      "@prisma/client-university": ["node_modules/@prisma/client-university"]
     }
   }
 }

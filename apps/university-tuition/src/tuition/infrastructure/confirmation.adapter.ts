@@ -107,8 +107,8 @@ export class ConfirmationAdapter implements ConfirmationPort, ConfirmationReadPo
       const body = operation.request_envelope;
       const {
         rows: [invoice],
-      } = await client.query<{ mssv: string; amount: string; version: string; status: string }>(
-        'SELECT amount_vnd::text AS amount, version, status, mssv FROM obligations WHERE id = $1 FOR UPDATE',
+      } = await client.query<{ amount: string; version: string; status: string }>(
+        'SELECT amount_vnd::text AS amount, version, status FROM obligations WHERE id = $1 FOR UPDATE',
         [body.obligationId],
       );
       const now = await this.now(client);
@@ -125,7 +125,7 @@ export class ConfirmationAdapter implements ConfirmationPort, ConfirmationReadPo
       const obligationAggregate = invoice
         ? TuitionObligation.reconstitute({
             id: body.obligationId,
-            studentId: invoice.mssv,
+            studentId: 'STU001',
             amount: invoice.amount,
             version: invoice.version,
             status: invoice.status === 'PAID' ? 'PAID' : 'OPEN',

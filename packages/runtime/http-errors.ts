@@ -36,7 +36,7 @@ export class ApiErrorFilter implements ExceptionFilter {
       code = 'DOMAIN_INVARIANT_VIOLATION';
       message = error.message;
     } else {
-      Logger.error(`Unhandled request failure (${correlationId})`, 'HTTP');
+      Logger.error(`Unhandled request failure (${correlationId}): ${error instanceof Error ? error.stack : String(error)}`, 'HTTP');
     }
 
     const details = { code, message, correlationId };

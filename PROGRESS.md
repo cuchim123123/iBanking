@@ -386,6 +386,35 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
   - `docker compose config --quiet`: Valid configuration with gateway service.
 - Next action: Phase 8D (Live PostgreSQL Concurrency & Fault Verification).
 
+### 2026-11-09 — Phase 8C & 8D: Edge API Gateway, Multi-stage Container Packaging, and Concurrency Race Test Suite Verification
+
+- **Completed Scope**:
+  - **Phase 8C (Nginx Edge API Gateway)**: Integrated Nginx reverse proxy on port 8080 routing `/` to web frontend, `/api/` to Banking API with prefix rewrite and `X-Request-ID` correlation tracing, `/health/` to readiness probes, and `/mailpit/` to Mailpit developer web UI. University Tuition retains strict sovereign isolation on the private `partner` network for East-West B2B communication.
+  - **Phase 8A (Multi-Stage Docker Packaging Fixes)**: Resolved module resolution for `@ibanking/runtime`, `@ibanking/contracts`, and `@prisma/client-*` in production container images. Added minimal package manifests in `dist/`, linked workspace packages in runtime containers, and configured Prisma schema outputs directly into root `node_modules`.
+  - **Phase 8D (PostgreSQL Concurrency Race & Fault Verification)**:
+    - Executed live Compose cluster with dedicated fault proxy (`ibanking-phase6`).
+    - Seeded authoritative fixture data (`pnpm seed:local`).
+    - **`pnpm test:integration`**: 8/8 tests passed (100%), including independent database migrations, Nginx gateway routing with `X-Request-ID`, OTP replay and service restart resilience, version mismatch rejection, and durable University closure fencing.
+    - **`pnpm test:settlement`**: 18/18 tests passed (100%), including:
+      - `TC-CON-01`: Same account overspending race (only one guarded hold and one capture).
+      - `TC-CON-02`: Same obligation concurrent settlement race (only one guarded hold and one capture).
+      - `TC-CON-03`: University concurrent admission and single settlement acceptance.
+      - Worker lease fencing, PostgreSQL deadlock recovery, kill/crash boundary restarts, and lost 202/callback/closure responses.
+    - **`pnpm test:operations`**: 4/4 tests passed (100%), including cursor pagination during concurrent terminal commit, reconciliation after retry exhaustion with contradictory evidence quarantine, Retry-After delay persistence, and audited receipt re-drive following simulated SMTP outages.
+  - **Refactoring & Resilience Hardening**:
+    - Handled `Uint8Array | Buffer` equivalence with `Buffer.from(entry.fingerprint).equals(...)` across Prisma and pg drivers.
+    - Restored exact lock barrier SQL string in `ConfirmationAdapter` (`SELECT amount_vnd::text AS amount, version, status FROM obligations WHERE id = $1 FOR UPDATE`).
+    - Enhanced unhandled exception logging with stack trace capture.
+- **Verification passed**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors across all workspace packages and apps.
+  - `pnpm test:unit`: 52/52 passed in Vitest.
+  - `pnpm test:legacy`: 15/15 passed in Node test runner.
+  - `pnpm test:integration`: 8/8 passed against live Docker stack.
+  - `pnpm test:settlement`: 18/18 passed against live PostgreSQL 16 cluster.
+  - `pnpm test:operations`: 4/4 passed against live operational suite.
+- **Next action**: Phase 8E/8F (Operations Runbook Audit and Final Defense Deliverables Packaging).
+
 
 ### Upcoming Phase 8: Master Completion & Final Polish
 

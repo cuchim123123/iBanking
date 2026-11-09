@@ -13,12 +13,12 @@ import { otpFingerprint } from './otp-fingerprint';
 import { Payment } from '../domain/payment';
 import { PaymentInitiation } from '../domain/payment-initiation';
 
-type Stored<T> = { fingerprint: Buffer; response: T };
+type Stored<T> = { fingerprint: Uint8Array | Buffer; response: T };
 
 const conflict: Failure = { error: 'IDEMPOTENCY_KEY_CONFLICT' };
 
 function replay<T>(entry: Stored<T>, fingerprint: Buffer): T | Failure {
-  return entry.fingerprint.equals(fingerprint) ? entry.response : conflict;
+  return Buffer.from(entry.fingerprint).equals(fingerprint) ? entry.response : conflict;
 }
 
 @Injectable()

@@ -26,7 +26,7 @@ export class PostgresPaymentAuthorizationUnitOfWork implements PaymentAuthorizat
             [payerId, command.data.key],
           );
           if (!entry) return null;
-          return entry.fingerprint.equals(fingerprint(command)) ? entry.response : { error: 'IDEMPOTENCY_KEY_CONFLICT' };
+          return Buffer.from(entry.fingerprint).equals(fingerprint(command)) ? entry.response : { error: 'IDEMPOTENCY_KEY_CONFLICT' };
         },
         saveResult: async (command, result) => {
           await client.query(

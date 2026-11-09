@@ -22,18 +22,22 @@ COPY apps/university-tuition/tsconfig.json apps/university-tuition/tsconfig.json
 COPY apps/university-tuition/src apps/university-tuition/src
 RUN pnpm prisma:generate
 RUN pnpm build:services
+RUN echo '{"name":"@ibanking/runtime","main":"./index.js"}' > dist/packages/runtime/package.json && \
+    echo '{"name":"@ibanking/contracts","main":"./index.js"}' > dist/packages/contracts/package.json
 
 FROM tooling AS production-dependencies
-COPY apps/banking/prisma apps/banking/prisma
-COPY apps/university-tuition/prisma apps/university-tuition/prisma
 RUN CI=true pnpm install --prod --frozen-lockfile --filter ibanking
-RUN pnpm prisma:generate
 
 FROM ${NODE_IMAGE} AS service-runtime
 WORKDIR /workspace
 ENV NODE_ENV=production
 COPY --from=production-dependencies /workspace/node_modules ./node_modules
+COPY --from=services-build /workspace/node_modules/@prisma/client-banking ./node_modules/@prisma/client-banking
+COPY --from=services-build /workspace/node_modules/@prisma/client-university ./node_modules/@prisma/client-university
 COPY --from=services-build /workspace/dist/packages ./dist/packages
+RUN rm -rf ./node_modules/@ibanking && mkdir -p ./node_modules/@ibanking && \
+    ln -s /workspace/dist/packages/runtime ./node_modules/@ibanking/runtime && \
+    ln -s /workspace/dist/packages/contracts ./node_modules/@ibanking/contracts
 USER node
 
 FROM service-runtime AS banking
