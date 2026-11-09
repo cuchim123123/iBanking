@@ -72,12 +72,28 @@ export function PaymentPanel({
     const isTransient = status.status === 'PROCESSING';
     if (!isTransient) return;
 
-    const timer = setInterval(() => {
-      void refresh(attempt.paymentId);
+    let mounted = true;
+    const timer = setInterval(async () => {
+      try {
+        const current = await paymentStatus(token, attempt.paymentId);
+        if (!mounted) return;
+        setStatus(current);
+        if (current.status === 'SUCCEEDED') {
+          setMessage('Payment completed successfully. Receipt has been queued for email delivery.');
+        } else {
+          setMessage('');
+        }
+        await onStatus(current.status);
+      } catch {
+        // Transient network glitch during polling; next tick will retry
+      }
     }, 1500);
 
-    return () => clearInterval(timer);
-  }, [attempt?.paymentId, status?.status]);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+    };
+  }, [attempt?.paymentId, status?.status, token]);
 
   const awaiting = !status || status.status === 'PENDING_OTP';
   const isSettling = status?.status === 'PROCESSING';
