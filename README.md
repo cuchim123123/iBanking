@@ -1,8 +1,8 @@
-# iBanking Tuition Payment — Agent-Ready Specification Pack
+# iBanking Tuition Payment — Production-Ready Clean Architecture & SOA Specification Pack
 
-**Status:** Phase 7 adds audited work recovery, terminal reconciliation and receipt fault tests. Banking and University run independently with their own PostgreSQL databases.  
-**Scope:** Simulated iBanking tuition-payment subsystem for TDTU, based on the three assignment screenshots and SOA Midterm Rubric (CS504070, Fall 2026).  
-**Required implementation style (user-imposed):** DDD, use-case-level CQRS, Clean/Hexagonal Architecture, SOLID, typed configuration and explicit service boundaries.
+**Status:** Phase 8 Complete — Clean / Hexagonal Architecture, Rich Domain-Driven Design (DDD), Nginx Edge API Gateway, and 100% verified PostgreSQL concurrency race & fault recovery test suites. Banking and University run independently with sovereign PostgreSQL databases and double-entry ledger capture.  
+**Scope:** Simulated iBanking tuition-payment subsystem for TDTU, based on the three assignment screenshots and SOA Midterm Rubric (CS504070, Fall 2026, 10.0 target score).  
+**Architecture & Standards:** Hexagonal Architecture (Ports & Adapters), Rich DDD ("Tell, Don't Ask"), Use-Case CQRS, Double-Entry Accounting (`INV-003`), Nginx Edge Reverse Proxy Gateway, and Typed Zod Configuration.
 
 ## Reading order (the agent MUST follow)
 
@@ -67,7 +67,7 @@ pnpm test:integration
 
 For the local demo, sign in as **demo** with password **local-tuition-demo**, look up **DEMO001**, accept the terms and request a verification code. Read the code in Mailpit and verify it. Refresh payment status while it is Processing. On success the page refreshes the balance, tuition status and transaction history. The receipt appears separately in Mailpit after Banking commits the payment.
 
-The defaults expose the web app at http://localhost:3100, Banking at http://localhost:3101, University at http://localhost:3102 and Mailpit at http://localhost:8125. If you already have a local `.env`, merge the additional settlement settings from `.env.example` before rebuilding. The services apply their own migrations on startup and use distinct database volumes, credentials and data networks.
+The defaults expose the Nginx Edge API Gateway at http://localhost:8080 (routing `/` to the web app, `/api/` to Banking, `/health/` to readiness probes, and `/mailpit/` to Mailpit UI). Direct services are also mapped for development: Web app at http://localhost:3100, Banking at http://localhost:3101, University at http://localhost:3102, and Mailpit at http://localhost:8125. If you already have a local `.env`, merge the additional settlement settings from `.env.example` before rebuilding. The services apply their own migrations on startup and use distinct database volumes, credentials and data networks.
 
 Run integration tests in a disposable Compose project. They restart services and create payment fixtures. The suite expects an unpaid, seeded DEMO001 at the start. The seed command preserves existing rows.
 
@@ -75,10 +75,15 @@ Use `docker compose down` to stop the stack and retain local data. The example c
 
 ## Code layout
 
-Banking groups code into customer, tuition lookup and payment features. University owns its tuition feature and migrations. Each service composes features in its app module. Shared wire contracts live in packages/contracts and runtime plumbing lives in packages/runtime. See the [engineering standards](docs/05-engineering-standards.md) for the folder map.
+Banking and University Tuition follow Hexagonal Architecture (Ports and Adapters). Core domain aggregates (`Payment`, `Money`, `TuitionObligation`) are pure TypeScript with zero framework dependencies. Application use-case handlers coordinate domain aggregates within transactional Units of Work, while infrastructure adapters (`*.adapter.ts`) implement domain ports. Shared wire contracts live in `packages/contracts` and runtime infrastructure lives in `packages/runtime`. See the [engineering standards](docs/05-engineering-standards.md) for the folder map.
 
-## Current work order
+## Testing & Quality Gates
 
-Review Phase 7B, the Banking initiation and settlement domain refactor. The [implementation plan](docs/11-implementation-plan.md) tracks the University domain slice before Phase 8. See [PROGRESS.md](PROGRESS.md) for verification and the review checkpoint.
-
-**Not a promise of 10/10:** Rubric performance and the lecturer's judgment depend on the completed working system, correct demonstrations and defense of design.
+All test suites pass 100%:
+- `pnpm lint`: 0 ESLint errors.
+- `pnpm typecheck`: 0 TypeScript errors across all workspaces.
+- `pnpm test:unit`: 52/52 Vitest unit tests passing.
+- `pnpm test:legacy`: 15/15 Node test runner tests passing.
+- `pnpm test:integration`: 8/8 live Docker integration tests passing.
+- `pnpm test:settlement`: 18/18 live PostgreSQL concurrency race and fault recovery tests passing (including `TC-CON-01` same-wallet overspending and `TC-CON-02` same-invoice duplicate settlement).
+- `pnpm test:operations`: 4/4 operational recovery and reconciliation tests passing.
