@@ -32,13 +32,17 @@ test('independent PostgreSQL databases contain only their own initial migrations
   assert.equal(sql('university-db', 'SELECT name FROM schema_migrations ORDER BY name'), ['0001_students.sql', '0002_obligations.sql', '0003_confirmation.sql', '0004_operations.sql'].join('\n'));
 });
 
-test('web shell and Mailpit are reachable', async () => {
+test('web shell, Mailpit, and Nginx API gateway are reachable with correlation tracing', async () => {
   const web = await request('web', '/');
   assert.equal(web.status, 200);
   assert.match(await web.text(), /iBanking Tuition Payment/);
   const mailpit = await request('mailpit', '/readyz');
   assert.equal(mailpit.status, 200);
   await mailpit.text();
+  const gateway = await request('gateway', '/');
+  assert.equal(gateway.status, 200);
+  assert.ok(gateway.headers.get('x-request-id'), 'Gateway must set X-Request-ID');
+  assert.match(await gateway.text(), /iBanking Tuition Payment/);
 });
 
 test('Banking stays ready when University is down and recovers after restart', async () => {

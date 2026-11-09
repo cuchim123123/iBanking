@@ -368,13 +368,23 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
     - Verified with `docker compose config --quiet`.
 - **Phase 8B — Web UI real-time experience & auto-polling**:
   - Added 1.5s interval polling hook in `PaymentPanel` (`apps/web/src/features/payments/payment-panel.tsx`) active while payment is in transient state (`PROCESSING`), auto-clearing upon terminal state (`SUCCEEDED`, `FAILED`, `EXPIRED`) with visual progress cues and instant balance/debt refresh.
+- **Phase 8C — Edge API Gateway & Nginx Reverse Proxy (Rubric 10.0 Criterion)**:
+  - Created Nginx Edge Gateway configuration (`gateway/default.conf.template`) listening on unified entry port (`GATEWAY_PORT=8080`):
+    - `/` $\rightarrow$ Web App (`web:3100`)
+    - `/api/` $\rightarrow$ Banking API (`banking:3101/`) with `/api` prefix stripping
+    - `/health/` $\rightarrow$ Banking health probes (`banking:3101/health/`)
+    - `/mailpit/` $\rightarrow$ Mailpit UI (`mailpit:8025/`) for OTP and receipt inspection
+  - Injected edge correlation & distributed tracing header (`X-Request-ID: $request_id`) across all downstream requests and structured access logs.
+  - Strictly preserved bounded-context isolation: University Tuition service remains unexposed on private internal `partner` network, preserving sovereign B2B enterprise boundaries.
+  - Updated `compose.yaml`, `.env.example`, and integration probe in `tests/compose.test.mjs`.
 - **Verification passed**:
   - `pnpm lint`: 0 errors.
   - `pnpm typecheck`: 0 errors across all workspace packages and apps.
   - `pnpm test:unit`: 47/47 passing in Vitest (~580ms).
   - `pnpm test:legacy`: 15/15 passing.
   - `pnpm build`: Clean build for all backend services, Prisma clients, and Vite web client.
-- Next action: Phase 8C (Edge API Gateway / Reverse Proxy) & Phase 8D (Live PostgreSQL Concurrency & Fault Verification).
+  - `docker compose config --quiet`: Valid configuration with gateway service.
+- Next action: Phase 8D (Live PostgreSQL Concurrency & Fault Verification).
 
 
 ### Upcoming Phase 8: Master Completion & Final Polish

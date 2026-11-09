@@ -120,6 +120,26 @@ services:
     ports: ["127.0.0.1:${MAILPIT_UI_PORT:?Set MAILPIT_UI_PORT}:8025"]
     networks: [web]
 
+  gateway:
+    image: ${NGINX_IMAGE:?Set NGINX_IMAGE}
+    environment:
+      BANKING_PORT: ${BANKING_PORT:?Set BANKING_PORT}
+      WEB_PORT: ${WEB_PORT:?Set WEB_PORT}
+    volumes:
+      - ./gateway/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+    ports: ["127.0.0.1:${GATEWAY_PORT:?Set GATEWAY_PORT}:80"]
+    depends_on:
+      web:
+        condition: service_healthy
+      banking:
+        condition: service_healthy
+    networks: [web]
+    healthcheck:
+      test: [CMD, wget, -q, --spider, "http://127.0.0.1/"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
 networks:
   banking-data:
     internal: true
