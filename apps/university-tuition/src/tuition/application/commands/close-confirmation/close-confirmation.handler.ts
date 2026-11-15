@@ -1,4 +1,7 @@
-import type { Admission, ConfirmationUnitOfWork } from '../../ports/confirmation.ports';
+import type {
+  Admission,
+  ConfirmationUnitOfWork,
+} from '../../ports/transactions/confirmation.unit-of-work.port';
 import { processConfirmationSubmission } from '../submit-confirmation/confirmation-admission';
 import type { CloseConfirmationCommand } from './close-confirmation.command';
 

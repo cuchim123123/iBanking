@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Payment } from '../../../domain/payment';
+import type { UniversitySettlementPort } from '../../ports/external/university-settlement.port';
 import type {
   PaymentHoldContext,
   PaymentHoldPort,
-  UniversitySettlementPort,
-} from '../../ports/settlement.ports';
+} from '../../ports/transactions/payment-settlement.unit-of-work.port';
 import { RevalidatePaymentCommand } from './revalidate-payment.command';
 import { RevalidatePaymentHandler } from './revalidate-payment.handler';
 

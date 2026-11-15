@@ -1,4 +1,4 @@
-import type { LookupResult, ObligationReadPort } from '../ports/obligation-read.port';
+import type { LookupResult, ObligationReadPort } from '../ports/dao/obligation-read.dao.port';
 
 export class TuitionLookupHandler {
   constructor(private readonly obligations: ObligationReadPort) {}

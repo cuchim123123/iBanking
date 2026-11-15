@@ -1,7 +1,7 @@
 import type {
   FinalizationContext,
   PaymentFinalizationUnitOfWork,
-} from '../../ports/settlement.ports';
+} from '../../ports/transactions/payment-settlement.unit-of-work.port';
 import type { FinalizePaymentCommand } from './finalize-payment.command';
 
 export class FinalizePaymentHandler {

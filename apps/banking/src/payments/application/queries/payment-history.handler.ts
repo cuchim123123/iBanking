@@ -1,4 +1,4 @@
-import type { HistoryCursor, PaymentHistoryReadPort } from '../ports/payment-history-read.port';
+import type { HistoryCursor, PaymentHistoryReadPort } from '../ports/dao/payment-history.dao.port';
 
 export class PaymentHistoryHandler {
   constructor(private readonly payments: PaymentHistoryReadPort) {}

@@ -1,8 +1,8 @@
+import type { UniversityTerminalExportPort } from '../../ports/external/university-terminal-export.port';
 import type {
   ReconciliationAuditPort,
   ReconciliationSummary,
-  UniversityTerminalExportPort,
-} from '../../ports/reconciliation.port';
+} from '../../ports/repositories/reconciliation-audit.repository.port';
 import { FinalizePaymentCommand } from '../finalize-payment/finalize-payment.command';
 import type { FinalizePaymentHandler } from '../finalize-payment/finalize-payment.handler';
 import type { ReconcileTerminalsCommand } from './reconcile-terminals.command';

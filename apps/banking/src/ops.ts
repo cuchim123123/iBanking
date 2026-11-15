@@ -7,9 +7,9 @@ import {
   ReconcileTerminalsCommand,
   ReconcileTerminalsHandler,
 } from './payments/application/commands';
-import { ReconciliationAdapter } from './payments/infrastructure/reconciliation.adapter';
-import { SettlementAdapter } from './payments/infrastructure/settlement.adapter';
-import { UniversityTerminalClient } from './payments/infrastructure/university-terminal.client';
+import { PrismaReconciliationAuditRepository } from './payments/infrastructure/persistence/repositories/prisma-reconciliation-audit.repository';
+import { PostgresPaymentSettlementUnitOfWork } from './payments/infrastructure/persistence/transactions/postgres-payment-settlement.unit-of-work';
+import { UniversityTerminalClient } from './payments/infrastructure/clients/university-terminal.client';
 
 async function main() {
   const config = loadConfig('banking');
@@ -17,9 +17,9 @@ async function main() {
   try {
     await runOperations(config, 'outbox', (db) => {
       prisma = new PrismaService(config);
-      const store = new ReconciliationAdapter(prisma);
+      const store = new PrismaReconciliationAuditRepository(prisma);
       const finalize = new FinalizePaymentHandler(
-        new SettlementAdapter(db, config),
+        new PostgresPaymentSettlementUnitOfWork(db, config),
         config.PARTNER_BANK_ID,
       );
       const reconcile = new ReconcileTerminalsHandler(

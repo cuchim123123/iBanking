@@ -1,4 +1,5 @@
-import type { ReceiptMailPort, ReceiptReadPort } from '../../ports/settlement.ports';
+import type { ReceiptReadPort } from '../../ports/dao/receipt-read.dao.port';
+import type { ReceiptMailPort } from '../../ports/external/receipt-mail.port';
 import type { SendReceiptCommand } from './send-receipt.command';
 
 export class SendReceiptHandler {

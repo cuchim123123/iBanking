@@ -1,4 +1,5 @@
-import type { PaymentDispatchPort, UniversitySettlementPort } from '../../ports/settlement.ports';
+import type { UniversitySettlementPort } from '../../ports/external/university-settlement.port';
+import type { PaymentDispatchPort } from '../../ports/transactions/payment-settlement.unit-of-work.port';
 import { FinalizePaymentCommand } from '../finalize-payment/finalize-payment.command';
 import type { FinalizePaymentHandler } from '../finalize-payment/finalize-payment.handler';
 import type { ResolvePaymentCommand } from './resolve-payment.command';

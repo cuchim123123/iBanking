@@ -11,48 +11,53 @@ import {
   SubmitConfirmationHandler,
 } from './application/commands';
 import {
-  CALLBACK_PORT,
   CALLBACK_SOURCE_PORT,
-  CONFIRMATION_READ_PORT,
-  CONFIRMATION_UOW_PORT,
-  type CallbackPort,
   type CallbackSourcePort,
+} from './application/ports/dao/callback-source.dao.port';
+import {
+  CONFIRMATION_READ_PORT,
   type ConfirmationReadPort,
-  type ConfirmationUnitOfWork,
-} from './application/ports/confirmation.ports';
+} from './application/ports/dao/confirmation-read.dao.port';
 import {
   OBLIGATION_READ_PORT,
   type ObligationReadPort,
-} from './application/ports/obligation-read.port';
+} from './application/ports/dao/obligation-read.dao.port';
 import {
   TERMINAL_EXPORT_READ_PORT,
   type TerminalExportReadPort,
-} from './application/ports/terminal-export-read.port';
+} from './application/ports/dao/terminal-export.dao.port';
+import { CALLBACK_PORT, type CallbackPort } from './application/ports/external/callback.port';
+import {
+  CONFIRMATION_UOW_PORT,
+  type ConfirmationUnitOfWork,
+} from './application/ports/transactions/confirmation.unit-of-work.port';
 import { ConfirmationStatusHandler } from './application/queries/confirmation-status.handler';
 import { TerminalExportHandler } from './application/queries/terminal-export.handler';
 import { TuitionLookupHandler } from './application/queries/tuition-lookup.handler';
-import { BankingCallbackClient } from './infrastructure/banking-callback.client';
-import { ConfirmationAdapter } from './infrastructure/confirmation.adapter';
-import { ObligationDao } from './infrastructure/obligation.dao';
-import { TerminalExportDao } from './infrastructure/terminal-export.dao';
-import { ConfirmationController } from './interfaces/http/confirmation.controller';
-import { PartnerAuthGuard } from './interfaces/http/partner-auth.guard';
-import { TuitionController } from './interfaces/http/tuition.controller';
+import { BankingCallbackClient } from './infrastructure/clients/banking-callback.client';
+import { PostgresConfirmationDao } from './infrastructure/persistence/dao/postgres-confirmation.dao';
+import { PrismaObligationDao } from './infrastructure/persistence/dao/prisma-obligation.dao';
+import { PrismaTerminalExportDao } from './infrastructure/persistence/dao/prisma-terminal-export.dao';
+import { PostgresConfirmationUnitOfWork } from './infrastructure/persistence/transactions/postgres-confirmation.unit-of-work';
+import { ConfirmationController } from './presentation/http/confirmation.controller';
+import { PartnerAuthGuard } from './presentation/http/partner-auth.guard';
+import { TuitionController } from './presentation/http/tuition.controller';
 
 @Module({
   controllers: [TuitionController, ConfirmationController],
   providers: [
-    ObligationDao,
-    ConfirmationAdapter,
+    PrismaObligationDao,
+    PrismaTerminalExportDao,
+    PostgresConfirmationDao,
+    PostgresConfirmationUnitOfWork,
     BankingCallbackClient,
-    TerminalExportDao,
     PartnerAuthGuard,
-    { provide: CONFIRMATION_UOW_PORT, useExisting: ConfirmationAdapter },
-    { provide: CONFIRMATION_READ_PORT, useExisting: ConfirmationAdapter },
-    { provide: CALLBACK_SOURCE_PORT, useExisting: ConfirmationAdapter },
-    { provide: OBLIGATION_READ_PORT, useExisting: ObligationDao },
+    { provide: CONFIRMATION_UOW_PORT, useExisting: PostgresConfirmationUnitOfWork },
+    { provide: CONFIRMATION_READ_PORT, useExisting: PostgresConfirmationDao },
+    { provide: CALLBACK_SOURCE_PORT, useExisting: PostgresConfirmationDao },
+    { provide: OBLIGATION_READ_PORT, useExisting: PrismaObligationDao },
     { provide: CALLBACK_PORT, useExisting: BankingCallbackClient },
-    { provide: TERMINAL_EXPORT_READ_PORT, useExisting: TerminalExportDao },
+    { provide: TERMINAL_EXPORT_READ_PORT, useExisting: PrismaTerminalExportDao },
     {
       provide: TerminalExportHandler,
       useFactory: (dao: TerminalExportReadPort) => new TerminalExportHandler(dao),

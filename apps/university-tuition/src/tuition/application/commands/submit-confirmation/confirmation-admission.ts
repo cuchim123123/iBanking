@@ -1,7 +1,10 @@
 import type { Submission } from '@ibanking/contracts/settlement';
 import { submissionFingerprint } from '@ibanking/runtime/partner-identity';
 import { ConfirmationOperation } from '../../../domain/confirmation-operation';
-import type { Admission, ConfirmationUnitOfWork } from '../../ports/confirmation.ports';
+import type {
+  Admission,
+  ConfirmationUnitOfWork,
+} from '../../ports/transactions/confirmation.unit-of-work.port';
 
 export async function processConfirmationSubmission(
   uow: ConfirmationUnitOfWork,

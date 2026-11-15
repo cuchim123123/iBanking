@@ -1,4 +1,5 @@
-import type { PaymentHoldPort, UniversitySettlementPort } from '../../ports/settlement.ports';
+import type { UniversitySettlementPort } from '../../ports/external/university-settlement.port';
+import type { PaymentHoldPort } from '../../ports/transactions/payment-settlement.unit-of-work.port';
 import type { RevalidatePaymentCommand } from './revalidate-payment.command';
 
 export class RevalidatePaymentHandler {

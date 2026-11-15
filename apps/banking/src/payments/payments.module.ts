@@ -24,47 +24,53 @@ import {
 import {
   PAYMENT_AUTHORIZATION_UOW_PORT,
   type PaymentAuthorizationUnitOfWork,
-} from './application/ports/payment-authorization-unit-of-work.port';
+} from './application/ports/transactions/payment-authorization.unit-of-work.port';
 import {
   PAYMENT_HISTORY_READ_PORT,
   type PaymentHistoryReadPort,
-} from './application/ports/payment-history-read.port';
+} from './application/ports/dao/payment-history.dao.port';
 import {
   PAYMENT_STATUS_READ_PORT,
   type PaymentStatusReadPort,
-} from './application/ports/payment-status-read.port';
+} from './application/ports/dao/payment-status.dao.port';
 import {
-  OTP_MAIL_PORT,
-  PAYMENT_INITIATION_PORT,
-  type OtpMailPort,
-  type PaymentInitiationPort,
-} from './application/ports/payment.ports';
+  PAYMENT_INITIATION_UOW_PORT,
+  type PaymentInitiationUnitOfWork,
+} from './application/ports/transactions/payment-initiation.unit-of-work.port';
 import {
   FINALIZATION_UOW_PORT,
   PAYMENT_DISPATCH_PORT,
   PAYMENT_HOLD_PORT,
-  RECEIPT_MAIL_PORT,
-  RECEIPT_READ_PORT,
-  UNIVERSITY_SETTLEMENT_PORT,
   type PaymentDispatchPort,
   type PaymentFinalizationUnitOfWork,
   type PaymentHoldPort,
-  type ReceiptMailPort,
+} from './application/ports/transactions/payment-settlement.unit-of-work.port';
+import {
+  RECEIPT_READ_PORT,
   type ReceiptReadPort,
+} from './application/ports/dao/receipt-read.dao.port';
+import { OTP_MAIL_PORT, type OtpMailPort } from './application/ports/external/otp-mail.port';
+import {
+  RECEIPT_MAIL_PORT,
+  type ReceiptMailPort,
+} from './application/ports/external/receipt-mail.port';
+import {
+  UNIVERSITY_SETTLEMENT_PORT,
   type UniversitySettlementPort,
-} from './application/ports/settlement.ports';
+} from './application/ports/external/university-settlement.port';
 import { PaymentHistoryHandler } from './application/queries/payment-history.handler';
 import { PaymentStatusHandler } from './application/queries/payment-status.handler';
-import { OtpMailer } from './infrastructure/otp-mailer';
-import { PaymentHistoryDao } from './infrastructure/payment-history.dao';
-import { PaymentStatusDao } from './infrastructure/payment-status.dao';
-import { PaymentAdapter } from './infrastructure/payment.adapter';
-import { PostgresPaymentAuthorizationUnitOfWork } from './infrastructure/postgres-payment-authorization.unit-of-work';
-import { SettlementAdapter } from './infrastructure/settlement.adapter';
-import { UniversitySettlementClient } from './infrastructure/university-settlement.client';
-import { PaymentController } from './interfaces/http/payment.controller';
-import { UniversityCallbackController } from './interfaces/http/university-callback.controller';
-import { UniversityCallbackGuard } from './interfaces/http/university-callback.guard';
+import { UniversitySettlementClient } from './infrastructure/clients/university-settlement.client';
+import { SmtpMailAdapter } from './infrastructure/messaging/smtp-mail.adapter';
+import { PostgresReceiptDao } from './infrastructure/persistence/dao/postgres-receipt.dao';
+import { PrismaPaymentHistoryDao } from './infrastructure/persistence/dao/prisma-payment-history.dao';
+import { PrismaPaymentStatusDao } from './infrastructure/persistence/dao/prisma-payment-status.dao';
+import { PostgresPaymentAuthorizationUnitOfWork } from './infrastructure/persistence/transactions/postgres-payment-authorization.unit-of-work';
+import { PostgresPaymentSettlementUnitOfWork } from './infrastructure/persistence/transactions/postgres-payment-settlement.unit-of-work';
+import { PrismaPaymentInitiationUnitOfWork } from './infrastructure/persistence/transactions/prisma-payment-initiation.unit-of-work';
+import { PaymentController } from './presentation/http/payment.controller';
+import { UniversityCallbackController } from './presentation/http/university-callback.controller';
+import { UniversityCallbackGuard } from './presentation/http/university-callback.guard';
 
 type WorkerDependencies = {
   holds: PaymentHoldPort;
@@ -97,28 +103,29 @@ const workHandlers = {
   imports: [CustomersModule, TuitionLookupModule],
   controllers: [PaymentController, UniversityCallbackController],
   providers: [
-    PaymentAdapter,
-    PaymentStatusDao,
-    PaymentHistoryDao,
-    OtpMailer,
-    SettlementAdapter,
+    PrismaPaymentInitiationUnitOfWork,
+    PrismaPaymentStatusDao,
+    PrismaPaymentHistoryDao,
+    PostgresReceiptDao,
+    SmtpMailAdapter,
+    PostgresPaymentSettlementUnitOfWork,
     UniversitySettlementClient,
     PostgresPaymentAuthorizationUnitOfWork,
     UniversityCallbackGuard,
-    { provide: PAYMENT_HOLD_PORT, useExisting: SettlementAdapter },
-    { provide: PAYMENT_DISPATCH_PORT, useExisting: SettlementAdapter },
-    { provide: RECEIPT_READ_PORT, useExisting: SettlementAdapter },
-    { provide: FINALIZATION_UOW_PORT, useExisting: SettlementAdapter },
+    { provide: PAYMENT_HOLD_PORT, useExisting: PostgresPaymentSettlementUnitOfWork },
+    { provide: PAYMENT_DISPATCH_PORT, useExisting: PostgresPaymentSettlementUnitOfWork },
+    { provide: RECEIPT_READ_PORT, useExisting: PostgresReceiptDao },
+    { provide: FINALIZATION_UOW_PORT, useExisting: PostgresPaymentSettlementUnitOfWork },
     { provide: UNIVERSITY_SETTLEMENT_PORT, useExisting: UniversitySettlementClient },
-    { provide: RECEIPT_MAIL_PORT, useExisting: OtpMailer },
-    { provide: PAYMENT_INITIATION_PORT, useExisting: PaymentAdapter },
-    { provide: OTP_MAIL_PORT, useExisting: OtpMailer },
+    { provide: RECEIPT_MAIL_PORT, useExisting: SmtpMailAdapter },
+    { provide: PAYMENT_INITIATION_UOW_PORT, useExisting: PrismaPaymentInitiationUnitOfWork },
+    { provide: OTP_MAIL_PORT, useExisting: SmtpMailAdapter },
     {
       provide: PAYMENT_AUTHORIZATION_UOW_PORT,
       useExisting: PostgresPaymentAuthorizationUnitOfWork,
     },
-    { provide: PAYMENT_HISTORY_READ_PORT, useExisting: PaymentHistoryDao },
-    { provide: PAYMENT_STATUS_READ_PORT, useExisting: PaymentStatusDao },
+    { provide: PAYMENT_HISTORY_READ_PORT, useExisting: PrismaPaymentHistoryDao },
+    { provide: PAYMENT_STATUS_READ_PORT, useExisting: PrismaPaymentStatusDao },
     {
       provide: FinalizePaymentHandler,
       useFactory: (uow: PaymentFinalizationUnitOfWork, config: BankingConfig) =>
@@ -175,19 +182,19 @@ const workHandlers = {
     {
       provide: InitiatePaymentHandler,
       useFactory: (
-        store: PaymentInitiationPort,
+        uow: PaymentInitiationUnitOfWork,
         tuition: TuitionReadPort,
         mail: OtpMailPort,
         config: BankingConfig,
       ) =>
         new InitiatePaymentHandler(
-          store,
+          uow,
           tuition,
           mail,
           PAYMENT_TERMS_VERSION,
           config.OTP_ISSUANCE_LIMIT,
         ),
-      inject: [PAYMENT_INITIATION_PORT, TUITION_READ_PORT, OTP_MAIL_PORT, SERVICE_CONFIG],
+      inject: [PAYMENT_INITIATION_UOW_PORT, TUITION_READ_PORT, OTP_MAIL_PORT, SERVICE_CONFIG],
     },
     {
       provide: VerifyOtpHandler,

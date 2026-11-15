@@ -1,4 +1,4 @@
-import type { ExportPosition, TerminalExportReadPort } from '../ports/terminal-export-read.port';
+import type { ExportPosition, TerminalExportReadPort } from '../ports/dao/terminal-export.dao.port';
 
 export type { ExportPosition, TerminalExportReadPort };
 

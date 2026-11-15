@@ -2,17 +2,14 @@ import { randomUUID } from 'node:crypto';
 import type { TuitionReadPort } from '../../../../tuition-lookup/application/ports/tuition-read.port';
 import { Payment } from '../../../domain/payment';
 import { PaymentInitiation } from '../../../domain/payment-initiation';
-import type {
-  Failure,
-  OtpMailPort,
-  PaymentInitiationPort,
-  Pending,
-} from '../../ports/payment.ports';
+import type { OtpMailPort } from '../../ports/external/otp-mail.port';
+import type { PaymentInitiationUnitOfWork } from '../../ports/transactions/payment-initiation.unit-of-work.port';
+import type { Failure, Pending } from '../../shared/payment.types';
 import type { InitiatePaymentCommand } from './initiate-payment.command';
 
 export class InitiatePaymentHandler {
   constructor(
-    private readonly commands: PaymentInitiationPort,
+    private readonly commands: PaymentInitiationUnitOfWork,
     private readonly tuition: TuitionReadPort,
     private readonly mail: OtpMailPort,
     private readonly termsVersion: string,

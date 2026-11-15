@@ -1,4 +1,4 @@
-import type { PaymentStatusReadPort } from '../ports/payment-status-read.port';
+import type { PaymentStatusReadPort } from '../ports/dao/payment-status.dao.port';
 
 export class PaymentStatusHandler {
   constructor(private readonly payments: PaymentStatusReadPort) {}

@@ -1,12 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TuitionReadPort } from '../../../../tuition-lookup/application/ports/tuition-read.port';
+import type { OtpMailPort } from '../../ports/external/otp-mail.port';
 import type {
-  DeliveryStatus,
-  OtpMailPort,
   PaymentInitiationContext,
-  PaymentInitiationPort,
-  Pending,
-} from '../../ports/payment.ports';
+  PaymentInitiationUnitOfWork,
+} from '../../ports/transactions/payment-initiation.unit-of-work.port';
+import type { DeliveryStatus, Pending } from '../../shared/payment.types';
 import { InitiatePaymentCommand } from './initiate-payment.command';
 import { InitiatePaymentHandler } from './initiate-payment.handler';
 
@@ -29,7 +28,7 @@ function makeInput(
 describe('InitiatePaymentHandler orchestration', () => {
   it('rejects initiation when invoice belongs to a different student without touching persistence', async () => {
     const initiateTransaction = vi.fn();
-    const commands: PaymentInitiationPort = {
+    const commands: PaymentInitiationUnitOfWork = {
       findInitiation: vi.fn().mockResolvedValue(null),
       initiateTransaction,
       recordDelivery: vi.fn(),
@@ -85,7 +84,7 @@ describe('InitiatePaymentHandler orchestration', () => {
       }),
     };
 
-    const commands: PaymentInitiationPort = {
+    const commands: PaymentInitiationUnitOfWork = {
       findInitiation: vi.fn().mockResolvedValue(null),
       initiateTransaction: vi.fn().mockImplementation((_input, work) => work(context)),
       recordDelivery: vi.fn().mockImplementation(async (_id, status: DeliveryStatus) => {

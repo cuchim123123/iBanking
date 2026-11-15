@@ -430,4 +430,43 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
   - Handled HTTP 401 session expiration cleanly in `App` and `Dashboard`, preserved `PROCESSING` status feedback, refreshed payment status on terminal OTP verification errors (`OTP_ATTEMPTS_EXCEEDED`, `OTP_EXPIRED`, `PAYMENT_ALREADY_FINALIZED`), surfaced `failureCode` and `deliveryStatus === 'FAILED'`, and replaced overlapping `setInterval` polling with serialized recursive `setTimeout` (`apps/web/src/features/payments/payment-panel.tsx`).
 - **Phase 5 — OpenAPI Specs & Final Verification**:
   - Reconciled `docs/openapi.yaml` and `docs/banking-callback-openapi.yaml` responses with actual controller/filter behavior (removed unimplemented `429` on `/api/v1/auth/login`, standardized `503 DEPENDENCY_UNAVAILABLE` on `/verify-otp`, removed unimplemented `403`/`429` and phantom `Retry-After` on callback endpoint).
-  - Updated `PROGRESS.md` and formatted the repository cleanly with `pnpm format`.
+  - Updated `PROGRESS.md` and formatted modified/new files cleanly with Prettier.
+
+### 2026-11-15 — Phase 6: Runtime Static SQL, Adapter Naming Consistency, Handler/Guard Unit Coverage & Web Hooks
+
+- **Runtime SQL & Operations Hardening (`packages/runtime`)**:
+  - Replaced dynamic `${this.table}` SQL template interpolation in `WorkRunner` (`packages/runtime/work-runner.ts`) and `WorkOperations` (`packages/runtime/work-operations.ts`) with explicit static per-table SQL query maps (`outbox` / `work`), and extracted pure `computeNextAttemptDelayMs` and `processNext()`.
+  - Added Vitest unit specs `packages/runtime/work-runner.spec.ts`, `packages/runtime/work-operations.spec.ts`, and `packages/runtime/operations-cli.spec.ts` covering queue claiming, backoff/jitter, `RetryLater` clamping, `WORK_ATTEMPT_LIMIT -> STALLED`, redrive audit inserts, and CLI validation guards.
+- **Banking Adapter Naming Consistency & Handler/Guard Tests (`apps/banking`)**:
+  - Renamed `PostgresPaymentAuthorizationUnitOfWork` (`postgres-payment-authorization.unit-of-work.ts`) -> `PaymentAuthorizationAdapter` (`payment-authorization.adapter.ts`) and `PostgresPaymentVerificationRepository` (`postgres-payment-verification.repository.ts`) -> `PaymentVerificationAdapter` (`payment-verification.adapter.ts`), updating `PaymentsModule` and removing the legacy files.
+  - Added Vitest specs for `VerifyOtpHandler`, `FinalizePaymentHandler`, `ReceiveUniversityOutcomeHandler`, and `UniversityCallbackGuard`.
+- **University Handler & Guard Tests (`apps/university-tuition`)**:
+  - Added Vitest specs for `SubmitConfirmationHandler`, `CloseConfirmationHandler`, and `PartnerAuthGuard` (`401 UNAUTHENTICATED`, `403 FORBIDDEN`).
+- **Web Hooks & Documentation Sync (`apps/web`, `README.md`)**:
+  - Extracted `useTuitionLookup` (`apps/web/src/hooks/use-tuition-lookup.ts`) and `usePaymentHistory` (`apps/web/src/hooks/use-payment-history.ts`) out of `Dashboard` (`apps/web/src/pages/dashboard.tsx`), with unit specs in `apps/web/src/hooks/dashboard-hooks.spec.ts`.
+  - Synced `README.md` status and test counts (26 Vitest files / 97 tests, 15/15 legacy tests) and clarified Docker requirement for live Compose suites.
+- **Verification**: Run after all Phase 6 edits (`pnpm lint`, `pnpm typecheck`, `pnpm test:unit`, `pnpm test:legacy`, `pnpm build`).
+
+### 2026-11-15 — Option 1 Architectural Alignment ("Best of Both"): Port/Infrastructure Taxonomy, Driver-Explicit Naming & Presentation DTO Boundary
+
+- **Architectural Structure & Naming Alignment (`apps/banking`, `apps/university-tuition`)**:
+  - **Restored & standardized driver + role-explicit persistence naming**:
+    - _Banking (`payments`)_: `PrismaPaymentInitiationUnitOfWork`, `PostgresPaymentAuthorizationUnitOfWork`, `PostgresPaymentSettlementUnitOfWork`, `PostgresPaymentVerificationRepository`, `PrismaReconciliationAuditRepository`, `PostgresLedgerPostingRepository`, `PrismaPaymentHistoryDao`, `PrismaPaymentStatusDao`, `PostgresReceiptDao`.
+    - _Banking (`customers`)_: `PrismaCustomerDao` and `JwtAuthenticationAdapter`.
+    - _University (`tuition`)_: `PostgresConfirmationUnitOfWork`, `PostgresConfirmationDao`, `PrismaObligationDao`, `PrismaTerminalExportDao`, plus `confirmation-persistence.mapper.ts`.
+  - **Reserved `*.adapter.ts` strictly for genuine adapters & `*.client.ts` for external HTTP ACL clients**: `JwtAuthenticationAdapter` (`customers/infrastructure/security/`), `SmtpMailAdapter` (`payments/infrastructure/messaging/`), `UniversityTuitionClient`, `UniversitySettlementClient`, `UniversityTerminalClient`, and `BankingCallbackClient` (`infrastructure/clients/`).
+  - **Reorganized Application Ports & Infrastructure Adapters**:
+    - Grouped ports under `application/ports/{dao,repositories,transactions,external}/` and extracted `payments/application/shared/payment.types.ts` so application/presentation modules do not pull transport-unrelated port bundles.
+    - Grouped infrastructure implementations under `infrastructure/{persistence/{dao,repositories,transactions,mappers},clients,messaging,security}/`.
+  - **Presentation & Zod DTO Boundary (`presentation/http/dto/*.dto.ts`)**:
+    - Renamed `interfaces/` -> `presentation/` across `banking/customers`, `banking/tuition-lookup`, `banking/payments`, and `university-tuition/tuition`.
+    - Extracted inline controller Zod schemas and cursor decoders into `login.dto.ts`, `tuition-lookup.dto.ts` (both services), `payment.dto.ts`, and `confirmation.dto.ts`.
+    - Upgraded `JwtAuthGuard` to depend on `TOKEN_VERIFIER_PORT` instead of a concrete infrastructure class.
+    - Moved `decodeHistoryCursor` unit tests into `payments/presentation/http/dto/payment.dto.spec.ts` (keeping `application/` free of `presentation/` imports).
+  - **Module DI & Test/CLI Alignment**:
+    - Updated `CustomersModule`, `TuitionLookupModule`, `PaymentsModule`, `TuitionModule`, `apps/banking/src/ops.ts`, and `tests/support/settlement-worker.mjs`.
+    - Removed obsolete pre-alignment files (`*.ports.ts`, legacy flat adapters/DAOs, and `interfaces/` directories).
+- **Retained Strong Core Patterns**:
+  - Preserved framework-free command/query handlers returning explicit typed result unions, direct handler injection into thin controllers, compile-time exhaustive HTTP error maps, and explicit typed Unit of Work contexts without proxy/type-cast magic.
+- **Verification**: Re-run full static, unit, build, and legacy verification suite (`pnpm lint`, `pnpm typecheck`, `pnpm test:unit`, `pnpm build`, `pnpm test:legacy`) and Prettier check on all changed `.ts`/`.md` files after final edit.
+- **Next Action**: Review git diff and commit changes cleanly to `main`; run live Docker Compose integration/settlement/operations suites once Docker Desktop engine is started.

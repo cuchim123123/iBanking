@@ -1,4 +1,5 @@
-import type { AccessToken, AuthenticationPort, CustomerReadPort } from '../../ports/customer.ports';
+import type { AccessToken, AuthenticationPort } from '../../ports/authentication.port';
+import type { CustomerReadPort } from '../../ports/customer-read.dao.port';
 import type { LoginCommand } from './login.command';
 
 export class LoginHandler {

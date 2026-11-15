@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ConfirmationUnitOfWork } from '../../ports/confirmation.ports';
+import type { ConfirmationUnitOfWork } from '../../ports/transactions/confirmation.unit-of-work.port';
 import type { DecideConfirmationCommand } from './decide-confirmation.command';
 
 export class DecideConfirmationHandler {

@@ -1,4 +1,4 @@
-import type { ConfirmationReadPort } from '../ports/confirmation.ports';
+import type { ConfirmationReadPort } from '../ports/dao/confirmation-read.dao.port';
 
 export class ConfirmationStatusHandler {
   constructor(private readonly confirmations: ConfirmationReadPort) {}

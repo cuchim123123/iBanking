@@ -1,25 +1,29 @@
 import { Module } from '@nestjs/common';
 import {
   AUTHENTICATION_PORT,
-  CUSTOMER_READ_PORT,
+  TOKEN_VERIFIER_PORT,
   type AuthenticationPort,
+} from './application/ports/authentication.port';
+import {
+  CUSTOMER_READ_PORT,
   type CustomerReadPort,
-} from './application/ports/customer.ports';
+} from './application/ports/customer-read.dao.port';
 import { LoginHandler } from './application/commands/login/login.handler';
 import { CustomerQueries } from './application/queries/customer.queries';
-import { Authentication } from './infrastructure/authentication';
-import { CustomerDao } from './infrastructure/customer.dao';
-import { CustomerController } from './interfaces/http/customer.controller';
-import { JwtAuthGuard } from './interfaces/http/jwt-auth.guard';
+import { PrismaCustomerDao } from './infrastructure/persistence/prisma-customer.dao';
+import { JwtAuthenticationAdapter } from './infrastructure/security/jwt-authentication.adapter';
+import { CustomerController } from './presentation/http/customer.controller';
+import { JwtAuthGuard } from './presentation/http/jwt-auth.guard';
 
 @Module({
   controllers: [CustomerController],
   providers: [
-    CustomerDao,
-    Authentication,
+    PrismaCustomerDao,
+    JwtAuthenticationAdapter,
     JwtAuthGuard,
-    { provide: CUSTOMER_READ_PORT, useExisting: CustomerDao },
-    { provide: AUTHENTICATION_PORT, useExisting: Authentication },
+    { provide: CUSTOMER_READ_PORT, useExisting: PrismaCustomerDao },
+    { provide: AUTHENTICATION_PORT, useExisting: JwtAuthenticationAdapter },
+    { provide: TOKEN_VERIFIER_PORT, useExisting: JwtAuthenticationAdapter },
     {
       provide: LoginHandler,
       useFactory: (customers: CustomerReadPort, auth: AuthenticationPort) =>
@@ -32,6 +36,6 @@ import { JwtAuthGuard } from './interfaces/http/jwt-auth.guard';
       inject: [CUSTOMER_READ_PORT],
     },
   ],
-  exports: [Authentication, JwtAuthGuard, AUTHENTICATION_PORT, CUSTOMER_READ_PORT],
+  exports: [JwtAuthGuard, AUTHENTICATION_PORT, TOKEN_VERIFIER_PORT, CUSTOMER_READ_PORT],
 })
 export class CustomersModule {}

@@ -1,4 +1,8 @@
-import type { CustomerProfile, CustomerReadPort, WalletBalance } from '../ports/customer.ports';
+import type {
+  CustomerProfile,
+  CustomerReadPort,
+  WalletBalance,
+} from '../ports/customer-read.dao.port';
 
 export class CustomerQueries {
   constructor(private readonly customers: CustomerReadPort) {}

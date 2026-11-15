@@ -5,7 +5,7 @@ import { TuitionObligation } from '../../../domain/tuition-obligation';
 import type {
   ConfirmationDecisionContext,
   ConfirmationUnitOfWork,
-} from '../../ports/confirmation.ports';
+} from '../../ports/transactions/confirmation.unit-of-work.port';
 import { DecideConfirmationCommand } from './decide-confirmation.command';
 import { DecideConfirmationHandler } from './decide-confirmation.handler';
 

@@ -1,4 +1,5 @@
-import type { CallbackPort, CallbackSourcePort } from '../../ports/confirmation.ports';
+import type { CallbackSourcePort } from '../../ports/dao/callback-source.dao.port';
+import type { CallbackPort } from '../../ports/external/callback.port';
 import type { DeliverConfirmationCallbackCommand } from './deliver-confirmation-callback.command';
 
 export class DeliverConfirmationCallbackHandler {

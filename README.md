@@ -1,6 +1,6 @@
 # iBanking Tuition Payment — Production-Ready Clean Architecture & SOA Specification Pack
 
-**Status:** Phase 8 Complete — Clean / Hexagonal Architecture, Rich Domain-Driven Design (DDD), Nginx Edge API Gateway, and 100% verified PostgreSQL concurrency race & fault recovery test suites. Banking and University run independently with sovereign PostgreSQL databases and double-entry ledger capture.  
+**Status:** Phases 1–6 + Option 1 Architectural Alignment Complete — Clean / Hexagonal Architecture, Rich Domain-Driven Design (DDD), Role-Segregated Ports (`dao/`, `repositories/`, `transactions/`, `external/`), Driver-Explicit Persistence (`Postgres*`/`Prisma*`), Presentation DTO Boundary (`presentation/http/dto/`), Static Runtime Queue SQL, and Nginx Edge API Gateway. Banking and University run independently with sovereign PostgreSQL databases and double-entry ledger capture (live Docker suites require a running Docker daemon).
 **Scope:** Simulated iBanking tuition-payment subsystem for TDTU, based on the three assignment screenshots and SOA Midterm Rubric (CS504070, Fall 2026, 10.0 target score).  
 **Architecture & Standards:** Hexagonal Architecture (Ports & Adapters), Rich DDD ("Tell, Don't Ask"), Use-Case CQRS, Double-Entry Accounting (`INV-003`), Nginx Edge Reverse Proxy Gateway, and Typed Zod Configuration.
 
@@ -75,15 +75,15 @@ Use `docker compose down` to stop the stack and retain local data. The example c
 
 ## Code layout
 
-Banking and University Tuition follow Hexagonal Architecture (Ports and Adapters). Core domain aggregates (`Payment`, `Money`, `TuitionObligation`) are pure TypeScript with zero framework dependencies. Application use-case handlers coordinate domain aggregates within transactional Units of Work, while infrastructure adapters (`*.adapter.ts`) implement domain ports. Shared wire contracts live in `packages/contracts` and runtime infrastructure lives in `packages/runtime`. See the [engineering standards](docs/05-engineering-standards.md) for the folder map.
+Banking and University Tuition follow Hexagonal Architecture (Ports and Adapters). Core domain aggregates (`Payment`, `Money`, `TuitionObligation`, `ConfirmationOperation`) are pure TypeScript with zero framework dependencies. Application handlers coordinate domain aggregates across role-segregated ports (`application/ports/{dao,repositories,transactions,external}/`), implemented by driver-explicit persistence classes (`Postgres*UnitOfWork`, `Prisma*UnitOfWork`, `Postgres*Repository`, `Prisma*Repository`, `Postgres*Dao`, `Prisma*Dao`), external HTTP clients (`infrastructure/clients/*.client.ts`), and genuine messaging/security adapters (`infrastructure/{messaging,security}/*.adapter.ts`). HTTP controllers, guards, and extracted Zod validation DTOs live under `presentation/http/`. Shared wire contracts live in `packages/contracts` and runtime infrastructure lives in `packages/runtime`. See the [engineering standards](docs/05-engineering-standards.md) for the folder map.
 
 ## Testing & Quality Gates
 
-All test suites pass 100%:
+Local static and automated suites pass 100% (live Compose suites require a running Docker Engine):
+
 - `pnpm lint`: 0 ESLint errors.
-- `pnpm typecheck`: 0 TypeScript errors across all workspaces.
-- `pnpm test:unit`: 52/52 Vitest unit tests passing.
+- `pnpm typecheck`: 0 TypeScript errors across all workspaces (`tsc` + `@ibanking/web`).
+- `pnpm test:unit`: 26 Vitest test files / 98 unit tests passing.
 - `pnpm test:legacy`: 15/15 Node test runner tests passing.
-- `pnpm test:integration`: 8/8 live Docker integration tests passing.
-- `pnpm test:settlement`: 18/18 live PostgreSQL concurrency race and fault recovery tests passing (including `TC-CON-01` same-wallet overspending and `TC-CON-02` same-invoice duplicate settlement).
-- `pnpm test:operations`: 4/4 operational recovery and reconciliation tests passing.
+- `pnpm build`: Prisma Client generation (`@prisma/client-banking`, `@prisma/client-university`), NestJS service compilation, and Vite web production bundle.
+- `pnpm test:integration` (8 tests), `pnpm test:settlement` (18 race/fault tests), `pnpm test:operations` (4 recovery tests): run against live Docker Compose PostgreSQL 16 cluster (`docker compose up -d --build && pnpm seed:local`).
