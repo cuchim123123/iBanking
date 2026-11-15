@@ -1,10 +1,11 @@
+import { MAX_PG_BIGINT } from '@ibanking/contracts';
 import { DomainInvariantViolation } from './domain-error';
 
 /**
  * Money Value Object for Banking operations.
  *
- * Enforces integer VND (bigint), non-negative balances, and strict financial invariants.
- * Eliminates floating-point imprecision and primitive obsession.
+ * Enforces integer VND (bigint), non-negative balances within signed PostgreSQL BIGINT range,
+ * and strict financial invariants. Eliminates floating-point imprecision and primitive obsession.
  */
 export class Money {
   private readonly _amount: bigint;
@@ -13,6 +14,11 @@ export class Money {
     if (amount < 0n) {
       throw new DomainInvariantViolation(
         `Monetary amount cannot be negative, received: ${amount.toString()}`,
+      );
+    }
+    if (amount > MAX_PG_BIGINT) {
+      throw new DomainInvariantViolation(
+        `Monetary amount exceeds PostgreSQL BIGINT maximum, received: ${amount.toString()}`,
       );
     }
     this._amount = amount;
@@ -37,9 +43,7 @@ export class Money {
     if (typeof value === 'string') {
       const trimmed = value.trim();
       if (!/^(0|[1-9][0-9]{0,18})$/.test(trimmed)) {
-        throw new DomainInvariantViolation(
-          `Invalid string format for monetary amount: "${value}"`,
-        );
+        throw new DomainInvariantViolation(`Invalid string format for monetary amount: "${value}"`);
       }
       return new Money(BigInt(trimmed));
     }

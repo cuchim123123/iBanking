@@ -1,3 +1,4 @@
+import type { Payment } from '../../domain/payment';
 import type { InitiatePaymentCommand } from '../commands/initiate-payment/initiate-payment.command';
 
 export const PAYMENT_INITIATION_PORT = Symbol('PAYMENT_INITIATION_PORT');
@@ -17,7 +18,9 @@ export type PaymentError =
   | 'OTP_INVALID'
   | 'OTP_EXPIRED'
   | 'OTP_ATTEMPTS_EXCEEDED';
+
 export type Failure = { error: PaymentError };
+
 export type Pending = {
   paymentId: string;
   status: 'PENDING_OTP';
@@ -25,14 +28,34 @@ export type Pending = {
   otpExpiresAt: string;
   deliveryStatus: 'REQUESTED';
 };
+
 export type Authorization = { paymentId: string; status: 'PROCESSING' };
 export type DeliveryStatus = 'REQUESTED' | 'ACCEPTED_BY_SMTP' | 'FAILED' | 'UNKNOWN';
+
+export interface PayerInitiationState {
+  accountId: string;
+  recipientEmail: string;
+  availableVnd: string;
+  recentIssuanceCount: number;
+}
+
+export interface PaymentInitiationContext {
+  findReplay(): Promise<Pending | Failure | null>;
+  loadPayerState(): Promise<PayerInitiationState | null>;
+  persistInitiation(
+    payment: Payment,
+    termsVersion: string,
+    recipientEmail: string,
+    accountId: string,
+  ): Promise<{ pending: Pending; mail: { recipient: string; otp: string } }>;
+}
+
 export interface PaymentInitiationPort {
   findInitiation(input: InitiatePaymentCommand['data']): Promise<Pending | Failure | null>;
-  issue(
+  initiateTransaction<T>(
     input: InitiatePaymentCommand['data'],
-    obligation: { amountVnd: string; version: string },
-  ): Promise<Failure | { pending: Pending; mail?: { recipient: string; otp: string } }>;
+    work: (context: PaymentInitiationContext) => Promise<T>,
+  ): Promise<T>;
   recordDelivery(paymentId: string, status: DeliveryStatus): Promise<void>;
 }
 

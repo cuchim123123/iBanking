@@ -46,8 +46,14 @@ type VerifyOtpDto = z.infer<typeof verificationSchema>;
 
 const keySchema = z.string().min(1).max(128);
 const paymentIdSchema = z.uuid();
-const limitSchema = z.coerce.number().int().min(1).max(100);
-const cursorPatternSchema = z.string().regex(/^[A-Za-z0-9_-]+$/).max(256);
+const limitSchema = z.union([
+  z.undefined().transform(() => 20),
+  z.coerce.number().int().min(1).max(100),
+]);
+const cursorPatternSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]+$/)
+  .max(256);
 const positionSchema = z.strictObject({ postedAt: z.iso.datetime(), paymentId: z.uuid() });
 
 function decodeHistoryCursor(cursor: string | undefined) {
@@ -156,13 +162,9 @@ export class PaymentController {
   @Get()
   async list(
     @CurrentUser() payerId: string,
-    @Query('limit') rawLimit: string | undefined,
+    @Query('limit', new ZodValidationPipe(limitSchema, 'Invalid payment request')) size: number,
     @Query('cursor') rawCursor: string | undefined,
   ) {
-    const size =
-      rawLimit === undefined
-        ? 20
-        : new ZodValidationPipe(limitSchema, 'Invalid payment request').transform(rawLimit);
     const position = decodeHistoryCursor(rawCursor);
     return this.history.execute(payerId, position, size);
   }

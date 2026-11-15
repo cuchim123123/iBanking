@@ -85,6 +85,7 @@ test('Finalization persists the aggregate transition once and records a matching
     },
   }, 'bank');
   assert.equal(await handler.execute(new FinalizePaymentCommand(evidence, { source: 'INQUIRY', expectedPaymentId: 'payment' })), true);
+  assert.equal(await handler.execute(new FinalizePaymentCommand(evidence, { source: 'INQUIRY', expectedPaymentId: 'PAYMENT' })), true);
   assert.equal(await handler.execute(new FinalizePaymentCommand(evidence, { source: 'CALLBACK', eventId: 'event' })), true);
-  assert.deepEqual(effects, ['CAPTURE', 'INQUIRY', 'event', 'CALLBACK']);
+  assert.deepEqual(effects, ['CAPTURE', 'INQUIRY', 'INQUIRY', 'event', 'CALLBACK']);
 });

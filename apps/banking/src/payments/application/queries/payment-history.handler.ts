@@ -1,9 +1,4 @@
-export type HistoryCursor = { postedAt: string; paymentId: string };
-export type HistoryEntry = HistoryCursor & { invoiceId: string; amountVnd: string };
-
-export interface PaymentHistoryReadPort {
-  list(payerId: string, cursor: HistoryCursor | null, limit: number): Promise<HistoryEntry[]>;
-}
+import type { HistoryCursor, PaymentHistoryReadPort } from '../ports/payment-history-read.port';
 
 export class PaymentHistoryHandler {
   constructor(private readonly payments: PaymentHistoryReadPort) {}
@@ -12,9 +7,12 @@ export class PaymentHistoryHandler {
     const rows = await this.payments.list(payerId, cursor, limit + 1);
     const items = rows.slice(0, limit);
     const last = items.at(-1);
-    const nextCursor = rows.length > limit && last
-      ? Buffer.from(JSON.stringify({ postedAt: last.postedAt, paymentId: last.paymentId })).toString('base64url')
-      : null;
+    const nextCursor =
+      rows.length > limit && last
+        ? Buffer.from(
+            JSON.stringify({ postedAt: last.postedAt, paymentId: last.paymentId }),
+          ).toString('base64url')
+        : null;
     return { items, nextCursor };
   }
 }

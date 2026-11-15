@@ -19,11 +19,12 @@ describe('PaymentInitiation Domain Policy', () => {
     expect(PaymentInitiation.issuanceLimitReached(4, 5)).toBe(false);
   });
 
-  it('validates tuition obligation status and identity', () => {
-    const initiation = new PaymentInitiation('inv-123', 'v1');
+  it('validates tuition obligation status, student ownership and identity', () => {
+    const initiation = new PaymentInitiation('inv-123', 'v1', 'STU001');
     expect(initiation.checkTuition(null)).toBe('INVOICE_NOT_FOUND');
     expect(
       initiation.checkTuition({
+        studentId: 'STU001',
         obligationId: 'other-id',
         amountVnd: '500000',
         version: '1',
@@ -32,6 +33,16 @@ describe('PaymentInitiation Domain Policy', () => {
     ).toBe('INVOICE_NOT_FOUND');
     expect(
       initiation.checkTuition({
+        studentId: 'STU999',
+        obligationId: 'inv-123',
+        amountVnd: '500000',
+        version: '1',
+        status: 'OPEN',
+      }),
+    ).toBe('INVOICE_NOT_FOUND');
+    expect(
+      initiation.checkTuition({
+        studentId: 'STU001',
         obligationId: 'inv-123',
         amountVnd: '500000',
         version: '1',
@@ -40,6 +51,7 @@ describe('PaymentInitiation Domain Policy', () => {
     ).toBe('INVOICE_ALREADY_PAID');
     expect(
       initiation.checkTuition({
+        studentId: 'STU001',
         obligationId: 'inv-123',
         amountVnd: '500000',
         version: '1',

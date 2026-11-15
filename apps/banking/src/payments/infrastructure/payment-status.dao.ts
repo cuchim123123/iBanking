@@ -7,27 +7,31 @@ export class PaymentStatusDao implements PaymentStatusReadPort {
   constructor(private readonly prisma: PrismaService) {}
 
   async find(payerId: string, paymentId: string) {
-    const payment = await this.prisma.payment.findFirst({
-      where: {
-        id: paymentId,
-        account: {
-          customerId: payerId,
+    const [payment, [{ now }]] = await Promise.all([
+      this.prisma.payment.findFirst({
+        where: {
+          id: paymentId,
+          account: { customerId: payerId },
         },
-      },
-      include: {
-        otpChallenges: {
-          orderBy: { createdAt: 'desc' },
-          take: 1,
+        include: {
+          otpChallenges: {
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+          },
         },
-      },
-    });
+      }),
+      this.prisma.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AS now`,
+    ]);
 
     if (!payment) return null;
 
     const latestChallenge = payment.otpChallenges[0];
-    const now = new Date();
     let computedStatus = payment.status;
-    if (payment.status === 'PENDING_OTP' && latestChallenge && latestChallenge.expiresAt <= now) {
+    if (
+      payment.status === 'PENDING_OTP' &&
+      latestChallenge &&
+      (latestChallenge.status === 'EXPIRED' || latestChallenge.expiresAt <= now)
+    ) {
       computedStatus = 'EXPIRED';
     } else if (payment.status === 'AWAITING_UNIVERSITY') {
       computedStatus = 'PROCESSING';

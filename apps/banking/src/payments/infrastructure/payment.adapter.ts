@@ -1,17 +1,19 @@
 import { createHash, randomInt, randomUUID } from 'node:crypto';
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import type { Prisma } from '@prisma/client-banking';
 import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
 import { PrismaService } from '../../database/prisma.service';
+import type { InitiatePaymentCommand } from '../application/commands/initiate-payment/initiate-payment.command';
 import type {
   DeliveryStatus,
   Failure,
+  PayerInitiationState,
+  PaymentInitiationContext,
   PaymentInitiationPort,
   Pending,
 } from '../application/ports/payment.ports';
-import type { InitiatePaymentCommand } from '../application/commands/initiate-payment/initiate-payment.command';
+import type { Payment } from '../domain/payment';
 import { otpFingerprint } from './otp-fingerprint';
-import { Payment } from '../domain/payment';
-import { PaymentInitiation } from '../domain/payment-initiation';
 
 type Stored<T> = { fingerprint: Uint8Array | Buffer; response: T };
 
@@ -24,14 +26,11 @@ function replay<T>(entry: Stored<T>, fingerprint: Buffer): T | Failure {
 @Injectable()
 export class PaymentAdapter implements PaymentInitiationPort {
   private readonly logger = new Logger(PaymentAdapter.name);
-  private readonly prisma: PrismaService;
 
   constructor(
     @Inject(SERVICE_CONFIG) private readonly config: BankingConfig,
-    @Optional() @Inject(PrismaService) prisma?: PrismaService,
-  ) {
-    this.prisma = prisma ?? new PrismaService(config);
-  }
+    private readonly prisma: PrismaService,
+  ) {}
 
   async findInitiation(input: InitiatePaymentCommand['data']): Promise<Pending | Failure | null> {
     const entry = await this.prisma.operation.findUnique({
@@ -52,93 +51,96 @@ export class PaymentAdapter implements PaymentInitiationPort {
       : null;
   }
 
-  async issue(
+  initiateTransaction<T>(
     input: InitiatePaymentCommand['data'],
-    obligation: { amountVnd: string; version: string },
-  ) {
-    return this.prisma.$transaction(
-      async (
-        tx,
-      ): Promise<
-        | Failure
-        | {
-            pending: Pending;
-            mail?: { recipient: string; otp: string };
-          }
-      > => {
-        await tx.$executeRaw`SELECT id FROM customers WHERE id = ${input.payerId}::uuid FOR UPDATE`;
-        const fingerprint = this.initiationFingerprint(input);
-        const existing = await tx.operation.findUnique({
-          where: {
-            payerId_operation_key: {
+    work: (context: PaymentInitiationContext) => Promise<T>,
+  ): Promise<T> {
+    const fingerprint = this.initiationFingerprint(input);
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM customers WHERE id = ${input.payerId}::uuid FOR UPDATE`;
+
+      const context: PaymentInitiationContext = {
+        findReplay: async () => {
+          const existing = await tx.operation.findUnique({
+            where: {
+              payerId_operation_key: {
+                payerId: input.payerId,
+                operation: 'INITIATE',
+                key: input.key,
+              },
+            },
+            select: { fingerprint: true, response: true },
+          });
+          return existing ? replay(existing as unknown as Stored<Pending>, fingerprint) : null;
+        },
+
+        loadPayerState: async (): Promise<PayerInitiationState | null> => {
+          const account = await tx.account.findFirst({
+            where: { customerId: input.payerId, role: 'PAYER' },
+            include: { customer: { select: { email: true } } },
+          });
+          if (!account || !account.customer) return null;
+
+          const [{ usage_count }] = await tx.$queryRaw<Array<{ usage_count: number }>>`
+            SELECT count(*)::int AS usage_count
+            FROM payments
+            WHERE account_id = ${account.id}::uuid
+              AND created_at >= clock_timestamp() - ${this.config.OTP_ISSUANCE_WINDOW_SECONDS} * interval '1 second'
+          `;
+
+          return {
+            accountId: account.id,
+            recipientEmail: account.customer.email,
+            availableVnd: (account.postedBalanceVnd - account.reservedVnd).toString(),
+            recentIssuanceCount: usage_count,
+          };
+        },
+
+        persistInitiation: async (
+          payment: Payment,
+          termsVersion: string,
+          recipientEmail: string,
+          accountId: string,
+        ) => {
+          await tx.payment.create({
+            data: {
+              id: payment.id,
+              accountId,
+              obligationId: payment.obligationId,
+              obligationVersion: payment.version,
+              amountVnd: payment.amount.amount,
+              termsVersion,
+              recipientEmail,
+              otpDeliveryStatus: 'REQUESTED',
+              status: payment.status,
+            },
+          });
+
+          const challenge = await this.createChallengeTx(tx, payment.id);
+          const pending: Pending = {
+            paymentId: payment.id,
+            status: 'PENDING_OTP',
+            amountVnd: payment.amountVnd,
+            otpExpiresAt: challenge.expiresAt.toISOString(),
+            deliveryStatus: 'REQUESTED',
+          };
+
+          await tx.operation.create({
+            data: {
               payerId: input.payerId,
               operation: 'INITIATE',
               key: input.key,
+              fingerprint,
+              response: pending satisfies Pending as unknown as Prisma.InputJsonValue,
             },
-          },
-        });
-        if (existing) {
-          const stored = replay(existing as unknown as Stored<Pending>, fingerprint);
-          return 'error' in stored ? stored : { pending: stored };
-        }
+          });
 
-        const account = await tx.account.findFirst({
-          where: { customerId: input.payerId, role: 'PAYER' },
-          include: { customer: { select: { email: true } } },
-        });
-        if (!account || !account.customer) return { error: 'WALLET_NOT_FOUND' };
+          return { pending, mail: { recipient: recipientEmail, otp: challenge.otp } };
+        },
+      };
 
-        const available = (account.postedBalanceVnd - account.reservedVnd).toString();
-        if (!PaymentInitiation.canAfford(available, obligation.amountVnd))
-          return { error: 'INSUFFICIENT_FUNDS' };
-
-        const windowStart = new Date(Date.now() - this.config.OTP_ISSUANCE_WINDOW_SECONDS * 1000);
-        const usageCount = await tx.payment.count({
-          where: {
-            accountId: account.id,
-            createdAt: { gte: windowStart },
-          },
-        });
-        if (PaymentInitiation.issuanceLimitReached(usageCount, this.config.OTP_ISSUANCE_LIMIT))
-          return { error: 'RATE_LIMITED' };
-
-        const paymentId = randomUUID();
-        const payment = Payment.start(paymentId, { obligationId: input.invoiceId, ...obligation });
-        await tx.payment.create({
-          data: {
-            id: paymentId,
-            accountId: account.id,
-            obligationId: input.invoiceId,
-            obligationVersion: obligation.version,
-            amountVnd: BigInt(obligation.amountVnd),
-            termsVersion: input.termsVersion,
-            recipientEmail: account.customer.email,
-            otpDeliveryStatus: 'REQUESTED',
-            status: payment.status,
-          },
-        });
-
-        const challenge = await this.createChallengeTx(tx, paymentId);
-        const pending: Pending = {
-          paymentId,
-          status: 'PENDING_OTP',
-          amountVnd: obligation.amountVnd,
-          otpExpiresAt: challenge.expiresAt.toISOString(),
-          deliveryStatus: 'REQUESTED',
-        };
-        await tx.operation.create({
-          data: {
-            payerId: input.payerId,
-            operation: 'INITIATE',
-            key: input.key,
-            fingerprint,
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            response: pending as any,
-          },
-        });
-        return { pending, mail: { recipient: account.customer.email, otp: challenge.otp } };
-      },
-    );
+      return work(context);
+    });
   }
 
   async recordDelivery(paymentId: string, status: DeliveryStatus): Promise<void> {
@@ -152,16 +154,29 @@ export class PaymentAdapter implements PaymentInitiationPort {
     }
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private async createChallengeTx(tx: any, paymentId: string) {
+  private async createChallengeTx(tx: Prisma.TransactionClient, paymentId: string) {
     const collisionLimit = 8;
     for (let attempt = 0; attempt < collisionLimit; attempt++) {
       const otp = randomInt(1_000_000).toString().padStart(6, '0');
       const fingerprint = otpFingerprint(this.config.OTP_HMAC_KEY, 'code', otp);
-      await tx.$executeRaw`
-        UPDATE otp_challenges SET status = 'EXPIRED'
-        WHERE fingerprint = ${fingerprint} AND status = 'ACTIVE' AND expires_at <= clock_timestamp()
+      const expired = await tx.$queryRaw<Array<{ payment_id: string }>>`
+        WITH target AS (
+          SELECT id FROM otp_challenges
+          WHERE fingerprint = ${fingerprint} AND status = 'ACTIVE' AND expires_at <= clock_timestamp()
+          FOR UPDATE SKIP LOCKED
+        )
+        UPDATE otp_challenges c SET status = 'EXPIRED'
+        FROM target
+        WHERE c.id = target.id
+        RETURNING c.payment_id::text AS payment_id
       `;
+      for (const row of expired) {
+        await tx.$executeRaw`
+          UPDATE payments
+          SET status = 'EXPIRED', completed_at = COALESCE(completed_at, clock_timestamp())
+          WHERE id = ${row.payment_id}::uuid AND status = 'PENDING_OTP'
+        `;
+      }
       const result = await tx.$queryRaw<Array<{ expires_at: Date }>>`
         WITH stamp AS (SELECT clock_timestamp() AS issued_at)
         INSERT INTO otp_challenges (id, payment_id, fingerprint, status, created_at, expires_at)
@@ -180,5 +195,3 @@ export class PaymentAdapter implements PaymentInitiationPort {
       .digest();
   }
 }
-
-export { PaymentAdapter as PaymentStore };

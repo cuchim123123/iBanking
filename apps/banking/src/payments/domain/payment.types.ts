@@ -1,12 +1,7 @@
 import { Money } from './money';
 
 export type PaymentStatus =
-  | 'PENDING_OTP'
-  | 'PROCESSING'
-  | 'AWAITING_UNIVERSITY'
-  | 'SUCCEEDED'
-  | 'FAILED'
-  | 'EXPIRED';
+  'PENDING_OTP' | 'PROCESSING' | 'AWAITING_UNIVERSITY' | 'SUCCEEDED' | 'FAILED' | 'EXPIRED';
 
 export interface AuthorizedTuition {
   readonly obligationId: string;
@@ -16,6 +11,7 @@ export interface AuthorizedTuition {
 }
 
 export type PayableTuition = {
+  readonly studentId?: string;
   readonly obligationId: string;
   readonly version: string;
   readonly status: 'OPEN' | 'PAID';
@@ -88,9 +84,6 @@ export type VerificationDecision =
   | {
       readonly kind: 'REJECTED';
       readonly error:
-        | 'OTP_EXPIRED'
-        | 'OTP_ATTEMPTS_EXCEEDED'
-        | 'OTP_INVALID'
-        | 'PAYMENT_ALREADY_FINALIZED';
+        'OTP_EXPIRED' | 'OTP_ATTEMPTS_EXCEEDED' | 'OTP_INVALID' | 'PAYMENT_ALREADY_FINALIZED';
       readonly changed: boolean;
     };

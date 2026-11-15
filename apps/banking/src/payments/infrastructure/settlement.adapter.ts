@@ -1,18 +1,20 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { PoolClient } from 'pg';
-import type { TerminalResult } from '@ibanking/contracts/settlement';
+import { terminalSchema, type TerminalResult } from '@ibanking/contracts/settlement';
 import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
 import { submissionFingerprint } from '@ibanking/runtime/partner-identity';
 import { Postgres } from '@ibanking/runtime/postgres';
-import { PrismaService } from '../../database/prisma.service';
 import type {
   Dispatch,
   EvidenceContext,
   FinalizationContext,
   HoldRequest,
+  PaymentDispatchPort,
   PaymentFinalizationUnitOfWork,
-  SettlementPort,
+  PaymentHoldContext,
+  PaymentHoldPort,
+  ReceiptReadPort,
 } from '../application/ports/settlement.ports';
 import { Money } from '../domain/money';
 import { Payment, type PaymentStatus, type SettlementTransition } from '../domain/payment';
@@ -20,116 +22,115 @@ import { LedgerPostingAdapter } from './ledger-posting.adapter';
 
 type PaymentRow = HoldRequest & {
   status: PaymentStatus;
+  failureCode: string | null;
   accountId: string;
   fingerprint: string | null;
   dispatchPermitted: boolean;
-  terminal: TerminalResult | null;
+  terminal: unknown;
 };
 
 /**
- * Infrastructure Adapter for Payment Settlement & Hold Finalization.
- * Implements SettlementPort and PaymentFinalizationUnitOfWork.
- * Coordinates database locks, hold status, and delegates ledger posting to LedgerPostingAdapter.
+ * Infrastructure Adapter for Payment Hold, Dispatch Scheduling, Finalization & Receipts.
+ * Implements cohesive ISP ports over Banking's PostgreSQL store.
  */
 @Injectable()
-export class SettlementAdapter implements SettlementPort, PaymentFinalizationUnitOfWork {
+export class SettlementAdapter
+  implements PaymentHoldPort, PaymentDispatchPort, ReceiptReadPort, PaymentFinalizationUnitOfWork
+{
   private readonly logger = new Logger(SettlementAdapter.name);
-  private readonly prisma: PrismaService;
-  private readonly ledger: LedgerPostingAdapter;
+  private readonly ledger = new LedgerPostingAdapter();
 
   constructor(
     private readonly db: Postgres,
     @Inject(SERVICE_CONFIG) private readonly config: BankingConfig,
-    @Optional() @Inject(PrismaService) prisma?: PrismaService,
-    @Optional() @Inject(LedgerPostingAdapter) ledger?: LedgerPostingAdapter,
-  ) {
-    this.prisma = prisma ?? new PrismaService(config);
-    this.ledger = ledger ?? new LedgerPostingAdapter();
-  }
+  ) {}
 
   async awaitingHold(paymentId: string): Promise<Payment | null> {
-    const payment = await this.prisma.payment.findFirst({
-      where: { id: paymentId, status: 'PROCESSING' },
-      select: {
-        id: true,
-        obligationId: true,
-        amountVnd: true,
-        obligationVersion: true,
-      },
-    });
-    if (!payment) return null;
+    const [row] = await this.db.read<HoldRequest>(
+      `SELECT id AS "paymentId", obligation_id AS "obligationId",
+       amount_vnd::text AS "amountVnd", obligation_version AS version
+       FROM payments WHERE id = $1 AND status = 'PROCESSING'`,
+      [paymentId],
+    );
+    if (!row) return null;
     return Payment.reconstitute({
-      id: payment.id,
+      id: row.paymentId,
       status: 'PROCESSING',
       failureCode: null,
       challenge: null,
       tuition: {
-        obligationId: payment.obligationId,
-        amountVnd: payment.amountVnd.toString(),
-        version: payment.obligationVersion,
+        obligationId: row.obligationId,
+        amountVnd: row.amountVnd,
+        version: row.version,
       },
     });
   }
 
-  async failBeforeHold(paymentId: string, code: string): Promise<void> {
-    await this.prisma.payment.updateMany({
-      where: { id: paymentId, status: 'PROCESSING' },
-      data: {
-        status: 'FAILED',
-        failureCode: code,
-        completedAt: new Date(),
-      },
-    });
-  }
-
-  async reserve(paymentId: string): Promise<void> {
-    await this.db.transaction(async (client) => {
-      const row = await this.lockPayment(client, paymentId);
-      if (!row) return;
-      const payment = this.reconstitute(row);
-      const request = payment.holdRequest();
-      if (!request) return;
-      const guard = await client.query(
-        'INSERT INTO obligation_guards (obligation_id, payment_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-        [request.obligationId, paymentId],
-      );
-      if (guard.rowCount !== 1) {
-        await this.fail(client, paymentId, payment.declineHold('GUARD_OCCUPIED'));
-        return;
-      }
-      const reserved = await client.query(
-        `UPDATE accounts SET reserved_vnd = reserved_vnd + $2
-         WHERE id = $1 AND role = 'PAYER' AND posted_balance_vnd - reserved_vnd >= $2`,
-        [row.accountId, request.amountVnd],
-      );
-      if (reserved.rowCount !== 1) {
-        await client.query('DELETE FROM obligation_guards WHERE payment_id = $1', [paymentId]);
-        await this.fail(client, paymentId, payment.declineHold('BALANCE_UNAVAILABLE'));
-        return;
-      }
-      const {
-        rows: [{ deadline }],
-      } = await client.query<{ deadline: Date }>(
-        "SELECT clock_timestamp() + $1 * interval '1 second' AS deadline",
-        [this.config.UNIVERSITY_WINDOW_SECONDS],
-      );
-      const body = payment.placeHold(deadline);
-      await client.query(
-        "INSERT INTO holds (payment_id, amount_vnd, status) VALUES ($1, $2, 'ACTIVE')",
-        [paymentId, body.amountVnd],
-      );
-      await client.query(
-        `UPDATE payments SET status = $5, accept_until = $2,
-         request_envelope = $3, request_fingerprint = $4 WHERE id = $1`,
-        [
-          paymentId,
-          body.acceptUntil,
-          JSON.stringify(body),
-          submissionFingerprint(this.config.PARTNER_BANK_ID, paymentId, body),
-          payment.status,
-        ],
-      );
-      await this.enqueue(client, paymentId, 'RESOLVE');
+  withHoldTransaction<T>(
+    paymentId: string,
+    work: (context: PaymentHoldContext) => Promise<T>,
+  ): Promise<T> {
+    return this.db.transaction(async (client) => {
+      let lockedRow: PaymentRow | undefined;
+      const context: PaymentHoldContext = {
+        lockPayment: async () => {
+          lockedRow = await this.lockPayment(client, paymentId);
+          return lockedRow ? this.reconstitute(lockedRow) : null;
+        },
+        claimObligationGuard: async (obligationId: string) => {
+          const guard = await client.query(
+            'INSERT INTO obligation_guards (obligation_id, payment_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+            [obligationId, paymentId],
+          );
+          return guard.rowCount === 1;
+        },
+        reserveFunds: async (amountVnd: string) => {
+          if (!lockedRow) throw new Error('Payment must be locked before reserving funds');
+          const reserved = await client.query(
+            `UPDATE accounts SET reserved_vnd = reserved_vnd + $2
+             WHERE id = $1 AND role = 'PAYER' AND posted_balance_vnd - reserved_vnd >= $2`,
+            [lockedRow.accountId, amountVnd],
+          );
+          return reserved.rowCount === 1;
+        },
+        releaseObligationGuard: async () => {
+          await client.query('DELETE FROM obligation_guards WHERE payment_id = $1', [paymentId]);
+        },
+        acceptUntilDeadline: async () => {
+          const {
+            rows: [{ deadline }],
+          } = await client.query<{ deadline: Date }>(
+            "SELECT clock_timestamp() + $1 * interval '1 second' AS deadline",
+            [this.config.UNIVERSITY_WINDOW_SECONDS],
+          );
+          return deadline;
+        },
+        saveHeld: async (payment, body) => {
+          await client.query(
+            "INSERT INTO holds (payment_id, amount_vnd, status) VALUES ($1, $2, 'ACTIVE')",
+            [paymentId, body.amountVnd],
+          );
+          await client.query(
+            `UPDATE payments SET status = $5, accept_until = $2,
+             request_envelope = $3, request_fingerprint = $4 WHERE id = $1`,
+            [
+              paymentId,
+              body.acceptUntil,
+              JSON.stringify(body),
+              submissionFingerprint(this.config.PARTNER_BANK_ID, paymentId, body),
+              payment.status,
+            ],
+          );
+          await this.enqueue(client, paymentId, 'RESOLVE');
+        },
+        saveFailed: async (payment) => {
+          await client.query(
+            'UPDATE payments SET status = $2, failure_code = $3, completed_at = clock_timestamp() WHERE id = $1',
+            [paymentId, payment.status, payment.failureCode],
+          );
+        },
+      };
+      return work(context);
     });
   }
 
@@ -178,6 +179,15 @@ export class SettlementAdapter implements SettlementPort, PaymentFinalizationUni
     });
   }
 
+  async findReceiptTarget(paymentId: string): Promise<{ email: string; amount: string } | null> {
+    const [row] = await this.db.read<{ email: string; amount: string }>(
+      `SELECT recipient_email AS email, amount_vnd::text AS amount
+       FROM payments WHERE id = $1 AND status = 'SUCCEEDED'`,
+      [paymentId],
+    );
+    return row ?? null;
+  }
+
   private async persistSettlement(
     client: PoolClient,
     payment: PaymentRow,
@@ -211,17 +221,6 @@ export class SettlementAdapter implements SettlementPort, PaymentFinalizationUni
     return true;
   }
 
-  async receipt(paymentId: string) {
-    const row = await this.prisma.payment.findFirst({
-      where: { id: paymentId, status: 'SUCCEEDED' },
-      select: {
-        recipientEmail: true,
-        amountVnd: true,
-      },
-    });
-    return row ? { email: row.recipientEmail, amount: row.amountVnd.toString() } : null;
-  }
-
   private async quarantine(
     client: PoolClient,
     paymentId: string,
@@ -238,8 +237,9 @@ export class SettlementAdapter implements SettlementPort, PaymentFinalizationUni
        VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (digest) DO NOTHING`,
       [digest, paymentId, source, reason, eventId, evidence],
     );
-    if (rowCount)
+    if (rowCount) {
       this.logger.error({ event: 'settlement_evidence_quarantined', paymentId, source, reason });
+    }
     return false;
   }
 
@@ -266,33 +266,31 @@ export class SettlementAdapter implements SettlementPort, PaymentFinalizationUni
       rows: [payment],
     } = await client.query<PaymentRow>(
       `SELECT id AS "paymentId", obligation_id AS "obligationId", obligation_version AS version,
-       amount_vnd::text AS "amountVnd", account_id AS "accountId", status, request_fingerprint AS fingerprint,
-       dispatch_permitted_at IS NOT NULL AS "dispatchPermitted", outcome_evidence AS terminal FROM payments WHERE id = $1 FOR UPDATE`,
+       amount_vnd::text AS "amountVnd", account_id AS "accountId", status, failure_code AS "failureCode",
+       request_fingerprint AS fingerprint, dispatch_permitted_at IS NOT NULL AS "dispatchPermitted",
+       outcome_evidence AS terminal FROM payments WHERE id = $1 FOR UPDATE`,
       [paymentId],
     );
     return payment;
   }
 
   private reconstitute(row: PaymentRow): Payment {
+    const parsedTerminal = row.terminal ? terminalSchema.safeParse(row.terminal) : null;
+    if (row.terminal && parsedTerminal && !parsedTerminal.success) {
+      throw new Error(`Invalid persisted terminal outcome evidence for payment ${row.paymentId}`);
+    }
     return Payment.reconstitute({
       id: row.paymentId,
       status: row.status,
-      failureCode: null,
+      failureCode: row.failureCode,
       challenge: null,
       tuition: { obligationId: row.obligationId, amountVnd: row.amountVnd, version: row.version },
       dispatch: {
         permitted: row.dispatchPermitted,
         fingerprint: row.fingerprint,
-        terminal: row.terminal,
+        terminal: parsedTerminal?.success ? parsedTerminal.data : null,
       },
     });
-  }
-
-  private async fail(client: PoolClient, paymentId: string, code: string) {
-    await client.query(
-      "UPDATE payments SET status = 'FAILED', failure_code = $2, completed_at = clock_timestamp() WHERE id = $1",
-      [paymentId, code],
-    );
   }
 
   private async completeResolve(client: PoolClient, paymentId: string) {
@@ -305,10 +303,8 @@ export class SettlementAdapter implements SettlementPort, PaymentFinalizationUni
 
   private async enqueue(client: PoolClient, paymentId: string, operation: 'RESOLVE' | 'RECEIPT') {
     await client.query(
-      "INSERT INTO outbox (id, payment_id, operation, status) VALUES ($1, $2, $3, 'PENDING')",
+      "INSERT INTO outbox (id, payment_id, operation, status) VALUES ($1, $2, $3, 'PENDING') ON CONFLICT (payment_id, operation) DO NOTHING",
       [randomUUID(), paymentId, operation],
     );
   }
 }
-
-export { SettlementAdapter as SettlementStore };

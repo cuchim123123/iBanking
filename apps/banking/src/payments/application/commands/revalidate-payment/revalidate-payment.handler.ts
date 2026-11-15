@@ -1,17 +1,52 @@
-import type { SettlementPort, UniversitySettlementPort } from '../../ports/settlement.ports';
+import type { PaymentHoldPort, UniversitySettlementPort } from '../../ports/settlement.ports';
 import type { RevalidatePaymentCommand } from './revalidate-payment.command';
 
 export class RevalidatePaymentHandler {
-  constructor(private readonly store: SettlementPort, private readonly university: UniversitySettlementPort) {}
+  constructor(
+    private readonly holds: PaymentHoldPort,
+    private readonly university: UniversitySettlementPort,
+  ) {}
 
   async execute({ paymentId }: RevalidatePaymentCommand): Promise<'done'> {
-    const payment = await this.store.awaitingHold(paymentId);
+    const payment = await this.holds.awaitingHold(paymentId);
     if (!payment) return 'done';
-    const result = await this.university.lookupObligation(payment.obligationId);
-    if (result.kind === 'unavailable') throw new Error('University unavailable for revalidation');
-    const decision = payment.revalidateTuition(result.kind === 'missing' ? null : result.obligation);
-    if (decision === 'ELIGIBLE') await this.store.reserve(paymentId);
-    else await this.store.failBeforeHold(paymentId, decision);
+
+    const lookup = await this.university.lookupObligation(payment.obligationId);
+    if (lookup.kind === 'unavailable') {
+      throw new Error('University unavailable for revalidation');
+    }
+    const currentTuition = lookup.kind === 'missing' ? null : lookup.obligation;
+
+    await this.holds.withHoldTransaction(paymentId, async (context) => {
+      const locked = await context.lockPayment();
+      if (!locked || !locked.holdRequest()) return;
+
+      const decision = locked.revalidateTuition(currentTuition);
+      if (decision !== 'ELIGIBLE') {
+        locked.failBeforeHold(decision);
+        await context.saveFailed(locked);
+        return;
+      }
+
+      const claimed = await context.claimObligationGuard(locked.obligationId);
+      if (!claimed) {
+        locked.declineHold('GUARD_OCCUPIED');
+        await context.saveFailed(locked);
+        return;
+      }
+
+      const reserved = await context.reserveFunds(locked.amountVnd);
+      if (!reserved) {
+        await context.releaseObligationGuard();
+        locked.declineHold('BALANCE_UNAVAILABLE');
+        await context.saveFailed(locked);
+        return;
+      }
+
+      const envelope = locked.placeHold(await context.acceptUntilDeadline());
+      await context.saveHeld(locked, envelope);
+    });
+
     return 'done';
   }
 }

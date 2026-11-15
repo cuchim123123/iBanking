@@ -1,3 +1,4 @@
+import { DomainInvariantViolation } from './domain-error';
 import { Money } from './money';
 import { evaluateOtp } from './otp';
 import type {
@@ -39,13 +40,13 @@ export class Payment {
   private _challenge: {
     readonly id: string;
     readonly expiresAt: Date;
-    failedAttempts: number;
-    status: 'ACTIVE' | 'EXPIRED' | 'LOCKED' | 'CONSUMED';
+    readonly failedAttempts: number;
+    readonly status: 'ACTIVE' | 'EXPIRED' | 'LOCKED' | 'CONSUMED';
   } | null;
   private _dispatch: {
     readonly permitted: boolean;
     readonly fingerprint: string | null;
-    terminal: UniversityEvidence | null;
+    readonly terminal: UniversityEvidence | null;
   } | null;
 
   private constructor(
@@ -62,18 +63,18 @@ export class Payment {
     this._tuition = tuition;
     this._challenge = challenge
       ? {
-        id: challenge.id,
-        expiresAt: new Date(challenge.expiresAt),
-        failedAttempts: challenge.failedAttempts,
-        status: challenge.status,
-      }
+          id: challenge.id,
+          expiresAt: new Date(challenge.expiresAt),
+          failedAttempts: challenge.failedAttempts,
+          status: challenge.status,
+        }
       : null;
     this._dispatch = dispatch
       ? {
-        permitted: dispatch.permitted,
-        fingerprint: dispatch.fingerprint,
-        terminal: dispatch.terminal ? { ...dispatch.terminal } : null,
-      }
+          permitted: dispatch.permitted,
+          fingerprint: dispatch.fingerprint,
+          terminal: dispatch.terminal ? { ...dispatch.terminal } : null,
+        }
       : null;
   }
 
@@ -117,6 +118,10 @@ export class Payment {
     return this._tuition.obligationId;
   }
 
+  get version(): string {
+    return this._tuition.version;
+  }
+
   get amount(): Money {
     return this._tuition.amount;
   }
@@ -137,7 +142,7 @@ export class Payment {
     current: PayableTuition | null,
   ): 'ELIGIBLE' | 'INVOICE_NOT_FOUND' | 'INVOICE_ALREADY_PAID' | 'OBLIGATION_CHANGED' {
     if (this._status !== 'PROCESSING') {
-      throw new Error('Only an authorized payment can revalidate tuition');
+      throw new DomainInvariantViolation('Only an authorized payment can revalidate tuition');
     }
     if (!current) {
       return 'INVOICE_NOT_FOUND';
@@ -170,7 +175,7 @@ export class Payment {
   public placeHold(deadline: Date) {
     const tuition = this.holdRequest();
     if (!tuition) {
-      throw new Error('Only an authorized payment can place a hold');
+      throw new DomainInvariantViolation('Only an authorized payment can place a hold');
     }
     this._status = 'AWAITING_UNIVERSITY';
     return {
@@ -186,12 +191,23 @@ export class Payment {
     reason: 'GUARD_OCCUPIED' | 'BALANCE_UNAVAILABLE',
   ): 'OBLIGATION_IN_PROGRESS' | 'INSUFFICIENT_FUNDS' {
     if (!this.holdRequest()) {
-      throw new Error('Only an authorized payment can decline a hold');
+      throw new DomainInvariantViolation('Only an authorized payment can decline a hold');
     }
     const code = reason === 'GUARD_OCCUPIED' ? 'OBLIGATION_IN_PROGRESS' : 'INSUFFICIENT_FUNDS';
     this._status = 'FAILED';
     this._failureCode = code;
     return code;
+  }
+
+  public failBeforeHold(
+    reason: 'INVOICE_NOT_FOUND' | 'INVOICE_ALREADY_PAID' | 'OBLIGATION_CHANGED',
+  ): 'INVOICE_NOT_FOUND' | 'INVOICE_ALREADY_PAID' | 'OBLIGATION_CHANGED' {
+    if (!this.holdRequest()) {
+      throw new DomainInvariantViolation('Only an authorized payment can fail before hold');
+    }
+    this._status = 'FAILED';
+    this._failureCode = reason;
+    return reason;
   }
 
   public assessUniversityOutcome(
@@ -232,8 +248,8 @@ export class Payment {
       previous.outcome === 'ACCEPTED' && result.outcome === 'ACCEPTED'
         ? previous.settlementId === result.settlementId
         : previous.outcome !== 'ACCEPTED' &&
-        result.outcome !== 'ACCEPTED' &&
-        previous.code === result.code;
+          result.outcome !== 'ACCEPTED' &&
+          previous.code === result.code;
 
     return matches ? 'REPLAY' : 'TERMINAL_MISMATCH';
   }
@@ -243,7 +259,7 @@ export class Payment {
     heldAmount: Money | string | null,
   ): SettlementTransition | 'HOLD_MISMATCH' {
     if (this.assessUniversityOutcome(result) !== 'PENDING') {
-      throw new Error('Payment cannot settle this outcome');
+      throw new DomainInvariantViolation('Payment cannot settle this outcome');
     }
     if (heldAmount === null) {
       return 'HOLD_MISMATCH';
@@ -256,12 +272,17 @@ export class Payment {
     const transition: SettlementTransition =
       result.outcome === 'ACCEPTED'
         ? { kind: 'CAPTURE', holdStatus: 'CAPTURED', paymentStatus: 'SUCCEEDED', failureCode: null }
-        : { kind: 'RELEASE', holdStatus: 'RELEASED', paymentStatus: 'FAILED', failureCode: result.code };
+        : {
+            kind: 'RELEASE',
+            holdStatus: 'RELEASED',
+            paymentStatus: 'FAILED',
+            failureCode: result.code,
+          };
 
     this._status = transition.paymentStatus;
     this._failureCode = transition.failureCode;
     if (this._dispatch) {
-      this._dispatch.terminal = { ...result };
+      this._dispatch = { ...this._dispatch, terminal: { ...result } };
     }
     return transition;
   }
@@ -278,7 +299,7 @@ export class Payment {
     }
     const challenge = this._challenge;
     if (!challenge) {
-      throw new Error('Pending payment has no OTP challenge');
+      throw new DomainInvariantViolation('Pending payment has no OTP challenge');
     }
 
     const decision = evaluateOtp({
@@ -290,25 +311,25 @@ export class Payment {
     });
 
     if (decision === 'VALID') {
-      challenge.status = 'CONSUMED';
+      this._challenge = { ...challenge, status: 'CONSUMED' };
       this._status = 'PROCESSING';
       return { kind: 'AUTHORIZED' };
     }
     if (decision === 'EXPIRED') {
-      challenge.status = 'EXPIRED';
+      this._challenge = { ...challenge, status: 'EXPIRED' };
       this._status = 'EXPIRED';
       return { kind: 'REJECTED', error: 'OTP_EXPIRED', changed: true };
     }
 
-    challenge.failedAttempts++;
+    const nextAttempts = challenge.failedAttempts + 1;
     if (decision === 'LOCKED') {
-      challenge.status = 'LOCKED';
+      this._challenge = { ...challenge, failedAttempts: nextAttempts, status: 'LOCKED' };
       this._status = 'FAILED';
       this._failureCode = 'OTP_ATTEMPTS_EXCEEDED';
       return { kind: 'REJECTED', error: 'OTP_ATTEMPTS_EXCEEDED', changed: true };
     }
 
-    challenge.status = 'ACTIVE';
+    this._challenge = { ...challenge, failedAttempts: nextAttempts, status: 'ACTIVE' };
     return { kind: 'REJECTED', error: 'OTP_INVALID', changed: true };
   }
 

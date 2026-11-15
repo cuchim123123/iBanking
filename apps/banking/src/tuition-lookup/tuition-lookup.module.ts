@@ -20,6 +20,6 @@ import { TuitionLookupController } from './interfaces/http/tuition-lookup.contro
       inject: [TUITION_READ_PORT],
     },
   ],
-  exports: [TUITION_READ_PORT, UniversityTuitionClient],
+  exports: [TUITION_READ_PORT],
 })
 export class TuitionLookupModule {}

@@ -7,5 +7,4 @@ export * from './infrastructure/customer.dao';
 export * from './infrastructure/authentication';
 export * from './interfaces/http/current-user.decorator';
 export * from './interfaces/http/jwt-auth.guard';
-export * from './interfaces/http/payer';
 export * from './interfaces/http/customer.controller';

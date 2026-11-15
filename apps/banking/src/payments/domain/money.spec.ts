@@ -19,6 +19,10 @@ describe('Money Value Object (Banking Domain)', () => {
     expect(() => Money.from(10.5)).toThrow(DomainInvariantViolation);
     expect(() => Money.from('abc')).toThrow(DomainInvariantViolation);
     expect(() => Money.from('-500')).toThrow(DomainInvariantViolation);
+    expect(() => Money.from('9223372036854775808')).toThrow(DomainInvariantViolation);
+    expect(() => Money.from('9223372036854775807').add(Money.from(1))).toThrow(
+      DomainInvariantViolation,
+    );
   });
 
   it('performs immutable addition correctly', () => {

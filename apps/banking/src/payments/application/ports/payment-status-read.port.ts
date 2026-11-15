@@ -1,3 +1,5 @@
+export const PAYMENT_STATUS_READ_PORT = Symbol('PAYMENT_STATUS_READ_PORT');
+
 export interface PaymentStatusView {
   paymentId: string;
   invoiceId: string;

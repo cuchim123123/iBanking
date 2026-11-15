@@ -1,63 +1,51 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
-import type { HistoryCursor, HistoryEntry, PaymentHistoryReadPort } from '../application/queries/payment-history.handler';
+import type {
+  HistoryCursor,
+  HistoryEntry,
+  PaymentHistoryReadPort,
+} from '../application/ports/payment-history-read.port';
 
 @Injectable()
 export class PaymentHistoryDao implements PaymentHistoryReadPort {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(payerId: string, cursor: HistoryCursor | null, limit: number): Promise<HistoryEntry[]> {
-    const where: {
-      status: string;
-      account: { customerId: string };
-      OR?: Array<
-        | { completedAt: { lt: Date } }
-        | { completedAt: Date; id: { lt: string } }
-      >;
-    } = {
-      status: 'SUCCEEDED',
-      account: {
-        customerId: payerId,
-      },
-    };
-
+  async list(
+    payerId: string,
+    cursor: HistoryCursor | null,
+    limit: number,
+  ): Promise<HistoryEntry[]> {
     if (cursor) {
-      const cursorDate = new Date(cursor.postedAt);
-      where.OR = [
-        {
-          completedAt: {
-            lt: cursorDate,
-          },
-        },
-        {
-          completedAt: cursorDate,
-          id: {
-            lt: cursor.paymentId,
-          },
-        },
-      ];
+      return this.prisma.$queryRaw<HistoryEntry[]>`
+        SELECT
+          p.id::text AS "paymentId",
+          p.obligation_id::text AS "invoiceId",
+          p.amount_vnd::text AS "amountVnd",
+          to_char(p.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "postedAt"
+        FROM payments p
+        JOIN accounts a ON a.id = p.account_id
+        WHERE a.customer_id = ${payerId}::uuid
+          AND p.status = 'SUCCEEDED'
+          AND p.completed_at IS NOT NULL
+          AND (p.completed_at, p.id) < (${cursor.postedAt}::timestamptz, ${cursor.paymentId}::uuid)
+        ORDER BY p.completed_at DESC, p.id DESC
+        LIMIT ${limit}
+      `;
     }
 
-    const rows = await this.prisma.payment.findMany({
-      where,
-      orderBy: [
-        { completedAt: 'desc' },
-        { id: 'desc' },
-      ],
-      take: limit,
-      select: {
-        id: true,
-        obligationId: true,
-        amountVnd: true,
-        completedAt: true,
-      },
-    });
-
-    return rows.map((r) => ({
-      paymentId: r.id,
-      invoiceId: r.obligationId,
-      amountVnd: r.amountVnd.toString(),
-      postedAt: r.completedAt ? r.completedAt.toISOString() : new Date().toISOString(),
-    }));
+    return this.prisma.$queryRaw<HistoryEntry[]>`
+      SELECT
+        p.id::text AS "paymentId",
+        p.obligation_id::text AS "invoiceId",
+        p.amount_vnd::text AS "amountVnd",
+        to_char(p.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "postedAt"
+      FROM payments p
+      JOIN accounts a ON a.id = p.account_id
+      WHERE a.customer_id = ${payerId}::uuid
+        AND p.status = 'SUCCEEDED'
+        AND p.completed_at IS NOT NULL
+      ORDER BY p.completed_at DESC, p.id DESC
+      LIMIT ${limit}
+    `;
   }
 }
