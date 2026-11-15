@@ -24,7 +24,7 @@
             "description": "Durably recorded or identical replay"
           },
           "409": {
-            "description": "Conflicting authenticated terminal evidence was quarantined for review",
+            "description": "OUTCOME_CONFLICT: Conflicting authenticated terminal evidence was quarantined for review",
             "content": {
               "application/json": {
                 "schema": {
@@ -34,7 +34,7 @@
             }
           },
           "400": {
-            "description": "Invalid envelope",
+            "description": "VALIDATION_ERROR: Invalid envelope",
             "content": {
               "application/json": {
                 "schema": {
@@ -44,7 +44,7 @@
             }
           },
           "401": {
-            "description": "Authentication required",
+            "description": "UNAUTHENTICATED: Authentication required",
             "content": {
               "application/json": {
                 "schema": {
@@ -53,48 +53,22 @@
               }
             }
           },
-          "403": {
-            "description": "Forbidden",
+          "500": {
+            "description": "INTERNAL_ERROR",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Capacity limit. Retry with the same key.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "headers": {
-              "Retry-After": {
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0
                 }
               }
             }
           },
           "503": {
-            "description": "Temporarily unavailable. Outcome unknown.",
+            "description": "DEPENDENCY_UNAVAILABLE: Database temporarily unavailable. Outcome unknown.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "headers": {
-              "Retry-After": {
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0
                 }
               }
             }

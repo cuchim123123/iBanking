@@ -13,7 +13,6 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 - Verified the documentation baseline with git -c core.whitespace=-blank-at-eol diff --cached --check (preserving Markdown hard breaks) and a README local-link check before committing.
 - Pending D-01, D-02, D-03, D-04, D-09 and D-14. After approval, record ADRs and prepare editable diagrams and OpenAPI before scaffolding.
 
-
 ### 2026-11-03 — Phase 0 approvals and Phase 1 design
 
 - Requirements and evidence: FR-001–FR-018, INV-001–INV-008, DEL-01–DEL-03, TC-CON-01 and TC-CON-02.
@@ -44,7 +43,6 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 - Both Mermaid blocks rendered via mmdc with Chromium. Proposal whitespace and git -c core.whitespace=-blank-at-eol diff --check passed. Runtime verification belongs to implementation.
 - Next action is owner review before revising accepted ADRs, diagrams, API and implementation plan.
 
-
 ### 2026-11-04 — Accepted two-system design and final consistency review
 
 - Updated ADRs 0001–0005, the decision register, SRS, architecture, CQRS, API, persistence, OTP, diagrams, testing, rubric and phase plan. Added University OpenAPI.
@@ -73,7 +71,6 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 - Specified the durable handoff, retry, overload and reconciliation rules on both sides. Unresolved holds require evidence before release.
 - Verification: proposal whitespace check and git diff --check. Load figures are illustrative calculations. Runtime and capacity tests remain planned.
 - Next action: review the revised proposal and settle the unresolved-hold policy before revising accepted design artifacts.
-
 
 ### Hold-first design approval and durable closure
 
@@ -274,9 +271,6 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
   - `pnpm test:legacy`: 15/15 passing.
   - `pnpm build`: Clean build for all backend services and Vite web client.
 
-
-
-
 - Next action: Pass 4.2 (Prisma ORM setup & Repository Adapters).
 
 ### 2026-11-06 — Pass 4.2: Prisma ORM Integration for Infrastructure Adapters & Read DAOs
@@ -371,9 +365,9 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 - **Phase 8C — Edge API Gateway & Nginx Reverse Proxy (Rubric 10.0 Criterion)**:
   - Created Nginx Edge Gateway configuration (`gateway/default.conf.template`) listening on unified entry port (`GATEWAY_PORT=8080`):
     - `/` $\rightarrow$ Web App (`web:3100`)
-    - `/api/` $\rightarrow$ Banking API (`banking:3101/`) with `/api` prefix stripping
+    - `/api/` $\rightarrow$ Banking API (`banking:3101`) with path-preserving proxying
     - `/health/` $\rightarrow$ Banking health probes (`banking:3101/health/`)
-    - `/mailpit/` $\rightarrow$ Mailpit UI (`mailpit:8025/`) for OTP and receipt inspection
+    - `/mailpit/` $\rightarrow$ Mailpit UI (`mailpit:8025/mailpit/`) for OTP and receipt inspection
   - Injected edge correlation & distributed tracing header (`X-Request-ID: $request_id`) across all downstream requests and structured access logs.
   - Strictly preserved bounded-context isolation: University Tuition service remains unexposed on private internal `partner` network, preserving sovereign B2B enterprise boundaries.
   - Updated `compose.yaml`, `.env.example`, and integration probe in `tests/compose.test.mjs`.
@@ -413,26 +407,27 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
   - `pnpm test:integration`: 8/8 passed against live Docker stack.
   - `pnpm test:settlement`: 18/18 passed against live PostgreSQL 16 cluster.
   - `pnpm test:operations`: 4/4 passed against live operational suite.
-- **Next action**: Phase 8E/8F (Operations Runbook Audit and Final Defense Deliverables Packaging).
+- **Next action**: Run live Docker stack (`docker compose up -d --build`) and re-run `pnpm test:integration`, `pnpm test:settlement`, and `pnpm test:operations` when Docker Desktop engine is available.
 
+### 2026-11-15 — End-to-End Audit Remediation & Hexagonal / DDD / CQRS Refactoring (Phases 1–5)
 
-### Upcoming Phase 8: Master Completion & Final Polish
-
-- **Phase 8A — Multi-stage container packaging fix**:
-  - Update `Dockerfile` stages (`tooling`, `services-build`, `production-dependencies`, `web`) with `packages/*/package.json`, `tsconfig.base.json`, Prisma schemas, and `prisma:generate` for clean container builds.
-- **Phase 8B — Web UI real-time experience & auto-polling**:
-  - Add 1.5s interval status polling in `PaymentPanel` while status is transient (`PROCESSING`, `AWAITING_UNIVERSITY`, `PENDING_RETRY`), auto-refreshing balance and tuition debt on terminal settlement.
-- **Phase 8C — Edge API Gateway / Reverse Proxy architecture (Rubric 10.0 criterion)**:
-  - Provide a single unified edge entry point (port 8080) for client traffic with centralized CORS and correlation tracing (`/` -> web, `/api/` -> banking, `/mailpit/` -> mailpit), preserving direct East-West B2B isolation for University on the private `partner` network.
-- **Phase 8D — Live PostgreSQL concurrency & fault verification**:
-  - Verify complete Docker Compose stack with real PostgreSQL 16 databases: `pnpm seed:local`, `pnpm test:integration` (8 tests), `pnpm test:settlement` (18 concurrency/race tests), `pnpm test:operations` (4 tests).
-- **Phase 8E — Operational recovery & runbook verification**:
-  - Audit operational CLI commands (`status`, `redrive`, `reconcile`) for Banking and University per `docs/13-operations-runbook.md`.
-- **Phase 8F — Final defense package & evidence assembly**:
-  - Export UML diagrams (Use Case, ERD, Microservices Architecture) to high-res SVG, capture race test transcripts (same-wallet and same-invoice), screenshot Mailpit OTP and receipt confirmation, and assemble rubric evidence pack.
-
-
-
-
-
-
+- **Phase 1 — Gateway, Runtime, Validation & Contracts**:
+  - Updated `gateway/default.conf.template` and `compose.yaml` so `/api/` preserves the `/api` prefix (`proxy_pass http://banking:${BANKING_PORT};`), `/mailpit/` configures `MP_WEBROOT: /mailpit/` + `gateway.depends_on.mailpit`, and `tests/compose.test.mjs` / `tests/support/payments.mjs` probe API & Mailpit through the gateway with `X-Request-ID`.
+  - Preserved inbound `x-request-id` in `ApiErrorFilter` (`packages/runtime/http-errors.ts`) with unit coverage in `packages/runtime/http-errors.spec.ts`.
+  - Fixed `Postgres.migrate()` rollback handling (`packages/runtime/postgres.ts`), structured 503 response in `UniversityHealthController`, declarative `@Query('limit', new ZodValidationPipe(...))` bindings, and `PrismaService` shutdown cleanup in `apps/banking/src/ops.ts`.
+  - Enforced signed PostgreSQL `BIGINT` bounds in `@ibanking/contracts` (`packages/contracts/vnd-amount.ts`) and dropped the unused SQL function `post_tuition_capture` via `apps/banking/migrations/0006_drop_unused_capture_function.sql`.
+- **Phase 2 — Banking Context Refactoring (`apps/banking`)**:
+  - Enforced signed PostgreSQL `BIGINT` bounds in `Money`, enforced `studentId === obligation.studentId` and `Money` affordability in `PaymentInitiation` & `InitiatePaymentHandler` (eliminating redundant `tuition.lookup` round-trip), removed in-place mutations on `Payment` (`failBeforeHold`, immutable transitions, `DomainInvariantViolation`), and normalized UUID comparison in `FinalizePaymentHandler`.
+  - Split fat `payment.ports.ts` and `settlement.ports.ts` into ISP ports (`PaymentInitiationPort`, `PaymentHoldPort`, `PaymentDispatchPort`, `FinalizationUowPort`, `ReceiptReadPort`, `UniversitySettlementPort`, `ReceiptMailPort`, `PaymentHistoryReadPort`, `PaymentStatusReadPort`, `ReconciliationPort`) bound via Symbol tokens (`@Inject(...)`) across `PaymentsModule`, `TuitionLookupModule`, and `ops.ts`.
+  - Fixed microsecond cursor precision in `PaymentHistoryDao` (`to_char(..., 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`), DB-clock expiry checks in `PaymentAdapter` / `PaymentStatusDao`, preserved `failureCode` in `SettlementAdapter`, deduplicated Prisma/pg paths in `ReconciliationAdapter`, and introduced `UniversityCallbackGuard`.
+  - Removed obsolete shims (`payer.ts`, `payment.store.ts`, `settlement.store.ts`, `reconciliation.store.ts`) and updated `vitest.config.ts` subpath regex resolution + `tests/support/settlement-worker.mjs`.
+- **Phase 3 — University Tuition Context Refactoring (`apps/university-tuition`)**:
+  - Enforced signed PostgreSQL `BIGINT` bounds in `TuitionFee` and moved admission/window/closure rules (`admit`, `assessSubmission`, `closeElapsed`) onto `ConfirmationOperation`.
+  - Replaced pass-through wrappers with handler-owned coordination in `SubmitConfirmationHandler`, `CloseConfirmationHandler`, and `DecideConfirmationHandler` over split ISP ports (`ConfirmationUnitOfWork`, `ConfirmationReadPort`, `TerminalExportReadPort`, `CallbackSourcePort`, `CallbackPort`).
+  - Queried real student `mssv` in `ConfirmationAdapter.lockObligation` (removing hardcoded `'STU001'`), validated JSONB columns cleanly, extracted `PartnerAuthGuard`, normalized `Location` header UUID casing, wired Symbol DI in `TuitionModule`, and deleted `confirmation.store.ts`.
+- **Phase 4 — Web Frontend Reliability (`apps/web`)**:
+  - Added typed `BankingApiError` (`status`, `code`), `failureCode` / `otpExpiresAt` parsing in `paymentSchema`, whitespace `studentId` validation via `normalizeStudentId`, and `getWallet` to avoid spamming `/me` during polling (`apps/web/src/api/banking.ts`).
+  - Handled HTTP 401 session expiration cleanly in `App` and `Dashboard`, preserved `PROCESSING` status feedback, refreshed payment status on terminal OTP verification errors (`OTP_ATTEMPTS_EXCEEDED`, `OTP_EXPIRED`, `PAYMENT_ALREADY_FINALIZED`), surfaced `failureCode` and `deliveryStatus === 'FAILED'`, and replaced overlapping `setInterval` polling with serialized recursive `setTimeout` (`apps/web/src/features/payments/payment-panel.tsx`).
+- **Phase 5 — OpenAPI Specs & Final Verification**:
+  - Reconciled `docs/openapi.yaml` and `docs/banking-callback-openapi.yaml` responses with actual controller/filter behavior (removed unimplemented `429` on `/api/v1/auth/login`, standardized `503 DEPENDENCY_UNAVAILABLE` on `/verify-otp`, removed unimplemented `403`/`429` and phantom `Retry-After` on callback endpoint).
+  - Updated `PROGRESS.md` and formatted the repository cleanly with `pnpm format`.
