@@ -484,3 +484,12 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 - **Documentation Sync**:
   - Synced `docs/05-engineering-standards.md` with the Option 1 folder/handler-DI structure and updated `README.md` test counts.
 - **Verification**: Ran Prettier format check, `pnpm lint`, `pnpm typecheck`, `pnpm test:unit`, `pnpm build`, and `pnpm test:legacy` after final edit; live Docker Compose suites await Docker Desktop daemon startup.
+
+### 2026-11-15 — Live Docker Compose Verification & Settlement Harness Fixes
+
+- **Settlement Harness Alignment (`tests/settlement.test.mjs`, `tests/support/settlement-worker.mjs`)**:
+  - Updated `pg_stat_activity` `waitOnLock` query predicates in `tests/settlement.test.mjs` (`SELECT %FROM obligations WHERE id = $1 FOR UPDATE` and `SELECT %FROM confirmation_operations WHERE bank_id = $1 AND payment_id = $2 FOR UPDATE`) to match the refactored explicit column projections in `PostgresConfirmationUnitOfWork`.
+  - Updated `leaseFence` and `deadlockRetry` worker invocations in `tests/support/settlement-worker.mjs` from `.tick()` to `WorkRunner.processNext()`.
+- **Verification**:
+  - Live Docker Compose suite against disposable `ibanking-phase7-verify` cluster (`compose.yaml;tests/compose.faults.yaml`, seeded via `pnpm seed:local`): `pnpm test:integration` (**8/8**), `pnpm test:settlement` (**18/18**), and `pnpm test:operations` (**4/4**, with `PHASE7_CALLBACK_ATTEMPTS=6` on `university`), followed by `docker compose down -v --remove-orphans`.
+  - Static, build, unit, and legacy verification (`npx prettier --check`, `pnpm lint`, `pnpm typecheck`, `pnpm test:unit`, `pnpm build`, `pnpm test:legacy`) re-run cleanly after updating documentation.

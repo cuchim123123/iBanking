@@ -108,7 +108,7 @@ async function leaseFence() {
   const read = async () =>
     (await db.read('SELECT status, claim_token FROM outbox WHERE id = $1', [workId]))[0];
   // Invoke one real polling cycle per worker so ordering depends on committed rows and explicit barriers.
-  const oldTick = oldRunner.tick();
+  const oldTick = oldRunner.processNext();
   let newTick;
   try {
     await Promise.race([
@@ -121,7 +121,7 @@ async function leaseFence() {
       "UPDATE outbox SET lease_until = clock_timestamp() - interval '1 second' WHERE id = $1",
       [workId],
     );
-    newTick = newRunner.tick();
+    newTick = newRunner.processNext();
     await Promise.race([
       newClaim.promise,
       newTick.then(() => assert.fail('Replacement worker did not claim')),
@@ -179,12 +179,12 @@ async function deadlockRetry() {
   });
   const read = async () =>
     (await db.read('SELECT status, attempts FROM outbox WHERE id = $1', [workId]))[0];
-  await Promise.all([runner.tick(), other]);
+  await Promise.all([runner.processNext(), other]);
   assert.deepEqual(errors, ['40P01']);
   assert.deepEqual(await read(), { status: 'PENDING', attempts: 1 });
   const deadline = Date.now() + 4000;
   while (Date.now() < deadline) {
-    await runner.tick();
+    await runner.processNext();
     if ((await read()).status === 'DONE') break;
     await wait(50);
   }
