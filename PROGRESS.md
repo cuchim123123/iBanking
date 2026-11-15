@@ -470,3 +470,17 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
   - Preserved framework-free command/query handlers returning explicit typed result unions, direct handler injection into thin controllers, compile-time exhaustive HTTP error maps, and explicit typed Unit of Work contexts without proxy/type-cast magic.
 - **Verification**: Re-run full static, unit, build, and legacy verification suite (`pnpm lint`, `pnpm typecheck`, `pnpm test:unit`, `pnpm build`, `pnpm test:legacy`) and Prettier check on all changed `.ts`/`.md` files after final edit.
 - **Next Action**: Review git diff and commit changes cleanly to `main`; run live Docker Compose integration/settlement/operations suites once Docker Desktop engine is started.
+
+### 2026-11-15 — Phase 7: Persistence JSONB Safety, Named Worker DI Tokens, Architecture Fitness Tests & Handler/DTO Unit Coverage
+
+- **Persistence Mapper Hardening (`apps/banking`)**:
+  - Added [`payment-persistence.mapper.ts`](apps/banking/src/payments/infrastructure/persistence/mappers/payment-persistence.mapper.ts) (`parseStoredPending`, `parseStoredAuthorization`, `toPendingJson`) + unit specs to validate persisted `operations.response` JSONB rows with Zod instead of `as unknown as` casts in `PrismaPaymentInitiationUnitOfWork` and `PostgresPaymentAuthorizationUnitOfWork`.
+- **Named Exported Worker DI Tokens (`apps/banking`, `apps/university-tuition`)**:
+  - Replaced anonymous inline `Symbol(operation)` / `Symbol('DECIDE')` / `Symbol('CALLBACK')` registrations with explicit exported token registries `PAYMENT_WORK_RUNNERS` (`apps/banking/src/payments/payments.module.ts`) and `TUITION_WORK_RUNNERS` (`apps/university-tuition/src/tuition/tuition.module.ts`).
+- **Automated Clean Architecture Fitness Suite (`tests/architecture-boundaries.spec.ts`, `vitest.config.ts`)**:
+  - Added `tests/**/*.spec.ts` to Vitest and enforced domain/application dependency isolation, cross-service boundary separation (`banking` vs. `university-tuition`), strict `process.env` scoping, absence of `as any` casts, and zero legacy `interfaces/` or `*.store.ts` regressions.
+- **Expanded Command/Query Handler & Presentation DTO Specs**:
+  - Added Vitest unit suites for `LoginHandler`, `loginSchema`, `ResolvePaymentHandler`, `ReconcileTerminalsHandler`, `SendReceiptHandler`, `PaymentHistoryHandler`, `TuitionQueryHandler`, `DeliverConfirmationCallbackHandler`, `TerminalExportHandler`, and `confirmation.dto` cursor/limit validation (now **38 files / 126 Vitest tests**).
+- **Documentation Sync**:
+  - Synced `docs/05-engineering-standards.md` with the Option 1 folder/handler-DI structure and updated `README.md` test counts.
+- **Verification**: Ran Prettier format check, `pnpm lint`, `pnpm typecheck`, `pnpm test:unit`, `pnpm build`, and `pnpm test:legacy` after final edit; live Docker Compose suites await Docker Desktop daemon startup.

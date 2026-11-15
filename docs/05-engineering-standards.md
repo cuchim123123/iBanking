@@ -5,18 +5,22 @@
 ## 1. Non-negotiable layer responsibilities
 
 **Domain**
+
 - Pure entities, VOs, policies and domain errors/events; no I/O, no ORM, no HTTP, no NestJS, no Redis, no RabbitMQ, no system clock calls in pure functions (inject time/input).
 - Enforce domain invariants and legal state transitions; never rely on an ORM entity as a domain aggregate.
 
 **Application**
+
 - Commands, Queries, Handlers, use cases, transaction coordination, cross-aggregate orchestration, inbound authorization, ports/interfaces; thin DTO mapping when necessary.
 - Handler executes **one business use case** and decides the transaction boundary. No broker/DB implementation imports.
 
 **Infrastructure**
+
 - PostgreSQL adapter, repositories, Unit of Work, outbound HTTP, SMTP, broker, config, observability, secure RNG/clock/hash adapters.
 - No business policy hidden in controllers or transport DTOs. Infrastructure enforces concurrency preconditions via SQL and reports typed outcomes.
 
 **Presentation / inbound adapters**
+
 - REST controllers and message consumers parse/validate, authorize request principal as appropriate, dispatch command/query, map status/errors.
 - No business calculation, direct SQL or arbitrary nested service calls.
 
@@ -39,7 +43,7 @@
 
 ## 4. NestJS + CQRS contract
 
-- Use `@nestjs/cqrs` for meaningful command/query handlers where appropriate; **no separate read DB** unless explicitly approved.
+- Use typed Command/Query handlers with explicit NestJS DI binding (rather than runtime `@nestjs/cqrs` bus indirection or a separate read DB unless explicitly approved).
 - One request may dispatch a high-level command; it must not dispatch multiple independently committing commands inside an atomic financial operation.
 - Handler → injected ports → UnitOfWork transaction; no import from `infrastructure` into `domain` or `application`.
 - Keep NestJS decorators, Zod HTTP schemas and serialization at the outer boundary; database constraints enforce invariants.
@@ -49,7 +53,7 @@ Command handlers use aggregate behavior and domain/application repository ports.
 
 ## 5. Service and data isolation
 
-- Each service owns its DB/schema and migrations. Sharing one PostgreSQL *instance* is fine for Docker, but no cross-service direct SQL or join.
+- Each service owns its DB/schema and migrations. Sharing one PostgreSQL _instance_ is fine for Docker, but no cross-service direct SQL or join.
 - No cross-context imports of entities, handlers or repositories. Share only versioned contract schemas/primitives and carefully scoped cross-cutting utilities.
 - Integration events have explicit type, version, eventId, correlationId, timestamp and validated payload.
 - Financial state updates belong to financial owner; notification adapters never update wallet/invoice state.
@@ -64,20 +68,21 @@ Command handlers use aggregate behavior and domain/application repository ports.
 
 ## 7. Repository layout
 
-Each deployable keeps a small entry point and an app module. Organize business code by feature, with application commands, queries and ports, domain logic where needed, infrastructure adapters and HTTP interfaces inside the feature. Keep migrations with the service that owns the data.
+Each deployable keeps a small entry point and an app module. Organize business code by feature with `domain/`, `application/{commands,queries,ports/{dao,repositories,transactions,external}}/`, `infrastructure/{persistence/{dao,repositories,transactions,mappers},clients,messaging,security}/`, and `presentation/http/dto/` layers. Keep migrations with the service that owns the data.
 
 Place each command use case in `application/commands/<use-case>/` with matching `<use-case>.command.ts` and `<use-case>.handler.ts` files. HTTP, CLI and queue adapters construct the command and invoke its handler. A worker lane invokes its own use case. Inside a transaction, tell an aggregate to perform the business operation and persist its resulting state through a repository port. Read DAOs return purpose-built DTOs.
 
-| Location | Responsibility |
-|---|---|
-| apps/banking/src/customers | Login, payer identity, profile and balances |
-| apps/banking/src/tuition-lookup | Banking lookup API and University HTTP client |
-| apps/banking/src/payments | Initiation, OTP, payment status and future settlement |
-| apps/university-tuition/src/tuition | University-owned student and obligation lookup, with settlement to follow |
-| apps/web/src | Entry point, app composition, pages, feature components and Banking HTTP client |
-| packages/contracts | Shared wire validation and versioned terms |
-| packages/runtime | NestJS bootstrap, typed config, PostgreSQL and operational HTTP plumbing |
-| tests | Feature unit tests and cross-service Compose tests |
+| Location                            | Responsibility                                                                  |
+| ----------------------------------- | ------------------------------------------------------------------------------- |
+| apps/banking/src/customers          | Login, payer identity, profile and balances                                     |
+| apps/banking/src/tuition-lookup     | Banking lookup API and University HTTP client                                   |
+| apps/banking/src/payments           | Initiation, OTP, payment status and future settlement                           |
+| apps/university-tuition/src/tuition | University-owned student and obligation lookup, with settlement to follow       |
+| apps/web/src                        | Entry point, app composition, pages, feature components and Banking HTTP client |
+| packages/contracts                  | Shared wire validation and versioned terms                                      |
+| packages/runtime                    | NestJS bootstrap, typed config, PostgreSQL and operational HTTP plumbing        |
+| tests                               | Feature unit tests and cross-service Compose tests                              |
+
 - pnpm workspace, TypeScript strict mode, NestJS, PostgreSQL, Zod, Vitest, Testcontainers, React, Docker Compose are **proposals** consistent with user experience.
 - Use one formatting/linting policy, typecheck in CI, and disallow unsafe `any` at core domain boundaries.
 - Validate incoming contracts at trust boundaries with Zod; DB constraints are additional protection, not redundant noise.

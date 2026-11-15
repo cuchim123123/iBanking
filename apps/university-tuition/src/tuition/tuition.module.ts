@@ -43,6 +43,11 @@ import { ConfirmationController } from './presentation/http/confirmation.control
 import { PartnerAuthGuard } from './presentation/http/partner-auth.guard';
 import { TuitionController } from './presentation/http/tuition.controller';
 
+export const TUITION_WORK_RUNNERS = {
+  DECIDE: Symbol('TUITION_WORK_RUNNER_DECIDE'),
+  CALLBACK: Symbol('TUITION_WORK_RUNNER_CALLBACK'),
+} as const;
+
 @Module({
   controllers: [TuitionController, ConfirmationController],
   providers: [
@@ -80,7 +85,7 @@ import { TuitionController } from './presentation/http/tuition.controller';
       inject: [CONFIRMATION_READ_PORT],
     },
     {
-      provide: Symbol('DECIDE'),
+      provide: TUITION_WORK_RUNNERS.DECIDE,
       useFactory: (db: Postgres, config: UniversityConfig, uow: ConfirmationUnitOfWork) => {
         const handler = new DecideConfirmationHandler(uow, config.PARTNER_BANK_ID);
         return new WorkRunner(db, config, 'work', ['DECIDE'], (item) =>
@@ -90,7 +95,7 @@ import { TuitionController } from './presentation/http/tuition.controller';
       inject: [Postgres, SERVICE_CONFIG, CONFIRMATION_UOW_PORT],
     },
     {
-      provide: Symbol('CALLBACK'),
+      provide: TUITION_WORK_RUNNERS.CALLBACK,
       useFactory: (
         db: Postgres,
         config: UniversityConfig,

@@ -4,11 +4,11 @@ import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
 import { Postgres } from '@ibanking/runtime/postgres';
 import type { VerifyOtpCommand } from '../../../application/commands/verify-otp/verify-otp.command';
 import type {
-  AuthorizationResult,
   PaymentAuthorizationContext,
   PaymentAuthorizationUnitOfWork,
 } from '../../../application/ports/transactions/payment-authorization.unit-of-work.port';
 import { otpFingerprint } from '../../messaging/otp-fingerprint';
+import { parseStoredAuthorization } from '../mappers/payment-persistence.mapper';
 import { PostgresPaymentVerificationRepository } from '../repositories/postgres-payment-verification.repository';
 
 @Injectable()
@@ -32,13 +32,13 @@ export class PostgresPaymentAuthorizationUnitOfWork implements PaymentAuthorizat
         findReplay: async (command) => {
           const {
             rows: [entry],
-          } = await client.query<{ fingerprint: Buffer; response: AuthorizationResult }>(
+          } = await client.query<{ fingerprint: Buffer; response: unknown }>(
             "SELECT fingerprint, response FROM operations WHERE payer_id = $1 AND operation = 'VERIFY' AND key = $2",
             [payerId, command.data.key],
           );
           if (!entry) return null;
           return Buffer.from(entry.fingerprint).equals(fingerprint(command))
-            ? entry.response
+            ? parseStoredAuthorization(entry.response)
             : { error: 'IDEMPOTENCY_KEY_CONFLICT' };
         },
         saveResult: async (command, result) => {

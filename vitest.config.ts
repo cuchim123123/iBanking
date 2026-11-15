@@ -34,7 +34,12 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
-    include: ['apps/*/src/**/*.spec.ts', 'packages/*/src/**/*.spec.ts', 'packages/**/*.spec.ts'],
+    include: [
+      'apps/*/src/**/*.spec.ts',
+      'packages/*/src/**/*.spec.ts',
+      'packages/**/*.spec.ts',
+      'tests/**/*.spec.ts',
+    ],
   },
   plugins: [
     swc.vite({

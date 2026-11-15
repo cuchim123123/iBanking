@@ -12,13 +12,16 @@ import type {
 import type { DeliveryStatus, Failure, Pending } from '../../../application/shared/payment.types';
 import type { Payment } from '../../../domain/payment';
 import { otpFingerprint } from '../../messaging/otp-fingerprint';
+import { parseStoredPending, toPendingJson } from '../mappers/payment-persistence.mapper';
 
-type Stored<T> = { fingerprint: Uint8Array | Buffer; response: T };
+type StoredEntry = { fingerprint: Uint8Array | Buffer; response: unknown };
 
 const conflict: Failure = { error: 'IDEMPOTENCY_KEY_CONFLICT' };
 
-function replay<T>(entry: Stored<T>, fingerprint: Buffer): T | Failure {
-  return Buffer.from(entry.fingerprint).equals(fingerprint) ? entry.response : conflict;
+function replayPending(entry: StoredEntry, fingerprint: Buffer): Pending | Failure {
+  return Buffer.from(entry.fingerprint).equals(fingerprint)
+    ? parseStoredPending(entry.response)
+    : conflict;
 }
 
 @Injectable()
@@ -44,9 +47,7 @@ export class PrismaPaymentInitiationUnitOfWork implements PaymentInitiationUnitO
         response: true,
       },
     });
-    return entry
-      ? replay(entry as unknown as Stored<Pending>, this.initiationFingerprint(input))
-      : null;
+    return entry ? replayPending(entry, this.initiationFingerprint(input)) : null;
   }
 
   initiateTransaction<T>(
@@ -69,7 +70,7 @@ export class PrismaPaymentInitiationUnitOfWork implements PaymentInitiationUnitO
             },
             select: { fingerprint: true, response: true },
           });
-          return existing ? replay(existing as unknown as Stored<Pending>, fingerprint) : null;
+          return existing ? replayPending(existing, fingerprint) : null;
         },
 
         loadPayerState: async (): Promise<PayerInitiationState | null> => {
@@ -129,7 +130,7 @@ export class PrismaPaymentInitiationUnitOfWork implements PaymentInitiationUnitO
               operation: 'INITIATE',
               key: input.key,
               fingerprint,
-              response: pending satisfies Pending as unknown as Prisma.InputJsonValue,
+              response: toPendingJson(pending),
             },
           });
 

@@ -83,7 +83,7 @@ Local static and automated suites pass 100% (live Compose suites require a runni
 
 - `pnpm lint`: 0 ESLint errors.
 - `pnpm typecheck`: 0 TypeScript errors across all workspaces (`tsc` + `@ibanking/web`).
-- `pnpm test:unit`: 26 Vitest test files / 98 unit tests passing.
+- `pnpm test:unit`: 38 Vitest test files / 126 unit & architecture fitness tests passing.
 - `pnpm test:legacy`: 15/15 Node test runner tests passing.
 - `pnpm build`: Prisma Client generation (`@prisma/client-banking`, `@prisma/client-university`), NestJS service compilation, and Vite web production bundle.
 - `pnpm test:integration` (8 tests), `pnpm test:settlement` (18 race/fault tests), `pnpm test:operations` (4 recovery tests): run against live Docker Compose PostgreSQL 16 cluster (`docker compose up -d --build && pnpm seed:local`).

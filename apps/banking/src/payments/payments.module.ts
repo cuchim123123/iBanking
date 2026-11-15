@@ -81,6 +81,12 @@ type WorkerDependencies = {
   finalize: FinalizePaymentHandler;
 };
 
+export const PAYMENT_WORK_RUNNERS = {
+  REVALIDATE: Symbol('PAYMENT_WORK_RUNNER_REVALIDATE'),
+  RESOLVE: Symbol('PAYMENT_WORK_RUNNER_RESOLVE'),
+  RECEIPT: Symbol('PAYMENT_WORK_RUNNER_RECEIPT'),
+} as const;
+
 const workHandlers = {
   REVALIDATE: ({ holds, university }: WorkerDependencies) => {
     const handler = new RevalidatePaymentHandler(holds, university);
@@ -95,7 +101,7 @@ const workHandlers = {
     return ({ payment_id }: WorkItem) => handler.execute(new SendReceiptCommand(payment_id));
   },
 } satisfies Record<
-  string,
+  keyof typeof PAYMENT_WORK_RUNNERS,
   (dependencies: WorkerDependencies) => (item: WorkItem) => Promise<WorkResult>
 >;
 
@@ -143,8 +149,8 @@ const workHandlers = {
       useFactory: (dao: PaymentHistoryReadPort) => new PaymentHistoryHandler(dao),
       inject: [PAYMENT_HISTORY_READ_PORT],
     },
-    ...Object.entries(workHandlers).map(([operation, createHandler]) => ({
-      provide: Symbol(operation),
+    ...(Object.keys(workHandlers) as Array<keyof typeof workHandlers>).map((operation) => ({
+      provide: PAYMENT_WORK_RUNNERS[operation],
       useFactory: (
         db: Postgres,
         config: BankingConfig,
@@ -160,7 +166,7 @@ const workHandlers = {
           config,
           'outbox',
           [operation],
-          createHandler({ holds, dispatches, receipts, university, mail, finalize }),
+          workHandlers[operation]({ holds, dispatches, receipts, university, mail, finalize }),
         );
       },
       inject: [
