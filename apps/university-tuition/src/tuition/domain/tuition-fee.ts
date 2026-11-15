@@ -1,3 +1,4 @@
+import { MAX_PG_BIGINT } from '@ibanking/contracts';
 import { DomainInvariantViolation } from './domain-error';
 
 /**
@@ -11,6 +12,11 @@ export class TuitionFee {
     if (amount < 0n) {
       throw new DomainInvariantViolation(
         `Tuition fee cannot be negative, received: ${amount.toString()}`,
+      );
+    }
+    if (amount > MAX_PG_BIGINT) {
+      throw new DomainInvariantViolation(
+        `Tuition fee exceeds PostgreSQL BIGINT maximum, received: ${amount.toString()}`,
       );
     }
     this._amount = amount;
@@ -31,9 +37,7 @@ export class TuitionFee {
     if (typeof value === 'string') {
       const trimmed = value.trim();
       if (!/^(0|[1-9][0-9]{0,18})$/.test(trimmed)) {
-        throw new DomainInvariantViolation(
-          `Invalid string format for tuition fee: "${value}"`,
-        );
+        throw new DomainInvariantViolation(`Invalid string format for tuition fee: "${value}"`);
       }
       return new TuitionFee(BigInt(trimmed));
     }
@@ -45,8 +49,7 @@ export class TuitionFee {
   }
 
   public equals(other: TuitionFee | string | bigint): boolean {
-    const compare =
-      other instanceof TuitionFee ? other._amount : TuitionFee.from(other)._amount;
+    const compare = other instanceof TuitionFee ? other._amount : TuitionFee.from(other)._amount;
     return this._amount === compare;
   }
 

@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import type { TerminalResult } from '@ibanking/contracts/settlement';
+import { terminalSchema, type TerminalResult } from '@ibanking/contracts/settlement';
 import { PrismaService } from '../../database/prisma.service';
-import type { ExportPosition, TerminalExportReadPort } from '../application/queries/terminal-export.handler';
+import type {
+  ExportPosition,
+  TerminalExportReadPort,
+} from '../application/ports/terminal-export-read.port';
 
 @Injectable()
 export class TerminalExportDao implements TerminalExportReadPort {
@@ -38,7 +41,7 @@ export class TerminalExportDao implements TerminalExportReadPort {
 
     return rows.map((row) => ({
       position: row.exportPosition ? row.exportPosition.toString() : '0',
-      result: row.result as unknown as TerminalResult,
+      result: terminalSchema.parse(row.result),
     }));
   }
 }

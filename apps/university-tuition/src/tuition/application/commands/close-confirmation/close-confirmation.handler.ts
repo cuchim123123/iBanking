@@ -1,10 +1,16 @@
-import type { ConfirmationPort } from '../../ports/confirmation.ports';
+import type { Admission, ConfirmationUnitOfWork } from '../../ports/confirmation.ports';
+import { processConfirmationSubmission } from '../submit-confirmation/confirmation-admission';
 import type { CloseConfirmationCommand } from './close-confirmation.command';
 
 export class CloseConfirmationHandler {
-  constructor(private readonly confirmations: Pick<ConfirmationPort, 'submit'>) {}
+  constructor(private readonly uow: ConfirmationUnitOfWork) {}
 
-  execute({ bankId, paymentId, submission }: CloseConfirmationCommand) {
-    return this.confirmations.submit(bankId, paymentId, submission, true);
+  execute({ bankId, paymentId, submission }: CloseConfirmationCommand): Promise<Admission> {
+    return processConfirmationSubmission(this.uow, {
+      bankId,
+      paymentId,
+      submission,
+      close: true,
+    });
   }
 }

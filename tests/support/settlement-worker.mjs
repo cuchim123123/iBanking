@@ -17,27 +17,27 @@ async function extraWorker() {
   if (banking) {
     const base = './dist/apps/banking/src/';
     const [
-      { SettlementStore }, { UniversitySettlementClient }, { UniversityTuitionClient },
+      { SettlementAdapter }, { UniversitySettlementClient }, { UniversityTuitionClient },
       { RevalidatePaymentCommand }, { RevalidatePaymentHandler },
     ] = await Promise.all([
-      import(base + 'payments/infrastructure/settlement.store.js'),
+      import(base + 'payments/infrastructure/settlement.adapter.js'),
       import(base + 'payments/infrastructure/university-settlement.client.js'),
       import(base + 'tuition-lookup/infrastructure/university-tuition.client.js'),
       import(base + 'payments/application/commands/revalidate-payment/revalidate-payment.command.js'),
       import(base + 'payments/application/commands/revalidate-payment/revalidate-payment.handler.js'),
     ]);
-    const handler = new RevalidatePaymentHandler(new SettlementStore(db, config),
+    const handler = new RevalidatePaymentHandler(new SettlementAdapter(db, config),
       new UniversitySettlementClient(config, new UniversityTuitionClient(config)));
     handle = item => handler.execute(new RevalidatePaymentCommand(item.payment_id));
     pending = "SELECT count(*)::int FROM payments WHERE id = ANY($1::uuid[]) AND status = 'PROCESSING'";
   } else {
     const base = './dist/apps/university-tuition/src/tuition/';
-    const [{ ConfirmationStore }, { DecideConfirmationCommand }, { DecideConfirmationHandler }] = await Promise.all([
-      import(base + 'infrastructure/confirmation.store.js'),
+    const [{ ConfirmationAdapter }, { DecideConfirmationCommand }, { DecideConfirmationHandler }] = await Promise.all([
+      import(base + 'infrastructure/confirmation.adapter.js'),
       import(base + 'application/commands/decide-confirmation/decide-confirmation.command.js'),
       import(base + 'application/commands/decide-confirmation/decide-confirmation.handler.js'),
     ]);
-    const handler = new DecideConfirmationHandler(new ConfirmationStore(db, config));
+    const handler = new DecideConfirmationHandler(new ConfirmationAdapter(db, config), config.PARTNER_BANK_ID);
     handle = item => handler.execute(new DecideConfirmationCommand(item.payment_id));
     pending = "SELECT count(*)::int FROM confirmation_operations WHERE payment_id = ANY($1::uuid[]) AND outcome = 'QUEUED'";
   }

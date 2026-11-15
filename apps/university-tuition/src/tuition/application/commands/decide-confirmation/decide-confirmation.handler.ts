@@ -1,11 +1,31 @@
-import type { ConfirmationPort } from '../../ports/confirmation.ports';
+import { randomUUID } from 'node:crypto';
+import type { ConfirmationUnitOfWork } from '../../ports/confirmation.ports';
 import type { DecideConfirmationCommand } from './decide-confirmation.command';
 
 export class DecideConfirmationHandler {
-  constructor(private readonly confirmations: Pick<ConfirmationPort, 'decide'>) {}
+  constructor(
+    private readonly uow: ConfirmationUnitOfWork,
+    private readonly bankId: string,
+  ) {}
 
   async execute({ paymentId }: DecideConfirmationCommand): Promise<'done'> {
-    await this.confirmations.decide(paymentId);
+    await this.uow.inDecisionTransaction(this.bankId, paymentId, async (context) => {
+      const operation = await context.loadOperation();
+      if (!operation || operation.isTerminal) return;
+
+      const obligation = await context.lockObligation(operation.requestEnvelope.obligationId);
+      const now = await context.now();
+      const outcome = operation.decide(obligation, now, () => randomUUID());
+      if (outcome.kind === 'ALREADY_TERMINAL') return;
+
+      if (outcome.result.outcome === 'ACCEPTED') {
+        if (!obligation) throw new Error('Accepted decision requires an obligation');
+        await context.markObligationPaid(obligation, now, outcome.result.settlementId);
+      }
+
+      await context.finish(now, outcome.result);
+    });
+
     return 'done';
   }
 }

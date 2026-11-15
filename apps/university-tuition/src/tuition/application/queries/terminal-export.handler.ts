@@ -1,11 +1,6 @@
-import type { TerminalResult } from '@ibanking/contracts/settlement';
+import type { ExportPosition, TerminalExportReadPort } from '../ports/terminal-export-read.port';
 
-export type ExportPosition = { upper: string; after: string };
-
-export interface TerminalExportReadPort {
-  upperBound(bankId: string): Promise<string>;
-  page(bankId: string, position: ExportPosition, size: number): Promise<{ position: string; result: TerminalResult }[]>;
-}
+export type { ExportPosition, TerminalExportReadPort };
 
 export class TerminalExportHandler {
   constructor(private readonly results: TerminalExportReadPort) {}
@@ -15,8 +10,9 @@ export class TerminalExportHandler {
     const rows = await this.results.page(bankId, position, limit + 1);
     const items = rows.slice(0, limit);
     return {
-      items: items.map(row => row.result),
-      nextPosition: rows.length > limit ? { upper: position.upper, after: items[limit - 1].position } : null,
+      items: items.map((row) => row.result),
+      nextPosition:
+        rows.length > limit ? { upper: position.upper, after: items[limit - 1].position } : null,
     };
   }
 }

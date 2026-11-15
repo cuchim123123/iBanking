@@ -233,4 +233,86 @@ describe('ConfirmationOperation Aggregate Root', () => {
       expect(obligation.status).toBe('PAID');
     });
   });
+
+  describe('admit, assessSubmission, and closeElapsed domain policies', () => {
+    it('admits a valid pending operation within the configured University window', () => {
+      const now = new Date('2026-11-15T08:00:00.000Z');
+      const admission = ConfirmationOperation.admit({
+        bankId,
+        paymentId,
+        fingerprint,
+        requestEnvelope: {
+          ...sampleEnvelope,
+          acceptUntil: '2026-11-15T08:10:00.000Z',
+        },
+        now,
+        maxWindowSeconds: 930,
+        close: false,
+      });
+
+      expect(admission.kind).not.toBe('REJECTED');
+      if (admission.kind === 'REJECTED') {
+        throw new Error(`Expected admitted operation, got ${admission.error}`);
+      }
+      expect(admission.operation.bankId).toBe(bankId);
+      expect(admission.operation.paymentId).toBe(paymentId);
+      expect(admission.operation.isTerminal).toBe(false);
+    });
+
+    it('rejects admission with INVALID_WINDOW when acceptUntil exceeds maxWindowSeconds', () => {
+      const now = new Date('2026-11-15T08:00:00.000Z');
+      const admission = ConfirmationOperation.admit({
+        bankId,
+        paymentId,
+        fingerprint,
+        requestEnvelope: {
+          ...sampleEnvelope,
+          acceptUntil: '2026-11-15T09:00:00.000Z',
+        },
+        now,
+        maxWindowSeconds: 930,
+        close: false,
+      });
+
+      expect(admission).toEqual({ kind: 'REJECTED', error: 'INVALID_WINDOW' });
+    });
+
+    it('rejects closing submission with TOO_EARLY before acceptUntil and closes once elapsed', () => {
+      const deadline = new Date('2026-11-15T08:10:00.000Z');
+      const op = ConfirmationOperation.start({
+        bankId,
+        paymentId,
+        fingerprint,
+        acceptUntil: deadline,
+        requestEnvelope: { ...sampleEnvelope, acceptUntil: deadline.toISOString() },
+      });
+
+      expect(
+        ConfirmationOperation.admit({
+          bankId,
+          paymentId,
+          fingerprint,
+          requestEnvelope: { ...sampleEnvelope, acceptUntil: deadline.toISOString() },
+          now: new Date('2026-11-15T08:05:00.000Z'),
+          maxWindowSeconds: 930,
+          close: true,
+        }),
+      ).toEqual({ kind: 'REJECTED', error: 'TOO_EARLY' });
+
+      expect(
+        op.assessSubmission('0'.repeat(64), new Date('2026-11-15T08:05:00.000Z'), false).kind,
+      ).toBe('IDEMPOTENCY_CONFLICT');
+      expect(
+        op.assessSubmission(fingerprint, new Date('2026-11-15T08:05:00.000Z'), true).kind,
+      ).toBe('TOO_EARLY');
+      expect(op.assessSubmission(fingerprint, deadline, true).kind).toBe('WINDOW_ELAPSED');
+
+      const closed = op.closeElapsed(deadline);
+      expect(closed).toEqual({
+        outcome: 'CLOSED',
+        code: 'ACCEPTANCE_WINDOW_ELAPSED',
+      });
+      expect(op.isTerminal).toBe(true);
+    });
+  });
 });

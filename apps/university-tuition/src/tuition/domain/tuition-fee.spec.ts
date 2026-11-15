@@ -26,4 +26,10 @@ describe('TuitionFee Value Object (University Domain)', () => {
     expect(fee.equals(TuitionFee.from(8500000n))).toBe(true);
     expect(fee.equals('9000000')).toBe(false);
   });
+
+  it('accepts signed PostgreSQL BIGINT ceiling and rejects overflow amounts', () => {
+    expect(TuitionFee.from('9223372036854775807').amount).toBe(9223372036854775807n);
+    expect(() => TuitionFee.from(9223372036854775808n)).toThrow(DomainInvariantViolation);
+    expect(() => TuitionFee.from('9223372036854775808')).toThrow(DomainInvariantViolation);
+  });
 });
