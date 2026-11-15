@@ -12,10 +12,24 @@ if (typeof process.loadEnvFile === 'function') {
 
 export default defineConfig({
   resolve: {
-    alias: {
-      '@ibanking/contracts': path.resolve(__dirname, 'packages/contracts/index.ts'),
-      '@ibanking/runtime': path.resolve(__dirname, 'packages/runtime/index.ts'),
-    },
+    alias: [
+      {
+        find: /^@ibanking\/contracts$/,
+        replacement: path.resolve(__dirname, 'packages/contracts/index.ts'),
+      },
+      {
+        find: /^@ibanking\/contracts\/(.+)$/,
+        replacement: path.resolve(__dirname, 'packages/contracts/$1.ts'),
+      },
+      {
+        find: /^@ibanking\/runtime$/,
+        replacement: path.resolve(__dirname, 'packages/runtime/index.ts'),
+      },
+      {
+        find: /^@ibanking\/runtime\/(.+)$/,
+        replacement: path.resolve(__dirname, 'packages/runtime/$1.ts'),
+      },
+    ],
   },
   test: {
     globals: true,

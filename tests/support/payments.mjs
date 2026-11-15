@@ -35,7 +35,7 @@ export async function paymentClient(fixture) {
   assert.equal(login.status, 200);
   const { accessToken } = await login.json();
   const base = endpoint('banking', '/api/v1/payments');
-  const mailpit = endpoint('mailpit', '/api/v1/messages');
+  const mailpit = endpoint('mailpit', '/mailpit/api/v1/messages');
 
   async function command(path, body, key) {
     return fetch(base.href + path, {
@@ -69,7 +69,7 @@ export async function paymentClient(fixture) {
     const newMessages = (await messages()).filter(message => !before.has(message.ID) && message.To.some(address => address.Address === fixture.email) &&
       message.Subject === 'iBanking tuition payment verification');
     assert.equal(newMessages.length, 1, 'same-key initiation must send one email');
-    const detail = await fetch(new URL('/api/v1/message/' + newMessages[0].ID, mailpit), {
+    const detail = await fetch(new URL('/mailpit/api/v1/message/' + newMessages[0].ID, mailpit), {
       signal: AbortSignal.timeout(5000),
     });
     assert.equal(detail.status, 200);

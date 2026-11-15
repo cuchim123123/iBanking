@@ -28,7 +28,7 @@ test('independent PostgreSQL databases contain only their own initial migrations
   const tables = "SELECT coalesce(to_regclass('customers')::text, '-') || ':' || coalesce(to_regclass('students')::text, '-')";
   assert.equal(sql('banking-db', tables), 'customers:-');
   assert.equal(sql('university-db', tables), '-:students');
-  assert.equal(sql('banking-db', 'SELECT name FROM schema_migrations ORDER BY name'), ['0001_customers.sql', '0002_accounts.sql', '0003_payment_authorization.sql', '0004_settlement.sql', '0005_operations.sql'].join('\n'));
+  assert.equal(sql('banking-db', 'SELECT name FROM schema_migrations ORDER BY name'), ['0001_customers.sql', '0002_accounts.sql', '0003_payment_authorization.sql', '0004_settlement.sql', '0005_operations.sql', '0006_drop_unused_capture_function.sql'].join('\n'));
   assert.equal(sql('university-db', 'SELECT name FROM schema_migrations ORDER BY name'), ['0001_students.sql', '0002_obligations.sql', '0003_confirmation.sql', '0004_operations.sql'].join('\n'));
 });
 
@@ -36,13 +36,16 @@ test('web shell, Mailpit, and Nginx API gateway are reachable with correlation t
   const web = await request('web', '/');
   assert.equal(web.status, 200);
   assert.match(await web.text(), /iBanking Tuition Payment/);
-  const mailpit = await request('mailpit', '/readyz');
+  const mailpit = await request('mailpit', '/mailpit/readyz');
   assert.equal(mailpit.status, 200);
   await mailpit.text();
   const gateway = await request('gateway', '/');
   assert.equal(gateway.status, 200);
   assert.ok(gateway.headers.get('x-request-id'), 'Gateway must set X-Request-ID');
   assert.match(await gateway.text(), /iBanking Tuition Payment/);
+  const gatewayMailpit = await request('gateway', '/mailpit/');
+  assert.equal(gatewayMailpit.status, 200);
+  await gatewayMailpit.text();
 });
 
 test('Banking stays ready when University is down and recovers after restart', async () => {
@@ -62,9 +65,9 @@ test('Banking stays ready when University is down and recovers after restart', a
   assert.equal(sql('university-db', 'SELECT count(*) FROM schema_migrations'), '4');
 });
 
-test('seeded login, account reads and authoritative tuition lookup work through the web proxy', async () => {
+test('seeded login, account reads and authoritative tuition lookup work through the Nginx gateway', async () => {
   async function api(path, options = {}) {
-    return fetch(endpoint('web', '/api/v1' + path), {
+    return fetch(endpoint('gateway', '/api/v1' + path), {
       ...options, headers: { connection: 'close', ...options.headers },
       signal: AbortSignal.timeout(5000),
     });
@@ -80,7 +83,11 @@ test('seeded login, account reads and authoritative tuition lookup work through 
 
   const unauthorized = await api('/me');
   assert.equal(unauthorized.status, 401);
-  assert.equal((await unauthorized.json()).error.code, 'UNAUTHENTICATED');
+  const correlationId = unauthorized.headers.get('x-request-id');
+  assert.ok(correlationId, 'Gateway must attach X-Request-ID on /api/ error responses');
+  const unauthorizedBody = await unauthorized.json();
+  assert.equal(unauthorizedBody.error.code, 'UNAUTHENTICATED');
+  assert.equal(unauthorizedBody.error.correlationId, correlationId);
 
   for (const username of ['demo', 'unknown']) {
     const rejected = await login(username, 'incorrect');

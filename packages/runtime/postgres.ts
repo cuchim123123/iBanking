@@ -49,6 +49,7 @@ export class Postgres implements OnApplicationShutdown {
   async migrate(directory: string): Promise<void> {
     const names = (await readdir(directory)).filter((name) => /^\d+_.+\.sql$/.test(name)).sort();
     const client = await this.pool.connect();
+    let broken = false;
     try {
       await client.query('BEGIN');
       await client.query("SELECT pg_advisory_xact_lock(hashtext('ibanking-schema-migrations'))");
@@ -62,10 +63,14 @@ export class Postgres implements OnApplicationShutdown {
       }
       await client.query('COMMIT');
     } catch (error) {
-      await client.query('ROLLBACK');
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        broken = true;
+      }
       throw error;
     } finally {
-      client.release();
+      client.release(broken);
     }
   }
 
