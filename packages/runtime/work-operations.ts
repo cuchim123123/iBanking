@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import type { Postgres } from './postgres';
-import type { WorkTable } from './work-runner';
+import type { RedrivableWorkTable } from './work-runner';
 
-const lanes: Record<WorkTable, string[]> = {
+const lanes: Record<RedrivableWorkTable, string[]> = {
   outbox: ['REVALIDATE', 'RESOLVE', 'RECEIPT'],
   work: ['DECIDE', 'CALLBACK'],
 };
 
-const SQL: Record<WorkTable, { stalled: string; lockStalled: string; reschedule: string }> = {
+const SQL: Record<
+  RedrivableWorkTable,
+  { stalled: string; lockStalled: string; reschedule: string }
+> = {
   outbox: {
     stalled: `SELECT id AS "workId", payment_id AS "paymentId", operation, attempts, next_attempt_at AS "nextAttemptAt"
       FROM outbox WHERE status = 'STALLED' AND operation = ANY($1::text[])
@@ -29,11 +32,11 @@ const SQL: Record<WorkTable, { stalled: string; lockStalled: string; reschedule:
 };
 
 export class WorkOperations {
-  private readonly table: WorkTable;
+  private readonly table: RedrivableWorkTable;
 
   constructor(
     private readonly db: Postgres,
-    table: WorkTable,
+    table: RedrivableWorkTable,
   ) {
     this.table = table;
   }

@@ -8,8 +8,8 @@
   "scripts": {
     "prisma:generate": "prisma generate --schema apps/banking/prisma/schema.prisma && prisma generate --schema apps/university-tuition/prisma/schema.prisma",
     "build": "pnpm prisma:generate && pnpm build:services && pnpm --filter @ibanking/web build",
-    "build:services": "tsc -p tsconfig.services.json",
-    "typecheck": "tsc -p tsconfig.services.json --noEmit && pnpm --filter @ibanking/web typecheck",
+    "build:services": "tsc -b apps/banking/tsconfig.build.json apps/university-tuition/tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.services.json --noEmit && pnpm --filter @ibanking/banking typecheck && pnpm --filter @ibanking/university-tuition typecheck && pnpm --filter @ibanking/web typecheck",
     "seed:local": "node scripts/seed-local.mjs",
     "lint": "eslint .",
     "format": "prettier --write \"**/*.{ts,tsx,json,md}\"",
@@ -19,7 +19,18 @@
     "test:legacy": "pnpm build:services && node --test tests/config.test.mjs tests/customer-tuition.test.mjs tests/otp.test.mjs tests/payment-domain.test.mjs",
     "test:integration": "node --test tests/compose.test.mjs",
     "test:settlement": "node --test tests/settlement.test.mjs",
-    "test:operations": "node --test tests/operations.test.mjs"
+    "test:operations": "node --test tests/operations.test.mjs",
+    "test:e2e": "node --test tests/e2e.test.mjs",
+    "prepare": "node -e \"if (!process.env.CI && require('fs').existsSync('.git') && require('fs').existsSync('node_modules/.bin/husky')) require('child_process').execSync('pnpm exec husky', { stdio: 'inherit' })\""
+  },
+  "lint-staged": {
+    "*.{ts,tsx,mts,mjs,cjs}": [
+      "eslint --max-warnings=0",
+      "prettier --write"
+    ],
+    "*.{json,md}": [
+      "prettier --write"
+    ]
   },
   "dependencies": {
     "@ibanking/contracts": "workspace:*",
@@ -36,6 +47,8 @@
     "zod": "^4"
   },
   "devDependencies": {
+    "@commitlint/cli": "^21.2.4",
+    "@commitlint/config-conventional": "^21.2.4",
     "@eslint/js": "^10.0.1",
     "@swc/core": "^1.16.21",
     "@types/node": "^22",
@@ -43,6 +56,9 @@
     "@types/pg": "^8",
     "eslint": "^10.14.0",
     "globals": "^16",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.6.0",
+    "playwright-core": "^1.65.1",
     "prettier": "^3.9.10",
     "prisma": "6.4.1",
     "typescript": "~5.9.3",

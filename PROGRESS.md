@@ -493,3 +493,21 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 - **Verification**:
   - Live Docker Compose suite against disposable `ibanking-phase7-verify` cluster (`compose.yaml;tests/compose.faults.yaml`, seeded via `pnpm seed:local`): `pnpm test:integration` (**8/8**), `pnpm test:settlement` (**18/18**), and `pnpm test:operations` (**4/4**, with `PHASE7_CALLBACK_ATTEMPTS=6` on `university`), followed by `docker compose down -v --remove-orphans`.
   - Static, build, unit, and legacy verification (`npx prettier --check`, `pnpm lint`, `pnpm typecheck`, `pnpm test:unit`, `pnpm build`, `pnpm test:legacy`) re-run cleanly after updating documentation.
+
+### 2026-11-15 — Transactional OTP Outbox, Customer/Tuition Domains, Isolated Builds, Hooks, RTL Specs & Browser E2E Verification
+
+- **Transactional PostgreSQL OTP Outbox (`otp_outbox`)**:
+  - Added migration `apps/banking/migrations/0007_otp_outbox.sql` and `OtpOutbox` Prisma model (`apps/banking/prisma/schema.prisma`) storing only AES-256-GCM sealed OTP envelopes (`apps/banking/src/payments/infrastructure/messaging/otp-envelope.ts`) via HMAC-derived key from `OTP_HMAC_KEY`, never plaintext OTP codes, and scrubbing `encrypted_otp = NULL` on delivery completion/stalling or non-`ACTIVE` challenge transitions (`postgres-payment-verification.repository.ts`, `prisma-payment-initiation.unit-of-work.ts`).
+  - Added `SendOtpCommand` / `SendOtpHandler`, `OtpDeliveryUnitOfWork`, `PostgresOtpDeliveryUnitOfWork`, `OtpDeliveryQueuePort`, `WorkRunner.trigger()` immediate wakeup (`packages/runtime/work-runner.ts`), and `PAYMENT_WORK_RUNNERS.OTP_EMAIL` (`apps/banking/src/payments/payments.module.ts`) to retry transient SMTP failures automatically after initiation commits.
+  - Updated `docs/08-otp-and-reliability.md`, `tests/support/payments.mjs`, and `tests/compose.test.mjs` (added live test stopping/restarting Mailpit to verify OTP outbox encryption at rest + automatic SMTP retry).
+- **Pure Domain Models (`customers` & `tuition-lookup`)**:
+  - Added `CustomerIdentity` and `CustomerWallet` (`apps/banking/src/customers/domain/customer-wallet.ts`) wired into `PrismaCustomerDao`.
+  - Added `StudentLookupId` and `TuitionObligationSummary` (`apps/banking/src/tuition-lookup/domain/tuition-obligation-summary.ts`) wired into `TuitionQueryHandler`.
+- **Isolated TypeScript Project-Reference Builds & Git Hooks**:
+  - Added `tsconfig.build.json` project-reference builds across `packages/contracts`, `packages/runtime`, `apps/banking`, and `apps/university-tuition`, removed `rootDir: "."` conflicts in app `tsconfig.json` files, updated `build:services` and `Dockerfile`, and configured Husky (`pre-commit`, `commit-msg` with Docker-safe `CI` guard), `lint-staged`, and `commitlint.config.mjs`.
+- **Frontend UI & Live Browser End-to-End Suites**:
+  - Enabled Vitest `web` jsdom project + React Testing Library specs (`sign-in.spec.tsx`, `payment-panel.spec.tsx`, `dashboard.spec.tsx`) alongside existing hook/API specs.
+  - Added `pnpm test:e2e` (`tests/e2e.test.mjs`, `playwright-core` using local Chrome/Edge) exercising the complete browser flow through Nginx Gateway -> React Web UI -> Banking API -> Mailpit OTP -> Verify OTP -> Poll -> Settled Ledger + Updated Balance + History + Email Receipt + Paid Tuition + DB Invariants + Sign Out.
+- **Verification**:
+  - Live Docker Compose suite against rebuilt `ibanking-phase7-verify` cluster (`compose.yaml;tests/compose.faults.yaml`): `pnpm test:integration` (**9/9**), `pnpm test:settlement` (**18/18**), `pnpm test:operations` (**4/4**, with `PHASE7_CALLBACK_ATTEMPTS=6` on `university`), and after clean reset/reseed `pnpm test:e2e` (**1/1**), followed by `docker compose down -v --remove-orphans`.
+  - Final local gates (`prettier --check` on all touched/created files, `pnpm lint`, `pnpm typecheck`, `pnpm test:unit`, `pnpm build`, `pnpm test:legacy`) passed after final documentation edits (**45** files / **144** Vitest tests, **15/15** legacy tests).

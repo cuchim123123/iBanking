@@ -5,6 +5,7 @@ import type {
   CustomerReadPort,
   WalletBalance,
 } from '../../application/ports/customer-read.dao.port';
+import { CustomerIdentity, CustomerWallet } from '../../domain/customer-wallet';
 
 @Injectable()
 export class PrismaCustomerDao implements CustomerReadPort {
@@ -23,7 +24,8 @@ export class PrismaCustomerDao implements CustomerReadPort {
       where: { id: customerId },
       select: { fullName: true, phone: true, email: true },
     });
-    return customer;
+    if (!customer) return null;
+    return CustomerIdentity.reconstitute(customer).toProfile();
   }
 
   async findBalance(customerId: string): Promise<WalletBalance | null> {
@@ -32,9 +34,9 @@ export class PrismaCustomerDao implements CustomerReadPort {
       select: { postedBalanceVnd: true, reservedVnd: true },
     });
     if (!account) return null;
-    return {
-      postedBalanceVnd: account.postedBalanceVnd.toString(),
-      availableBalanceVnd: (account.postedBalanceVnd - account.reservedVnd).toString(),
-    };
+    return CustomerWallet.reconstitute({
+      postedBalanceVnd: account.postedBalanceVnd,
+      reservedVnd: account.reservedVnd,
+    }).toSnapshot();
   }
 }

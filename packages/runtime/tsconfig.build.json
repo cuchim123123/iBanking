@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "rootDir": ".",
+    "outDir": "../../dist/packages/runtime",
+    "tsBuildInfoFile": "../../dist/.tsbuildinfo/runtime.tsbuildinfo"
+  },
+  "references": [{ "path": "../contracts/tsconfig.build.json" }],
+  "include": ["**/*.ts"],
+  "exclude": ["**/*.spec.ts", "dist", "node_modules"]
+}

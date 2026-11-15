@@ -1,5 +1,7 @@
 export * from './initiate-payment/initiate-payment.command';
 export * from './initiate-payment/initiate-payment.handler';
+export * from './send-otp/send-otp.command';
+export * from './send-otp/send-otp.handler';
 export * from './verify-otp/verify-otp.command';
 export * from './verify-otp/verify-otp.handler';
 export * from './finalize-payment/finalize-payment.command';

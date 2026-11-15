@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { TuitionReadPort } from '../../../../tuition-lookup/application/ports/tuition-read.port';
 import { Payment } from '../../../domain/payment';
 import { PaymentInitiation } from '../../../domain/payment-initiation';
-import type { OtpMailPort } from '../../ports/external/otp-mail.port';
+import type { OtpDeliveryQueuePort } from '../../ports/external/otp-delivery-queue.port';
 import type { PaymentInitiationUnitOfWork } from '../../ports/transactions/payment-initiation.unit-of-work.port';
 import type { Failure, Pending } from '../../shared/payment.types';
 import type { InitiatePaymentCommand } from './initiate-payment.command';
@@ -11,7 +11,7 @@ export class InitiatePaymentHandler {
   constructor(
     private readonly commands: PaymentInitiationUnitOfWork,
     private readonly tuition: TuitionReadPort,
-    private readonly mail: OtpMailPort,
+    private readonly otpQueue: OtpDeliveryQueuePort,
     private readonly termsVersion: string,
     private readonly otpIssuanceLimit: number,
   ) {}
@@ -65,9 +65,8 @@ export class InitiatePaymentHandler {
     });
 
     if ('error' in outcome) return outcome;
-    if ('mail' in outcome) {
-      const delivery = await this.mail.send(outcome.mail.recipient, outcome.mail.otp);
-      await this.commands.recordDelivery(outcome.pending.paymentId, delivery);
+    if ('enqueuedOtp' in outcome) {
+      this.otpQueue.scheduleImmediate();
       return outcome.pending;
     }
     return outcome;

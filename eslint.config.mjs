@@ -8,5 +8,5 @@ export default ts.config(
   ...ts.configs.recommended,
   { files: ['**/*.{ts,mts,mjs,cjs}'], languageOptions: { globals: globals.node } },
   { files: ['**/*.cjs'], rules: { '@typescript-eslint/no-require-imports': 'off' } },
-  { files: ['apps/web/src/**/*.tsx'], languageOptions: { globals: globals.browser } },
+  { files: ['apps/web/src/**/*.{ts,tsx}'], languageOptions: { globals: globals.browser } },
 );

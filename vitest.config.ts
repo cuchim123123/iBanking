@@ -10,40 +10,57 @@ if (typeof process.loadEnvFile === 'function') {
   }
 }
 
+const sharedAliases = [
+  {
+    find: /^@ibanking\/contracts$/,
+    replacement: path.resolve(__dirname, 'packages/contracts/index.ts'),
+  },
+  {
+    find: /^@ibanking\/contracts\/(.+)$/,
+    replacement: path.resolve(__dirname, 'packages/contracts/$1.ts'),
+  },
+  {
+    find: /^@ibanking\/runtime$/,
+    replacement: path.resolve(__dirname, 'packages/runtime/index.ts'),
+  },
+  {
+    find: /^@ibanking\/runtime\/(.+)$/,
+    replacement: path.resolve(__dirname, 'packages/runtime/$1.ts'),
+  },
+];
+
 export default defineConfig({
-  resolve: {
-    alias: [
-      {
-        find: /^@ibanking\/contracts$/,
-        replacement: path.resolve(__dirname, 'packages/contracts/index.ts'),
-      },
-      {
-        find: /^@ibanking\/contracts\/(.+)$/,
-        replacement: path.resolve(__dirname, 'packages/contracts/$1.ts'),
-      },
-      {
-        find: /^@ibanking\/runtime$/,
-        replacement: path.resolve(__dirname, 'packages/runtime/index.ts'),
-      },
-      {
-        find: /^@ibanking\/runtime\/(.+)$/,
-        replacement: path.resolve(__dirname, 'packages/runtime/$1.ts'),
-      },
-    ],
-  },
   test: {
-    globals: true,
-    environment: 'node',
-    include: [
-      'apps/*/src/**/*.spec.ts',
-      'packages/*/src/**/*.spec.ts',
-      'packages/**/*.spec.ts',
-      'tests/**/*.spec.ts',
+    projects: [
+      {
+        resolve: { alias: sharedAliases },
+        test: {
+          name: 'services',
+          globals: true,
+          environment: 'node',
+          include: [
+            'apps/banking/src/**/*.spec.ts',
+            'apps/university-tuition/src/**/*.spec.ts',
+            'packages/**/*.spec.ts',
+            'tests/**/*.spec.ts',
+          ],
+        },
+        plugins: [
+          swc.vite({
+            tsconfigFile: './tsconfig.base.json',
+          }),
+        ],
+      },
+      {
+        resolve: { alias: sharedAliases },
+        test: {
+          name: 'web',
+          globals: true,
+          environment: 'jsdom',
+          setupFiles: ['./apps/web/src/test-setup.ts'],
+          include: ['apps/web/src/**/*.spec.{ts,tsx}'],
+        },
+      },
     ],
   },
-  plugins: [
-    swc.vite({
-      tsconfigFile: './tsconfig.base.json',
-    }),
-  ],
 });

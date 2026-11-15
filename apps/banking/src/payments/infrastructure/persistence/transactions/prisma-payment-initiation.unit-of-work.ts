@@ -1,5 +1,5 @@
 import { createHash, randomInt, randomUUID } from 'node:crypto';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client-banking';
 import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
 import { PrismaService } from '../../../../database/prisma.service';
@@ -9,8 +9,9 @@ import type {
   PaymentInitiationContext,
   PaymentInitiationUnitOfWork,
 } from '../../../application/ports/transactions/payment-initiation.unit-of-work.port';
-import type { DeliveryStatus, Failure, Pending } from '../../../application/shared/payment.types';
+import type { Failure, Pending } from '../../../application/shared/payment.types';
 import type { Payment } from '../../../domain/payment';
+import { sealOtpEnvelope } from '../../messaging/otp-envelope';
 import { otpFingerprint } from '../../messaging/otp-fingerprint';
 import { parseStoredPending, toPendingJson } from '../mappers/payment-persistence.mapper';
 
@@ -26,8 +27,6 @@ function replayPending(entry: StoredEntry, fingerprint: Buffer): Pending | Failu
 
 @Injectable()
 export class PrismaPaymentInitiationUnitOfWork implements PaymentInitiationUnitOfWork {
-  private readonly logger = new Logger(PrismaPaymentInitiationUnitOfWork.name);
-
   constructor(
     @Inject(SERVICE_CONFIG) private readonly config: BankingConfig,
     private readonly prisma: PrismaService,
@@ -134,23 +133,22 @@ export class PrismaPaymentInitiationUnitOfWork implements PaymentInitiationUnitO
             },
           });
 
-          return { pending, mail: { recipient: recipientEmail, otp: challenge.otp } };
+          await tx.otpOutbox.create({
+            data: {
+              id: randomUUID(),
+              paymentId: payment.id,
+              operation: 'OTP_EMAIL',
+              status: 'PENDING',
+              encryptedOtp: sealOtpEnvelope(this.config.OTP_HMAC_KEY, payment.id, challenge.otp),
+            },
+          });
+
+          return { pending, enqueuedOtp: true as const };
         },
       };
 
       return work(context);
     });
-  }
-
-  async recordDelivery(paymentId: string, status: DeliveryStatus): Promise<void> {
-    try {
-      await this.prisma.payment.updateMany({
-        where: { id: paymentId, otpDeliveryStatus: 'REQUESTED' },
-        data: { otpDeliveryStatus: status },
-      });
-    } catch {
-      this.logger.warn('Could not persist OTP delivery outcome for payment ' + paymentId);
-    }
   }
 
   private async createChallengeTx(tx: Prisma.TransactionClient, paymentId: string) {
@@ -174,6 +172,9 @@ export class PrismaPaymentInitiationUnitOfWork implements PaymentInitiationUnitO
           UPDATE payments
           SET status = 'EXPIRED', completed_at = COALESCE(completed_at, clock_timestamp())
           WHERE id = ${row.payment_id}::uuid AND status = 'PENDING_OTP'
+        `;
+        await tx.$executeRaw`
+          UPDATE otp_outbox SET encrypted_otp = NULL WHERE payment_id = ${row.payment_id}::uuid
         `;
       }
       const result = await tx.$queryRaw<Array<{ expires_at: Date }>>`

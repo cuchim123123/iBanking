@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TuitionReadPort } from '../../../../tuition-lookup/application/ports/tuition-read.port';
-import type { OtpMailPort } from '../../ports/external/otp-mail.port';
+import type { OtpDeliveryQueuePort } from '../../ports/external/otp-delivery-queue.port';
 import type {
   PaymentInitiationContext,
   PaymentInitiationUnitOfWork,
 } from '../../ports/transactions/payment-initiation.unit-of-work.port';
-import type { DeliveryStatus, Pending } from '../../shared/payment.types';
+import type { Pending } from '../../shared/payment.types';
 import { InitiatePaymentCommand } from './initiate-payment.command';
 import { InitiatePaymentHandler } from './initiate-payment.handler';
 
@@ -31,7 +31,6 @@ describe('InitiatePaymentHandler orchestration', () => {
     const commands: PaymentInitiationUnitOfWork = {
       findInitiation: vi.fn().mockResolvedValue(null),
       initiateTransaction,
-      recordDelivery: vi.fn(),
     };
     const tuition: TuitionReadPort = {
       lookup: vi.fn(),
@@ -47,17 +46,18 @@ describe('InitiatePaymentHandler orchestration', () => {
         },
       }),
     };
-    const mail: OtpMailPort = { send: vi.fn() };
-    const handler = new InitiatePaymentHandler(commands, tuition, mail, 'terms-v1', 3);
+    const otpQueue: OtpDeliveryQueuePort = { scheduleImmediate: vi.fn() };
+    const handler = new InitiatePaymentHandler(commands, tuition, otpQueue, 'terms-v1', 3);
 
     const result = await handler.execute(new InitiatePaymentCommand(makeInput()));
 
     expect(result).toEqual({ error: 'INVOICE_NOT_FOUND' });
     expect(initiateTransaction).not.toHaveBeenCalled();
     expect(tuition.lookup).not.toHaveBeenCalled();
+    expect(otpQueue.scheduleImmediate).not.toHaveBeenCalled();
   });
 
-  it('enforces affordability and rate limits inside transaction context and sends OTP after commit', async () => {
+  it('enforces affordability and rate limits inside transaction context and triggers OTP outbox wakeup after commit', async () => {
     const pending: Pending = {
       paymentId: '33333333-3333-4333-8333-333333333333',
       status: 'PENDING_OTP',
@@ -66,7 +66,6 @@ describe('InitiatePaymentHandler orchestration', () => {
       deliveryStatus: 'REQUESTED',
     };
     let persisted = false;
-    const recorded: DeliveryStatus[] = [];
 
     const context: PaymentInitiationContext = {
       findReplay: vi.fn().mockResolvedValue(null),
@@ -80,16 +79,13 @@ describe('InitiatePaymentHandler orchestration', () => {
         expect(payment.status).toBe('PENDING_OTP');
         expect(payment.amountVnd).toBe('500000');
         persisted = true;
-        return { pending, mail: { recipient: 'payer@example.test', otp: '654321' } };
+        return { pending, enqueuedOtp: true as const };
       }),
     };
 
     const commands: PaymentInitiationUnitOfWork = {
       findInitiation: vi.fn().mockResolvedValue(null),
       initiateTransaction: vi.fn().mockImplementation((_input, work) => work(context)),
-      recordDelivery: vi.fn().mockImplementation(async (_id, status: DeliveryStatus) => {
-        recorded.push(status);
-      }),
     };
     const tuition: TuitionReadPort = {
       lookup: vi.fn(),
@@ -105,14 +101,13 @@ describe('InitiatePaymentHandler orchestration', () => {
         },
       }),
     };
-    const mail: OtpMailPort = { send: vi.fn().mockResolvedValue('ACCEPTED_BY_SMTP') };
-    const handler = new InitiatePaymentHandler(commands, tuition, mail, 'terms-v1', 3);
+    const otpQueue: OtpDeliveryQueuePort = { scheduleImmediate: vi.fn() };
+    const handler = new InitiatePaymentHandler(commands, tuition, otpQueue, 'terms-v1', 3);
 
     const result = await handler.execute(new InitiatePaymentCommand(makeInput()));
 
     expect(persisted).toBe(true);
     expect(result).toEqual(pending);
-    expect(mail.send).toHaveBeenCalledWith('payer@example.test', '654321');
-    expect(recorded).toEqual(['ACCEPTED_BY_SMTP']);
+    expect(otpQueue.scheduleImmediate).toHaveBeenCalledTimes(1);
   });
 });

@@ -97,4 +97,31 @@ describe('WorkRunner', () => {
     await expect(runner.processNext()).resolves.toBe(false);
     expect(read).toHaveBeenCalledTimes(1);
   });
+
+  it('uses static otp_outbox SQL and supports serialized immediate trigger wakeups', async () => {
+    const item: WorkItem = {
+      id: 'otp-work-1',
+      payment_id: 'pay-otp-1',
+      operation: 'OTP_EMAIL',
+      attempts: 0,
+    };
+    const queries: Array<{ sql: string; params: unknown[] | undefined }> = [];
+    const db = {
+      async read(sql: string, params?: unknown[]) {
+        queries.push({ sql, params });
+        if (queries.length === 1) return [item];
+        if (queries.length === 2) return [{ id: item.id }];
+        return [];
+      },
+    } as unknown as Postgres;
+
+    const runner = new WorkRunner(db, config, 'otp_outbox', ['OTP_EMAIL'], async () => 'done');
+    runner.trigger();
+    await runner.beforeApplicationShutdown();
+
+    expect(queries[0]?.sql).toContain('FROM otp_outbox');
+    expect(queries[1]?.sql).toContain('UPDATE otp_outbox SET');
+    expect(queries[1]?.sql).toContain('encrypted_otp = CASE WHEN');
+    expect(queries[1]?.params?.slice(2, 4)).toEqual(['DONE', 0]);
+  });
 });

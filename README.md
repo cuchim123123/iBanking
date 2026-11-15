@@ -1,6 +1,6 @@
 # iBanking Tuition Payment — Production-Ready Clean Architecture & SOA Specification Pack
 
-**Status:** Phases 1–6 + Option 1 Architectural Alignment Complete — Clean / Hexagonal Architecture, Rich Domain-Driven Design (DDD), Role-Segregated Ports (`dao/`, `repositories/`, `transactions/`, `external/`), Driver-Explicit Persistence (`Postgres*`/`Prisma*`), Presentation DTO Boundary (`presentation/http/dto/`), Static Runtime Queue SQL, and Nginx Edge API Gateway. Banking and University run independently with sovereign PostgreSQL databases and double-entry ledger capture (live Docker suites require a running Docker daemon).
+**Status:** Complete — Clean / Hexagonal Architecture, Rich Domain-Driven Design (DDD) across all business contexts (`payments`, `customers`, `tuition-lookup`, `university-tuition`), Role-Segregated Ports (`dao/`, `repositories/`, `transactions/`, `external/`), Hybrid Persistence (`Prisma` CRUD/DAOs + `pg` locking/queues), Transactional Encrypted OTP Outbox (`otp_outbox`), Isolated Service `tsconfig.build.json` Builds, Husky/Commitlint Hooks, Nginx Edge API Gateway, React Testing Library Specs, and Playwright Browser E2E Verification.
 **Scope:** Simulated iBanking tuition-payment subsystem for TDTU, based on the three assignment screenshots and SOA Midterm Rubric (CS504070, Fall 2026, 10.0 target score).  
 **Architecture & Standards:** Hexagonal Architecture (Ports & Adapters), Rich DDD ("Tell, Don't Ask"), Use-Case CQRS, Double-Entry Accounting (`INV-003`), Nginx Edge Reverse Proxy Gateway, and Typed Zod Configuration.
 
@@ -75,15 +75,15 @@ Use `docker compose down` to stop the stack and retain local data. The example c
 
 ## Code layout
 
-Banking and University Tuition follow Hexagonal Architecture (Ports and Adapters). Core domain aggregates (`Payment`, `Money`, `TuitionObligation`, `ConfirmationOperation`) are pure TypeScript with zero framework dependencies. Application handlers coordinate domain aggregates across role-segregated ports (`application/ports/{dao,repositories,transactions,external}/`), implemented by driver-explicit persistence classes (`Postgres*UnitOfWork`, `Prisma*UnitOfWork`, `Postgres*Repository`, `Prisma*Repository`, `Postgres*Dao`, `Prisma*Dao`), external HTTP clients (`infrastructure/clients/*.client.ts`), and genuine messaging/security adapters (`infrastructure/{messaging,security}/*.adapter.ts`). HTTP controllers, guards, and extracted Zod validation DTOs live under `presentation/http/`. Shared wire contracts live in `packages/contracts` and runtime infrastructure lives in `packages/runtime`. See the [engineering standards](docs/05-engineering-standards.md) for the folder map.
+Banking and University Tuition follow Hexagonal Architecture (Ports and Adapters). Core domain models and value objects (`Payment`, `Money`, `CustomerWallet`, `TuitionObligationSummary`, `TuitionObligation`, `ConfirmationOperation`) are pure TypeScript with zero framework dependencies. Application handlers coordinate domain models across role-segregated ports (`application/ports/{dao,repositories,transactions,external}/`), implemented by driver-explicit persistence classes (`Postgres*UnitOfWork`, `Prisma*UnitOfWork`, `Postgres*Repository`, `Prisma*Repository`, `Postgres*Dao`, `Prisma*Dao`), external HTTP clients (`infrastructure/clients/*.client.ts`), and genuine messaging/security adapters (`infrastructure/{messaging,security}/*.adapter.ts`). HTTP controllers, guards, and extracted Zod validation DTOs live under `presentation/http/`. Shared wire contracts live in `packages/contracts` and runtime infrastructure lives in `packages/runtime`. See the [engineering standards](docs/05-engineering-standards.md) for the folder map.
 
 ## Testing & Quality Gates
 
-Local static and automated suites pass 100% (live Compose suites require a running Docker Engine):
+All static, unit, UI component, build, legacy, and live Docker Compose integration/race/operations/browser E2E suites pass 100% (live Compose suites require a running Docker Engine):
 
 - `pnpm lint`: 0 ESLint errors.
-- `pnpm typecheck`: 0 TypeScript errors across all workspaces (`tsc` + `@ibanking/web`).
-- `pnpm test:unit`: 38 Vitest test files / 126 unit & architecture fitness tests passing.
+- `pnpm typecheck`: 0 TypeScript errors across all workspaces (`tsc` + `@ibanking/banking` + `@ibanking/university-tuition` + `@ibanking/web`).
+- `pnpm test:unit`: 45 Vitest test files / 144 unit, architecture fitness, and React UI component (`@testing-library/react`) tests passing.
 - `pnpm test:legacy`: 15/15 Node test runner tests passing.
-- `pnpm build`: Prisma Client generation (`@prisma/client-banking`, `@prisma/client-university`), NestJS service compilation, and Vite web production bundle.
-- `pnpm test:integration` (8 tests), `pnpm test:settlement` (18 race/fault tests), `pnpm test:operations` (4 recovery tests): run against live Docker Compose PostgreSQL 16 cluster (`docker compose up -d --build && pnpm seed:local`).
+- `pnpm build`: Prisma Client generation (`@prisma/client-banking`, `@prisma/client-university`), isolated per-app project-reference service builds (`tsconfig.build.json`), and Vite web production bundle.
+- `pnpm test:integration` (9 tests), `pnpm test:settlement` (18 race/fault tests), `pnpm test:operations` (4 recovery tests), `pnpm test:e2e` (1 headless browser full-flow E2E suite): run against live Docker Compose PostgreSQL 16 + Mailpit + Nginx gateway stack (`docker compose up -d --build && pnpm seed:local`).

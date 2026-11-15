@@ -56,6 +56,11 @@ export class PostgresPaymentVerificationRepository implements PaymentVerificatio
       'UPDATE otp_challenges SET status = $2, failed_attempts = $3 WHERE id = $1',
       [challenge.id, challenge.status, challenge.failedAttempts],
     );
+    if (challenge.status !== 'ACTIVE') {
+      await this.client.query('UPDATE otp_outbox SET encrypted_otp = NULL WHERE payment_id = $1', [
+        id,
+      ]);
+    }
     if (status === 'PENDING_OTP') return;
     await this.client.query(
       `UPDATE payments SET status = $2, failure_code = $3,

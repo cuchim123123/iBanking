@@ -58,6 +58,7 @@ model Payment {
   obligationGuard      ObligationGuard?
   hold                 Hold?
   journal              Journal?
+  otpOutbox            OtpOutbox?
   universityInboxes    UniversityInbox[]
 
   @@map("payments")
@@ -102,6 +103,21 @@ model Outbox {
 
   @@unique([paymentId, operation])
   @@map("outbox")
+}
+
+model OtpOutbox {
+  id            String    @id @db.Uuid
+  paymentId     String    @unique @map("payment_id") @db.Uuid
+  payment       Payment   @relation(fields: [paymentId], references: [id])
+  operation     String
+  status        String
+  encryptedOtp  Bytes?    @map("encrypted_otp")
+  attempts      Int       @default(0)
+  leaseUntil    DateTime? @map("lease_until") @db.Timestamptz
+  claimToken    String?   @map("claim_token") @db.Uuid
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz
+
+  @@map("otp_outbox")
 }
 
 model ObligationGuard {

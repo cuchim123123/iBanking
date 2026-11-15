@@ -10,7 +10,8 @@ import { RetryLater } from './retry-after';
 
 export type WorkItem = { id: string; payment_id: string; operation: string; attempts: number };
 export type WorkResult = 'done' | 'waiting' | { retryAfterMs: number };
-export type WorkTable = 'outbox' | 'work';
+export type RedrivableWorkTable = 'outbox' | 'work';
+export type WorkTable = RedrivableWorkTable | 'otp_outbox';
 
 const CLAIM_OUTBOX_SQL = `WITH candidate AS (
   SELECT id FROM outbox WHERE status = 'PENDING' AND operation = ANY($1::text[])
@@ -28,6 +29,14 @@ const CLAIM_WORK_SQL = `WITH candidate AS (
 UPDATE work w SET claim_token = $2, lease_until = clock_timestamp() + $3 * interval '1 millisecond'
 FROM candidate WHERE w.id = candidate.id RETURNING w.id, w.payment_id, w.operation, w.attempts`;
 
+const CLAIM_OTP_OUTBOX_SQL = `WITH candidate AS (
+  SELECT id FROM otp_outbox WHERE status = 'PENDING' AND operation = ANY($1::text[])
+    AND next_attempt_at <= clock_timestamp() AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+  ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE otp_outbox w SET claim_token = $2, lease_until = clock_timestamp() + $3 * interval '1 millisecond'
+FROM candidate WHERE w.id = candidate.id RETURNING w.id, w.payment_id, w.operation, w.attempts`;
+
 const FINISH_OUTBOX_SQL = `UPDATE outbox SET status = $3, attempts = $4,
   next_attempt_at = clock_timestamp() + $5 * interval '1 millisecond',
   lease_until = NULL, claim_token = NULL
@@ -38,9 +47,16 @@ const FINISH_WORK_SQL = `UPDATE work SET status = $3, attempts = $4,
   lease_until = NULL, claim_token = NULL
 WHERE id = $1 AND claim_token = $2 RETURNING id`;
 
+const FINISH_OTP_OUTBOX_SQL = `UPDATE otp_outbox SET status = $3, attempts = $4,
+  next_attempt_at = clock_timestamp() + $5 * interval '1 millisecond',
+  lease_until = NULL, claim_token = NULL,
+  encrypted_otp = CASE WHEN $3 IN ('DONE', 'STALLED') THEN NULL ELSE encrypted_otp END
+WHERE id = $1 AND claim_token = $2 RETURNING id`;
+
 const TABLE_SQL: Record<WorkTable, { claim: string; finish: string }> = {
   outbox: { claim: CLAIM_OUTBOX_SQL, finish: FINISH_OUTBOX_SQL },
   work: { claim: CLAIM_WORK_SQL, finish: FINISH_WORK_SQL },
+  otp_outbox: { claim: CLAIM_OTP_OUTBOX_SQL, finish: FINISH_OTP_OUTBOX_SQL },
 };
 
 export function computeNextAttemptDelayMs(
@@ -64,6 +80,8 @@ export class WorkRunner implements OnApplicationBootstrap, BeforeApplicationShut
   private timer?: NodeJS.Timeout;
   private active?: Promise<void>;
   private stopping = false;
+  private wakeRequested = false;
+  private pollLoopActive = false;
 
   constructor(
     private readonly db: Postgres,
@@ -79,6 +97,14 @@ export class WorkRunner implements OnApplicationBootstrap, BeforeApplicationShut
     this.schedule();
   }
 
+  trigger(): void {
+    if (this.stopping) return;
+    this.wakeRequested = true;
+    if (this.pollLoopActive) return;
+    clearTimeout(this.timer);
+    this.runCycle();
+  }
+
   async beforeApplicationShutdown(): Promise<void> {
     this.stopping = true;
     clearTimeout(this.timer);
@@ -87,14 +113,24 @@ export class WorkRunner implements OnApplicationBootstrap, BeforeApplicationShut
 
   private schedule(): void {
     if (this.stopping) return;
-    this.timer = setTimeout(() => {
-      this.active = this.processNext()
-        .then(() => undefined)
-        .catch(() => {
-          this.logger.warn('Work queue poll failed for ' + this.operations.join(', '));
-        })
-        .finally(() => this.schedule());
-    }, this.config.WORK_POLL_MS);
+    const delay = this.wakeRequested ? 0 : this.config.WORK_POLL_MS;
+    this.wakeRequested = false;
+    this.timer = setTimeout(() => this.runCycle(), delay);
+  }
+
+  private runCycle(): void {
+    if (this.stopping || this.pollLoopActive) return;
+    this.pollLoopActive = true;
+    this.wakeRequested = false;
+    this.active = this.processNext()
+      .then(() => undefined)
+      .catch(() => {
+        this.logger.warn('Work queue poll failed for ' + this.operations.join(', '));
+      })
+      .finally(() => {
+        this.pollLoopActive = false;
+        this.schedule();
+      });
   }
 
   async processNext(): Promise<boolean> {

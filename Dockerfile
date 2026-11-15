@@ -15,10 +15,10 @@ COPY tsconfig.base.json tsconfig.services.json ./
 COPY packages/contracts packages/contracts
 COPY packages/runtime packages/runtime
 COPY apps/banking/prisma apps/banking/prisma
-COPY apps/banking/tsconfig.json apps/banking/tsconfig.json
+COPY apps/banking/tsconfig.json apps/banking/tsconfig.build.json apps/banking/
 COPY apps/banking/src apps/banking/src
 COPY apps/university-tuition/prisma apps/university-tuition/prisma
-COPY apps/university-tuition/tsconfig.json apps/university-tuition/tsconfig.json
+COPY apps/university-tuition/tsconfig.json apps/university-tuition/tsconfig.build.json apps/university-tuition/
 COPY apps/university-tuition/src apps/university-tuition/src
 RUN pnpm prisma:generate
 RUN pnpm build:services

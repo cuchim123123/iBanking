@@ -17,6 +17,8 @@ import {
   ResolvePaymentHandler,
   RevalidatePaymentCommand,
   RevalidatePaymentHandler,
+  SendOtpCommand,
+  SendOtpHandler,
   SendReceiptCommand,
   SendReceiptHandler,
   VerifyOtpHandler,
@@ -25,6 +27,10 @@ import {
   PAYMENT_AUTHORIZATION_UOW_PORT,
   type PaymentAuthorizationUnitOfWork,
 } from './application/ports/transactions/payment-authorization.unit-of-work.port';
+import {
+  OTP_DELIVERY_UOW_PORT,
+  type OtpDeliveryUnitOfWork,
+} from './application/ports/transactions/otp-delivery.unit-of-work.port';
 import {
   PAYMENT_HISTORY_READ_PORT,
   type PaymentHistoryReadPort,
@@ -49,6 +55,10 @@ import {
   RECEIPT_READ_PORT,
   type ReceiptReadPort,
 } from './application/ports/dao/receipt-read.dao.port';
+import {
+  OTP_DELIVERY_QUEUE_PORT,
+  type OtpDeliveryQueuePort,
+} from './application/ports/external/otp-delivery-queue.port';
 import { OTP_MAIL_PORT, type OtpMailPort } from './application/ports/external/otp-mail.port';
 import {
   RECEIPT_MAIL_PORT,
@@ -65,6 +75,7 @@ import { SmtpMailAdapter } from './infrastructure/messaging/smtp-mail.adapter';
 import { PostgresReceiptDao } from './infrastructure/persistence/dao/postgres-receipt.dao';
 import { PrismaPaymentHistoryDao } from './infrastructure/persistence/dao/prisma-payment-history.dao';
 import { PrismaPaymentStatusDao } from './infrastructure/persistence/dao/prisma-payment-status.dao';
+import { PostgresOtpDeliveryUnitOfWork } from './infrastructure/persistence/transactions/postgres-otp-delivery.unit-of-work';
 import { PostgresPaymentAuthorizationUnitOfWork } from './infrastructure/persistence/transactions/postgres-payment-authorization.unit-of-work';
 import { PostgresPaymentSettlementUnitOfWork } from './infrastructure/persistence/transactions/postgres-payment-settlement.unit-of-work';
 import { PrismaPaymentInitiationUnitOfWork } from './infrastructure/persistence/transactions/prisma-payment-initiation.unit-of-work';
@@ -82,10 +93,13 @@ type WorkerDependencies = {
 };
 
 export const PAYMENT_WORK_RUNNERS = {
+  OTP_EMAIL: Symbol('PAYMENT_WORK_RUNNER_OTP_EMAIL'),
   REVALIDATE: Symbol('PAYMENT_WORK_RUNNER_REVALIDATE'),
   RESOLVE: Symbol('PAYMENT_WORK_RUNNER_RESOLVE'),
   RECEIPT: Symbol('PAYMENT_WORK_RUNNER_RECEIPT'),
 } as const;
+
+type OutboxWorkerOperation = Exclude<keyof typeof PAYMENT_WORK_RUNNERS, 'OTP_EMAIL'>;
 
 const workHandlers = {
   REVALIDATE: ({ holds, university }: WorkerDependencies) => {
@@ -101,7 +115,7 @@ const workHandlers = {
     return ({ payment_id }: WorkItem) => handler.execute(new SendReceiptCommand(payment_id));
   },
 } satisfies Record<
-  keyof typeof PAYMENT_WORK_RUNNERS,
+  OutboxWorkerOperation,
   (dependencies: WorkerDependencies) => (item: WorkItem) => Promise<WorkResult>
 >;
 
@@ -110,6 +124,7 @@ const workHandlers = {
   controllers: [PaymentController, UniversityCallbackController],
   providers: [
     PrismaPaymentInitiationUnitOfWork,
+    PostgresOtpDeliveryUnitOfWork,
     PrismaPaymentStatusDao,
     PrismaPaymentHistoryDao,
     PostgresReceiptDao,
@@ -125,6 +140,7 @@ const workHandlers = {
     { provide: UNIVERSITY_SETTLEMENT_PORT, useExisting: UniversitySettlementClient },
     { provide: RECEIPT_MAIL_PORT, useExisting: SmtpMailAdapter },
     { provide: PAYMENT_INITIATION_UOW_PORT, useExisting: PrismaPaymentInitiationUnitOfWork },
+    { provide: OTP_DELIVERY_UOW_PORT, useExisting: PostgresOtpDeliveryUnitOfWork },
     { provide: OTP_MAIL_PORT, useExisting: SmtpMailAdapter },
     {
       provide: PAYMENT_AUTHORIZATION_UOW_PORT,
@@ -149,7 +165,29 @@ const workHandlers = {
       useFactory: (dao: PaymentHistoryReadPort) => new PaymentHistoryHandler(dao),
       inject: [PAYMENT_HISTORY_READ_PORT],
     },
-    ...(Object.keys(workHandlers) as Array<keyof typeof workHandlers>).map((operation) => ({
+    {
+      provide: PAYMENT_WORK_RUNNERS.OTP_EMAIL,
+      useFactory: (
+        db: Postgres,
+        config: BankingConfig,
+        deliveries: OtpDeliveryUnitOfWork,
+        mail: OtpMailPort,
+      ) => {
+        const handler = new SendOtpHandler(deliveries, mail);
+        return new WorkRunner(db, config, 'otp_outbox', ['OTP_EMAIL'], ({ payment_id }: WorkItem) =>
+          handler.execute(new SendOtpCommand(payment_id)),
+        );
+      },
+      inject: [Postgres, SERVICE_CONFIG, OTP_DELIVERY_UOW_PORT, OTP_MAIL_PORT],
+    },
+    {
+      provide: OTP_DELIVERY_QUEUE_PORT,
+      useFactory: (runner: WorkRunner): OtpDeliveryQueuePort => ({
+        scheduleImmediate: () => runner.trigger(),
+      }),
+      inject: [PAYMENT_WORK_RUNNERS.OTP_EMAIL],
+    },
+    ...(Object.keys(workHandlers) as OutboxWorkerOperation[]).map((operation) => ({
       provide: PAYMENT_WORK_RUNNERS[operation],
       useFactory: (
         db: Postgres,
@@ -190,17 +228,22 @@ const workHandlers = {
       useFactory: (
         uow: PaymentInitiationUnitOfWork,
         tuition: TuitionReadPort,
-        mail: OtpMailPort,
+        otpQueue: OtpDeliveryQueuePort,
         config: BankingConfig,
       ) =>
         new InitiatePaymentHandler(
           uow,
           tuition,
-          mail,
+          otpQueue,
           PAYMENT_TERMS_VERSION,
           config.OTP_ISSUANCE_LIMIT,
         ),
-      inject: [PAYMENT_INITIATION_UOW_PORT, TUITION_READ_PORT, OTP_MAIL_PORT, SERVICE_CONFIG],
+      inject: [
+        PAYMENT_INITIATION_UOW_PORT,
+        TUITION_READ_PORT,
+        OTP_DELIVERY_QUEUE_PORT,
+        SERVICE_CONFIG,
+      ],
     },
     {
       provide: VerifyOtpHandler,
