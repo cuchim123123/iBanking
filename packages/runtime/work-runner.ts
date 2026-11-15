@@ -1,14 +1,66 @@
 import { randomUUID } from 'node:crypto';
-import { Logger, type OnApplicationBootstrap, type BeforeApplicationShutdown } from '@nestjs/common';
+import {
+  Logger,
+  type BeforeApplicationShutdown,
+  type OnApplicationBootstrap,
+} from '@nestjs/common';
 import type { ServiceConfig } from './config';
 import { Postgres } from './postgres';
 import { RetryLater } from './retry-after';
 
 export type WorkItem = { id: string; payment_id: string; operation: string; attempts: number };
 export type WorkResult = 'done' | 'waiting' | { retryAfterMs: number };
+export type WorkTable = 'outbox' | 'work';
+
+const CLAIM_OUTBOX_SQL = `WITH candidate AS (
+  SELECT id FROM outbox WHERE status = 'PENDING' AND operation = ANY($1::text[])
+    AND next_attempt_at <= clock_timestamp() AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+  ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE outbox w SET claim_token = $2, lease_until = clock_timestamp() + $3 * interval '1 millisecond'
+FROM candidate WHERE w.id = candidate.id RETURNING w.id, w.payment_id, w.operation, w.attempts`;
+
+const CLAIM_WORK_SQL = `WITH candidate AS (
+  SELECT id FROM work WHERE status = 'PENDING' AND operation = ANY($1::text[])
+    AND next_attempt_at <= clock_timestamp() AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+  ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE work w SET claim_token = $2, lease_until = clock_timestamp() + $3 * interval '1 millisecond'
+FROM candidate WHERE w.id = candidate.id RETURNING w.id, w.payment_id, w.operation, w.attempts`;
+
+const FINISH_OUTBOX_SQL = `UPDATE outbox SET status = $3, attempts = $4,
+  next_attempt_at = clock_timestamp() + $5 * interval '1 millisecond',
+  lease_until = NULL, claim_token = NULL
+WHERE id = $1 AND claim_token = $2 RETURNING id`;
+
+const FINISH_WORK_SQL = `UPDATE work SET status = $3, attempts = $4,
+  next_attempt_at = clock_timestamp() + $5 * interval '1 millisecond',
+  lease_until = NULL, claim_token = NULL
+WHERE id = $1 AND claim_token = $2 RETURNING id`;
+
+const TABLE_SQL: Record<WorkTable, { claim: string; finish: string }> = {
+  outbox: { claim: CLAIM_OUTBOX_SQL, finish: FINISH_OUTBOX_SQL },
+  work: { claim: CLAIM_WORK_SQL, finish: FINISH_WORK_SQL },
+};
+
+export function computeNextAttemptDelayMs(
+  result: WorkResult | 'error',
+  attempts: number,
+  hintMs: number,
+  config: Pick<ServiceConfig, 'WORK_INQUIRY_MS' | 'WORK_POLL_MS' | 'WORK_MAX_RETRY_AFTER_MS'>,
+  jitterRandom = Math.random(),
+): number {
+  const backoff =
+    result === 'waiting' || typeof result === 'object'
+      ? config.WORK_INQUIRY_MS
+      : config.WORK_POLL_MS * 2 ** Math.min(attempts, 8) +
+        Math.floor(jitterRandom * config.WORK_POLL_MS);
+  return Math.max(backoff, Math.min(hintMs, config.WORK_MAX_RETRY_AFTER_MS));
+}
 
 export class WorkRunner implements OnApplicationBootstrap, BeforeApplicationShutdown {
   private readonly logger = new Logger(WorkRunner.name);
+  private readonly queries: { claim: string; finish: string };
   private timer?: NodeJS.Timeout;
   private active?: Promise<void>;
   private stopping = false;
@@ -16,10 +68,12 @@ export class WorkRunner implements OnApplicationBootstrap, BeforeApplicationShut
   constructor(
     private readonly db: Postgres,
     private readonly config: ServiceConfig,
-    private readonly table: 'outbox' | 'work',
+    private readonly table: WorkTable,
     private readonly operations: string[],
     private readonly handle: (item: WorkItem) => Promise<WorkResult>,
-  ) {}
+  ) {
+    this.queries = TABLE_SQL[table];
+  }
 
   onApplicationBootstrap(): void {
     this.schedule();
@@ -34,25 +88,24 @@ export class WorkRunner implements OnApplicationBootstrap, BeforeApplicationShut
   private schedule(): void {
     if (this.stopping) return;
     this.timer = setTimeout(() => {
-      this.active = this.tick().catch(() => {
-        this.logger.warn('Work queue poll failed for ' + this.operations.join(', '));
-      }).finally(() => this.schedule());
+      this.active = this.processNext()
+        .then(() => undefined)
+        .catch(() => {
+          this.logger.warn('Work queue poll failed for ' + this.operations.join(', '));
+        })
+        .finally(() => this.schedule());
     }, this.config.WORK_POLL_MS);
   }
 
-  private async tick(): Promise<void> {
+  async processNext(): Promise<boolean> {
     const token = randomUUID();
-    const [item] = await this.db.read<WorkItem>(
-      `WITH candidate AS (
-        SELECT id FROM ${this.table} WHERE status = 'PENDING' AND operation = ANY($1::text[])
-          AND next_attempt_at <= clock_timestamp() AND (lease_until IS NULL OR lease_until <= clock_timestamp())
-        ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
-      )
-      UPDATE ${this.table} w SET claim_token = $2, lease_until = clock_timestamp() + $3 * interval '1 millisecond'
-      FROM candidate WHERE w.id = candidate.id RETURNING w.id, w.payment_id, w.operation, w.attempts`,
-      [this.operations, token, this.config.WORK_LEASE_MS],
-    );
-    if (!item) return;
+    const [item] = await this.db.read<WorkItem>(this.queries.claim, [
+      this.operations,
+      token,
+      this.config.WORK_LEASE_MS,
+    ]);
+    if (!item) return false;
+
     let result: WorkResult | 'error';
     let hint = 0;
     try {
@@ -63,21 +116,33 @@ export class WorkRunner implements OnApplicationBootstrap, BeforeApplicationShut
       if (error instanceof RetryLater) hint = error.delayMs;
       this.logger.warn('Work failed for ' + item.operation + ' payment ' + item.payment_id);
     }
+
     const attempts = result === 'error' ? item.attempts + 1 : 0;
-    const status = result === 'done' ? 'DONE' : attempts >= this.config.WORK_ATTEMPT_LIMIT ? 'STALLED' : 'PENDING';
-    const backoff = result === 'waiting' || typeof result === 'object' ? this.config.WORK_INQUIRY_MS
-      : this.config.WORK_POLL_MS * 2 ** Math.min(attempts, 8) + Math.floor(Math.random() * this.config.WORK_POLL_MS);
-    const delay = Math.max(backoff, Math.min(hint, this.config.WORK_MAX_RETRY_AFTER_MS));
-    const updated = await this.db.read<{ id: string }>(
-      `UPDATE ${this.table} SET status = $3, attempts = $4, next_attempt_at = clock_timestamp() + $5 * interval '1 millisecond',
-         lease_until = NULL, claim_token = NULL WHERE id = $1 AND claim_token = $2 RETURNING id`,
-      [item.id, token, status, attempts, delay],
-    );
+    const status =
+      result === 'done'
+        ? 'DONE'
+        : attempts >= this.config.WORK_ATTEMPT_LIMIT
+          ? 'STALLED'
+          : 'PENDING';
+    const delay = computeNextAttemptDelayMs(result, attempts, hint, this.config);
+
+    const updated = await this.db.read<{ id: string }>(this.queries.finish, [
+      item.id,
+      token,
+      status,
+      attempts,
+      delay,
+    ]);
     if (status === 'STALLED' && updated.length) {
       this.logger.error({
-        event: 'work_retry_exhausted', queue: this.table, operation: item.operation,
-        paymentId: item.payment_id, workId: item.id, attempts,
+        event: 'work_retry_exhausted',
+        queue: this.table,
+        operation: item.operation,
+        paymentId: item.payment_id,
+        workId: item.id,
+        attempts,
       });
     }
+    return true;
   }
 }

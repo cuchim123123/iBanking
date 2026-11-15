@@ -1,15 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import {
-  describeError,
-  getWallet,
-  isUnauthorizedError,
-  lookupTuition,
-  normalizeStudentId,
-  paymentHistory,
-  paymentStatus,
-} from '../api/banking';
+import { getWallet, isUnauthorizedError, paymentStatus } from '../api/banking';
 import type { Session } from '../features/auth/sign-in';
 import { PaymentPanel } from '../features/payments/payment-panel';
+import { usePaymentHistory } from '../hooks/use-payment-history';
+import { useTuitionLookup } from '../hooks/use-tuition-lookup';
 
 const vnd = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' });
 
@@ -22,74 +16,37 @@ export function Dashboard({
 }) {
   const [profile] = session.account;
   const [balance, setBalance] = useState(session.account[1]);
-  const [history, setHistory] = useState<Awaited<ReturnType<typeof paymentHistory>> | null>(null);
-  const [historyPending, setHistoryPending] = useState(false);
-  const [historyError, setHistoryError] = useState('');
-  const [completed, setCompleted] = useState<string | null>(null);
-  const [tuition, setTuition] = useState<Awaited<ReturnType<typeof lookupTuition>> | null>(null);
-  const [error, setError] = useState('');
-  const [pending, setPending] = useState(false);
+  const notifyExpired = () => onLogout('Your session has expired. Please sign in again.');
 
-  function expireSession(failure: unknown): boolean {
-    if (!isUnauthorizedError(failure)) return false;
-    onLogout('Your session has expired. Please sign in again.');
-    return true;
-  }
+  const {
+    tuition,
+    completedInvoiceId,
+    error: tuitionError,
+    pending: tuitionPending,
+    lookup,
+    refreshPaidTuition,
+  } = useTuitionLookup(session.token, notifyExpired);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  const {
+    history,
+    pending: historyPending,
+    error: historyError,
+    load: showHistory,
+  } = usePaymentHistory(session.token, notifyExpired);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setTuition(null);
-    setCompleted(null);
-    setError('');
-
-    let studentId: string;
-    try {
-      studentId = normalizeStudentId(
-        String(new FormData(event.currentTarget).get('studentId') ?? ''),
-      );
-    } catch (failure) {
-      setError(describeError(failure));
-      return;
-    }
-
-    setPending(true);
-    try {
-      setTuition(await lookupTuition(session.token, studentId));
-    } catch (failure) {
-      if (expireSession(failure)) return;
-      setError(describeError(failure));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  async function showHistory(cursor?: string) {
-    setHistoryError('');
-    setHistoryPending(true);
-    try {
-      const page = await paymentHistory(session.token, cursor);
-      setHistory((current) =>
-        cursor && current ? { ...page, items: [...current.items, ...page.items] } : page,
-      );
-    } catch (failure) {
-      if (expireSession(failure)) return;
-      setHistoryError(describeError(failure));
-    } finally {
-      setHistoryPending(false);
-    }
+    void lookup(new FormData(event.currentTarget).get('studentId'));
   }
 
   async function refreshPayment(status: Awaited<ReturnType<typeof paymentStatus>>['status']) {
     try {
       setBalance(await getWallet(session.token));
-      if (status !== 'SUCCEEDED' || !tuition) return;
-      const invoiceId = tuition.invoice.invoiceId;
-      const updated = await lookupTuition(session.token, tuition.student.studentId);
+      if (status !== 'SUCCEEDED') return;
+      await refreshPaidTuition();
       await showHistory();
-      setCompleted(invoiceId);
-      setTuition((current) => (current?.invoice.invoiceId === invoiceId ? updated : current));
     } catch (failure) {
-      expireSession(failure);
+      if (isUnauthorizedError(failure)) notifyExpired();
     }
   }
 
@@ -109,8 +66,10 @@ export function Dashboard({
         <label>
           Student ID (MSSV) <input name="studentId" maxLength={64} required />
         </label>
-        <button disabled={pending}>{pending ? 'Looking up…' : 'Look up tuition'}</button>
-        {error && <p role="alert">{error}</p>}
+        <button disabled={tuitionPending}>
+          {tuitionPending ? 'Looking up…' : 'Look up tuition'}
+        </button>
+        {tuitionError && <p role="alert">{tuitionError}</p>}
       </form>
       {tuition && (
         <section aria-label="Tuition result" aria-live="polite">
@@ -119,7 +78,9 @@ export function Dashboard({
           </h3>
           <p>Tuition: {vnd.format(BigInt(tuition.invoice.amountVnd))}</p>
           <p>Status: {tuition.invoice.status === 'PAID' ? 'Paid' : 'Unpaid'}</p>
-          {completed === tuition.invoice.invoiceId && <p role="status">Payment succeeded.</p>}
+          {completedInvoiceId === tuition.invoice.invoiceId && (
+            <p role="status">Payment succeeded.</p>
+          )}
           {tuition.invoice.status === 'UNPAID' && (
             <PaymentPanel
               key={tuition.invoice.invoiceId}
@@ -127,7 +88,7 @@ export function Dashboard({
               invoiceId={tuition.invoice.invoiceId}
               studentId={tuition.student.studentId}
               onStatus={refreshPayment}
-              onSessionExpired={() => onLogout('Your session has expired. Please sign in again.')}
+              onSessionExpired={notifyExpired}
             />
           )}
         </section>
