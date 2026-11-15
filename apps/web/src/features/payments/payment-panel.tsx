@@ -1,25 +1,59 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { PAYMENT_TERMS } from '@ibanking/contracts/payment-terms';
-import { describeError, initiatePayment, paymentStatus, verifyOtp } from '../../api/banking';
+import {
+  describeError,
+  initiatePayment,
+  isUnauthorizedError,
+  paymentStatus,
+  shouldRefreshStatusOnVerifyError,
+  verifyOtp,
+} from '../../api/banking';
+
+type PaymentStatusSnapshot = Awaited<ReturnType<typeof paymentStatus>>;
+
+function statusMessage(current: PaymentStatusSnapshot): string {
+  switch (current.status) {
+    case 'SUCCEEDED':
+      return 'Payment completed successfully. Receipt has been queued for email delivery.';
+    case 'PROCESSING':
+      return 'Payment authorized. Processing settlement with University...';
+    case 'FAILED':
+      return current.failureCode ? `Payment failed (${current.failureCode}).` : 'Payment failed.';
+    case 'EXPIRED':
+      return 'Verification code expired. Start a fresh attempt.';
+    default:
+      return '';
+  }
+}
 
 export function PaymentPanel({
   token,
   invoiceId,
   studentId,
   onStatus,
+  onSessionExpired,
 }: {
   token: string;
   invoiceId: string;
   studentId: string;
-  onStatus(status: Awaited<ReturnType<typeof paymentStatus>>['status']): Promise<void>;
+  onStatus(status: PaymentStatusSnapshot['status']): Promise<void>;
+  onSessionExpired?(): void;
 }) {
   const [attempt, setAttempt] = useState<Awaited<ReturnType<typeof initiatePayment>> | null>(null);
-  const [status, setStatus] = useState<Awaited<ReturnType<typeof paymentStatus>> | null>(null);
+  const [status, setStatus] = useState<PaymentStatusSnapshot | null>(null);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const issueKey = useRef<string | null>(null);
   const verifyKey = useRef<{ otp: string; key: string } | null>(null);
+  const onStatusRef = useRef(onStatus);
+  const onSessionExpiredRef = useRef(onSessionExpired);
+  const lastReportedStatusRef = useRef<PaymentStatusSnapshot['status'] | null>(null);
+
+  useEffect(() => {
+    onStatusRef.current = onStatus;
+    onSessionExpiredRef.current = onSessionExpired;
+  }, [onStatus, onSessionExpired]);
 
   async function run(work: () => Promise<void>) {
     setPending(true);
@@ -27,6 +61,10 @@ export function PaymentPanel({
     try {
       await work();
     } catch (failure) {
+      if (isUnauthorizedError(failure)) {
+        onSessionExpiredRef.current?.();
+        return;
+      }
       setError(describeError(failure));
     } finally {
       setPending(false);
@@ -37,9 +75,25 @@ export function PaymentPanel({
     event.preventDefault();
     const key = (issueKey.current ??= crypto.randomUUID());
     void run(async () => {
-      setAttempt(await initiatePayment(token, invoiceId, studentId, key));
+      const pendingAttempt = await initiatePayment(token, invoiceId, studentId, key);
+      lastReportedStatusRef.current = 'PENDING_OTP';
+      setAttempt(pendingAttempt);
       setMessage('Check your email for the verification code.');
     });
+  }
+
+  async function applySnapshot(current: PaymentStatusSnapshot, notifyParent: boolean) {
+    setStatus(current);
+    setMessage(statusMessage(current));
+    if (notifyParent || lastReportedStatusRef.current !== current.status) {
+      lastReportedStatusRef.current = current.status;
+      await onStatusRef.current(current.status);
+    }
+  }
+
+  async function refresh(paymentId: string, notifyParent = true) {
+    const current = await paymentStatus(token, paymentId);
+    await applySnapshot(current, notifyParent);
   }
 
   function verify(event: FormEvent<HTMLFormElement>) {
@@ -49,51 +103,65 @@ export function PaymentPanel({
     if (verifyKey.current?.otp !== otp) verifyKey.current = { otp, key: crypto.randomUUID() };
     const key = verifyKey.current.key;
     void run(async () => {
-      await verifyOtp(token, attempt.paymentId, otp, key);
+      try {
+        await verifyOtp(token, attempt.paymentId, otp, key);
+      } catch (failure) {
+        if (shouldRefreshStatusOnVerifyError(failure)) {
+          await refresh(attempt.paymentId, true).catch(() => undefined);
+        }
+        throw failure;
+      }
       verifyKey.current = null;
       setMessage('Payment authorized. Processing settlement with University...');
-      await refresh(attempt.paymentId);
+      await refresh(attempt.paymentId, true);
     });
   }
 
-  async function refresh(paymentId: string) {
-    const current = await paymentStatus(token, paymentId);
-    setStatus(current);
-    if (current.status === 'SUCCEEDED') {
-      setMessage('Payment completed successfully. Receipt has been queued for email delivery.');
-    } else {
-      setMessage('');
-    }
-    await onStatus(current.status);
-  }
-
   useEffect(() => {
-    if (!attempt || !status) return;
-    const isTransient = status.status === 'PROCESSING';
-    if (!isTransient) return;
+    if (!attempt || status?.status !== 'PROCESSING') return;
 
-    let mounted = true;
-    const timer = setInterval(async () => {
-      try {
-        const current = await paymentStatus(token, attempt.paymentId);
-        if (!mounted) return;
-        setStatus(current);
-        if (current.status === 'SUCCEEDED') {
-          setMessage('Payment completed successfully. Receipt has been queued for email delivery.');
-        } else {
-          setMessage('');
-        }
-        await onStatus(current.status);
-      } catch {
-        // Transient network glitch during polling; next tick will retry
+    let cancelled = false;
+    let timerId: ReturnType<typeof setTimeout> | undefined;
+    const paymentId = attempt.paymentId;
+
+    const scheduleNext = () => {
+      if (!cancelled) {
+        timerId = setTimeout(() => void poll(), 1500);
       }
-    }, 1500);
+    };
+
+    const poll = async () => {
+      try {
+        const current = await paymentStatus(token, paymentId);
+        if (cancelled) return;
+        const previous = lastReportedStatusRef.current;
+        setStatus(current);
+        setMessage(statusMessage(current));
+        if (previous !== current.status) {
+          lastReportedStatusRef.current = current.status;
+          await onStatusRef.current(current.status);
+        }
+        if (current.status === 'PROCESSING') {
+          scheduleNext();
+        }
+      } catch (failure) {
+        if (cancelled) return;
+        if (isUnauthorizedError(failure)) {
+          onSessionExpiredRef.current?.();
+          return;
+        }
+        // Transient network glitch during polling; schedule serialized retry.
+        scheduleNext();
+      }
+    };
+
+    scheduleNext();
 
     return () => {
-      mounted = false;
-      clearInterval(timer);
+      cancelled = true;
+      if (timerId !== undefined) clearTimeout(timerId);
     };
-  }, [attempt?.paymentId, status?.status, token]);
+  }, [attempt, status?.status, token]);
 
   const awaiting = !status || status.status === 'PENDING_OTP';
   const isSettling = status?.status === 'PROCESSING';
@@ -130,10 +198,19 @@ export function PaymentPanel({
               {isSettling && ' ⏳ (settling asynchronously with University...)'}
             </p>
           )}
+          {status?.deliveryStatus === 'FAILED' && (
+            <p role="alert">
+              Verification email could not be delivered. Wait until this attempt expires to start a
+              fresh attempt.
+            </p>
+          )}
           {status?.deliveryStatus === 'UNKNOWN' && (
             <p>Email delivery is unconfirmed. Check your inbox.</p>
           )}
-          <button disabled={pending} onClick={() => void run(() => refresh(attempt.paymentId))}>
+          <button
+            disabled={pending}
+            onClick={() => void run(() => refresh(attempt.paymentId, true))}
+          >
             Refresh payment status
           </button>
           {(status?.status === 'EXPIRED' || status?.status === 'FAILED') && (
@@ -146,6 +223,7 @@ export function PaymentPanel({
                 setError('');
                 issueKey.current = null;
                 verifyKey.current = null;
+                lastReportedStatusRef.current = null;
               }}
             >
               Start a fresh attempt
