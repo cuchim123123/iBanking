@@ -157,6 +157,24 @@ test('seeded login, account reads and authoritative tuition lookup work through 
     },
   });
 
+  const lowerTuition = await api('/students/demo001/tuition', options);
+  assert.equal(lowerTuition.status, 200);
+  assert.deepEqual(await lowerTuition.json(), {
+    student: { studentId: 'DEMO001', fullName: 'Demo Student' },
+    invoice: {
+      invoiceId: 'fbf6a0bf-33ad-460a-938a-f348ae5f56f5',
+      amountVnd: '800000',
+      status: 'UNPAID',
+    },
+  });
+
+  const invalidMssv = await api(
+    '/students/' + encodeURIComponent('DEMO 001') + '/tuition',
+    options,
+  );
+  assert.equal(invalidMssv.status, 400);
+  assert.equal((await invalidMssv.json()).error.code, 'VALIDATION_ERROR');
+
   for (const [id, code] of [
     ['missing', 'STUDENT_NOT_FOUND'],
     ['DEMO002', 'OBLIGATION_NOT_FOUND'],
@@ -181,6 +199,25 @@ test('OTP replay and restart lead to one successful capture, history entry and r
   const conflict = await command('', { ...initiation, acceptedTermsVersion: 'other' }, first.key);
   assert.equal(conflict.status, 409);
   assert.equal((await conflict.json()).error.code, 'IDEMPOTENCY_KEY_CONFLICT');
+
+  const mixedCaseReplay = await command(
+    '',
+    {
+      ...initiation,
+      invoiceId: initiation.invoiceId.toUpperCase(),
+      studentId: initiation.studentId.toLowerCase(),
+    },
+    first.key,
+  );
+  assert.equal(mixedCaseReplay.status, 201);
+  assert.equal((await mixedCaseReplay.json()).paymentId, first.paymentId);
+
+  const upperStatus = await fetch(base + '/' + first.paymentId.toUpperCase(), {
+    headers: { authorization: 'Bearer ' + accessToken, connection: 'close' },
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(upperStatus.status, 200);
+  assert.equal((await upperStatus.json()).paymentId, first.paymentId);
 
   const route = '/' + first.paymentId + '/verify-otp';
   const incorrect = { otp: second.code };

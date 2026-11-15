@@ -54,4 +54,29 @@ describe('ApiErrorFilter correlation ID propagation', () => {
     expect(result.statusCode).toBe(401);
     expect((result.body as { correlationId: string }).correlationId).toMatch(/^[0-9a-f-]{36}$/i);
   });
+
+  it('maps domain invariant violation errors across bounded contexts to HTTP 422 instead of 500', () => {
+    for (const name of [
+      'DomainInvariantViolation',
+      'TuitionLookupDomainViolation',
+      'CustomerDomainViolation',
+    ]) {
+      const filter = new ApiErrorFilter('nested');
+      const { host, getResult } = hostWith({});
+      const error = new Error('Invariant violated');
+      error.name = name;
+
+      filter.catch(error, host);
+
+      expect(getResult()).toMatchObject({
+        statusCode: 422,
+        body: {
+          error: {
+            code: 'DOMAIN_INVARIANT_VIOLATION',
+            message: 'Invariant violated',
+          },
+        },
+      });
+    }
+  });
 });

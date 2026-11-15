@@ -14,11 +14,13 @@ describe('Money Value Object (Banking Domain)', () => {
     expect(m1.toString()).toBe('500000');
   });
 
-  it('rejects negative amounts, non-integers, and invalid strings', () => {
+  it('rejects negative amounts, non-integers, unsafe integers, and invalid strings', () => {
     expect(() => Money.from(-100n)).toThrow(DomainInvariantViolation);
     expect(() => Money.from(10.5)).toThrow(DomainInvariantViolation);
+    expect(() => Money.from(Number.MAX_SAFE_INTEGER + 1)).toThrow(DomainInvariantViolation);
     expect(() => Money.from('abc')).toThrow(DomainInvariantViolation);
     expect(() => Money.from('-500')).toThrow(DomainInvariantViolation);
+    expect(() => Money.from('0100')).toThrow(DomainInvariantViolation);
     expect(() => Money.from('9223372036854775808')).toThrow(DomainInvariantViolation);
     expect(() => Money.from('9223372036854775807').add(Money.from(1))).toThrow(
       DomainInvariantViolation,

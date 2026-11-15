@@ -3,23 +3,26 @@ import { DomainInvariantViolation } from './domain-error';
 import { StudentId } from './student-id';
 
 describe('StudentId Value Object (University Domain)', () => {
-  it('creates and normalizes a valid student MSSV', () => {
-    const student = StudentId.from('  21120001  ');
-    expect(student.value).toBe('21120001');
-    expect(student.toString()).toBe('21120001');
+  it('creates and normalizes a valid student MSSV to uppercase without outer whitespace', () => {
+    const student = StudentId.from('  b20dccn001  ');
+    expect(student.value).toBe('B20DCCN001');
+    expect(student.toString()).toBe('B20DCCN001');
   });
 
-  it('rejects empty or whitespace-only MSSV with DomainInvariantViolation', () => {
+  it('rejects empty, whitespace-only, embedded-whitespace, or oversized MSSV with DomainInvariantViolation', () => {
     expect(() => StudentId.create('')).toThrow(DomainInvariantViolation);
     expect(() => StudentId.create('   ')).toThrow(DomainInvariantViolation);
+    expect(() => StudentId.create('DEMO 001')).toThrow(DomainInvariantViolation);
+    expect(() => StudentId.create('A'.repeat(65))).toThrow(DomainInvariantViolation);
   });
 
-  it('compares case-insensitively and trims raw strings', () => {
+  it('normalizes both sides to uppercase for equality checks', () => {
     const s1 = StudentId.from('B20DCCN001');
     const s2 = StudentId.from('b20dccn001');
 
     expect(s1.equals(s2)).toBe(true);
     expect(s1.equals('  b20dccn001  ')).toBe(true);
     expect(s1.equals('B20DCCN002')).toBe(false);
+    expect(s1.equals('')).toBe(false);
   });
 });

@@ -1,17 +1,17 @@
-import { MAX_PG_BIGINT } from '@ibanking/contracts';
+import { MAX_PG_BIGINT, POSITIVE_VND_AMOUNT_REGEX } from '@ibanking/contracts';
 import { DomainInvariantViolation } from './domain-error';
 
 /**
- * TuitionFee Value Object representing an immutable tuition debt amount in VND.
+ * TuitionFee Value Object representing an immutable strictly positive tuition debt amount in VND.
  * Owned exclusively by the University Tuition bounded context.
  */
 export class TuitionFee {
   private readonly _amount: bigint;
 
   private constructor(amount: bigint) {
-    if (amount < 0n) {
+    if (amount <= 0n) {
       throw new DomainInvariantViolation(
-        `Tuition fee cannot be negative, received: ${amount.toString()}`,
+        `Tuition fee must be positive (> 0), received: ${amount.toString()}`,
       );
     }
     if (amount > MAX_PG_BIGINT) {
@@ -27,16 +27,16 @@ export class TuitionFee {
       return new TuitionFee(value);
     }
     if (typeof value === 'number') {
-      if (!Number.isInteger(value)) {
+      if (!Number.isSafeInteger(value)) {
         throw new DomainInvariantViolation(
-          `Tuition fee must be an integer, received float: ${value}`,
+          `Tuition fee must be a safe integer, received: ${value}`,
         );
       }
       return new TuitionFee(BigInt(value));
     }
     if (typeof value === 'string') {
       const trimmed = value.trim();
-      if (!/^(0|[1-9][0-9]{0,18})$/.test(trimmed)) {
+      if (!POSITIVE_VND_AMOUNT_REGEX.test(trimmed)) {
         throw new DomainInvariantViolation(`Invalid string format for tuition fee: "${value}"`);
       }
       return new TuitionFee(BigInt(trimmed));
@@ -51,10 +51,6 @@ export class TuitionFee {
   public equals(other: TuitionFee | string | bigint): boolean {
     const compare = other instanceof TuitionFee ? other._amount : TuitionFee.from(other)._amount;
     return this._amount === compare;
-  }
-
-  public isZero(): boolean {
-    return this._amount === 0n;
   }
 
   public toString(): string {

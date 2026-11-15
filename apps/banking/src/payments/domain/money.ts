@@ -1,4 +1,4 @@
-import { MAX_PG_BIGINT } from '@ibanking/contracts';
+import { MAX_PG_BIGINT, NON_NEGATIVE_VND_AMOUNT_REGEX } from '@ibanking/contracts';
 import { DomainInvariantViolation } from './domain-error';
 
 /**
@@ -33,16 +33,16 @@ export class Money {
       return new Money(value);
     }
     if (typeof value === 'number') {
-      if (!Number.isInteger(value)) {
+      if (!Number.isSafeInteger(value)) {
         throw new DomainInvariantViolation(
-          `Monetary amount must be an integer, received float: ${value}`,
+          `Monetary amount must be a safe integer, received: ${value}`,
         );
       }
       return new Money(BigInt(value));
     }
     if (typeof value === 'string') {
       const trimmed = value.trim();
-      if (!/^(0|[1-9][0-9]{0,18})$/.test(trimmed)) {
+      if (!NON_NEGATIVE_VND_AMOUNT_REGEX.test(trimmed)) {
         throw new DomainInvariantViolation(`Invalid string format for monetary amount: "${value}"`);
       }
       return new Money(BigInt(trimmed));

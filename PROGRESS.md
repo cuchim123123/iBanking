@@ -511,3 +511,22 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 - **Verification**:
   - Live Docker Compose suite against rebuilt `ibanking-phase7-verify` cluster (`compose.yaml;tests/compose.faults.yaml`): `pnpm test:integration` (**9/9**), `pnpm test:settlement` (**18/18**), `pnpm test:operations` (**4/4**, with `PHASE7_CALLBACK_ATTEMPTS=6` on `university`), and after clean reset/reseed `pnpm test:e2e` (**1/1**), followed by `docker compose down -v --remove-orphans`.
   - Final local gates (`prettier --check` on all touched/created files, `pnpm lint`, `pnpm typecheck`, `pnpm test:unit`, `pnpm build`, `pnpm test:legacy`) passed after final documentation edits (**45** files / **144** Vitest tests, **15/15** legacy tests).
+
+### 2026-11-15 — Business-Rule & Invariant Consistency Hardening (MSSV Normalization, Positive-Only Tuition, UUID Case & Error Mapping)
+
+- **Shared Contracts Single Source of Truth (`packages/contracts`, `packages/runtime`)**:
+  - Exported `POSITIVE_VND_AMOUNT_REGEX`, `NON_NEGATIVE_VND_AMOUNT_REGEX`, and `nonNegativeVndAmountSchema` in `packages/contracts/vnd-amount.ts`; updated `studentIdSchema`, `normalizeStudentId`, `normalizedUuidSchema`, and `tuitionLookupSchema` in `packages/contracts/tuition.ts` (`1..64` non-whitespace characters, trimmed and normalized to uppercase; lowercase normalized UUIDs); reused `normalizedUuidSchema` in `packages/contracts/settlement.ts`.
+  - Extended `ApiErrorFilter` in `packages/runtime/http-errors.ts` to map `TuitionLookupDomainViolation` and `CustomerDomainViolation` alongside `DomainInvariantViolation` to HTTP `422 DOMAIN_INVARIANT_VIOLATION`, preventing HTTP `500` leaks; extracted `pageLimitQuerySchema` into `packages/runtime/zod-validation.pipe.ts`.
+- **University Tuition Context (`apps/university-tuition`)**:
+  - Updated `StudentId` (`domain/student-id.ts`) to disallow embedded whitespace and normalize to uppercase; updated `TuitionFee` (`domain/tuition-fee.ts`) and `ConfirmationOperation` (`domain/confirmation-operation.ts`) to require strictly positive (`> 0 VND`) safe-integer/decimal amounts (`> 0` invariant matching SQL `CHECK (amount_vnd > 0)` and contracts).
+  - Updated `TuitionLookupHandler` and `PrismaObligationDao` to normalize MSSV via `StudentId.from(...)`, perform case-insensitive fallback lookup on PostgreSQL, validate positive `TuitionFee`, and canonicalize response casing.
+  - Reused shared contracts/pagination helpers in `tuition-lookup.dto.ts`, `confirmation.dto.ts`, and `confirmation.controller.ts`.
+- **Banking Context (`apps/banking`)**:
+  - Reused `@ibanking/contracts` bounds and positive/non-negative regexes in `CustomerWallet`/`CustomerIdentity` (added email syntax validation), `TuitionObligationSummary`/`StudentLookupId` (normalized uppercase MSSV), and `Money` (added `Number.isSafeInteger` check).
+  - Enforced strictly positive (`> 0 VND`) payment/tuition amounts in `Payment.reconstitute`, `PaymentInitiation.checkTuition`, and `PaymentInitiation.canAfford`, plus normalized UUID/MSSV checks across `PaymentInitiation`, `UniversityTuitionClient`, `InitiatePaymentHandler` (including `TuitionObligationSummary.reconstitute`), and `payment.dto.ts` (lowercased UUID params/fields, trimmed non-blank `Idempotency-Key`, strict `historyLimitQuerySchema`).
+- **Web Frontend & API Specifications (`apps/web`, `docs/`)**:
+  - Updated `apps/web/src/api/banking.ts` to consume `@ibanking/contracts` (`studentIdSchema`, `positiveVndAmountSchema`, `nonNegativeVndAmountSchema`), enforcing uppercase non-whitespace MSSV, positive tuition amounts, and `<= MAX_PG_BIGINT` bounds in browser schemas.
+  - Updated `docs/openapi.yaml`, `docs/university-openapi.yaml`, `docs/02-business-rules-and-open-decisions.md`, `docs/04-ddd-and-cqrs-model.md`, and `docs/06-api-design.md` to document resolved business rules and exact validation patterns.
+- **Verification**:
+  - Added regression assertions to Vitest specs and `tests/compose.test.mjs` (lowercase MSSV lookup, embedded-whitespace `400 VALIDATION_ERROR`, mixed-case initiation replay & status inquiry).
+  - Ran live rebuilt Docker Compose suites (`test:integration` **9/9**, `test:settlement` **18/18**, `test:operations` **4/4**, and clean-seeded browser `test:e2e` **1/1**), followed by `docker compose down -v --remove-orphans`, and re-verified `prettier`, `pnpm lint`, `pnpm typecheck`, `pnpm test:unit` (**45** files / **153** tests), `pnpm build`, and `pnpm test:legacy` (**15/15**).

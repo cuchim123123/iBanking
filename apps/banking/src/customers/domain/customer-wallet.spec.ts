@@ -30,6 +30,9 @@ describe('CustomerWallet & CustomerIdentity domain models', () => {
         reservedVnd: 0n,
       }),
     ).toThrow(CustomerDomainViolation);
+    expect(() =>
+      CustomerWallet.reconstitute({ postedBalanceVnd: '0100', reservedVnd: '0' }),
+    ).toThrow(CustomerDomainViolation);
   });
 
   it('validates and normalizes customer identity fields', () => {
@@ -45,6 +48,9 @@ describe('CustomerWallet & CustomerIdentity domain models', () => {
     });
     expect(() =>
       CustomerIdentity.reconstitute({ fullName: '  ', phone: '000', email: 'a@b.c' }),
+    ).toThrow(CustomerDomainViolation);
+    expect(() =>
+      CustomerIdentity.reconstitute({ fullName: 'Demo', phone: '000', email: 'invalid-email' }),
     ).toThrow(CustomerDomainViolation);
   });
 });

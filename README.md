@@ -83,7 +83,7 @@ All static, unit, UI component, build, legacy, and live Docker Compose integrati
 
 - `pnpm lint`: 0 ESLint errors.
 - `pnpm typecheck`: 0 TypeScript errors across all workspaces (`tsc` + `@ibanking/banking` + `@ibanking/university-tuition` + `@ibanking/web`).
-- `pnpm test:unit`: 45 Vitest test files / 144 unit, architecture fitness, and React UI component (`@testing-library/react`) tests passing.
+- `pnpm test:unit`: 45 Vitest test files / 153 unit, architecture fitness, and React UI component (`@testing-library/react`) tests passing.
 - `pnpm test:legacy`: 15/15 Node test runner tests passing.
 - `pnpm build`: Prisma Client generation (`@prisma/client-banking`, `@prisma/client-university`), isolated per-app project-reference service builds (`tsconfig.build.json`), and Vite web production bundle.
 - `pnpm test:integration` (9 tests), `pnpm test:settlement` (18 race/fault tests), `pnpm test:operations` (4 recovery tests), `pnpm test:e2e` (1 headless browser full-flow E2E suite): run against live Docker Compose PostgreSQL 16 + Mailpit + Nginx gateway stack (`docker compose up -d --build && pnpm seed:local`).

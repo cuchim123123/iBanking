@@ -1,7 +1,9 @@
+import { normalizeStudentId, STUDENT_ID_MAX_LENGTH, STUDENT_ID_REGEX } from '@ibanking/contracts';
 import { DomainInvariantViolation } from './domain-error';
 
 /**
  * StudentId Value Object representing a normalized University student identifier (MSSV).
+ * Enforces 1..64 non-whitespace characters and normalizes to uppercase.
  * Owned exclusively by the University Tuition bounded context.
  */
 export class StudentId {
@@ -15,13 +17,17 @@ export class StudentId {
     if (!raw || typeof raw !== 'string') {
       throw new DomainInvariantViolation('StudentId must be a non-empty string');
     }
-    const trimmed = raw.trim();
-    if (trimmed.length === 0 || trimmed.length > 64) {
+    const normalized = normalizeStudentId(raw);
+    if (
+      normalized.length === 0 ||
+      normalized.length > STUDENT_ID_MAX_LENGTH ||
+      !STUDENT_ID_REGEX.test(normalized)
+    ) {
       throw new DomainInvariantViolation(
-        `StudentId must be between 1 and 64 characters, received length ${trimmed.length}`,
+        `StudentId must be 1..${STUDENT_ID_MAX_LENGTH} non-whitespace characters`,
       );
     }
-    return new StudentId(trimmed);
+    return new StudentId(normalized);
   }
 
   public static from(raw: string): StudentId {
@@ -33,8 +39,8 @@ export class StudentId {
   }
 
   public equals(other: StudentId | string): boolean {
-    const compare = typeof other === 'string' ? other.trim() : other._value;
-    return this._value.toLowerCase() === compare.toLowerCase();
+    const compare = other instanceof StudentId ? other._value : normalizeStudentId(other);
+    return this._value === compare;
   }
 
   public toString(): string {

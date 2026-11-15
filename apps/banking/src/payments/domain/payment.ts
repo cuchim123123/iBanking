@@ -80,6 +80,9 @@ export class Payment {
 
   public static reconstitute(props: PaymentProps): Payment {
     const money = Money.from(props.tuition.amountVnd);
+    if (money.isZero()) {
+      throw new DomainInvariantViolation('Tuition payment amount must be positive (> 0)');
+    }
     const tuition: AuthorizedTuition = {
       obligationId: props.tuition.obligationId,
       amount: money,

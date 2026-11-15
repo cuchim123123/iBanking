@@ -24,7 +24,7 @@ describe('TuitionObligation Aggregate Root', () => {
     expect(obligation.isPayable()).toBe(true);
   });
 
-  it('rejects empty id or version with DomainInvariantViolation', () => {
+  it('rejects empty id or version or zero tuition fee with DomainInvariantViolation', () => {
     expect(() =>
       TuitionObligation.create({
         id: '',
@@ -40,6 +40,15 @@ describe('TuitionObligation Aggregate Root', () => {
         studentId: '21120001',
         amount: '1000',
         version: '   ',
+      }),
+    ).toThrow(DomainInvariantViolation);
+
+    expect(() =>
+      TuitionObligation.create({
+        id: '123',
+        studentId: '21120001',
+        amount: '0',
+        version: 'v1',
       }),
     ).toThrow(DomainInvariantViolation);
   });

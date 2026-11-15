@@ -6,10 +6,11 @@ import {
 } from './tuition-obligation-summary';
 
 describe('TuitionLookup domain value objects', () => {
-  it('validates student IDs and rejects blanks or embedded whitespace', () => {
-    expect(StudentLookupId.from(' DEMO001 ').value).toBe('DEMO001');
+  it('validates student IDs, normalizes uppercase, and rejects blanks or embedded whitespace', () => {
+    expect(StudentLookupId.from(' demo001 ').value).toBe('DEMO001');
     expect(() => StudentLookupId.from('   ')).toThrow(TuitionLookupDomainViolation);
     expect(() => StudentLookupId.from('DEMO 001')).toThrow(TuitionLookupDomainViolation);
+    expect(() => StudentLookupId.from('A'.repeat(65))).toThrow(TuitionLookupDomainViolation);
   });
 
   it('maps canonical University OPEN/PAID states and preserves large int64 amounts', () => {
@@ -37,13 +38,22 @@ describe('TuitionLookup domain value objects', () => {
     expect(paid.toView().invoice.status).toBe('PAID');
   });
 
-  it('rejects non-positive or overflowing tuition amounts', () => {
+  it('rejects non-positive, leading-zero, or overflowing tuition amounts', () => {
     expect(() =>
       TuitionObligationSummary.reconstitute({
         studentId: 'DEMO001',
         fullName: 'Demo Student',
         obligationId: 'inv-1',
         amountVnd: '0',
+        status: 'OPEN',
+      }),
+    ).toThrow(TuitionLookupDomainViolation);
+    expect(() =>
+      TuitionObligationSummary.reconstitute({
+        studentId: 'DEMO001',
+        fullName: 'Demo Student',
+        obligationId: 'inv-1',
+        amountVnd: '0100',
         status: 'OPEN',
       }),
     ).toThrow(TuitionLookupDomainViolation);

@@ -2,43 +2,43 @@
 
 ## Rules derived from the assignment
 
-| Rule | Required behavior | Edge-case consequence |
-|---|---|---|
-| BR-001 | Payment can target the payer's student ID or another person's student ID. | Payer identity and beneficiary identity must be separate. |
-| BR-002 | Only the entire outstanding tuition may be paid. | Reject partial amount and forged client amount. |
-| BR-003 | An invoice must exist and be unpaid when finalizing. | Stale UI display must not bypass server-side checks. |
-| BR-004 | Available balance >= tuition amount at settlement time. | Concurrent debits may invalidate an earlier successful check. |
-| BR-005 | OTP belongs to a payment and expires within 5 minutes. | Verify payment binding and expiration using server/DB time. |
-| BR-006 | OTP cannot equal an OTP of another concurrently valid transaction. | Unique active-code allocation requires database enforcement. |
-| BR-007 | OTP may be used successfully only once. | Replayed OTP cannot create another debit. |
-| BR-008 | Debit, PAID status and persisted financial history agree. | Banking captures on durable acceptance and releases on durable rejection or closure. |
-| BR-009 | Exactly one successful settlement per debt, even across different paying accounts. | Database-enforced conditional state transition / unique successful settlement. |
+| Rule   | Required behavior                                                                  | Edge-case consequence                                                                |
+| ------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| BR-001 | Payment can target the payer's student ID or another person's student ID.          | Payer identity and beneficiary identity must be separate.                            |
+| BR-002 | Only the entire outstanding tuition may be paid.                                   | Reject partial amount and forged client amount.                                      |
+| BR-003 | An invoice must exist and be unpaid when finalizing.                               | Stale UI display must not bypass server-side checks.                                 |
+| BR-004 | Available balance >= tuition amount at settlement time.                            | Concurrent debits may invalidate an earlier successful check.                        |
+| BR-005 | OTP belongs to a payment and expires within 5 minutes.                             | Verify payment binding and expiration using server/DB time.                          |
+| BR-006 | OTP cannot equal an OTP of another concurrently valid transaction.                 | Unique active-code allocation requires database enforcement.                         |
+| BR-007 | OTP may be used successfully only once.                                            | Replayed OTP cannot create another debit.                                            |
+| BR-008 | Debit, PAID status and persisted financial history agree.                          | Banking captures on durable acceptance and releases on durable rejection or closure. |
+| BR-009 | Exactly one successful settlement per debt, even across different paying accounts. | Database-enforced conditional state transition / unique successful settlement.       |
 
 ## Decision register
 
 Record an answer and rationale in `docs/adr/`. Agents may recommend defaults, but **must not silently lock these in if they affect ownership or business semantics**.
 
-| ID | Question | Policy or proposal | Status / blocking? |
-|---|---|---|---|
-| D-01 | How many tuition debts can one MSSV have? | One seeded full obligation per MSSV (ADR-0006). | Approved 2026-11-03 |
-| D-02 | Can tuition amounts change after publication? | Immutable issued amount; adjustments outside demo (ADR-0006). | Approved 2026-11-03 |
-| D-03 | Who owns authoritative tuition PAID state? | University owns tuition and PAID. Banking owns money and workflow (ADR-0006). | Revised 2026-11-04 |
-| D-04 | When is OTP consumed? | Consume on durable Banking authorization. Resolve held funds through ADR-0006. | Approved |
-| D-05 | OTP length and allowed alphabet? | 6 digits via CSPRNG; enforce code uniqueness among active codes in DB. | No if policy accepted |
-| D-06 | Failed attempts, resend policy and resend TTL? | Configurable failed-attempt and issuance limits. A fresh attempt after expiry uses a new key. Resend is outside the baseline. | No, unless specified by user |
-| D-07 | Currency/precision? | VND integers (`BIGINT`) within database; API money serialized as decimal string, never floating point. | No if VND-only approved |
-| D-08 | What constitutes a user account number? | Account ID (UUID) internally; separate display number if required. Do not invent bank numbering format. | No |
-| D-09 | Is successful payment allowed when receipt email fails? | Preserve SUCCEEDED and retry receipt delivery independently (ADR-0004). | Approved 2026-11-03 |
-| D-10 | Receipt transport | Banking PostgreSQL outbox and email adapter (ADR-0004). | Approved baseline |
-| D-11 | Which email testing mode? | Mailpit SMTP in Docker for deterministic local demonstration; optionally external SMTP via validated config. | No |
-| D-12 | Who can access historical payments? | Authenticated account owner only; no admin endpoints unless approved. | No |
-| D-13 | Terms and conditions acceptance? | Show static/versioned terms and require user confirmation; storage of acceptance per payment is a design option. | No |
-| D-14 | University dependency at settlement? | University durably queues, decides and can close a payment under a bounded acceptance window. Capture or release requires matching outcome evidence after dispatch (ADR-0006). | Approved |
+| ID   | Question                                                | Policy or proposal                                                                                                                                                             | Status / blocking?           |
+| ---- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| D-01 | How many tuition debts can one MSSV have?               | One seeded full obligation per MSSV (ADR-0006).                                                                                                                                | Approved 2026-11-03          |
+| D-02 | Can tuition amounts change after publication?           | Immutable issued amount; adjustments outside demo (ADR-0006).                                                                                                                  | Approved 2026-11-03          |
+| D-03 | Who owns authoritative tuition PAID state?              | University owns tuition and PAID. Banking owns money and workflow (ADR-0006).                                                                                                  | Revised 2026-11-04           |
+| D-04 | When is OTP consumed?                                   | Consume on durable Banking authorization. Resolve held funds through ADR-0006.                                                                                                 | Approved                     |
+| D-05 | OTP length and allowed alphabet?                        | 6 digits via CSPRNG; enforce code uniqueness among active codes in DB.                                                                                                         | No if policy accepted        |
+| D-06 | Failed attempts, resend policy and resend TTL?          | Configurable failed-attempt and issuance limits. A fresh attempt after expiry uses a new key. Resend is outside the baseline.                                                  | No, unless specified by user |
+| D-07 | Currency/precision?                                     | VND integers (`BIGINT`) within database; API money serialized as decimal string, never floating point.                                                                         | No if VND-only approved      |
+| D-08 | What constitutes a user account number?                 | Account ID (UUID) internally; separate display number if required. Do not invent bank numbering format.                                                                        | No                           |
+| D-09 | Is successful payment allowed when receipt email fails? | Preserve SUCCEEDED and retry receipt delivery independently (ADR-0004).                                                                                                        | Approved 2026-11-03          |
+| D-10 | Receipt transport                                       | Banking PostgreSQL outbox and email adapter (ADR-0004).                                                                                                                        | Approved baseline            |
+| D-11 | Which email testing mode?                               | Mailpit SMTP in Docker for deterministic local demonstration; optionally external SMTP via validated config.                                                                   | No                           |
+| D-12 | Who can access historical payments?                     | Authenticated account owner only; no admin endpoints unless approved.                                                                                                          | No                           |
+| D-13 | Terms and conditions acceptance?                        | Show static/versioned terms and require user confirmation; storage of acceptance per payment is a design option.                                                               | No                           |
+| D-14 | University dependency at settlement?                    | University durably queues, decides and can close a payment under a bounded acceptance window. Capture or release requires matching outcome evidence after dispatch (ADR-0006). | Approved                     |
 
 ## Edge cases requiring test coverage
 
 - Unknown MSSV, nonexistent invoice, already-paid invoice.
-- Debt amount zero/negative or currency mismatch (reject malformed data; behavior of zero debt to be specified).
+- Debt amount zero/negative or currency mismatch (strictly reject `<= 0 VND` tuition obligations and payments; wallet balances remain `>= 0 VND`).
 - Payer trying to override account identity, invoice amount or payment status in HTTP payload.
 - Invoice becomes PAID between lookup and OTP verification.
 - Wallet balance decreases between payment initiation and OTP verification.

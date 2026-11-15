@@ -314,5 +314,17 @@ describe('ConfirmationOperation Aggregate Root', () => {
       });
       expect(op.isTerminal).toBe(true);
     });
+
+    it('rejects zero-value settlement envelopes', () => {
+      expect(() =>
+        ConfirmationOperation.start({
+          bankId,
+          paymentId,
+          fingerprint,
+          acceptUntil,
+          requestEnvelope: { ...sampleEnvelope, amountVnd: '0' },
+        }),
+      ).toThrow(DomainInvariantViolation);
+    });
   });
 });

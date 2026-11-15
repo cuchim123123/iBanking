@@ -197,7 +197,8 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 64
+              "maxLength": 64,
+              "pattern": "^\\S+$"
             },
             "required": true
           }
@@ -822,7 +823,10 @@
             "type": "object",
             "properties": {
               "studentId": {
-                "type": "string"
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^\\S+$"
               },
               "fullName": {
                 "type": "string"
@@ -843,8 +847,8 @@
               },
               "amountVnd": {
                 "type": "string",
-                "pattern": "^(0|[1-9][0-9]{0,18})$",
-                "description": "Exact VND decimal string within signed PostgreSQL BIGINT range"
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "description": "Exact positive VND decimal string within signed PostgreSQL BIGINT range"
               },
               "status": {
                 "type": "string",
@@ -883,7 +887,8 @@
           "studentId": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64
+            "maxLength": 64,
+            "pattern": "^\\S+$"
           }
         },
         "required": [
@@ -908,8 +913,8 @@
           },
           "amountVnd": {
             "type": "string",
-            "pattern": "^(0|[1-9][0-9]{0,18})$",
-            "description": "Exact VND decimal string within signed PostgreSQL BIGINT range"
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "Exact positive VND decimal string within signed PostgreSQL BIGINT range"
           },
           "otpExpiresAt": {
             "type": "string",
@@ -958,8 +963,8 @@
           },
           "amountVnd": {
             "type": "string",
-            "pattern": "^(0|[1-9][0-9]{0,18})$",
-            "description": "Exact VND decimal string within signed PostgreSQL BIGINT range"
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "Exact positive VND decimal string within signed PostgreSQL BIGINT range"
           },
           "status": {
             "type": "string",
@@ -1067,8 +1072,8 @@
           },
           "amountVnd": {
             "type": "string",
-            "pattern": "^(0|[1-9][0-9]{0,18})$",
-            "description": "Exact VND decimal string within signed PostgreSQL BIGINT range"
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "Exact positive VND decimal string within signed PostgreSQL BIGINT range"
           },
           "postedAt": {
             "type": "string",

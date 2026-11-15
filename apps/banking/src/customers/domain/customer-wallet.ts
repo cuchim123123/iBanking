@@ -1,9 +1,12 @@
-const MAX_PG_BIGINT = 9_223_372_036_854_775_807n;
+import { MAX_PG_BIGINT, NON_NEGATIVE_VND_AMOUNT_REGEX } from '@ibanking/contracts';
+
+const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export class CustomerDomainViolation extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'CustomerDomainViolation';
+    Object.setPrototypeOf(this, CustomerDomainViolation.prototype);
   }
 }
 
@@ -12,7 +15,7 @@ function parseNonNegativeInt64(raw: bigint | string, field: string): bigint {
   if (typeof raw === 'bigint') {
     value = raw;
   } else {
-    if (!/^\d+$/.test(raw)) {
+    if (!NON_NEGATIVE_VND_AMOUNT_REGEX.test(raw)) {
       throw new CustomerDomainViolation(`${field} must be a non-negative integer amount`);
     }
     value = BigInt(raw);
@@ -36,6 +39,9 @@ export class CustomerIdentity {
     const email = input.email.trim();
     if (!fullName || !phone || !email) {
       throw new CustomerDomainViolation('Customer profile fields must not be empty');
+    }
+    if (!SIMPLE_EMAIL_REGEX.test(email)) {
+      throw new CustomerDomainViolation('Customer email must be a valid email address');
     }
     return new CustomerIdentity(fullName, phone, email);
   }

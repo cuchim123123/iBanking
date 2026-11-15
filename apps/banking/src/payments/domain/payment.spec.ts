@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DomainInvariantViolation } from './domain-error';
 import { Money } from './money';
 import { Payment, type PaymentStatus, type UniversityEvidence } from './payment';
 
@@ -54,6 +55,16 @@ describe('Payment Aggregate Root (Rich DDD)', () => {
       const payment = createPayment('PROCESSING');
       expect(payment.amount instanceof Money).toBe(true);
       expect(payment.amount.amount).toBe(1500000n);
+    });
+
+    it('rejects zero-value tuition payments', () => {
+      expect(() =>
+        Payment.start('pay-zero', {
+          obligationId: tuitionFixture.obligationId,
+          amountVnd: '0',
+          version: 'v1',
+        }),
+      ).toThrow(DomainInvariantViolation);
     });
   });
 

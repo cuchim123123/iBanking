@@ -57,15 +57,14 @@ export class ConfirmationController {
     @Body(new ZodValidationPipe(submissionSchema, 'Invalid settlement envelope')) body: Submission,
     @Res({ passthrough: true }) response: ResponseControl,
   ) {
-    const id = paymentId.toLowerCase();
     const result = unwrapAdmission(
-      await this.submitConfirmation.execute(new SubmitConfirmationCommand(bankId, id, body)),
+      await this.submitConfirmation.execute(new SubmitConfirmationCommand(bankId, paymentId, body)),
     );
     if (result.outcome === 'QUEUED') {
       response.status(202);
       response.setHeader(
         'Location',
-        `/v1/banks/${encodeURIComponent(bankId)}/tuition-confirmations/${id}`,
+        `/v1/banks/${encodeURIComponent(bankId)}/tuition-confirmations/${paymentId}`,
       );
       response.setHeader('Retry-After', String(Math.ceil(this.config.WORK_INQUIRY_MS / 1000)));
     }
@@ -79,9 +78,8 @@ export class ConfirmationController {
     paymentId: string,
     @Body(new ZodValidationPipe(submissionSchema, 'Invalid settlement envelope')) body: Submission,
   ) {
-    const id = paymentId.toLowerCase();
     return unwrapAdmission(
-      await this.closeConfirmation.execute(new CloseConfirmationCommand(bankId, id, body)),
+      await this.closeConfirmation.execute(new CloseConfirmationCommand(bankId, paymentId, body)),
     );
   }
 
@@ -91,8 +89,7 @@ export class ConfirmationController {
     @Param('paymentId', new ZodValidationPipe(paymentIdParamSchema, 'Invalid payment ID'))
     paymentId: string,
   ) {
-    const id = paymentId.toLowerCase();
-    const result = await this.query.execute(bankId, id);
+    const result = await this.query.execute(bankId, paymentId);
     if (!result) throw apiError(404, 'OPERATION_NOT_FOUND', 'No University operation is visible');
     return result;
   }

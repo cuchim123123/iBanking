@@ -65,6 +65,7 @@ export class ConfirmationOperation {
     if (!fingerprint || fingerprint.trim().length === 0) {
       throw new DomainInvariantViolation('Operation fingerprint must not be empty');
     }
+    TuitionFee.from(requestEnvelope.amountVnd);
     this._bankId = bankId;
     this._paymentId = paymentId;
     this._fingerprint = fingerprint;

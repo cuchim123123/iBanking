@@ -1,9 +1,16 @@
-const MAX_PG_BIGINT = 9_223_372_036_854_775_807n;
+import {
+  MAX_PG_BIGINT,
+  POSITIVE_VND_AMOUNT_REGEX,
+  STUDENT_ID_MAX_LENGTH,
+  STUDENT_ID_REGEX,
+  normalizeStudentId,
+} from '@ibanking/contracts';
 
 export class TuitionLookupDomainViolation extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'TuitionLookupDomainViolation';
+    Object.setPrototypeOf(this, TuitionLookupDomainViolation.prototype);
   }
 }
 
@@ -11,9 +18,15 @@ export class StudentLookupId {
   private constructor(public readonly value: string) {}
 
   static from(raw: string): StudentLookupId {
-    const normalized = raw.trim();
-    if (!normalized || normalized.length > 64 || /\s/.test(normalized)) {
-      throw new TuitionLookupDomainViolation('Student ID must be 1..64 non-whitespace characters');
+    const normalized = normalizeStudentId(raw);
+    if (
+      !normalized ||
+      normalized.length > STUDENT_ID_MAX_LENGTH ||
+      !STUDENT_ID_REGEX.test(normalized)
+    ) {
+      throw new TuitionLookupDomainViolation(
+        `Student ID must be 1..${STUDENT_ID_MAX_LENGTH} non-whitespace characters`,
+      );
     }
     return new StudentLookupId(normalized);
   }
@@ -41,7 +54,7 @@ export class TuitionObligationSummary {
     if (!fullName || !obligationId) {
       throw new TuitionLookupDomainViolation('Tuition obligation must include student name and ID');
     }
-    if (!/^\d+$/.test(input.amountVnd)) {
+    if (!POSITIVE_VND_AMOUNT_REGEX.test(input.amountVnd)) {
       throw new TuitionLookupDomainViolation('Tuition amount must be a positive integer string');
     }
     const amount = BigInt(input.amountVnd);

@@ -36,7 +36,7 @@ describe('TuitionQueryHandler', () => {
       },
     });
 
-    await expect(handler.execute('DEMO001')).resolves.toEqual({
+    await expect(handler.execute(' demo001 ')).resolves.toEqual({
       kind: 'found',
       tuition: {
         student: { studentId: 'DEMO001', fullName: 'Nguyen Van A' },

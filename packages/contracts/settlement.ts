@@ -1,8 +1,9 @@
 import { z } from 'zod';
+import { normalizedUuidSchema } from './tuition';
 import { positiveVndAmountSchema } from './vnd-amount';
 
 export const submissionSchema = z.strictObject({
-  obligationId: z.uuid().transform((value) => value.toLowerCase()),
+  obligationId: normalizedUuidSchema,
   expectedVersion: z.string().min(1),
   amountVnd: positiveVndAmountSchema,
   currency: z.literal('VND'),

@@ -1,24 +1,20 @@
 import { z } from 'zod';
+import { normalizedUuidSchema } from '@ibanking/contracts/tuition';
+import { nonNegativeVndAmountSchema } from '@ibanking/contracts/vnd-amount';
 import { apiError } from '@ibanking/runtime/http-errors';
+import { pageLimitQuerySchema } from '@ibanking/runtime/zod-validation.pipe';
 import type { ExportPosition } from '../../../application/ports/dao/terminal-export.dao.port';
 
-export const paymentIdParamSchema = z.uuid();
+export const paymentIdParamSchema = normalizedUuidSchema;
 
-const positionSchema = z
-  .string()
-  .regex(/^(0|[1-9][0-9]{0,18})$/)
-  .pipe(z.string().refine((value) => BigInt(value) <= 9_223_372_036_854_775_807n));
-
-const cursorSchema = z.tuple([z.literal(1), z.string(), positionSchema, positionSchema]);
-
-export const exportLimitQuerySchema = z.union([
-  z.undefined().transform(() => 50),
-  z
-    .string()
-    .regex(/^[1-9][0-9]{0,2}$/)
-    .transform(Number)
-    .pipe(z.number().max(100)),
+const cursorSchema = z.tuple([
+  z.literal(1),
+  z.string(),
+  nonNegativeVndAmountSchema,
+  nonNegativeVndAmountSchema,
 ]);
+
+export const exportLimitQuerySchema = pageLimitQuerySchema(50, 100);
 
 export function decodeExportCursor(value: unknown, bankId: string): ExportPosition {
   try {

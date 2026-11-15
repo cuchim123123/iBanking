@@ -1,7 +1,10 @@
 import { PAYMENT_TERMS_VERSION } from '@ibanking/contracts/payment-terms';
+import { studentIdSchema } from '@ibanking/contracts/tuition';
+import {
+  nonNegativeVndAmountSchema,
+  positiveVndAmountSchema,
+} from '@ibanking/contracts/vnd-amount';
 import { z } from 'zod';
-
-const amount = z.string().regex(/^(0|[1-9][0-9]{0,18})$/);
 
 export class BankingApiError extends Error {
   constructor(
@@ -28,11 +31,11 @@ export function shouldRefreshStatusOnVerifyError(error: unknown): boolean {
 }
 
 export function normalizeStudentId(studentId: string): string {
-  const trimmed = studentId.trim();
-  if (!trimmed || trimmed.length > 64) {
+  const parsed = studentIdSchema.safeParse(studentId);
+  if (!parsed.success) {
     throw new Error('Enter a valid student ID.');
   }
-  return trimmed;
+  return parsed.data;
 }
 
 export const profileSchema = z.object({
@@ -41,12 +44,16 @@ export const profileSchema = z.object({
   email: z.email(),
 });
 export const balanceSchema = z.object({
-  postedBalanceVnd: amount,
-  availableBalanceVnd: amount,
+  postedBalanceVnd: nonNegativeVndAmountSchema,
+  availableBalanceVnd: nonNegativeVndAmountSchema,
 });
 export const tuitionSchema = z.object({
-  student: z.object({ studentId: z.string(), fullName: z.string() }),
-  invoice: z.object({ invoiceId: z.uuid(), amountVnd: amount, status: z.enum(['UNPAID', 'PAID']) }),
+  student: z.object({ studentId: studentIdSchema, fullName: z.string().trim().min(1) }),
+  invoice: z.object({
+    invoiceId: z.uuid(),
+    amountVnd: positiveVndAmountSchema,
+    status: z.enum(['UNPAID', 'PAID']),
+  }),
 });
 const tokenSchema = z.object({ accessToken: z.string().min(1) });
 export const errorSchema = z.object({
@@ -128,7 +135,7 @@ const historySchema = z.object({
     z.object({
       paymentId: z.uuid(),
       invoiceId: z.uuid(),
-      amountVnd: amount,
+      amountVnd: positiveVndAmountSchema,
       postedAt: z.iso.datetime(),
     }),
   ),
@@ -159,8 +166,8 @@ export function initiatePayment(token: string, invoiceId: string, studentId: str
     '/payments',
     pendingSchema,
     paymentCommand(token, key, {
-      invoiceId,
-      studentId,
+      invoiceId: invoiceId.trim().toLowerCase(),
+      studentId: normalizeStudentId(studentId),
       acceptedTermsVersion: PAYMENT_TERMS_VERSION,
     }),
   );

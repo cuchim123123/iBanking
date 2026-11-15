@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { decodeExportCursor, exportLimitQuerySchema } from './confirmation.dto';
+import {
+  decodeExportCursor,
+  exportLimitQuerySchema,
+  paymentIdParamSchema,
+} from './confirmation.dto';
 
 function encodeCursor(tuple: unknown[]) {
   return Buffer.from(JSON.stringify(tuple)).toString('base64url');
@@ -31,5 +35,14 @@ describe('University confirmation DTO validation', () => {
     expect(() => decodeExportCursor('not-valid-base64!', 'bank-1')).toThrowError(
       'Invalid export cursor',
     );
+  });
+
+  it('normalizes uppercase UUID payment IDs and rejects leading-zero cursor positions', () => {
+    expect(paymentIdParamSchema.parse('A11D4FAE-7DEC-11D0-A765-00A0C91E6BF1')).toBe(
+      'a11d4fae-7dec-11d0-a765-00a0c91e6bf1',
+    );
+    expect(() =>
+      decodeExportCursor(encodeCursor([1, 'bank-1', '0100', '25']), 'bank-1'),
+    ).toThrowError('Invalid export cursor');
   });
 });

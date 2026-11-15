@@ -1,11 +1,12 @@
 import { z } from 'zod';
-import { studentIdSchema } from '@ibanking/contracts/tuition';
+import { normalizedUuidSchema, studentIdSchema } from '@ibanking/contracts/tuition';
 import { apiError } from '@ibanking/runtime/http-errors';
+import { pageLimitQuerySchema } from '@ibanking/runtime/zod-validation.pipe';
 
 export const initiatePaymentSchema = z.strictObject({
-  invoiceId: z.uuid(),
+  invoiceId: normalizedUuidSchema,
   studentId: studentIdSchema,
-  acceptedTermsVersion: z.string().min(1).max(64),
+  acceptedTermsVersion: z.string().trim().min(1).max(64),
 });
 export type InitiatePaymentDto = z.infer<typeof initiatePaymentSchema>;
 
@@ -14,13 +15,10 @@ export const verifyOtpSchema = z.strictObject({
 });
 export type VerifyOtpDto = z.infer<typeof verifyOtpSchema>;
 
-export const idempotencyKeySchema = z.string().min(1).max(128);
-export const paymentIdParamSchema = z.uuid();
+export const idempotencyKeySchema = z.string().trim().min(1).max(128);
+export const paymentIdParamSchema = normalizedUuidSchema;
 
-export const historyLimitQuerySchema = z.union([
-  z.undefined().transform(() => 20),
-  z.coerce.number().int().min(1).max(100),
-]);
+export const historyLimitQuerySchema = pageLimitQuerySchema(20, 100);
 
 const cursorPatternSchema = z
   .string()
@@ -29,7 +27,7 @@ const cursorPatternSchema = z
 
 const positionSchema = z.strictObject({
   postedAt: z.iso.datetime(),
-  paymentId: z.uuid(),
+  paymentId: normalizedUuidSchema,
 });
 
 export function decodeHistoryCursor(cursor: string | undefined) {

@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
-import { tuitionLookupSchema } from '@ibanking/contracts/tuition';
+import { normalizeStudentId, tuitionLookupSchema } from '@ibanking/contracts/tuition';
 import type { TuitionReadPort, TuitionResult } from '../../application/ports/tuition-read.port';
 
 const missing = z.object({ code: z.enum(['STUDENT_NOT_FOUND', 'OBLIGATION_NOT_FOUND']) });
@@ -11,18 +11,20 @@ export class UniversityTuitionClient implements TuitionReadPort {
   constructor(@Inject(SERVICE_CONFIG) private readonly config: BankingConfig) {}
 
   lookup(studentId: string): Promise<TuitionResult> {
+    const normalized = normalizeStudentId(studentId);
     return this.fetchObligation(
-      `/v1/students/${encodeURIComponent(studentId)}/tuition`,
+      `/v1/students/${encodeURIComponent(normalized)}/tuition`,
       'studentId',
-      studentId,
+      normalized,
     );
   }
 
   lookupObligation(obligationId: string): Promise<TuitionResult> {
+    const normalized = obligationId.trim().toLowerCase();
     return this.fetchObligation(
-      '/v1/obligations/' + encodeURIComponent(obligationId),
+      '/v1/obligations/' + encodeURIComponent(normalized),
       'obligationId',
-      obligationId,
+      normalized,
     );
   }
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DomainInvariantViolation } from './domain-error';
 import { PaymentInitiation } from './payment-initiation';
 
 describe('PaymentInitiation Domain Policy', () => {
@@ -58,5 +59,31 @@ describe('PaymentInitiation Domain Policy', () => {
         status: 'OPEN',
       }),
     ).toBeNull();
+    expect(
+      new PaymentInitiation('INV-123', 'v1', ' stu001 ').checkTuition({
+        studentId: 'STU001',
+        obligationId: 'inv-123',
+        amountVnd: '500000',
+        version: '1',
+        status: 'OPEN',
+      }),
+    ).toBeNull();
+  });
+
+  it('rejects embedded-whitespace student IDs and zero-value tuition amounts', () => {
+    expect(() => new PaymentInitiation('inv-123', 'v1', 'DEMO 001')).toThrow(
+      DomainInvariantViolation,
+    );
+    expect(() => PaymentInitiation.canAfford('1000000', '0')).toThrow(DomainInvariantViolation);
+    const initiation = new PaymentInitiation('inv-123', 'v1', 'STU001');
+    expect(() =>
+      initiation.checkTuition({
+        studentId: 'STU001',
+        obligationId: 'inv-123',
+        amountVnd: '0',
+        version: '1',
+        status: 'OPEN',
+      }),
+    ).toThrow(DomainInvariantViolation);
   });
 });

@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  balanceSchema,
   BankingApiError,
   describeError,
   isUnauthorizedError,
   normalizeStudentId,
   paymentSchema,
   shouldRefreshStatusOnVerifyError,
+  tuitionSchema,
 } from './banking';
 
 describe('Web banking API helpers and schemas', () => {
@@ -28,10 +30,36 @@ describe('Web banking API helpers and schemas', () => {
     expect(minimal.failureCode).toBeUndefined();
   });
 
-  it('rejects whitespace-only and overly long student IDs before dispatching HTTP requests', () => {
-    expect(normalizeStudentId('  52200042  ')).toBe('52200042');
+  it('normalizes lowercase MSSV to uppercase and rejects whitespace-only, embedded-whitespace, and overly long student IDs', () => {
+    expect(normalizeStudentId('  demo001  ')).toBe('DEMO001');
+    expect(() => normalizeStudentId('DEMO 001')).toThrow('Enter a valid student ID.');
     expect(() => normalizeStudentId('   ')).toThrow('Enter a valid student ID.');
     expect(() => normalizeStudentId('x'.repeat(65))).toThrow('Enter a valid student ID.');
+  });
+
+  it('enforces shared int64 bounds and positive tuition constraints in response schemas', () => {
+    expect(
+      balanceSchema.safeParse({
+        postedBalanceVnd: '0',
+        availableBalanceVnd: '0',
+      }).success,
+    ).toBe(true);
+    expect(
+      balanceSchema.safeParse({
+        postedBalanceVnd: '9223372036854775808',
+        availableBalanceVnd: '0',
+      }).success,
+    ).toBe(false);
+    expect(
+      tuitionSchema.safeParse({
+        student: { studentId: 'DEMO001', fullName: 'Demo Student' },
+        invoice: {
+          invoiceId: 'f81d4fae-7dec-11d0-a765-00a0c91e6bf6',
+          amountVnd: '0',
+          status: 'UNPAID',
+        },
+      }).success,
+    ).toBe(false);
   });
 
   it('identifies 401 session expiry and terminal OTP verification error codes', () => {

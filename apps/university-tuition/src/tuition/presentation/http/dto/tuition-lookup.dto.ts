@@ -1,5 +1,4 @@
-import { studentIdSchema } from '@ibanking/contracts/tuition';
-import { z } from 'zod';
+import { normalizedUuidSchema, studentIdSchema } from '@ibanking/contracts/tuition';
 
-export const obligationIdParamSchema = z.uuid();
+export const obligationIdParamSchema = normalizedUuidSchema;
 export const studentIdParamSchema = studentIdSchema;

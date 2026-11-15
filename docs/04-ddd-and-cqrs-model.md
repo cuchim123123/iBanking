@@ -6,19 +6,19 @@ Banking owns Customer, Account, Payment, OTP, journal and workflow. University T
 
 ## 3. Entities and proposed aggregate roots
 
-| Object | Kind | Identity | Invariants/behavior |
-|---|---|---|---|
-| `User` | Entity / AR | `userId` | Credential/profile state, authenticated identity |
-| `Student` | Entity / AR | `studentId` (MSSV) | Student existence and immutable record ID |
-| `TuitionInvoice` | Entity / AR | `invoiceId` | Full payable amount, `UNPAID/PAID`, at most one successful payment |
-| `Wallet` | Entity / AR | `walletId` | Nonnegative available balance, specific owner |
-| `Payment` | Entity / AR | `paymentId` | One payer, one target invoice, amount snapshot, valid state transitions |
-| `OtpChallenge` | Entity (may belong to Payment AR) | `challengeId` | One payment binding, expiry, attempt policy, one-time successful use |
-| `LedgerEntry` | Immutable record/entity | `ledgerEntryId` | Exactly one debit per successful payment; durable audit |
-| `FundsHold` | Entity | `paymentId` | One reservation with terminal capture or release |
-| `OutboxEvent` | Integration persistence record | `eventId` | Durable publish intent, versioned payload |
+| Object           | Kind                              | Identity           | Invariants/behavior                                                     |
+| ---------------- | --------------------------------- | ------------------ | ----------------------------------------------------------------------- |
+| `User`           | Entity / AR                       | `userId`           | Credential/profile state, authenticated identity                        |
+| `Student`        | Entity / AR                       | `studentId` (MSSV) | Student existence and immutable record ID                               |
+| `TuitionInvoice` | Entity / AR                       | `invoiceId`        | Full payable amount, `UNPAID/PAID`, at most one successful payment      |
+| `Wallet`         | Entity / AR                       | `walletId`         | Nonnegative available balance, specific owner                           |
+| `Payment`        | Entity / AR                       | `paymentId`        | One payer, one target invoice, amount snapshot, valid state transitions |
+| `OtpChallenge`   | Entity (may belong to Payment AR) | `challengeId`      | One payment binding, expiry, attempt policy, one-time successful use    |
+| `LedgerEntry`    | Immutable record/entity           | `ledgerEntryId`    | Exactly one debit per successful payment; durable audit                 |
+| `FundsHold`      | Entity                            | `paymentId`        | One reservation with terminal capture or release                        |
+| `OutboxEvent`    | Integration persistence record    | `eventId`          | Durable publish intent, versioned payload                               |
 
-Modeling an OTP challenge *inside* Payment or as a separate aggregate is an implementation decision. Whichever is chosen, verification and settlement must be atomic where required.
+Modeling an OTP challenge _inside_ Payment or as a separate aggregate is an implementation decision. Whichever is chosen, verification and settlement must be atomic where required.
 
 The Banking authorization slice models challenge state inside the `Payment` aggregate. The command handler tells it to verify the OTP using the match result and PostgreSQL time obtained after locking. The authorization Unit of Work commits the aggregate changes, idempotency response, and revalidation work together. Post-authorization revalidation tells `Payment` to check the current University obligation against the pinned tuition terms. The Banking reservation transaction still enforces the obligation guard and conditional balance update.
 
@@ -29,7 +29,7 @@ The Banking authorization slice models challenge state inside the `Payment` aggr
 **Priority VOs:**
 
 - `Money`: integer VND amount and currency identity; exact comparison/arithmetic; no float.
-- `StudentId`: MSSV normalization/validation; actual format to be confirmed.
+- `StudentId`: MSSV validation (`1..64` non-whitespace characters), trimmed and normalized to uppercase for comparisons and lookups.
 - `EmailAddress`: normalized email with validation (careful about lowercasing local parts; define policy).
 - `AccountNumber`: only if account number format has business meaning; otherwise use typed `WalletId`.
 - `IdempotencyKey`: bounded-length nonempty key associated with authenticated payer + request fingerprint.
@@ -40,20 +40,20 @@ The Banking authorization slice models challenge state inside the `Payment` aggr
 
 ## 5. Application use-case catalog (CQRS)
 
-| Command | Target | Business responsibility |
-|---|---|---|
-| `LoginCommand` | Banking | Authenticate credentials and create an access token through a dedicated application command handler. |
-| `InitiateTuitionPaymentCommand` | Banking | Validate authenticated payer + authoritative invoice, idempotent create payment and OTP issuance intent. |
-| `VerifyPaymentOtpCommand` | Banking | Consume OTP, authorize durable processing and return the status URL. This is **one use case**, not nested independently committed command handlers. |
+| Command                         | Target  | Business responsibility                                                                                                                             |
+| ------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LoginCommand`                  | Banking | Authenticate credentials and create an access token through a dedicated application command handler.                                                |
+| `InitiateTuitionPaymentCommand` | Banking | Validate authenticated payer + authoritative invoice, idempotent create payment and OTP issuance intent.                                            |
+| `VerifyPaymentOtpCommand`       | Banking | Consume OTP, authorize durable processing and return the status URL. This is **one use case**, not nested independently committed command handlers. |
 
-| Query | Target | Business responsibility |
-|---|---|---|
-| `GetMyProfileQuery` | Banking | Read identity/contact details. |
-| `GetStudentQuery` | University Tuition | MSSV lookup. |
-| `GetTuitionInvoiceQuery` | University Tuition | Canonical unpaid/paid invoice and amount. |
-| `GetWalletBalanceQuery` | Banking | Current available balance for authenticated payer. |
-| `GetPaymentQuery` | Banking | Authoritative final/pending state. |
-| `ListMyPaymentsQuery` | Banking | Authorized history. |
+| Query                    | Target             | Business responsibility                            |
+| ------------------------ | ------------------ | -------------------------------------------------- |
+| `GetMyProfileQuery`      | Banking            | Read identity/contact details.                     |
+| `GetStudentQuery`        | University Tuition | MSSV lookup.                                       |
+| `GetTuitionInvoiceQuery` | University Tuition | Canonical unpaid/paid invoice and amount.          |
+| `GetWalletBalanceQuery`  | Banking            | Current available balance for authenticated payer. |
+| `GetPaymentQuery`        | Banking            | Authoritative final/pending state.                 |
+| `ListMyPaymentsQuery`    | Banking            | Authorized history.                                |
 
 Optional commands such as provision invoice/seed users are **internal setup workflows**, not necessarily public endpoints. Banking work handlers coordinate holds, capture and release. University owns admission, acceptance and closure. Each transition uses a local Unit of Work.
 
@@ -61,8 +61,7 @@ Optional commands such as provision invoice/seed users are **internal setup work
 
 ```typescript
 export type PaymentEligibility =
-  | { ok: true }
-  | { ok: false; code: 'INVOICE_PAID' | 'INVALID_AMOUNT' | 'INSUFFICIENT_FUNDS' };
+  { ok: true } | { ok: false; code: 'INVOICE_PAID' | 'INVALID_AMOUNT' | 'INSUFFICIENT_FUNDS' };
 
 export function evaluatePaymentEligibility(input: {
   invoiceUnpaid: boolean;
@@ -93,7 +92,7 @@ presentation/transport  -> application/use cases -> domain
             -------> infrastructure adapters ----+
 ```
 
-This arrow represents *code dependency*, not runtime control flow. Infrastructure implements interfaces that application/domain declare. NestJS composition root wires it together; domain never imports `@nestjs/*`.
+This arrow represents _code dependency_, not runtime control flow. Infrastructure implements interfaces that application/domain declare. NestJS composition root wires it together; domain never imports `@nestjs/*`.
 
 ## 9. Testing by layer
 

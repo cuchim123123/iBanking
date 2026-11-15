@@ -24,6 +24,12 @@ function resolveCorrelationId(request: HttpErrorRequest | undefined): string {
   return randomUUID();
 }
 
+const DOMAIN_ERROR_NAMES = new Set([
+  'DomainInvariantViolation',
+  'TuitionLookupDomainViolation',
+  'CustomerDomainViolation',
+]);
+
 @Catch()
 export class ApiErrorFilter implements ExceptionFilter {
   constructor(private readonly shape: 'nested' | 'flat' = 'nested') {}
@@ -56,7 +62,7 @@ export class ApiErrorFilter implements ExceptionFilter {
       ) {
         message = details.message;
       }
-    } else if (error instanceof Error && error.name === 'DomainInvariantViolation') {
+    } else if (error instanceof Error && DOMAIN_ERROR_NAMES.has(error.name)) {
       status = 422;
       code = 'DOMAIN_INVARIANT_VIOLATION';
       message = error.message;

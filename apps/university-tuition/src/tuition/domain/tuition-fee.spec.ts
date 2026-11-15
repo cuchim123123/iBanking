@@ -14,9 +14,14 @@ describe('TuitionFee Value Object (University Domain)', () => {
     expect(f1.toString()).toBe('12000000');
   });
 
-  it('rejects negative numbers and invalid formats', () => {
+  it('rejects zero, negative numbers, unsafe integers, leading zeros, and invalid formats', () => {
+    expect(() => TuitionFee.from(0n)).toThrow(DomainInvariantViolation);
+    expect(() => TuitionFee.from(0)).toThrow(DomainInvariantViolation);
+    expect(() => TuitionFee.from('0')).toThrow(DomainInvariantViolation);
+    expect(() => TuitionFee.from('0100')).toThrow(DomainInvariantViolation);
     expect(() => TuitionFee.from(-500n)).toThrow(DomainInvariantViolation);
     expect(() => TuitionFee.from(10.5)).toThrow(DomainInvariantViolation);
+    expect(() => TuitionFee.from(Number.MAX_SAFE_INTEGER + 1)).toThrow(DomainInvariantViolation);
     expect(() => TuitionFee.from('invalid')).toThrow(DomainInvariantViolation);
   });
 
