@@ -1,0 +1,113 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../../node_modules/@prisma/client-tuition"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model StudentSnapshot {
+  mssv             String   @id
+  fullName         String   @map("full_name")
+  faculty          String   @default("General Studies")
+  enrollmentStatus String   @default("ACTIVE") @map("enrollment_status")
+  studentVersion   BigInt   @default(1) @map("student_version")
+  updatedAt        DateTime @default(now()) @map("updated_at") @db.Timestamptz
+
+  @@map("student_snapshots")
+}
+
+model Obligation {
+  id             String      @id @db.Uuid
+  mssv           String      @unique
+  amountVnd      BigInt      @map("amount_vnd")
+  version        String
+  status         String
+  tuitionVersion BigInt      @default(1) @map("tuition_version")
+  updatedAt      DateTime    @default(now()) @map("updated_at") @db.Timestamptz
+  settlement     Settlement?
+
+  @@map("obligations")
+}
+
+model ConfirmationOperation {
+  bankId          String      @map("bank_id")
+  paymentId       String      @map("payment_id") @db.Uuid
+  fingerprint     String
+  acceptUntil     DateTime    @map("accept_until") @db.Timestamptz
+  requestEnvelope Json        @map("request_envelope")
+  outcome         String
+  result          Json?
+  exportPosition  BigInt?     @map("export_position")
+  settlement      Settlement?
+  workItems       Work[]
+
+  @@id([bankId, paymentId])
+  @@map("confirmation_operations")
+}
+
+model Settlement {
+  id                    String                @id @db.Uuid
+  obligationId          String                @unique @map("obligation_id") @db.Uuid
+  obligation            Obligation            @relation(fields: [obligationId], references: [id])
+  bankId                String                @map("bank_id")
+  paymentId             String                @map("payment_id") @db.Uuid
+  confirmationOperation ConfirmationOperation @relation(fields: [bankId, paymentId], references: [bankId, paymentId])
+  acceptedAt            DateTime              @map("accepted_at") @db.Timestamptz
+
+  @@unique([bankId, paymentId])
+  @@map("settlements")
+}
+
+model Work {
+  id                    String                @id @db.Uuid
+  bankId                String                @map("bank_id")
+  paymentId             String                @map("payment_id") @db.Uuid
+  confirmationOperation ConfirmationOperation @relation(fields: [bankId, paymentId], references: [bankId, paymentId])
+  operation             String
+  status                String                @default("PENDING")
+  attempts              Int                   @default(0)
+  nextAttemptAt         DateTime              @default(now()) @map("next_attempt_at") @db.Timestamptz
+  leaseUntil            DateTime?             @map("lease_until") @db.Timestamptz
+  claimToken            String?               @map("claim_token") @db.Uuid
+  workRedrives          WorkRedrive[]
+
+  @@unique([bankId, paymentId, operation])
+  @@map("work")
+}
+
+model WorkRedrive {
+  id               String   @id @db.Uuid
+  workId           String   @map("work_id") @db.Uuid
+  work             Work     @relation(fields: [workId], references: [id])
+  actor            String
+  reason           String
+  previousAttempts Int      @map("previous_attempts")
+  recordedAt       DateTime @default(now()) @map("recorded_at") @db.Timestamptz
+
+  @@map("work_redrives")
+}
+
+model TuitionOutboxEvent {
+  id               String   @id @db.Uuid
+  aggregateType    String   @map("aggregate_type")
+  aggregateId      String   @map("aggregate_id") @db.Uuid
+  aggregateVersion BigInt   @map("aggregate_version")
+  eventType        String   @map("event_type")
+  topic            String
+  partitionKey     String   @map("partition_key")
+  payload          Json
+  occurredAt       DateTime @default(now()) @map("occurred_at") @db.Timestamptz
+
+  @@unique([aggregateType, aggregateId, aggregateVersion, eventType])
+  @@map("outbox_events")
+}
+
+model DebeziumHeartbeat {
+  id Int      @id
+  ts DateTime @default(now()) @db.Timestamptz
+
+  @@map("debezium_heartbeat")
+}
