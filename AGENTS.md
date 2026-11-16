@@ -17,6 +17,7 @@
 ## 1. Architectural & Engineering Principles
 
 ### Clean / Hexagonal Architecture (Ports and Adapters)
+
 - **Source-code dependencies point inward**:
   ```
   Interfaces (HTTP Controllers, CLI)  ──► Application (Commands/Queries/Ports) ──► Domain (Entities/VOs)
@@ -30,6 +31,7 @@
 - **Infrastructure Adapters**: Implement application ports (e.g., `PrismaPaymentRepository` implements `PaymentRepositoryPort`). No business logic or state transitions belong in infrastructure adapters.
 
 ### Rich Domain-Driven Design (DDD) & "Tell, Don't Ask"
+
 - **Pure Domain**: Zero framework dependencies (`@nestjs/*`, Prisma, ORM decorators, HTTP libraries, I/O). Domain code is pure, deterministic TypeScript.
 - **Entities & Aggregates**:
   - Private constructors.
@@ -45,12 +47,14 @@
 - **No Domain Logic in Database Stored Procedures**: Core financial invariants, ledger postings, and state rules belong in the pure Domain and Application layers, not in PL/pgSQL functions.
 
 ### CQRS (Command Query Responsibility Segregation)
+
 - Separate Command Handlers from Query Handlers at the code level.
 - **Commands**: Coordinate state mutation via rich domain aggregates through `UnitOfWorkPort`.
 - **Queries**: Read directly from read DAOs returning optimized Read DTOs. Financial reads use the authoritative PostgreSQL database.
 - Code-level CQRS on the same financial database; no unnecessary event sourcing or extra read-replica databases.
 
 ### SOLID Principles
+
 - **SRP (Single Responsibility)**: One class/module has one reason to change. No monolithic God-classes (`SettlementStore` doing locks, outbox, stored procs, and HTTP parsing is an anti-pattern).
 - **OCP (Open/Closed)**: Extend via interfaces, polymorphic handlers, or strategy patterns without mutating stable core logic.
 - **LSP (Liskov Substitution)**: Adapters strictly satisfy port contracts; in-memory test adapters must behave identically to Prisma production adapters.
@@ -58,6 +62,7 @@
 - **DIP (Dependency Inversion)**: Application defines ports; infrastructure implements them. Inject dependencies using NestJS tokens (`@Inject(PORT_TOKEN)`).
 
 ### Configuration & Environment Management
+
 - **Never call `process.env` directly** in application or domain code.
 - Parse and validate environment variables at bootstrap using **Zod**.
 - Inject typed configuration via NestJS DI (`AppConfigService` or `SERVICE_CONFIG`).

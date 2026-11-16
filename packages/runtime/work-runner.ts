@@ -4,7 +4,7 @@ import {
   type BeforeApplicationShutdown,
   type OnApplicationBootstrap,
 } from '@nestjs/common';
-import type { ServiceConfig } from './config';
+import type { WorkerServiceConfig } from './config';
 import { Postgres } from './postgres';
 import { RetryLater } from './retry-after';
 
@@ -63,7 +63,7 @@ export function computeNextAttemptDelayMs(
   result: WorkResult | 'error',
   attempts: number,
   hintMs: number,
-  config: Pick<ServiceConfig, 'WORK_INQUIRY_MS' | 'WORK_POLL_MS' | 'WORK_MAX_RETRY_AFTER_MS'>,
+  config: Pick<WorkerServiceConfig, 'WORK_INQUIRY_MS' | 'WORK_POLL_MS' | 'WORK_MAX_RETRY_AFTER_MS'>,
   jitterRandom = Math.random(),
 ): number {
   const backoff =
@@ -85,10 +85,11 @@ export class WorkRunner implements OnApplicationBootstrap, BeforeApplicationShut
 
   constructor(
     private readonly db: Postgres,
-    private readonly config: ServiceConfig,
+    private readonly config: WorkerServiceConfig,
     private readonly table: WorkTable,
     private readonly operations: string[],
     private readonly handle: (item: WorkItem) => Promise<WorkResult>,
+    private readonly pollIntervalMs?: number,
   ) {
     this.queries = TABLE_SQL[table];
   }
@@ -113,7 +114,7 @@ export class WorkRunner implements OnApplicationBootstrap, BeforeApplicationShut
 
   private schedule(): void {
     if (this.stopping) return;
-    const delay = this.wakeRequested ? 0 : this.config.WORK_POLL_MS;
+    const delay = this.wakeRequested ? 0 : (this.pollIntervalMs ?? this.config.WORK_POLL_MS);
     this.wakeRequested = false;
     this.timer = setTimeout(() => this.runCycle(), delay);
   }
@@ -123,7 +124,11 @@ export class WorkRunner implements OnApplicationBootstrap, BeforeApplicationShut
     this.pollLoopActive = true;
     this.wakeRequested = false;
     this.active = this.processNext()
-      .then(() => undefined)
+      .then((didWork) => {
+        if (didWork) {
+          this.wakeRequested = true;
+        }
+      })
       .catch(() => {
         this.logger.warn('Work queue poll failed for ' + this.operations.join(', '));
       })

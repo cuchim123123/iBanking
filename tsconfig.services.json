@@ -6,7 +6,8 @@
   },
   "include": [
     "apps/banking/src/**/*.ts",
-    "apps/university-tuition/src/**/*.ts",
+    "apps/tuition/src/**/*.ts",
+    "apps/student-management/src/**/*.ts",
     "packages/runtime/**/*.ts",
     "packages/contracts/**/*.ts"
   ]

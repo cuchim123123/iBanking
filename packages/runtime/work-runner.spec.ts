@@ -1,16 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ServiceConfig } from './config';
+import type { WorkerServiceConfig } from './config';
 import type { Postgres } from './postgres';
 import { RetryLater } from './retry-after';
 import { WorkRunner, computeNextAttemptDelayMs, type WorkItem } from './work-runner';
 
-const config: ServiceConfig = {
+const config: WorkerServiceConfig = {
   PORT: 3101,
   DATABASE_URL: 'postgresql://user:pass@localhost:5432/db',
   DATABASE_TIMEOUT_MS: 2000,
+  DATABASE_POOL_MAX: 10,
+  DATABASE_POOL_IDLE_TIMEOUT_MS: 30_000,
+  PRISMA_POOL_MAX: 5,
   PARTNER_BANK_ID: 'BANK_TDTU',
   BANK_PARTNER_TOKEN: 'test-bank-partner-token-long-enough',
-  UNIVERSITY_CALLBACK_TOKEN: 'test-callback-token-long-enough',
+  TUITION_CALLBACK_TOKEN: 'test-callback-token-long-enough',
   WORK_POLL_MS: 100,
   WORK_LEASE_MS: 30000,
   WORK_ATTEMPT_LIMIT: 3,

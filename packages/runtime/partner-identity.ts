@@ -8,8 +8,18 @@ export function validPartnerToken(header: string | undefined, secret: string): b
 }
 
 export function submissionFingerprint(bankId: string, paymentId: string, body: Submission): string {
-  return createHash('sha256').update(JSON.stringify([
-    'tuition-submission-v1', bankId, paymentId.toLowerCase(), body.obligationId,
-    body.expectedVersion, body.amountVnd, body.currency, body.acceptUntil,
-  ])).digest('hex');
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        'tuition-submission-v1',
+        bankId,
+        paymentId.toLowerCase(),
+        body.obligationId,
+        body.expectedVersion,
+        body.amountVnd,
+        body.currency,
+        body.acceptUntil,
+      ]),
+    )
+    .digest('hex');
 }

@@ -6,14 +6,11 @@ const config: ServiceConfig = {
   PORT: 3102,
   DATABASE_URL: 'postgresql://user:pass@localhost:5432/university',
   DATABASE_TIMEOUT_MS: 2000,
+  DATABASE_POOL_MAX: 10,
+  DATABASE_POOL_IDLE_TIMEOUT_MS: 30_000,
+  PRISMA_POOL_MAX: 5,
   PARTNER_BANK_ID: 'BANK_TDTU',
   BANK_PARTNER_TOKEN: 'test-bank-partner-token-long-enough',
-  UNIVERSITY_CALLBACK_TOKEN: 'test-callback-token-long-enough',
-  WORK_POLL_MS: 100,
-  WORK_LEASE_MS: 30000,
-  WORK_ATTEMPT_LIMIT: 5,
-  WORK_INQUIRY_MS: 300,
-  WORK_MAX_RETRY_AFTER_MS: 1500,
 };
 
 describe('runOperations CLI argument guard', () => {

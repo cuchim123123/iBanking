@@ -6,10 +6,10 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "prisma:generate": "prisma generate --schema apps/banking/prisma/schema.prisma && prisma generate --schema apps/university-tuition/prisma/schema.prisma",
+    "prisma:generate": "prisma generate --schema apps/banking/prisma/schema.prisma && prisma generate --schema apps/tuition/prisma/schema.prisma && prisma generate --schema apps/student-management/prisma/schema.prisma",
     "build": "pnpm prisma:generate && pnpm build:services && pnpm --filter @ibanking/web build",
-    "build:services": "tsc -b apps/banking/tsconfig.build.json apps/university-tuition/tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.services.json --noEmit && pnpm --filter @ibanking/banking typecheck && pnpm --filter @ibanking/university-tuition typecheck && pnpm --filter @ibanking/web typecheck",
+    "build:services": "tsc -b apps/banking/tsconfig.build.json apps/tuition/tsconfig.build.json apps/student-management/tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.services.json --noEmit && pnpm --filter @ibanking/banking typecheck && pnpm --filter @ibanking/tuition typecheck && pnpm --filter @ibanking/student-management typecheck && pnpm --filter @ibanking/web typecheck",
     "seed:local": "node scripts/seed-local.mjs",
     "lint": "eslint .",
     "format": "prettier --write \"**/*.{ts,tsx,json,md}\"",
@@ -21,6 +21,7 @@
     "test:settlement": "node --test tests/settlement.test.mjs",
     "test:operations": "node --test tests/operations.test.mjs",
     "test:e2e": "node --test tests/e2e.test.mjs",
+    "ops:rebuild-read-model": "node dist/apps/banking/src/rebuild-read-model.js",
     "prepare": "node -e \"if (!process.env.CI && require('fs').existsSync('.git') && require('fs').existsSync('node_modules/.bin/husky')) require('child_process').execSync('pnpm exec husky', { stdio: 'inherit' })\""
   },
   "lint-staged": {
@@ -40,6 +41,8 @@
     "@nestjs/jwt": "^11.0.2",
     "@nestjs/platform-express": "^11",
     "@prisma/client": "6.4.1",
+    "@confluentinc/kafka-javascript": "^1.11.0",
+    "mongodb": "^7.9.0",
     "nodemailer": "^7.0.13",
     "pg": "^8",
     "reflect-metadata": "^0.2",

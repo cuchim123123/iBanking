@@ -79,4 +79,42 @@ describe('ApiErrorFilter correlation ID propagation', () => {
       });
     }
   });
+
+  it('maps database timeouts and transient connectivity outages cleanly to HTTP 503', () => {
+    const filter = new ApiErrorFilter('nested');
+    const timeoutRun = hostWith({ 'x-request-id': 'req-timeout-1' });
+    filter.catch(
+      Object.assign(new Error('canceling statement due to statement timeout'), {
+        code: 'P2010',
+        meta: { code: '57014' },
+      }),
+      timeoutRun.host,
+    );
+    expect(timeoutRun.getResult()).toEqual({
+      statusCode: 503,
+      body: {
+        error: {
+          code: 'DATABASE_TIMEOUT',
+          message: 'Database request timed out',
+          correlationId: 'req-timeout-1',
+        },
+      },
+    });
+
+    const outageRun = hostWith({ 'x-request-id': 'req-down-2' });
+    filter.catch(
+      Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }),
+      outageRun.host,
+    );
+    expect(outageRun.getResult()).toEqual({
+      statusCode: 503,
+      body: {
+        error: {
+          code: 'DEPENDENCY_UNAVAILABLE',
+          message: 'Database temporarily unavailable',
+          correlationId: 'req-down-2',
+        },
+      },
+    });
+  });
 });

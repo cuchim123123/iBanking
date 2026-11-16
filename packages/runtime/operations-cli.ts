@@ -10,7 +10,15 @@ const actor = z.string().trim().min(1).max(100);
 const commands = z.union([
   z.tuple([z.literal('status')]),
   z.tuple([z.literal('redrive'), z.uuid(), actor, z.string().trim().min(1).max(500)]),
-  z.tuple([z.literal('reconcile'), actor, z.string().regex(/^[A-Za-z0-9_-]+$/).max(512).optional()]),
+  z.tuple([
+    z.literal('reconcile'),
+    actor,
+    z
+      .string()
+      .regex(/^[A-Za-z0-9_-]+$/)
+      .max(512)
+      .optional(),
+  ]),
 ]);
 
 export interface BankingOperations {
@@ -18,17 +26,23 @@ export interface BankingOperations {
   reconcile(actor: string, cursor: string | null): Promise<object>;
 }
 
-export async function runOperations(config: ServiceConfig, table: 'outbox' | 'work',
-  banking?: (db: Postgres) => BankingOperations): Promise<void> {
+export async function runOperations(
+  config: ServiceConfig,
+  table: 'outbox' | 'work',
+  banking?: (db: Postgres) => BankingOperations,
+): Promise<void> {
   const parsed = commands.safeParse(process.argv.slice(2));
   if (!parsed.success || (parsed.data[0] === 'reconcile' && !banking)) {
-    console.error('Use status, redrive <work-id> <actor> <reason>' +
-      (banking ? ', or reconcile <actor> [cursor]' : ''));
+    console.error(
+      'Use status, redrive <work-id> <actor> <reason>' +
+        (banking ? ', or reconcile <actor> [cursor]' : ''),
+    );
     process.exitCode = 1;
     return;
   }
   const app = await NestFactory.createApplicationContext(RuntimeModule.register(config), {
-    logger: ['warn', 'error'], abortOnError: false,
+    logger: ['warn', 'error'],
+    abortOnError: false,
   });
   try {
     const db = app.get(Postgres);
@@ -36,7 +50,9 @@ export async function runOperations(config: ServiceConfig, table: 'outbox' | 'wo
     const operations = banking?.(db);
     const [command, first, second, third] = parsed.data;
     if (command === 'status') {
-      console.log(JSON.stringify({ stalled: await work.stalled(), ...await operations?.status() }));
+      console.log(
+        JSON.stringify({ stalled: await work.stalled(), ...(await operations?.status()) }),
+      );
     } else if (command === 'redrive') {
       if (await work.redrive(first, second, third)) {
         console.log(JSON.stringify({ workId: first, rescheduled: true }));

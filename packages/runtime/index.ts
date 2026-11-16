@@ -1,4 +1,5 @@
 export * from './config';
+export * from './db-errors';
 export * from './postgres';
 export * from './bootstrap';
 export * from './runtime.module';
@@ -10,3 +11,5 @@ export * from './work-runner';
 export * from './work-operations';
 export * from './operations-cli';
 export * from './zod-validation.pipe';
+export * from './admin-auth.guard';
+export * from './kafka';

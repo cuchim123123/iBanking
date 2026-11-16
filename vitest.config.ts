@@ -40,7 +40,8 @@ export default defineConfig({
           environment: 'node',
           include: [
             'apps/banking/src/**/*.spec.ts',
-            'apps/university-tuition/src/**/*.spec.ts',
+            'apps/tuition/src/**/*.spec.ts',
+            'apps/student-management/src/**/*.spec.ts',
             'packages/**/*.spec.ts',
             'tests/**/*.spec.ts',
           ],

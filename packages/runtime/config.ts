@@ -1,52 +1,141 @@
 import { z } from 'zod';
 
-export const serviceSchema = z.object({
+export const baseServiceSchema = z.object({
   PARTNER_BANK_ID: z.string().regex(/^[A-Za-z0-9_-]+$/),
-  UNIVERSITY_CALLBACK_TOKEN: z.string().min(32).regex(/^[A-Za-z0-9._~-]+$/),
+  BANK_PARTNER_TOKEN: z
+    .string()
+    .min(32)
+    .regex(/^[A-Za-z0-9._~-]+$/),
+  PORT: z.coerce.number().int().min(1).max(65_535),
+  DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+  DATABASE_TIMEOUT_MS: z.coerce.number().int().positive(),
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+  DATABASE_POOL_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(300_000).default(30_000),
+  PRISMA_POOL_MAX: z.coerce.number().int().min(1).max(100).default(5),
+  ADMIN_API_TOKEN: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z
+      .string()
+      .min(32)
+      .regex(/^[A-Za-z0-9._~-]+$/)
+      .optional(),
+  ),
+});
+
+export const workerServiceSchema = baseServiceSchema.extend({
+  TUITION_CALLBACK_TOKEN: z
+    .string()
+    .min(32)
+    .regex(/^[A-Za-z0-9._~-]+$/),
   WORK_POLL_MS: z.coerce.number().int().min(10).max(60_000),
   WORK_LEASE_MS: z.coerce.number().int().positive(),
   WORK_ATTEMPT_LIMIT: z.coerce.number().int().positive(),
   WORK_INQUIRY_MS: z.coerce.number().int().positive(),
   WORK_MAX_RETRY_AFTER_MS: z.coerce.number().int().min(1000).max(900_000).default(60_000),
-  BANK_PARTNER_TOKEN: z.string().min(32).regex(/^[A-Za-z0-9._~-]+$/),
-  PORT: z.coerce.number().int().min(1).max(65_535),
-  DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
-  DATABASE_TIMEOUT_MS: z.coerce.number().int().positive(),
 });
 
-const bankingSchema = serviceSchema.extend({
-  UNIVERSITY_WINDOW_SECONDS: z.coerce.number().int().positive(),
-  OTP_HMAC_KEY: z.string().min(32),
-  OTP_TTL_SECONDS: z.coerce.number().int().min(1).max(300),
-  OTP_ATTEMPT_LIMIT: z.coerce.number().int().min(1).max(10),
-  OTP_ISSUANCE_LIMIT: z.coerce.number().int().positive(),
-  OTP_ISSUANCE_WINDOW_SECONDS: z.coerce.number().int().positive(),
-  SMTP_HOST: z.string().min(1),
-  SMTP_PORT: z.coerce.number().int().min(1).max(65_535),
-  SMTP_TIMEOUT_MS: z.coerce.number().int().positive(),
-  SMTP_FROM: z.email(),
-  JWT_SECRET: z.string().min(32),
-  ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive(),
-  UNIVERSITY_BASE_URL: z.url({ protocol: /^https?$/ }),
-  UNIVERSITY_TIMEOUT_MS: z.coerce.number().int().positive(),
-});
+export const serviceSchema = workerServiceSchema;
 
-const universitySchema = serviceSchema.extend({
+const bankingSchema = workerServiceSchema
+  .extend({
+    TUITION_WINDOW_SECONDS: z.coerce.number().int().positive(),
+    OTP_HMAC_KEY: z.string().min(32),
+    OTP_TTL_SECONDS: z.coerce.number().int().min(1).max(300),
+    OTP_ATTEMPT_LIMIT: z.coerce.number().int().min(1).max(10),
+    OTP_ISSUANCE_LIMIT: z.coerce.number().int().positive(),
+    OTP_ISSUANCE_WINDOW_SECONDS: z.coerce.number().int().positive(),
+    SMTP_HOST: z.string().min(1),
+    SMTP_PORT: z.coerce.number().int().min(1).max(65_535),
+    SMTP_TIMEOUT_MS: z.coerce.number().int().positive(),
+    SMTP_FROM: z.email(),
+    JWT_SECRET: z.string().min(32),
+    ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive(),
+    TUITION_BASE_URL: z.url({ protocol: /^https?$/ }),
+    TUITION_TIMEOUT_MS: z.coerce.number().int().positive(),
+    MONGO_READ_URI: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z
+        .string()
+        .regex(/^mongodb(\+srv)?:\/\//)
+        .optional(),
+    ),
+    MONGO_READ_DB_NAME: z.string().trim().min(1).default('banking_read'),
+    STUDENT_BASE_URL: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.url({ protocol: /^https?$/ }).optional(),
+    ),
+    WORK_SWEEP_MS: z.coerce.number().int().min(100).max(60_000).default(5_000),
+    SETTLEMENT_TRANSPORT_MODE: z.enum(['pg', 'kafka']).default('pg'),
+    KAFKA_BROKERS: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().min(1).optional(),
+    ),
+    KAFKA_CLIENT_ID: z.string().min(1).default('ibanking-banking'),
+    BANKING_WORKERS_MODE: z.enum(['inline', 'external']).default('inline'),
+    EMAIL_TRANSPORT_MODE: z.enum(['legacy', 'kafka']).default('legacy'),
+    READ_MODEL_MODE: z.enum(['write', 'shadow', 'read_with_watermark_fallback']).default('write'),
+    EMAIL_RETRY_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(20).default(5),
+    EMAIL_RETRY_15S_MS: z.coerce.number().int().positive().default(15_000),
+    EMAIL_RETRY_60S_MS: z.coerce.number().int().positive().default(60_000),
+  })
+  .superRefine((cfg, ctx) => {
+    if (cfg.READ_MODEL_MODE !== 'write' && !cfg.MONGO_READ_URI) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['MONGO_READ_URI'],
+        message: 'MONGO_READ_URI is required when READ_MODEL_MODE is not write',
+      });
+    }
+    if (
+      (cfg.EMAIL_TRANSPORT_MODE === 'kafka' || cfg.SETTLEMENT_TRANSPORT_MODE === 'kafka') &&
+      parseKafkaBrokers(cfg.KAFKA_BROKERS).length === 0
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['KAFKA_BROKERS'],
+        message:
+          'KAFKA_BROKERS is required when EMAIL_TRANSPORT_MODE or SETTLEMENT_TRANSPORT_MODE is kafka',
+      });
+    }
+  });
+
+export function parseKafkaBrokers(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+const tuitionSchema = workerServiceSchema.extend({
   BANKING_BASE_URL: z.url({ protocol: /^https?$/ }),
   PARTNER_HTTP_TIMEOUT_MS: z.coerce.number().int().positive(),
-  UNIVERSITY_MAX_WINDOW_SECONDS: z.coerce.number().int().positive(),
+  TUITION_MAX_WINDOW_SECONDS: z.coerce.number().int().positive(),
+  STUDENT_BASE_URL: z.url({ protocol: /^https?$/ }),
+  STUDENT_TIMEOUT_MS: z.coerce.number().int().positive().default(2_000),
+  KAFKA_BROKERS: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().min(1).optional(),
+  ),
+  KAFKA_CLIENT_ID: z.string().min(1).default('ibanking-tuition'),
 });
 
-export type UniversityConfig = z.infer<typeof universitySchema>;
-export type ServiceConfig = z.infer<typeof serviceSchema>;
+const studentSchema = baseServiceSchema;
+
+export type TuitionConfig = z.infer<typeof tuitionSchema>;
+export type StudentConfig = z.infer<typeof studentSchema>;
+export type WorkerServiceConfig = z.infer<typeof workerServiceSchema>;
+export type ServiceConfig = z.infer<typeof baseServiceSchema>;
 export type BankingConfig = z.infer<typeof bankingSchema>;
 
 export const SERVICE_CONFIG = Symbol('SERVICE_CONFIG');
 
 export function loadConfig(role: 'banking', env?: NodeJS.ProcessEnv): BankingConfig;
-export function loadConfig(role: 'university', env?: NodeJS.ProcessEnv): UniversityConfig;
-export function loadConfig(role: 'banking' | 'university', env = process.env) {
-  const schema = role === 'banking' ? bankingSchema : universitySchema;
+export function loadConfig(role: 'tuition', env?: NodeJS.ProcessEnv): TuitionConfig;
+export function loadConfig(role: 'student', env?: NodeJS.ProcessEnv): StudentConfig;
+export function loadConfig(role: 'banking' | 'tuition' | 'student', env = process.env) {
+  const schema =
+    role === 'banking' ? bankingSchema : role === 'tuition' ? tuitionSchema : studentSchema;
   const result = schema.safeParse(env);
   if (!result.success) {
     const fields = result.error.issues.map((issue) => issue.path.join('.'));

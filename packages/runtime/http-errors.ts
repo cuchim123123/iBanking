@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { ArgumentsHost, Catch, HttpException, Logger, type ExceptionFilter } from '@nestjs/common';
+import {
+  getDatabaseErrorCode,
+  isDatabaseTimeoutError,
+  isTransientDatabaseError,
+} from './db-errors';
 
 export function apiError(status: number, code: string, message: string): HttpException {
   return new HttpException({ code, message }, status);
@@ -66,6 +71,22 @@ export class ApiErrorFilter implements ExceptionFilter {
       status = 422;
       code = 'DOMAIN_INVARIANT_VIOLATION';
       message = error.message;
+    } else if (isDatabaseTimeoutError(error)) {
+      status = 503;
+      code = 'DATABASE_TIMEOUT';
+      message = 'Database request timed out';
+      Logger.warn(
+        `Database timeout (${correlationId}, code=${getDatabaseErrorCode(error) ?? 'timeout'})`,
+        'HTTP',
+      );
+    } else if (isTransientDatabaseError(error)) {
+      status = 503;
+      code = 'DEPENDENCY_UNAVAILABLE';
+      message = 'Database temporarily unavailable';
+      Logger.warn(
+        `Database unavailable (${correlationId}, code=${getDatabaseErrorCode(error) ?? 'unknown'})`,
+        'HTTP',
+      );
     } else {
       Logger.error(
         `Unhandled request failure (${correlationId}): ${error instanceof Error ? error.stack : String(error)}`,
