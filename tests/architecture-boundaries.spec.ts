@@ -41,7 +41,8 @@ function rel(filePath: string): string {
 describe('Clean / Hexagonal Architecture fitness boundaries', () => {
   const serviceRoots = [
     path.join(repoRoot, 'apps/banking/src'),
-    path.join(repoRoot, 'apps/university-tuition/src'),
+    path.join(repoRoot, 'apps/tuition/src'),
+    path.join(repoRoot, 'apps/student-management/src'),
   ];
 
   it('keeps domain layers free of frameworks, persistence drivers, and outer layers', () => {
@@ -63,6 +64,7 @@ describe('Clean / Hexagonal Architecture fitness boundaries', () => {
           spec.startsWith('@nestjs/') ||
           spec.startsWith('@prisma/') ||
           spec === 'pg' ||
+          spec === 'mongodb' ||
           spec === 'nodemailer' ||
           spec === 'jsonwebtoken' ||
           spec.startsWith('@ibanking/runtime') ||
@@ -94,6 +96,7 @@ describe('Clean / Hexagonal Architecture fitness boundaries', () => {
           spec.startsWith('@nestjs/') ||
           spec.startsWith('@prisma/') ||
           spec === 'pg' ||
+          spec === 'mongodb' ||
           spec === 'nodemailer' ||
           spec === 'jsonwebtoken' ||
           /(?:^|\/)(infrastructure|presentation|interfaces|database)(?:\/|$)/.test(spec)
@@ -105,27 +108,24 @@ describe('Clean / Hexagonal Architecture fitness boundaries', () => {
     expect(violations).toEqual([]);
   });
 
-  it('enforces bounded context isolation between banking and university-tuition', () => {
-    const bankingFiles = collectFiles(path.join(repoRoot, 'apps/banking/src'), (file) =>
-      file.endsWith('.ts'),
-    );
-    const universityFiles = collectFiles(
-      path.join(repoRoot, 'apps/university-tuition/src'),
-      (file) => file.endsWith('.ts'),
-    );
+  it('enforces bounded context isolation across banking, tuition, and student-management', () => {
+    const contexts = [
+      { name: 'banking', root: path.join(repoRoot, 'apps/banking/src') },
+      { name: 'tuition', root: path.join(repoRoot, 'apps/tuition/src') },
+      { name: 'student-management', root: path.join(repoRoot, 'apps/student-management/src') },
+    ];
 
     const violations: string[] = [];
-    for (const file of bankingFiles) {
-      for (const spec of extractModuleSpecifiers(fs.readFileSync(file, 'utf8'))) {
-        if (spec.includes('apps/university-tuition') || spec.includes('/university-tuition/src')) {
-          violations.push(`${rel(file)} -> ${spec}`);
-        }
-      }
-    }
-    for (const file of universityFiles) {
-      for (const spec of extractModuleSpecifiers(fs.readFileSync(file, 'utf8'))) {
-        if (spec.includes('apps/banking') || spec.includes('/banking/')) {
-          violations.push(`${rel(file)} -> ${spec}`);
+    for (const ctx of contexts) {
+      const files = collectFiles(ctx.root, (file) => file.endsWith('.ts'));
+      const peers = contexts.filter((peer) => peer.name !== ctx.name);
+      for (const file of files) {
+        for (const spec of extractModuleSpecifiers(fs.readFileSync(file, 'utf8'))) {
+          for (const peer of peers) {
+            if (spec.includes(`apps/${peer.name}`) || spec.includes(`/${peer.name}/src`)) {
+              violations.push(`${rel(file)} -> ${spec}`);
+            }
+          }
         }
       }
     }

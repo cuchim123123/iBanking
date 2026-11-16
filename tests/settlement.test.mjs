@@ -21,7 +21,7 @@ import {
 const callbackPath = '/internal/v1/university/tuition-outcomes';
 const worker = readFileSync(new URL('./support/settlement-worker.mjs', import.meta.url), 'utf8');
 const bankDb = 'banking-db';
-const universityDb = 'university-db';
+const tuitionDb = 'tuition-db';
 let partner;
 let faultUrl;
 
@@ -34,7 +34,7 @@ before(() => {
   );
   assert.ok(config.services['settlement-proxy'], 'Load tests/compose.faults.yaml');
   faultUrl = endpoint('settlement-proxy', '/__faults');
-  partner = config.services.university.environment;
+  partner = config.services.tuition.environment;
 });
 
 afterEach(async () => {
@@ -193,7 +193,7 @@ async function assertCapture(payment) {
   );
   assert.equal(
     sql(
-      universityDb,
+      tuitionDb,
       `SELECT o.status || ':' || s.payment_id FROM obligations o
     JOIN settlements s ON s.obligation_id = o.id WHERE o.id = '${payment.invoiceId}'`,
     ),
@@ -230,7 +230,7 @@ for (const scenario of [
     let loser;
     try {
       await withSqlBarrier(
-        universityDb,
+        tuitionDb,
         `SELECT id FROM obligations WHERE id IN (${quotedIds(payments, 'invoiceId')}) ORDER BY id FOR UPDATE;`,
         async () => {
           await withSqlBarrier(
@@ -282,7 +282,7 @@ for (const scenario of [
     assert.equal(state(loser.paymentId), 'FAILED:' + scenario.failure);
     if (scenario.sameAccount) {
       assert.equal(
-        sql(universityDb, `SELECT status FROM obligations WHERE id = '${loser.invoiceId}'`),
+        sql(tuitionDb, `SELECT status FROM obligations WHERE id = '${loser.invoiceId}'`),
         'OPEN',
       );
     } else {
@@ -293,8 +293,8 @@ for (const scenario of [
   });
 }
 
-function requestUniversity(id, body, action = '') {
-  return fetch(endpoint('university', confirmationPath(id) + action), {
+function requestTuition(id, body, action = '') {
+  return fetch(endpoint('tuition', confirmationPath(id) + action), {
     method: body ? 'PUT' : 'GET',
     headers: {
       authorization: 'Bearer ' + partner.BANK_PARTNER_TOKEN,
@@ -330,18 +330,16 @@ test('TC-CON-03 University independently admits two keys but accepts exactly one
   let extra;
   try {
     await withSqlBarrier(
-      universityDb,
+      tuitionDb,
       `SELECT id FROM obligations WHERE id = '${invoiceId}' FOR UPDATE;`,
       async () => {
         submission = envelope(invoiceId, 20_000);
-        extra = runWorker('university', 'DECIDE', ...ids);
+        extra = runWorker('tuition', 'DECIDE', ...ids);
         await Promise.all(
-          ids.map(async (id) =>
-            expectOutcome(await requestUniversity(id, submission), 202, 'QUEUED'),
-          ),
+          ids.map(async (id) => expectOutcome(await requestTuition(id, submission), 202, 'QUEUED')),
         );
         await waitOnLock(
-          universityDb,
+          tuitionDb,
           "query LIKE 'SELECT %FROM obligations WHERE id = $1 FOR UPDATE'",
           2,
         );
@@ -350,15 +348,15 @@ test('TC-CON-03 University independently admits two keys but accepts exactly one
   } finally {
     await extra;
   }
-  const outcomes = await Promise.all(ids.map(async (id) => (await requestUniversity(id)).json()));
+  const outcomes = await Promise.all(ids.map(async (id) => (await requestTuition(id)).json()));
   assert.deepEqual(outcomes.map((result) => result.outcome).sort(), ['ACCEPTED', 'REJECTED']);
   assert.equal(outcomes.find((result) => result.outcome === 'REJECTED').code, 'ALREADY_PAID');
   const replays = await Promise.all(
-    ids.map(async (id) => (await requestUniversity(id, submission)).json()),
+    ids.map(async (id) => (await requestTuition(id, submission)).json()),
   );
   assert.deepEqual(replays, outcomes);
   assert.equal(
-    sql(universityDb, `SELECT count(*) FROM settlements WHERE obligation_id = '${invoiceId}'`),
+    sql(tuitionDb, `SELECT count(*) FROM settlements WHERE obligation_id = '${invoiceId}'`),
     '1',
   );
 });
@@ -366,7 +364,7 @@ test('TC-CON-03 University independently admits two keys but accepts exactly one
 function waitUntilCutoff(submission) {
   return eventually(
     () =>
-      sql(universityDb, `SELECT clock_timestamp() >= '${submission.acceptUntil}'::timestamptz`) ===
+      sql(tuitionDb, `SELECT clock_timestamp() >= '${submission.acceptUntil}'::timestamptz`) ===
       't',
     'University cutoff did not elapse',
   );
@@ -380,81 +378,59 @@ test('early closure leaves a queued operation intact, then closure fences its de
   let submission;
   let closed;
   await withSqlBarrier(
-    universityDb,
+    tuitionDb,
     `SELECT id FROM obligations WHERE id = '${blocker.invoiceId}' FOR UPDATE;`,
     async () => {
       await expectOutcome(
-        await requestUniversity(blockedId, envelope(blocker.invoiceId, 30_000)),
+        await requestTuition(blockedId, envelope(blocker.invoiceId, 30_000)),
         202,
         'QUEUED',
       );
-      await waitOnLock(
-        universityDb,
-        "query LIKE 'SELECT %FROM obligations WHERE id = $1 FOR UPDATE'",
-      );
+      await waitOnLock(tuitionDb, "query LIKE 'SELECT %FROM obligations WHERE id = $1 FOR UPDATE'");
       submission = envelope(invoiceId, 4000);
-      await expectOutcome(await requestUniversity(id, submission), 202, 'QUEUED');
-      const early = await requestUniversity(id, submission, '/closure');
+      await expectOutcome(await requestTuition(id, submission), 202, 'QUEUED');
+      const early = await requestTuition(id, submission, '/closure');
       assert.equal(early.status, 409);
       assert.equal((await early.json()).code, 'TOO_EARLY');
-      await expectOutcome(await requestUniversity(id), 200, 'QUEUED');
+      await expectOutcome(await requestTuition(id), 200, 'QUEUED');
       await waitUntilCutoff(submission);
-      closed = await expectOutcome(
-        await requestUniversity(id, submission, '/closure'),
-        200,
-        'CLOSED',
-      );
+      closed = await expectOutcome(await requestTuition(id, submission, '/closure'), 200, 'CLOSED');
     },
   );
   await eventually(
     () =>
       sql(
-        universityDb,
+        tuitionDb,
         `SELECT status FROM work
     WHERE payment_id = '${id}' AND operation = 'DECIDE'`,
       ) === 'DONE',
     'Delayed decision work did not replay',
   );
-  assert.deepEqual(await (await requestUniversity(id, submission)).json(), closed);
-  assert.equal(
-    sql(universityDb, `SELECT status FROM obligations WHERE id = '${invoiceId}'`),
-    'OPEN',
-  );
-  assert.equal(
-    sql(universityDb, `SELECT count(*) FROM settlements WHERE payment_id = '${id}'`),
-    '0',
-  );
+  assert.deepEqual(await (await requestTuition(id, submission)).json(), closed);
+  assert.equal(sql(tuitionDb, `SELECT status FROM obligations WHERE id = '${invoiceId}'`), 'OPEN');
+  assert.equal(sql(tuitionDb, `SELECT count(*) FROM settlements WHERE payment_id = '${id}'`), '0');
 });
 
 test('University samples the cutoff after waiting for the obligation row', async () => {
   const { invoiceId } = obligationFixture();
   const id = crypto.randomUUID();
   await withSqlBarrier(
-    universityDb,
+    tuitionDb,
     `SELECT id FROM obligations WHERE id = '${invoiceId}' FOR UPDATE;`,
     async () => {
       const submission = envelope(invoiceId, 4000);
-      await expectOutcome(await requestUniversity(id, submission), 202, 'QUEUED');
-      await waitOnLock(
-        universityDb,
-        "query LIKE 'SELECT %FROM obligations WHERE id = $1 FOR UPDATE'",
-      );
+      await expectOutcome(await requestTuition(id, submission), 202, 'QUEUED');
+      await waitOnLock(tuitionDb, "query LIKE 'SELECT %FROM obligations WHERE id = $1 FOR UPDATE'");
       assert.equal(
-        sql(universityDb, `SELECT clock_timestamp() < '${submission.acceptUntil}'::timestamptz`),
+        sql(tuitionDb, `SELECT clock_timestamp() < '${submission.acceptUntil}'::timestamptz`),
         't',
       );
       await waitUntilCutoff(submission);
     },
   );
-  await eventually(async () => (await (await requestUniversity(id)).json()).outcome === 'CLOSED');
-  assert.equal(
-    sql(universityDb, `SELECT status FROM obligations WHERE id = '${invoiceId}'`),
-    'OPEN',
-  );
-  assert.equal(
-    sql(universityDb, `SELECT count(*) FROM settlements WHERE payment_id = '${id}'`),
-    '0',
-  );
+  await eventually(async () => (await (await requestTuition(id)).json()).outcome === 'CLOSED');
+  assert.equal(sql(tuitionDb, `SELECT status FROM obligations WHERE id = '${invoiceId}'`), 'OPEN');
+  assert.equal(sql(tuitionDb, `SELECT count(*) FROM settlements WHERE payment_id = '${id}'`), '0');
 });
 
 for (const rollback of [false, true]) {
@@ -469,21 +445,21 @@ for (const rollback of [false, true]) {
       let submission;
       try {
         // University has already checked its clock and updated PAID when it reaches this blocked insert.
-        await withSqlBarrier(universityDb, 'LOCK TABLE settlements IN SHARE MODE;', async () => {
+        await withSqlBarrier(tuitionDb, 'LOCK TABLE settlements IN SHARE MODE;', async () => {
           submission = envelope(invoiceId, 4500);
-          await expectOutcome(await requestUniversity(id, submission), 202, 'QUEUED');
-          await waitOnLock(universityDb, "query LIKE 'INSERT INTO settlements%'");
+          await expectOutcome(await requestTuition(id, submission), 202, 'QUEUED');
+          await waitOnLock(tuitionDb, "query LIKE 'INSERT INTO settlements%'");
           await waitUntilCutoff(submission);
-          closing = requestUniversity(id, submission, '/closure');
+          closing = requestTuition(id, submission, '/closure');
           closing.catch(() => {});
           await waitOnLock(
-            universityDb,
+            tuitionDb,
             "query LIKE 'SELECT %FROM confirmation_operations WHERE bank_id = $1 AND payment_id = $2 FOR UPDATE'",
           );
           if (rollback) {
             assert.equal(
               sql(
-                universityDb,
+                tuitionDb,
                 `SELECT pg_cancel_backend(pid) FROM pg_stat_activity
             WHERE state = 'active' AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO settlements%'`,
               ),
@@ -493,19 +469,19 @@ for (const rollback of [false, true]) {
         });
         const expected = rollback ? 'CLOSED' : 'ACCEPTED';
         const result = await expectOutcome(await closing, 200, expected);
-        assert.deepEqual(await (await requestUniversity(id)).json(), result);
+        assert.deepEqual(await (await requestTuition(id)).json(), result);
         if (!rollback) assert.ok(result.recordedAt < submission.acceptUntil);
         assert.equal(
-          sql(universityDb, `SELECT status FROM obligations WHERE id = '${invoiceId}'`),
+          sql(tuitionDb, `SELECT status FROM obligations WHERE id = '${invoiceId}'`),
           rollback ? 'OPEN' : 'PAID',
         );
         assert.equal(
-          sql(universityDb, `SELECT count(*) FROM settlements WHERE payment_id = '${id}'`),
+          sql(tuitionDb, `SELECT count(*) FROM settlements WHERE payment_id = '${id}'`),
           rollback ? '0' : '1',
         );
         assert.equal(
           sql(
-            universityDb,
+            tuitionDb,
             `SELECT count(*) FROM work WHERE payment_id = '${id}' AND operation = 'CALLBACK'`,
           ),
           '1',
@@ -562,7 +538,7 @@ test('Banking recovers a committed hold and dispatch permission after dying befo
     assert.ok(original);
     assert.equal(balance(payment.accountId), '1000000:800000');
     stopBanking();
-    assert.equal((await requestUniversity(payment.paymentId)).status, 404);
+    assert.equal((await requestTuition(payment.paymentId)).status, 404);
     assert.equal(state(payment.paymentId), 'AWAITING_UNIVERSITY');
     assert.deepEqual(effects(payment.paymentId), {
       holds: 1,
@@ -597,7 +573,7 @@ test('Banking crash during journal posting rolls back the capture and recovers f
       );
       stopBanking();
       assert.equal(
-        sql(universityDb, `SELECT outcome FROM confirmation_operations WHERE payment_id = '${id}'`),
+        sql(tuitionDb, `SELECT outcome FROM confirmation_operations WHERE payment_id = '${id}'`),
         'ACCEPTED',
       );
       assert.equal(state(id), 'AWAITING_UNIVERSITY');
@@ -610,7 +586,7 @@ test('Banking crash during journal posting rolls back the capture and recovers f
   await assertCapture(payment);
 });
 
-function sendCallback(message, token = partner.UNIVERSITY_CALLBACK_TOKEN) {
+function sendCallback(message, token = partner.TUITION_CALLBACK_TOKEN) {
   return fetch(endpoint('banking', callbackPath), {
     method: 'POST',
     headers: {
@@ -626,7 +602,7 @@ function sendCallback(message, token = partner.UNIVERSITY_CALLBACK_TOKEN) {
 function storedCallback(id) {
   return JSON.parse(
     sql(
-      universityDb,
+      tuitionDb,
       `SELECT json_build_object('eventId', w.id, 'result', o.result)
     FROM work w JOIN confirmation_operations o USING (bank_id, payment_id)
     WHERE w.payment_id = '${id}' AND w.operation = 'CALLBACK'`,
@@ -671,7 +647,7 @@ test('lost 202, lost callback, and lost callback acknowledgment recover without 
   await eventually(
     () =>
       sql(
-        universityDb,
+        tuitionDb,
         `SELECT status FROM work WHERE payment_id = '${id}' AND operation = 'CALLBACK'`,
       ) === 'DONE',
   );
@@ -713,7 +689,7 @@ test('callback and inquiry contend on one capture that survives a crash after th
   await eventually(
     () =>
       sql(
-        universityDb,
+        tuitionDb,
         `SELECT status FROM work WHERE payment_id = '${id}' AND operation = 'CALLBACK'`,
       ) === 'DONE',
   );
@@ -750,7 +726,7 @@ test('a University outage past the cutoff retains funds until authoritative clos
   assert.deepEqual(effects(id), { holds: 1, guards: 1, journals: 0, resolve: 1, receipts: 0 });
   const status = await publicGet(payment.client, payment.client.base.href + '/' + id);
   assert.equal((await status.json()).status, 'PROCESSING');
-  assert.equal((await requestUniversity(id)).status, 404);
+  assert.equal((await requestTuition(id)).status, 404);
 
   await fault(inquiry, 'forward');
   const workId = sql(
@@ -776,7 +752,7 @@ test('a University outage past the cutoff retains funds until authoritative clos
   assert.deepEqual(effects(id), { holds: 1, guards: 0, journals: 0, resolve: 1, receipts: 0 });
   assert.equal(sql(bankDb, `SELECT status FROM holds WHERE payment_id = '${id}'`), 'RELEASED');
   assert.equal(
-    sql(universityDb, `SELECT status FROM obligations WHERE id = '${payment.invoiceId}'`),
+    sql(tuitionDb, `SELECT status FROM obligations WHERE id = '${payment.invoiceId}'`),
     'OPEN',
   );
   const history = await publicGet(payment.client, payment.client.base);

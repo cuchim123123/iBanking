@@ -20,8 +20,12 @@ export function obligationFixture() {
   const invoiceId = crypto.randomUUID();
   const studentId = 'T-' + invoiceId;
   sql(
-    'university-db',
-    `INSERT INTO students (mssv, full_name) VALUES ('${studentId}', 'Payment Test Student');
+    'student-db',
+    `INSERT INTO students (mssv, full_name) VALUES ('${studentId}', 'Payment Test Student')`,
+  );
+  sql(
+    'tuition-db',
+    `INSERT INTO student_snapshots (mssv, full_name) VALUES ('${studentId}', 'Payment Test Student');
     INSERT INTO obligations (id, mssv, amount_vnd, version, status)
     VALUES ('${invoiceId}', '${studentId}', 800000, '1', 'OPEN')`,
   );

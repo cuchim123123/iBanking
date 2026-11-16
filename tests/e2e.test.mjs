@@ -41,7 +41,7 @@ async function readMailpitMessage(gatewayMailpitUrl, id) {
 
 test('full browser UI end-to-end flow through Nginx gateway from login to PAID tuition, ledger, history, and receipt', async () => {
   assert.equal(
-    sql('university-db', "SELECT status FROM obligations WHERE mssv = 'DEMO001'"),
+    sql('tuition-db', "SELECT status FROM obligations WHERE mssv = 'DEMO001'"),
     'OPEN',
     'E2E test requires freshly seeded unpaid DEMO001 obligation',
   );
@@ -167,6 +167,24 @@ test('full browser UI end-to-end flow through Nginx gateway from login to PAID t
       15_000,
     );
 
+    // 11b. Refresh history until consolidated MongoDB projection catches up and verify consolidated UI + timeline
+    await eventually(
+      async () => {
+        await historySection.getByRole('button', { name: 'View transaction history' }).click();
+        return (await historySection.getByText('Consolidated view').count()) >= 1;
+      },
+      'Expected consolidated MongoDB view badge in browser history UI',
+      20_000,
+    );
+    await historySection.getByText('DEMO001').waitFor();
+    await historySection.getByText('Demo Student').waitFor();
+    await historySection.getByText('Tuition: PAID').waitFor();
+    await historyItem.getByRole('button', { name: 'View timeline' }).click();
+    await historyItem
+      .getByLabel(`Timeline for payment ${paymentId}`)
+      .getByText('Payment completed')
+      .waitFor();
+
     // 12. Sovereign database invariants match UI outcome
     assert.equal(
       sql('banking-db', `SELECT status FROM payments WHERE id = '${paymentId}'`),
@@ -198,7 +216,7 @@ test('full browser UI end-to-end flow through Nginx gateway from login to PAID t
       'DONE:true',
     );
     assert.equal(
-      sql('university-db', "SELECT status FROM obligations WHERE mssv = 'DEMO001'"),
+      sql('tuition-db', "SELECT status FROM obligations WHERE mssv = 'DEMO001'"),
       'PAID',
     );
 

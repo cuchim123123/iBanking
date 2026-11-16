@@ -44,7 +44,7 @@ async function extraWorker() {
     pending =
       "SELECT count(*)::int FROM payments WHERE id = ANY($1::uuid[]) AND status = 'PROCESSING'";
   } else {
-    const base = './dist/apps/university-tuition/src/tuition/';
+    const base = './dist/apps/tuition/src/tuition/';
     const [
       { PostgresConfirmationUnitOfWork },
       { DecideConfirmationCommand },

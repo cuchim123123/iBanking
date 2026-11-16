@@ -1,14 +1,31 @@
 services:
   banking:
     environment:
-      UNIVERSITY_BASE_URL: http://settlement-proxy:${PHASE6_PROXY_PORT:?Set PHASE6_PROXY_PORT}
-      UNIVERSITY_WINDOW_SECONDS: 15
+      TUITION_BASE_URL: http://settlement-proxy:${PHASE6_PROXY_PORT:?Set PHASE6_PROXY_PORT}
+      TUITION_WINDOW_SECONDS: 15
       DATABASE_TIMEOUT_MS: 15000
       WORK_LEASE_MS: 5000
       WORK_ATTEMPT_LIMIT: 6
       WORK_POLL_MS: 200
       WORK_INQUIRY_MS: 500
-  university:
+      BANKING_WORKERS_MODE: inline
+      SETTLEMENT_TRANSPORT_MODE: pg
+      EMAIL_TRANSPORT_MODE: legacy
+      READ_MODEL_MODE: write
+  banking-settlement-worker:
+    environment:
+      BANKING_WORKERS_MODE: inline
+      SETTLEMENT_TRANSPORT_MODE: pg
+      WORK_POLL_MS: 200
+      EMAIL_TRANSPORT_MODE: legacy
+  banking-notification-worker:
+    environment:
+      BANKING_WORKERS_MODE: inline
+      EMAIL_TRANSPORT_MODE: legacy
+  banking-projector:
+    environment:
+      READ_MODEL_MODE: write
+  tuition:
     environment:
       BANKING_BASE_URL: http://settlement-proxy:${PHASE6_PROXY_PORT:?Set PHASE6_PROXY_PORT}
       DATABASE_TIMEOUT_MS: 15000
@@ -21,7 +38,7 @@ services:
     environment:
       PORT: ${PHASE6_PROXY_PORT:?Set PHASE6_PROXY_PORT}
       BANKING_URL: http://banking:${BANKING_PORT}
-      UNIVERSITY_URL: http://university:${UNIVERSITY_PORT}
+      TUITION_URL: http://tuition:${TUITION_PORT}
     volumes:
       - ./tests/support/settlement-proxy.mjs:/tests/settlement-proxy.mjs:ro
     networks: [partner]

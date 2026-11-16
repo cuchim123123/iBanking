@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 
 import { compose, endpoint, eventually, sql } from './support/compose.mjs';
-import { paymentClient, paymentFixture } from './support/payments.mjs';
+import { payerFixture, paymentClient, paymentFixture } from './support/payments.mjs';
 
 async function request(service, path) {
   return fetch(endpoint(service, path), {
@@ -14,12 +14,13 @@ async function request(service, path) {
   });
 }
 
-test('each API is ready and Banking can reach University through HTTP', async () => {
+test('each API is ready and Banking can reach Tuition through HTTP', async () => {
   for (const [service, path] of [
     ['banking', '/health/ready'],
-    ['university', '/health/ready'],
-    ['banking', '/health/university'],
-    ['web', '/health/university'],
+    ['tuition', '/health/ready'],
+    ['student', '/health/ready'],
+    ['banking', '/health/tuition'],
+    ['web', '/health/tuition'],
   ]) {
     const response = await request(service, path);
     assert.equal(response.status, 200, service + path);
@@ -27,11 +28,12 @@ test('each API is ready and Banking can reach University through HTTP', async ()
   }
 });
 
-test('independent PostgreSQL databases contain only their own initial migrations', () => {
+test('independent PostgreSQL databases and MongoDB replica set initialize cleanly', () => {
   const tables =
-    "SELECT coalesce(to_regclass('customers')::text, '-') || ':' || coalesce(to_regclass('students')::text, '-')";
-  assert.equal(sql('banking-db', tables), 'customers:-');
-  assert.equal(sql('university-db', tables), '-:students');
+    "SELECT coalesce(to_regclass('customers')::text, '-') || ':' || coalesce(to_regclass('students')::text, '-') || ':' || coalesce(to_regclass('obligations')::text, '-') || ':' || coalesce(to_regclass('student_snapshots')::text, '-')";
+  assert.equal(sql('banking-db', tables), 'customers:-:-:-');
+  assert.equal(sql('tuition-db', tables), '-:-:obligations:student_snapshots');
+  assert.equal(sql('student-db', tables), '-:students:-:-');
   assert.equal(
     sql('banking-db', 'SELECT name FROM schema_migrations ORDER BY name'),
     [
@@ -42,17 +44,48 @@ test('independent PostgreSQL databases contain only their own initial migrations
       '0005_operations.sql',
       '0006_drop_unused_capture_function.sql',
       '0007_otp_outbox.sql',
+      '0008_debezium_outbox_and_watermarks.sql',
+      '0009_payment_mssv.sql',
     ].join('\n'),
   );
   assert.equal(
-    sql('university-db', 'SELECT name FROM schema_migrations ORDER BY name'),
+    sql('tuition-db', 'SELECT name FROM schema_migrations ORDER BY name'),
     [
-      '0001_students.sql',
+      '0001_student_snapshots.sql',
       '0002_obligations.sql',
       '0003_confirmation.sql',
       '0004_operations.sql',
+      '0005_tuition_outbox.sql',
     ].join('\n'),
   );
+  assert.equal(
+    sql('student-db', 'SELECT name FROM schema_migrations ORDER BY name'),
+    ['0001_students.sql', '0002_outbox_and_heartbeat.sql'].join('\n'),
+  );
+
+  const mongoInfo = JSON.parse(
+    compose(
+      'exec',
+      '-T',
+      'banking-read-mongo',
+      'mongosh',
+      '--quiet',
+      '--eval',
+      'JSON.stringify({ setName: db.hello().setName, isWritablePrimary: db.hello().isWritablePrimary, collections: db.getSiblingDB("banking_read").getCollectionNames().sort() })',
+    ),
+  );
+  assert.equal(mongoInfo.setName, 'rs0');
+  assert.equal(mongoInfo.isWritablePrimary, true);
+  for (const name of [
+    'customer_snapshots',
+    'payer_projection_watermarks',
+    'payment_history_cases',
+    'processed_events',
+    'student_snapshots',
+    'tuition_snapshots',
+  ]) {
+    assert.ok(mongoInfo.collections.includes(name), `Missing MongoDB collection: ${name}`);
+  }
 });
 
 test('web shell, Mailpit, and Nginx API gateway are reachable with correlation tracing', async () => {
@@ -62,6 +95,23 @@ test('web shell, Mailpit, and Nginx API gateway are reachable with correlation t
   const mailpit = await request('mailpit', '/mailpit/readyz');
   assert.equal(mailpit.status, 200);
   await mailpit.text();
+  const kafbatHealth = await request('kafbat-ui', '/actuator/health');
+  assert.equal(kafbatHealth.status, 200);
+  assert.equal((await kafbatHealth.json()).status, 'UP');
+  const kafbatClusters = await request('kafbat-ui', '/api/clusters');
+  assert.equal(kafbatClusters.status, 200);
+  const clustersBody = await kafbatClusters.json();
+  assert.ok(
+    Array.isArray(clustersBody) &&
+      clustersBody.some(
+        (cluster) =>
+          cluster.name === 'ibanking' &&
+          cluster.status === 'ONLINE' &&
+          Array.isArray(cluster.features) &&
+          cluster.features.includes('KAFKA_CONNECT'),
+      ),
+    'Expected ONLINE ibanking cluster with KAFKA_CONNECT in Kafbat UI',
+  );
   const gateway = await request('gateway', '/');
   assert.equal(gateway.status, 200);
   assert.ok(gateway.headers.get('x-request-id'), 'Gateway must set X-Request-ID');
@@ -69,23 +119,36 @@ test('web shell, Mailpit, and Nginx API gateway are reachable with correlation t
   const gatewayMailpit = await request('gateway', '/mailpit/');
   assert.equal(gatewayMailpit.status, 200);
   await gatewayMailpit.text();
+
+  const adminToken = JSON.parse(compose('config', '--format', 'json')).services.banking.environment
+    .ADMIN_API_TOKEN;
+  assert.ok(adminToken, 'ADMIN_API_TOKEN must be configured');
+  for (const adminPath of ['/student-admin/students', '/tuition-admin/obligations']) {
+    const unauth = await request('gateway', adminPath);
+    assert.equal(unauth.status, 401, adminPath);
+    const authed = await fetch(endpoint('gateway', adminPath), {
+      headers: { authorization: 'Bearer ' + adminToken, connection: 'close' },
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(authed.status, 200, adminPath);
+  }
 });
 
-test('Banking stays ready when University is down and recovers after restart', async () => {
-  compose('stop', 'university');
+test('Banking stays ready when Tuition is down and recovers after restart', async () => {
+  compose('stop', 'tuition');
   try {
     const local = await request('banking', '/health/ready');
-    const remote = await request('banking', '/health/university');
+    const remote = await request('banking', '/health/tuition');
     assert.equal(local.status, 200);
     assert.equal(remote.status, 503);
     await Promise.all([local.text(), remote.text()]);
   } finally {
-    compose('up', '-d', '--wait', '--wait-timeout', '20', 'university');
+    compose('up', '-d', '--wait', '--wait-timeout', '20', 'tuition');
   }
-  const recovered = await request('banking', '/health/university');
+  const recovered = await request('banking', '/health/tuition');
   assert.equal(recovered.status, 200);
   assert.deepEqual(await recovered.json(), { status: 'ok' });
-  assert.equal(sql('university-db', 'SELECT count(*) FROM schema_migrations'), '4');
+  assert.equal(sql('tuition-db', 'SELECT count(*) FROM schema_migrations'), '5');
 });
 
 test('seeded login, account reads and authoritative tuition lookup work through the Nginx gateway', async () => {
@@ -184,7 +247,7 @@ test('seeded login, account reads and authoritative tuition lookup work through 
     assert.equal((await absent.json()).error.code, code);
   }
 
-  const direct = await request('university', '/v1/students/DEMO001/tuition');
+  const direct = await request('tuition', '/v1/students/DEMO001/tuition');
   assert.equal(direct.status, 401);
   assert.equal((await direct.json()).code, 'UNAUTHENTICATED');
 });
@@ -309,7 +372,7 @@ test('OTP replay and restart lead to one successful capture, history entry and r
     '200000:0',
   );
   assert.equal(
-    sql('university-db', "SELECT status FROM obligations WHERE id = '" + fixture.invoiceId + "'"),
+    sql('tuition-db', "SELECT status FROM obligations WHERE id = '" + fixture.invoiceId + "'"),
     'PAID',
   );
   assert.equal(
@@ -338,7 +401,7 @@ test('OTP replay and restart lead to one successful capture, history entry and r
   const settings = JSON.parse(compose('config', '--format', 'json')).services.banking.environment;
   const stored = JSON.parse(
     sql(
-      'university-db',
+      'tuition-db',
       `SELECT json_build_object('eventId', w.id, 'result', o.result)
     FROM work w JOIN confirmation_operations o USING (bank_id, payment_id)
     WHERE w.payment_id = '${first.paymentId}' AND w.operation = 'CALLBACK'`,
@@ -348,7 +411,7 @@ test('OTP replay and restart lead to one successful capture, history entry and r
     const replay = await fetch(endpoint('banking', '/internal/v1/university/tuition-outcomes'), {
       method: 'POST',
       headers: {
-        authorization: 'Bearer ' + settings.UNIVERSITY_CALLBACK_TOKEN,
+        authorization: 'Bearer ' + settings.TUITION_CALLBACK_TOKEN,
         'content-type': 'application/json',
         connection: 'close',
       },
@@ -375,7 +438,7 @@ test('University rejects a version change after Banking holds funds and Banking 
       '.env',
       'exec',
       '-T',
-      'university-db',
+      'tuition-db',
       'sh',
       '-c',
       'exec psql -X -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
@@ -393,7 +456,7 @@ test('University rejects a version change after Banking holds funds and Banking 
     await eventually(
       () =>
         sql(
-          'university-db',
+          'tuition-db',
           "SELECT count(*) FROM pg_locks WHERE locktype = 'relation' AND granted AND relation = 'obligations'::regclass AND mode = 'RowExclusiveLock'",
         ) === '1',
     );
@@ -457,20 +520,19 @@ test('University rejects a version change after Banking holds funds and Banking 
     '0',
   );
   assert.equal(
-    sql('university-db', "SELECT status FROM obligations WHERE id = '" + fixture.invoiceId + "'"),
+    sql('tuition-db', "SELECT status FROM obligations WHERE id = '" + fixture.invoiceId + "'"),
     'OPEN',
   );
   const history = await fetch(base, { headers: { authorization: 'Bearer ' + accessToken } });
   assert.deepEqual(await history.json(), { items: [], nextCursor: null });
 });
 
-test('University closure is durable and fences a delayed identical submission', async () => {
+test('Tuition closure is durable and fences a delayed identical submission', async () => {
   const fixture = paymentFixture();
-  const settings = JSON.parse(compose('config', '--format', 'json')).services.university
-    .environment;
+  const settings = JSON.parse(compose('config', '--format', 'json')).services.tuition.environment;
   const paymentId = crypto.randomUUID();
   const url = endpoint(
-    'university',
+    'tuition',
     '/v1/banks/' + settings.PARTNER_BANK_ID + '/tuition-confirmations/' + paymentId,
   );
   const headers = {
@@ -506,7 +568,7 @@ test('University closure is durable and fences a delayed identical submission', 
   assert.equal(inquiry.status, 200);
   assert.deepEqual(await inquiry.json(), evidence);
   assert.equal(
-    sql('university-db', "SELECT status FROM obligations WHERE id = '" + fixture.invoiceId + "'"),
+    sql('tuition-db', "SELECT status FROM obligations WHERE id = '" + fixture.invoiceId + "'"),
     'OPEN',
   );
 });
@@ -564,4 +626,601 @@ test('OTP transactional outbox encrypts at rest and retries transient SMTP outag
       message.Subject === 'iBanking tuition payment verification',
   );
   assert.equal(delivered.length, 1);
+});
+
+function adminTokenFromCompose() {
+  const token = JSON.parse(compose('config', '--format', 'json')).services.banking.environment
+    .ADMIN_API_TOKEN;
+  assert.ok(token, 'ADMIN_API_TOKEN must be configured in compose environment');
+  return token;
+}
+
+test('Debezium connectors run for all 3 contexts and Student outage does not block Tuition or Banking', async () => {
+  for (const connector of [
+    'banking-outbox-connector',
+    'tuition-outbox-connector',
+    'student-outbox-connector',
+  ]) {
+    const response = await request('debezium-connect', `/connectors/${connector}/status`);
+    assert.equal(response.status, 200, `Missing Debezium connector ${connector}`);
+    const body = await response.json();
+    assert.equal(body.connector.state, 'RUNNING', connector);
+    assert.ok(body.tasks.length >= 1 && body.tasks[0].state === 'RUNNING', connector);
+  }
+
+  const adminToken = adminTokenFromCompose();
+  const mssv = 'KFK' + crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+  const createStudent = await fetch(endpoint('gateway', '/student-admin/students'), {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer ' + adminToken,
+      'content-type': 'application/json',
+      connection: 'close',
+    },
+    body: JSON.stringify({
+      mssv,
+      fullName: 'Kafka Initial Student',
+      faculty: 'Software Engineering',
+      enrollmentStatus: 'ACTIVE',
+    }),
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(createStudent.status, 201);
+
+  await eventually(
+    () =>
+      sql(
+        'tuition-db',
+        `SELECT full_name || ':' || faculty || ':' || enrollment_status FROM student_snapshots WHERE mssv = '${mssv}'`,
+      ) === 'Kafka Initial Student:Software Engineering:ACTIVE',
+    'Expected Student CDC snapshot in tuition-db',
+    20_000,
+  );
+
+  const putObligation = await fetch(
+    endpoint('gateway', `/tuition-admin/students/${encodeURIComponent(mssv)}/obligation`),
+    {
+      method: 'PUT',
+      headers: {
+        authorization: 'Bearer ' + adminToken,
+        'content-type': 'application/json',
+        connection: 'close',
+      },
+      body: JSON.stringify({ amountVnd: '900000' }),
+      signal: AbortSignal.timeout(5000),
+    },
+  );
+  assert.equal(putObligation.status, 200);
+
+  const login = await fetch(endpoint('gateway', '/api/v1/auth/login'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', connection: 'close' },
+    body: JSON.stringify({ username: 'demo', password: 'local-tuition-demo' }),
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(login.status, 200);
+  const { accessToken } = await login.json();
+
+  compose('stop', 'student');
+  try {
+    assert.equal((await request('banking', '/health/ready')).status, 200);
+    const lookup = await fetch(endpoint('gateway', `/api/v1/students/${mssv}/tuition`), {
+      headers: { authorization: 'Bearer ' + accessToken, connection: 'close' },
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(lookup.status, 200);
+    const body = await lookup.json();
+    assert.equal(body.student.studentId, mssv);
+    assert.equal(body.student.fullName, 'Kafka Initial Student');
+    assert.equal(body.invoice.amountVnd, '900000');
+    assert.equal(body.invoice.status, 'UNPAID');
+  } finally {
+    compose('up', '-d', '--wait', '--wait-timeout', '25', 'student');
+  }
+});
+
+test('3-topic Kafka CDC consolidates MongoDB history, freezes studentName on rename, and supports filters + timeline', async () => {
+  const adminToken = adminTokenFromCompose();
+  const payer = payerFixture();
+  const mssv = 'MC' + crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+
+  const createStudent = await fetch(endpoint('gateway', '/student-admin/students'), {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer ' + adminToken,
+      'content-type': 'application/json',
+      connection: 'close',
+    },
+    body: JSON.stringify({
+      mssv,
+      fullName: 'Original Enrolled Name',
+      faculty: 'Information Systems',
+      enrollmentStatus: 'ACTIVE',
+    }),
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(createStudent.status, 201);
+
+  await eventually(
+    () =>
+      sql('tuition-db', `SELECT count(*) FROM student_snapshots WHERE mssv = '${mssv}'`) === '1',
+    'Expected student snapshot before setting obligation',
+    20_000,
+  );
+
+  const putObligation = await fetch(
+    endpoint('gateway', `/tuition-admin/students/${encodeURIComponent(mssv)}/obligation`),
+    {
+      method: 'PUT',
+      headers: {
+        authorization: 'Bearer ' + adminToken,
+        'content-type': 'application/json',
+        connection: 'close',
+      },
+      body: JSON.stringify({ amountVnd: '800000' }),
+      signal: AbortSignal.timeout(5000),
+    },
+  );
+  assert.equal(putObligation.status, 200);
+  const obligationView = await putObligation.json();
+  const invoiceId = obligationView.obligation.obligationId;
+
+  const client = await paymentClient({
+    ...payer,
+    invoiceId,
+    studentId: mssv,
+    acceptedTermsVersion: 'v1',
+  });
+  const issued = await client.issue();
+  const verified = await client.command(
+    '/' + issued.paymentId + '/verify-otp',
+    { otp: issued.code },
+    crypto.randomUUID(),
+  );
+  assert.equal(verified.status, 202);
+
+  await eventually(
+    () =>
+      sql('banking-db', `SELECT status FROM payments WHERE id = '${issued.paymentId}'`) ===
+      'SUCCEEDED',
+    'Payment did not reach SUCCEEDED via Kafka settlement signal/sweep',
+    25_000,
+  );
+
+  let consolidatedItem;
+  await eventually(
+    async () => {
+      const res = await fetch(
+        endpoint('banking', `/api/v1/payments?mssv=${encodeURIComponent(mssv)}`),
+        {
+          headers: { authorization: 'Bearer ' + client.accessToken, connection: 'close' },
+          signal: AbortSignal.timeout(5000),
+        },
+      );
+      if (res.status !== 200 || res.headers.get('x-read-source') !== 'read-db') return false;
+      const body = await res.json();
+      const hit = body.items[0];
+      if (!hit || hit.enrichmentSource !== 'CONSOLIDATED_MONGO') return false;
+      if (hit.tuitionStatus !== 'PAID' || hit.receiptDeliveryStatus !== 'ACCEPTED_BY_SMTP') {
+        return false;
+      }
+      consolidatedItem = hit;
+      return true;
+    },
+    'Expected consolidated MongoDB history case with PAID tuition and ACCEPTED_BY_SMTP receipt',
+    25_000,
+  );
+  assert.equal(consolidatedItem.paymentId, issued.paymentId);
+  assert.equal(consolidatedItem.studentName, 'Original Enrolled Name');
+  assert.equal(consolidatedItem.faculty, 'Information Systems');
+  assert.equal(consolidatedItem.enrollmentStatus, 'ACTIVE');
+
+  const rename = await fetch(
+    endpoint('gateway', `/student-admin/students/${encodeURIComponent(mssv)}`),
+    {
+      method: 'PATCH',
+      headers: {
+        authorization: 'Bearer ' + adminToken,
+        'content-type': 'application/json',
+        connection: 'close',
+      },
+      body: JSON.stringify({
+        fullName: 'Renamed Graduate Student',
+        faculty: 'Data Science',
+        enrollmentStatus: 'GRADUATED',
+      }),
+      signal: AbortSignal.timeout(5000),
+    },
+  );
+  assert.equal(rename.status, 200);
+
+  let afterRename;
+  await eventually(
+    async () => {
+      const res = await fetch(
+        endpoint('banking', `/api/v1/payments?mssv=${encodeURIComponent(mssv)}`),
+        {
+          headers: { authorization: 'Bearer ' + client.accessToken, connection: 'close' },
+          signal: AbortSignal.timeout(5000),
+        },
+      );
+      if (res.status !== 200 || res.headers.get('x-read-source') !== 'read-db') return false;
+      const body = await res.json();
+      const hit = body.items[0];
+      if (!hit || hit.studentCurrentName !== 'Renamed Graduate Student') return false;
+      afterRename = hit;
+      return true;
+    },
+    'Expected MongoDB history case to reflect updated studentCurrentName, faculty, and enrollmentStatus',
+    20_000,
+  );
+  assert.equal(afterRename.studentName, 'Original Enrolled Name');
+  assert.equal(afterRename.faculty, 'Data Science');
+  assert.equal(afterRename.enrollmentStatus, 'GRADUATED');
+
+  const filteredHit = await fetch(
+    endpoint('banking', `/api/v1/payments?status=SUCCEEDED&q=Renamed`),
+    {
+      headers: { authorization: 'Bearer ' + client.accessToken, connection: 'close' },
+      signal: AbortSignal.timeout(5000),
+    },
+  );
+  assert.equal(filteredHit.status, 200);
+  assert.deepEqual(
+    (await filteredHit.json()).items.map((item) => item.paymentId),
+    [issued.paymentId],
+  );
+
+  const filteredMiss = await fetch(
+    endpoint('banking', `/api/v1/payments?q=nonexistent_filter_term_xyz`),
+    {
+      headers: { authorization: 'Bearer ' + client.accessToken, connection: 'close' },
+      signal: AbortSignal.timeout(5000),
+    },
+  );
+  assert.equal(filteredMiss.status, 200);
+  assert.deepEqual((await filteredMiss.json()).items, []);
+
+  const timelineRes = await fetch(
+    endpoint('banking', `/api/v1/payments/${issued.paymentId}/timeline`),
+    {
+      headers: { authorization: 'Bearer ' + client.accessToken, connection: 'close' },
+      signal: AbortSignal.timeout(5000),
+    },
+  );
+  assert.equal(timelineRes.status, 200);
+  const timeline = await timelineRes.json();
+  assert.equal(timeline.enrichmentSource, 'CONSOLIDATED_MONGO');
+  assert.equal(timeline.studentName, 'Original Enrolled Name');
+  assert.equal(timeline.studentCurrentName, 'Renamed Graduate Student');
+  assert.equal(timeline.tuitionStatus, 'PAID');
+  assert.ok(timeline.steps.length >= 3);
+});
+
+test('MongoDB outage triggers PostgreSQL write-fallback and recovers to consolidated read-db', async () => {
+  const fixture = paymentFixture();
+  const client = await paymentClient(fixture);
+  const issued = await client.issue();
+  const verified = await client.command(
+    '/' + issued.paymentId + '/verify-otp',
+    { otp: issued.code },
+    crypto.randomUUID(),
+  );
+  assert.equal(verified.status, 202);
+  await eventually(
+    async () => {
+      const res = await fetch(client.base, {
+        headers: { authorization: 'Bearer ' + client.accessToken, connection: 'close' },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (res.status !== 200 || res.headers.get('x-read-source') !== 'read-db') return false;
+      const body = await res.json();
+      return body.items[0]?.paymentId === issued.paymentId && body.items[0]?.status === 'SUCCEEDED';
+    },
+    'Expected settled MongoDB read projection before outage test',
+    25_000,
+  );
+
+  compose('stop', 'banking-read-mongo');
+  try {
+    const fallbackRes = await fetch(client.base, {
+      headers: { authorization: 'Bearer ' + client.accessToken, connection: 'close' },
+      signal: AbortSignal.timeout(8000),
+    });
+    assert.equal(fallbackRes.status, 200);
+    assert.equal(fallbackRes.headers.get('x-read-source'), 'write-fallback');
+    const body = await fallbackRes.json();
+    assert.equal(body.items.length, 1);
+    assert.equal(body.items[0].paymentId, issued.paymentId);
+    assert.equal(body.items[0].invoiceId, fixture.invoiceId);
+    assert.equal(body.items[0].amountVnd, '800000');
+    assert.ok(body.items[0].postedAt);
+    assert.equal(body.items[0].enrichmentSource, 'WRITE_DB_FALLBACK');
+  } finally {
+    compose('up', '-d', '--wait', '--wait-timeout', '35', 'banking-read-mongo');
+  }
+
+  await eventually(
+    async () => {
+      const res = await fetch(client.base, {
+        headers: { authorization: 'Bearer ' + client.accessToken, connection: 'close' },
+        signal: AbortSignal.timeout(5000),
+      });
+      return res.status === 200 && res.headers.get('x-read-source') === 'read-db';
+    },
+    'Expected read-db header to recover after restarting banking-read-mongo',
+    25_000,
+  );
+});
+
+test('Read model rebuilder CLI reconstructs MongoDB views and increments watermark generation', async () => {
+  const fixture = paymentFixture();
+  const client = await paymentClient(fixture);
+  const issued = await client.issue();
+  const verified = await client.command(
+    '/' + issued.paymentId + '/verify-otp',
+    { otp: issued.code },
+    crypto.randomUUID(),
+  );
+  assert.equal(verified.status, 202);
+  await eventually(
+    async () => {
+      const res = await fetch(client.base, {
+        headers: { authorization: 'Bearer ' + client.accessToken, connection: 'close' },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (res.status !== 200 || res.headers.get('x-read-source') !== 'read-db') return false;
+      const body = await res.json();
+      return body.items[0]?.paymentId === issued.paymentId && body.items[0]?.status === 'SUCCEEDED';
+    },
+    'Expected projected case in MongoDB prior to rebuild',
+    25_000,
+  );
+
+  const beforeGen = Number(
+    compose(
+      'exec',
+      '-T',
+      'banking-read-mongo',
+      'mongosh',
+      '--quiet',
+      '--eval',
+      `String(db.getSiblingDB("banking_read").payer_projection_watermarks.findOne({ _id: ${JSON.stringify(fixture.payerId)} })?.generation ?? 0)`,
+    ),
+  );
+  assert.ok(beforeGen >= 1, 'Expected initial watermark generation >= 1');
+
+  const rebuildOut = compose(
+    'exec',
+    '-T',
+    'banking',
+    'node',
+    'dist/apps/banking/src/rebuild-read-model.js',
+  );
+  const summary = JSON.parse(rebuildOut);
+  assert.ok(summary.customers >= 1);
+  assert.ok(summary.students >= 1);
+  assert.ok(summary.tuitions >= 1);
+  assert.ok(summary.paymentStatuses >= 1);
+  assert.ok(summary.paymentHistories >= 1);
+
+  const afterGen = Number(
+    compose(
+      'exec',
+      '-T',
+      'banking-read-mongo',
+      'mongosh',
+      '--quiet',
+      '--eval',
+      `String(db.getSiblingDB("banking_read").payer_projection_watermarks.findOne({ _id: ${JSON.stringify(fixture.payerId)} })?.generation ?? 0)`,
+    ),
+  );
+  assert.equal(afterGen, beforeGen + 1);
+
+  const afterRes = await fetch(client.base, {
+    headers: { authorization: 'Bearer ' + client.accessToken, connection: 'close' },
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(afterRes.status, 200);
+  assert.equal(afterRes.headers.get('x-read-source'), 'read-db');
+  const afterBody = await afterRes.json();
+  assert.equal(afterBody.items[0].paymentId, issued.paymentId);
+  assert.equal(afterBody.items[0].enrichmentSource, 'CONSOLIDATED_MONGO');
+});
+
+test('Kafka poison pills route to projector and email DLQs without blocking subsequent events', async () => {
+  const token = crypto.randomUUID();
+  const projJsonKey = `poison-json-${token}`;
+  const projSchemaKey = `poison-schema-${token}`;
+  const emailPoisonKey = `poison-email-${token}`;
+
+  const badJsonRaw = `{not-json:${token}`;
+  const badSchemaRaw = JSON.stringify({ malformed: true, poisonId: token });
+  const badEmailRaw = `{not-email-json:${token}`;
+
+  const produceScript = `
+    import { KafkaJS } from '@confluentinc/kafka-javascript';
+    const { Kafka, logLevel } = KafkaJS;
+    const [raw] = process.argv.slice(1);
+    const input = JSON.parse(raw);
+    const kafka = new Kafka({
+      kafkaJS: {
+        clientId: 'dlq-test-producer',
+        brokers: process.env.KAFKA_BROKERS.split(',').map((s) => s.trim()).filter(Boolean),
+        logLevel: logLevel.NOTHING,
+      },
+    });
+    const producer = kafka.producer({ kafkaJS: { allowAutoTopicCreation: false } });
+    await producer.connect();
+    try {
+      await producer.send({
+        topic: 'banking.payment.events.v1',
+        messages: [
+          { key: input.projJsonKey, value: input.badJsonRaw },
+          { key: input.projSchemaKey, value: input.badSchemaRaw },
+        ],
+      });
+      await producer.send({
+        topic: 'banking.email.requests.v1',
+        messages: [{ key: input.emailPoisonKey, value: input.badEmailRaw }],
+      });
+    } finally {
+      await producer.disconnect();
+    }
+  `;
+
+  compose(
+    'exec',
+    '-T',
+    'banking',
+    'node',
+    '--input-type=module',
+    '-e',
+    produceScript,
+    JSON.stringify({
+      projJsonKey,
+      projSchemaKey,
+      emailPoisonKey,
+      badJsonRaw,
+      badSchemaRaw,
+      badEmailRaw,
+    }),
+  );
+
+  const consumeScript = `
+    import { KafkaJS } from '@confluentinc/kafka-javascript';
+    const { Kafka, logLevel } = KafkaJS;
+    const expectedPairs = new Set(JSON.parse(process.argv[1]));
+    const kafka = new Kafka({
+      kafkaJS: {
+        clientId: 'dlq-test-consumer',
+        brokers: process.env.KAFKA_BROKERS.split(',').map((s) => s.trim()).filter(Boolean),
+        logLevel: logLevel.NOTHING,
+      },
+    });
+    const consumer = kafka.consumer({
+      kafkaJS: {
+        groupId: 'dlq-verify-' + Date.now() + '-' + Math.random().toString(16).slice(2),
+        allowAutoTopicCreation: false,
+        fromBeginning: true,
+      },
+    });
+    const matched = { projector: [], email: [] };
+    const seen = new Set();
+    let doneResolve;
+    let doneReject;
+    const done = new Promise((resolve, reject) => {
+      doneResolve = resolve;
+      doneReject = reject;
+    });
+    const timer = setTimeout(() => {
+      doneReject(new Error('Timed out waiting for DLQ records. Seen: ' + [...seen].join(',')));
+    }, 22000);
+    await consumer.connect();
+    await consumer.subscribe({ topics: ['banking.projector.dlq.v1', 'banking.email.dlq.v1'] });
+    await consumer.run({
+      eachMessage: async ({ topic, message }) => {
+        if (!message.value) return;
+        const payload = JSON.parse(message.value.toString('utf8'));
+        const pair = payload.rawKey ? topic + ':' + payload.rawKey : '';
+        if (!pair || !expectedPairs.has(pair) || seen.has(pair)) {
+          return;
+        }
+        seen.add(pair);
+        if (topic === 'banking.projector.dlq.v1') matched.projector.push(payload);
+        if (topic === 'banking.email.dlq.v1') matched.email.push(payload);
+        if (seen.size === expectedPairs.size) {
+          clearTimeout(timer);
+          doneResolve();
+        }
+      },
+    });
+    try {
+      await done;
+      process.stdout.write(JSON.stringify(matched) + '\\n');
+    } finally {
+      clearTimeout(timer);
+      await consumer.disconnect();
+    }
+  `;
+
+  const dlqOutput = compose(
+    'exec',
+    '-T',
+    'banking',
+    'node',
+    '--input-type=module',
+    '-e',
+    consumeScript,
+    JSON.stringify([
+      'banking.projector.dlq.v1:' + projJsonKey,
+      'banking.projector.dlq.v1:' + projSchemaKey,
+      'banking.projector.dlq.v1:' + emailPoisonKey,
+      'banking.email.dlq.v1:' + emailPoisonKey,
+    ]),
+  );
+  const dlq = JSON.parse(dlqOutput);
+  assert.equal(dlq.projector.length, 3);
+  assert.equal(dlq.email.length, 1);
+
+  const jsonDlq = dlq.projector.find((item) => item.rawKey === projJsonKey);
+  assert.ok(jsonDlq);
+  assert.equal(jsonDlq.schemaVersion, 1);
+  assert.equal(jsonDlq.sourceTopic, 'banking.payment.events.v1');
+  assert.equal(jsonDlq.reason, 'Malformed JSON payload on projector topic');
+  assert.equal(jsonDlq.rawValue, badJsonRaw);
+  assert.match(jsonDlq.failedAtUs, /Z$/);
+
+  const schemaDlq = dlq.projector.find((item) => item.rawKey === projSchemaKey);
+  assert.ok(schemaDlq);
+  assert.equal(schemaDlq.schemaVersion, 1);
+  assert.equal(schemaDlq.sourceTopic, 'banking.payment.events.v1');
+  assert.equal(schemaDlq.reason, 'Payload failed ConsolidatedProjectionEvent validation');
+  assert.equal(schemaDlq.rawValue, badSchemaRaw);
+
+  const projEmailDlq = dlq.projector.find((item) => item.rawKey === emailPoisonKey);
+  assert.ok(projEmailDlq);
+  assert.equal(projEmailDlq.sourceTopic, 'banking.email.requests.v1');
+  assert.equal(projEmailDlq.rawValue, badEmailRaw);
+
+  const emailDlq = dlq.email[0];
+  assert.equal(emailDlq.schemaVersion, 1);
+  assert.equal(emailDlq.sourceTopic, 'banking.email.requests.v1');
+  assert.equal(emailDlq.attempts, 0);
+  assert.equal(emailDlq.rawKey, emailPoisonKey);
+  assert.equal(emailDlq.rawValue, badEmailRaw);
+  assert.ok(emailDlq.reason.length > 0);
+
+  const runningServices = compose('ps', '--status', 'running', '--services').split(/\r?\n/);
+  assert.ok(runningServices.includes('banking-projector'));
+  assert.ok(runningServices.includes('banking-notification-worker'));
+
+  // Confirm healthy messages behind the poison pills continue processing without head-of-line blocking
+  const fixture = paymentFixture();
+  const client = await paymentClient(fixture);
+  const issued = await client.issue();
+  const verified = await client.command(
+    '/' + issued.paymentId + '/verify-otp',
+    { otp: issued.code },
+    crypto.randomUUID(),
+  );
+  assert.equal(verified.status, 202);
+  await eventually(
+    async () => {
+      const res = await fetch(client.base, {
+        headers: { authorization: 'Bearer ' + client.accessToken, connection: 'close' },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (res.status !== 200 || res.headers.get('x-read-source') !== 'read-db') return false;
+      const body = await res.json();
+      return (
+        body.items[0]?.paymentId === issued.paymentId &&
+        body.items[0]?.status === 'SUCCEEDED' &&
+        body.items[0]?.enrichmentSource === 'CONSOLIDATED_MONGO' &&
+        body.items[0]?.receiptDeliveryStatus === 'ACCEPTED_BY_SMTP'
+      );
+    },
+    'Expected healthy payment and receipt behind poison pills to project into MongoDB',
+    25_000,
+  );
 });

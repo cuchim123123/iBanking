@@ -20,10 +20,17 @@ async function handle(request, response) {
   if (path === '/__faults') {
     if (method === 'POST') {
       const { key, mode } = JSON.parse(body);
-      if (!['drop-request', 'drop-response', 'drop-terminal', 'overloaded', 'forward'].includes(mode)) {
+      if (
+        !['drop-request', 'drop-response', 'drop-terminal', 'overloaded', 'forward'].includes(mode)
+      ) {
         throw new Error('Invalid fault mode');
       }
-      const rule = rules.get(key) ?? { received: 0, droppedRequests: 0, droppedResponses: 0, statuses: [] };
+      const rule = rules.get(key) ?? {
+        received: 0,
+        droppedRequests: 0,
+        droppedResponses: 0,
+        statuses: [],
+      };
       rules.set(key, { ...rule, mode });
     }
     if (method === 'DELETE') rules.clear();
@@ -31,7 +38,9 @@ async function handle(request, response) {
     return;
   }
   const isCallback = path === callback;
-  const target = isCallback ? process.env.BANKING_URL : process.env.UNIVERSITY_URL;
+  const target = isCallback
+    ? process.env.BANKING_URL
+    : (process.env.TUITION_URL ?? process.env.UNIVERSITY_URL);
   const key = method + ' ' + path + (isCallback ? '#' + JSON.parse(body).result.paymentId : '');
   const rule = rules.get(key);
   if (rule) rule.received++;
@@ -46,25 +55,32 @@ async function handle(request, response) {
     return;
   }
   const upstream = await fetch(new URL(path, target), {
-    method, headers: {
+    method,
+    headers: {
       ...(request.headers.authorization && { authorization: request.headers.authorization }),
       ...(request.headers['content-type'] && { 'content-type': request.headers['content-type'] }),
-    }, ...(body.length && { body }), signal: AbortSignal.timeout(8000),
+    },
+    ...(body.length && { body }),
+    signal: AbortSignal.timeout(8000),
   });
   const payload = Buffer.from(await upstream.arrayBuffer());
   if (rule) rule.statuses.push(upstream.status);
-  const terminal = rule?.mode === 'drop-terminal' && upstream.ok && JSON.parse(payload).outcome !== 'QUEUED';
+  const terminal =
+    rule?.mode === 'drop-terminal' && upstream.ok && JSON.parse(payload).outcome !== 'QUEUED';
   if (rule?.mode === 'drop-response' || terminal) {
     rule.droppedResponses++;
     response.destroy();
     return;
   }
-  response.writeHead(upstream.status, Object.fromEntries(
-    ['content-type', 'location', 'retry-after'].flatMap(name => {
-      const value = upstream.headers.get(name);
-      return value ? [[name, value]] : [];
-    }),
-  ));
+  response.writeHead(
+    upstream.status,
+    Object.fromEntries(
+      ['content-type', 'location', 'retry-after'].flatMap((name) => {
+        const value = upstream.headers.get(name);
+        return value ? [[name, value]] : [];
+      }),
+    ),
+  );
   response.end(payload);
 }
 
