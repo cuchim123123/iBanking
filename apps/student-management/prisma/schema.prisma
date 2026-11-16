@@ -1,0 +1,43 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../../node_modules/@prisma/client-student"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Student {
+  mssv             String   @id
+  fullName         String   @map("full_name")
+  faculty          String   @default("General Studies")
+  enrollmentStatus String   @default("ACTIVE") @map("enrollment_status")
+  studentVersion   BigInt   @default(1) @map("student_version")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime @default(now()) @map("updated_at") @db.Timestamptz
+
+  @@map("students")
+}
+
+model StudentOutboxEvent {
+  id               String   @id @db.Uuid
+  aggregateType    String   @map("aggregate_type")
+  aggregateId      String   @map("aggregate_id")
+  aggregateVersion BigInt   @map("aggregate_version")
+  eventType        String   @map("event_type")
+  topic            String
+  partitionKey     String   @map("partition_key")
+  payload          Json
+  occurredAt       DateTime @default(now()) @map("occurred_at") @db.Timestamptz
+
+  @@unique([aggregateType, aggregateId, aggregateVersion, eventType])
+  @@map("outbox_events")
+}
+
+model DebeziumHeartbeat {
+  id Int      @id
+  ts DateTime @default(now()) @db.Timestamptz
+
+  @@map("debezium_heartbeat")
+}
