@@ -1,0 +1,110 @@
+@startuml
+top to bottom direction
+skinparam linetype ortho
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam padding 10
+skinparam nodesep 54
+skinparam ranksep 72
+
+skinparam component {
+  BackgroundColor #EDF4FC
+  BorderColor #537398
+  FontColor #132B45
+}
+skinparam database {
+  BackgroundColor #EDF4FC
+  BorderColor #537398
+  FontColor #132B45
+}
+skinparam queue {
+  BackgroundColor #EDF4FC
+  BorderColor #537398
+  FontColor #132B45
+}
+skinparam package {
+  BackgroundColor #F4F7FB
+  BorderColor #91A5BC
+  FontColor #132B45
+}
+skinparam rectangle {
+  BackgroundColor #F5F7FA
+  BorderColor #537398
+  FontColor #132B45
+  RoundCorner 18
+}
+skinparam arrow {
+  Color #506984
+  Thickness 1.4
+}
+
+rectangle "Customer" as Customer
+together {
+  component "Web UI" as Web
+  component "Nginx Gateway" as Gateway
+  component "Mailpit" as Mailpit
+}
+
+package "iBanking System" {
+  package "Core Services & Workers" {
+    component "Banking API" as BankingAPI
+    component "Notification Worker" as NotificationWorker
+    component "Settlement Worker" as SettlementWorker
+    database "Banking DB" as BankingDB
+  }
+  package "CDC, Event Bus & Read Store" {
+    database "MongoDB" as MongoDB
+    component "Banking Projector" as Projector
+    queue "Apache Kafka" as Kafka
+    component "Debezium Connect" as Debezium
+  }
+}
+
+package "University System (External)" #FFF8F1 {
+  component "Tuition API" as TuitionAPI #FFF3E0
+  database "Tuition DB" as TuitionDB #FFF3E0
+}
+
+Web -[hidden]right- Gateway
+Gateway -[hidden]right- Mailpit
+Customer -[hidden]down- Gateway
+
+BankingAPI -[hidden]right- NotificationWorker
+NotificationWorker -[hidden]right- SettlementWorker
+SettlementWorker -[hidden]right- TuitionAPI
+BankingAPI -[hidden]down- BankingDB
+
+MongoDB -[hidden]right- Projector
+Projector -[hidden]right- Kafka
+Kafka -[hidden]right- Debezium
+BankingDB -[hidden]down- Kafka
+
+Customer <--> Gateway
+Gateway --> Web
+Gateway --> Mailpit
+Mailpit --> Customer
+
+Gateway <--> BankingAPI
+NotificationWorker --> Mailpit
+
+BankingAPI <--> BankingDB
+NotificationWorker <--> BankingDB
+SettlementWorker <--> BankingDB
+
+BankingAPI <--> TuitionAPI
+SettlementWorker <--> TuitionAPI
+TuitionAPI <--> TuitionDB
+
+BankingDB --> Debezium
+Debezium --> Kafka
+Kafka <--> Projector
+Projector --> MongoDB
+BankingAPI <--> MongoDB
+
+Kafka --> BankingAPI
+Kafka <--> NotificationWorker
+Kafka --> SettlementWorker
+@enduml

@@ -9,6 +9,7 @@ COPY apps/banking/package.json apps/banking/package.json
 COPY apps/tuition/package.json apps/tuition/package.json
 COPY apps/student-management/package.json apps/student-management/package.json
 COPY apps/web/package.json apps/web/package.json
+COPY apps/university-web/package.json apps/university-web/package.json
 RUN pnpm install --frozen-lockfile
 
 FROM tooling AS services-build
@@ -66,5 +67,14 @@ COPY packages/contracts packages/contracts
 COPY apps/web apps/web
 RUN pnpm --filter @ibanking/web build
 WORKDIR /workspace/apps/web
+RUN mkdir -p node_modules/.vite-temp && chown node:node node_modules/.vite-temp
+USER node
+
+FROM tooling AS university-web
+COPY tsconfig.base.json ./
+COPY packages/contracts packages/contracts
+COPY apps/university-web apps/university-web
+RUN pnpm --filter @ibanking/university-web build
+WORKDIR /workspace/apps/university-web
 RUN mkdir -p node_modules/.vite-temp && chown node:node node_modules/.vite-temp
 USER node

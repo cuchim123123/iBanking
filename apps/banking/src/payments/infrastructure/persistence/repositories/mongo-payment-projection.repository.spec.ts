@@ -430,4 +430,87 @@ describe('MongoPaymentProjectionRepository', () => {
     expect(newCase?.student.beneficiaryNameAtPayment).toBe('Nguyen Van A (Renamed)');
     expect(newCase?.student.currentFullName).toBe('Nguyen Van A (Renamed)');
   });
+
+  it('populates studentName and tuition status lifecycle from Banking-only events without external Debezium CDC', async () => {
+    const harness = createInMemoryMongoRead();
+    const repo = new MongoPaymentProjectionRepository(harness.mongoRead);
+    const project = (event: BankingDomainEvent) =>
+      repo.applyEvent(event, buildProjectedTimelineStep(event));
+
+    await project({
+      eventId: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1',
+      schemaVersion: 1,
+      eventType: 'banking.payment.initiated.v1',
+      aggregateType: 'Payment',
+      aggregateId: PAYMENT_ID,
+      aggregateVersion: 1,
+      payerId: PAYER_ID,
+      payerSeq: '1',
+      occurredAtUs: '2026-11-16T03:00:00.000001Z',
+      payload: {
+        paymentId: PAYMENT_ID,
+        payerId: PAYER_ID,
+        accountId: ACCOUNT_ID,
+        obligationId: OBLIGATION_ID,
+        obligationVersion: 'v1',
+        mssv: '522H0001',
+        studentName: 'Le Thi REST',
+        amountVnd: '1200000',
+        recipientEmail: 'payer@example.test',
+        termsVersion: 'v1',
+        otpDeliveryStatus: 'REQUESTED',
+        status: 'PENDING_OTP',
+        otpExpiresAt: '2026-11-16T03:05:00.000001Z',
+        createdAt: '2026-11-16T03:00:00.000001Z',
+      },
+    });
+    expect(harness.cases().get(PAYMENT_ID)?.student.beneficiaryNameAtPayment).toBe('Le Thi REST');
+    expect(harness.cases().get(PAYMENT_ID)?.tuition.status).toBe('OPEN');
+
+    await project({
+      eventId: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd2',
+      schemaVersion: 1,
+      eventType: 'banking.payment.hold-placed.v1',
+      aggregateType: 'Payment',
+      aggregateId: PAYMENT_ID,
+      aggregateVersion: 2,
+      payerId: PAYER_ID,
+      payerSeq: '2',
+      occurredAtUs: '2026-11-16T03:00:10.000001Z',
+      payload: {
+        paymentId: PAYMENT_ID,
+        payerId: PAYER_ID,
+        obligationId: OBLIGATION_ID,
+        amountVnd: '1200000',
+        status: 'AWAITING_UNIVERSITY',
+        acceptUntil: '2026-11-16T03:15:10.000001Z',
+      },
+    });
+    expect(harness.cases().get(PAYMENT_ID)?.tuition.status).toBe('CONFIRMING');
+
+    await project({
+      eventId: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd3',
+      schemaVersion: 1,
+      eventType: 'banking.payment.captured.v1',
+      aggregateType: 'Payment',
+      aggregateId: PAYMENT_ID,
+      aggregateVersion: 3,
+      payerId: PAYER_ID,
+      payerSeq: '3',
+      occurredAtUs: '2026-11-16T03:00:20.000001Z',
+      payload: {
+        paymentId: PAYMENT_ID,
+        payerId: PAYER_ID,
+        accountId: ACCOUNT_ID,
+        obligationId: OBLIGATION_ID,
+        mssv: '522H0001',
+        amountVnd: '1200000',
+        recipientEmail: 'payer@example.test',
+        journalId: JOURNAL_ID,
+        completedAt: '2026-11-16T03:00:20.000001Z',
+      },
+    });
+    expect(harness.cases().get(PAYMENT_ID)?.tuition.status).toBe('PAID');
+    expect(harness.cases().get(PAYMENT_ID)?.status).toBe('SUCCEEDED');
+  });
 });

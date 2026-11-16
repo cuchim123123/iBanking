@@ -1,12 +1,10 @@
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import {
   bankingDomainEventSchema,
-  studentProfileSchema,
   type PaymentTimelineResponse,
   type StudentProfile,
   type TuitionCaseStatus,
 } from '@ibanking/contracts';
-import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
 import { Postgres } from '@ibanking/runtime/postgres';
 import { Long } from 'mongodb';
 import {
@@ -133,7 +131,6 @@ export class ReadModelRebuilderService {
   constructor(
     private readonly writeDb: Postgres,
     private readonly mongoRead: MongoReadService,
-    @Optional() @Inject(SERVICE_CONFIG) private readonly config?: BankingConfig,
   ) {}
 
   async rebuild(sources: CrossContextRebuildSources = {}): Promise<ReadModelRebuildSummary> {
@@ -265,6 +262,7 @@ export class ReadModelRebuilderService {
     const lastReceiptVersion = new Map<string, number>();
     const recipientEmailMap = new Map<string, string>();
     const mssvFromEventsMap = new Map<string, string>();
+    const studentNameFromEventsMap = new Map<string, string>();
     const stepsByPayment = new Map<string, ProjectedTimelineStep[]>();
 
     for (const row of snapshot.outboxEvents) {
@@ -282,6 +280,9 @@ export class ReadModelRebuilderService {
       if (event.eventType === 'banking.payment.initiated.v1') {
         recipientEmailMap.set(event.payload.paymentId, event.payload.recipientEmail);
         if (event.payload.mssv) mssvFromEventsMap.set(event.payload.paymentId, event.payload.mssv);
+        if (event.payload.studentName) {
+          studentNameFromEventsMap.set(event.payload.paymentId, event.payload.studentName);
+        }
       } else if (event.eventType === 'banking.payment.captured.v1') {
         recipientEmailMap.set(event.payload.paymentId, event.payload.recipientEmail);
         if (event.payload.mssv) mssvFromEventsMap.set(event.payload.paymentId, event.payload.mssv);
@@ -525,7 +526,10 @@ export class ReadModelRebuilderService {
 
           const currentName = studentSnap?.fullName ?? null;
           const beneficiaryNameAtPayment =
-            priorBeneficiaryNames.get(p.paymentId) ?? currentName ?? null;
+            priorBeneficiaryNames.get(p.paymentId) ??
+            studentNameFromEventsMap.get(p.paymentId) ??
+            currentName ??
+            null;
           const postedAtIso = p.status === 'SUCCEEDED' ? p.completedAtUs : null;
 
           return {
@@ -650,30 +654,7 @@ export class ReadModelRebuilderService {
     if (sources.fetchStudents) {
       return sources.fetchStudents();
     }
-    if (!this.config?.STUDENT_BASE_URL) {
-      return [];
-    }
-    try {
-      const response = await fetch(new URL('/v1/admin/students', this.config.STUDENT_BASE_URL), {
-        headers: { Authorization: `Bearer ${this.config.ADMIN_API_TOKEN}` },
-        signal: AbortSignal.timeout(this.config.TUITION_TIMEOUT_MS),
-      });
-      if (!response.ok) {
-        this.logger.warn({ event: 'rebuild_student_fetch_failed', status: response.status });
-        return [];
-      }
-      const body = (await response.json()) as { items?: unknown[] };
-      return (body.items ?? [])
-        .map((item) => studentProfileSchema.safeParse(item))
-        .filter((parsed) => parsed.success)
-        .map((parsed) => parsed.data);
-    } catch (error) {
-      this.logger.warn({
-        event: 'rebuild_student_fetch_error',
-        message: error instanceof Error ? error.message : String(error),
-      });
-      return [];
-    }
+    return [];
   }
 
   private async resolveObligations(
@@ -682,49 +663,6 @@ export class ReadModelRebuilderService {
     if (sources.fetchObligations) {
       return sources.fetchObligations();
     }
-    if (!this.config?.TUITION_BASE_URL) {
-      return [];
-    }
-    try {
-      const response = await fetch(new URL('/v1/admin/obligations', this.config.TUITION_BASE_URL), {
-        headers: { Authorization: `Bearer ${this.config.ADMIN_API_TOKEN}` },
-        signal: AbortSignal.timeout(this.config.TUITION_TIMEOUT_MS),
-      });
-      if (!response.ok) {
-        this.logger.warn({ event: 'rebuild_tuition_fetch_failed', status: response.status });
-        return [];
-      }
-      const body = (await response.json()) as {
-        items?: Array<{
-          mssv: string;
-          fullName?: string;
-          obligation: {
-            obligationId: string;
-            amountVnd: string;
-            version: string;
-            status: 'OPEN' | 'PAID';
-          } | null;
-        }>;
-      };
-      const items: TuitionRebuildObligation[] = [];
-      for (const row of body.items ?? []) {
-        if (!row.obligation) continue;
-        items.push({
-          obligationId: row.obligation.obligationId,
-          mssv: row.mssv,
-          amountVnd: row.obligation.amountVnd,
-          version: row.obligation.version,
-          status: row.obligation.status,
-          ...(row.fullName ? { fullName: row.fullName } : {}),
-        });
-      }
-      return items;
-    } catch (error) {
-      this.logger.warn({
-        event: 'rebuild_tuition_fetch_error',
-        message: error instanceof Error ? error.message : String(error),
-      });
-      return [];
-    }
+    return [];
   }
 }

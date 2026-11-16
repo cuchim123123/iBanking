@@ -43,6 +43,7 @@ export const paymentInitiatedPayloadSchema = z.strictObject({
   obligationId: normalizedUuidSchema,
   obligationVersion: z.string().min(1),
   mssv: studentIdSchema.optional(),
+  studentName: z.string().min(1).optional(),
   amountVnd: positiveVndAmountSchema,
   recipientEmail: z.email(),
   termsVersion: z.string().min(1),

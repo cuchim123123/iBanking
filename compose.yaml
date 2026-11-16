@@ -141,11 +141,7 @@ services:
         condition: service_healthy
       banking-db:
         condition: service_healthy
-      tuition-db:
-        condition: service_healthy
-      student-db:
-        condition: service_healthy
-    networks: [banking-data, tuition-data, student-data, messaging]
+    networks: [banking-data, messaging]
     healthcheck:
       test: [CMD-SHELL, 'curl -sf http://127.0.0.1:8083/connectors >/dev/null']
       interval: 10s
@@ -190,7 +186,6 @@ services:
       ACCESS_TOKEN_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:?Set ACCESS_TOKEN_TTL_SECONDS}
       TUITION_BASE_URL: http://tuition:${TUITION_PORT}
       TUITION_TIMEOUT_MS: ${TUITION_TIMEOUT_MS:?Set TUITION_TIMEOUT_MS}
-      STUDENT_BASE_URL: http://student:${STUDENT_PORT}
       MONGO_READ_URI: mongodb://banking-read-mongo:27017/${MONGO_READ_DB_NAME:-banking_read}?replicaSet=rs0
       MONGO_READ_DB_NAME: ${MONGO_READ_DB_NAME:-banking_read}
       KAFKA_BROKERS: ${KAFKA_BROKERS:-kafka:9092}
@@ -312,16 +307,6 @@ services:
       BANKING_DB_NAME: ${BANKING_DB_NAME:?Set BANKING_DB_NAME}
       BANKING_DB_USER: ${BANKING_DB_USER:?Set BANKING_DB_USER}
       BANKING_DB_PASSWORD: ${BANKING_DB_PASSWORD:?Set BANKING_DB_PASSWORD}
-      TUITION_DB_HOST: tuition-db
-      TUITION_DB_PORT: '5432'
-      TUITION_DB_NAME: ${TUITION_DB_NAME:?Set TUITION_DB_NAME}
-      TUITION_DB_USER: ${TUITION_DB_USER:?Set TUITION_DB_USER}
-      TUITION_DB_PASSWORD: ${TUITION_DB_PASSWORD:?Set TUITION_DB_PASSWORD}
-      STUDENT_DB_HOST: student-db
-      STUDENT_DB_PORT: '5432'
-      STUDENT_DB_NAME: ${STUDENT_DB_NAME:?Set STUDENT_DB_NAME}
-      STUDENT_DB_USER: ${STUDENT_DB_USER:?Set STUDENT_DB_USER}
-      STUDENT_DB_PASSWORD: ${STUDENT_DB_PASSWORD:?Set STUDENT_DB_PASSWORD}
     volumes:
       - ./debezium:/workspace/debezium:ro
     command: [node, /workspace/debezium/init-kafka-and-connect.mjs]
@@ -333,10 +318,6 @@ services:
       debezium-connect:
         condition: service_healthy
       banking:
-        condition: service_healthy
-      tuition:
-        condition: service_healthy
-      student:
         condition: service_healthy
     networks: [messaging]
     restart: 'no'
@@ -354,8 +335,6 @@ services:
       STUDENT_BASE_URL: http://student:${STUDENT_PORT}
       STUDENT_TIMEOUT_MS: ${STUDENT_TIMEOUT_MS:-2000}
       DATABASE_URL: postgresql://${TUITION_DB_USER}:${TUITION_DB_PASSWORD}@tuition-db/${TUITION_DB_NAME}
-      KAFKA_BROKERS: ${KAFKA_BROKERS:-kafka:9092}
-      KAFKA_CLIENT_ID: ${TUITION_KAFKA_CLIENT_ID:-ibanking-tuition}
       PARTNER_BANK_ID: ${PARTNER_BANK_ID:?Set PARTNER_BANK_ID}
       TUITION_CALLBACK_TOKEN: ${TUITION_CALLBACK_TOKEN:?Set TUITION_CALLBACK_TOKEN}
       WORK_POLL_MS: ${WORK_POLL_MS:?Set WORK_POLL_MS}
@@ -373,11 +352,7 @@ services:
     depends_on:
       tuition-db:
         condition: service_healthy
-      kafka:
-        condition: service_healthy
-      kafka-topics-init:
-        condition: service_completed_successfully
-    networks: [tuition-data, messaging, partner, web]
+    networks: [tuition-data, partner, university-web]
     healthcheck: *service-health
 
   student:
@@ -399,7 +374,7 @@ services:
     depends_on:
       student-db:
         condition: service_healthy
-    networks: [student-data, partner, web]
+    networks: [student-data, partner, university-web]
     healthcheck: *service-health
 
   web:
@@ -410,13 +385,52 @@ services:
     environment:
       PORT: ${WEB_PORT:?Set WEB_PORT}
       BANKING_BASE_URL: http://banking:${BANKING_PORT}
-      TUITION_BASE_URL: http://tuition:${TUITION_PORT}
-      STUDENT_BASE_URL: http://student:${STUDENT_PORT}
     command: [node, node_modules/vite/bin/vite.js, preview, --host, 0.0.0.0, --port, "${WEB_PORT:?Set WEB_PORT}", --strictPort]
     ports: ["127.0.0.1:${WEB_PORT}:${WEB_PORT}"]
     networks: [web]
     healthcheck:
       test: [CMD-SHELL, 'wget -q --spider "http://127.0.0.1:$$PORT/"']
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  university-web:
+    build:
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:?Set NODE_IMAGE}
+      target: university-web
+    environment:
+      PORT: ${UNIVERSITY_WEB_PORT:-3104}
+      TUITION_BASE_URL: http://tuition:${TUITION_PORT}
+      STUDENT_BASE_URL: http://student:${STUDENT_PORT}
+    command: [node, node_modules/vite/bin/vite.js, preview, --host, 0.0.0.0, --port, "${UNIVERSITY_WEB_PORT:-3104}", --strictPort]
+    ports: ["127.0.0.1:${UNIVERSITY_WEB_PORT:-3104}:${UNIVERSITY_WEB_PORT:-3104}"]
+    networks: [university-web]
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q --spider "http://127.0.0.1:$$PORT/"']
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  university-gateway:
+    image: ${NGINX_IMAGE:?Set NGINX_IMAGE}
+    environment:
+      TUITION_PORT: ${TUITION_PORT:?Set TUITION_PORT}
+      STUDENT_PORT: ${STUDENT_PORT:?Set STUDENT_PORT}
+      UNIVERSITY_WEB_PORT: ${UNIVERSITY_WEB_PORT:-3104}
+    volumes:
+      - ./university-gateway/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+    ports: ["127.0.0.1:${UNIVERSITY_ADMIN_PORT:-8090}:80"]
+    depends_on:
+      university-web:
+        condition: service_healthy
+      tuition:
+        condition: service_healthy
+      student:
+        condition: service_healthy
+    networks: [university-web]
+    healthcheck:
+      test: [CMD, wget, -q, --spider, "http://127.0.0.1/"]
       interval: 5s
       timeout: 3s
       retries: 15
@@ -454,8 +468,6 @@ services:
     image: ${NGINX_IMAGE:?Set NGINX_IMAGE}
     environment:
       BANKING_PORT: ${BANKING_PORT:?Set BANKING_PORT}
-      TUITION_PORT: ${TUITION_PORT:?Set TUITION_PORT}
-      STUDENT_PORT: ${STUDENT_PORT:?Set STUDENT_PORT}
       WEB_PORT: ${WEB_PORT:?Set WEB_PORT}
     volumes:
       - ./gateway/default.conf.template:/etc/nginx/templates/default.conf.template:ro
@@ -464,10 +476,6 @@ services:
       web:
         condition: service_healthy
       banking:
-        condition: service_healthy
-      tuition:
-        condition: service_healthy
-      student:
         condition: service_healthy
       mailpit:
         condition: service_started
@@ -490,6 +498,7 @@ networks:
   messaging:
   partner:
   web:
+  university-web:
 
 volumes:
   banking-data:

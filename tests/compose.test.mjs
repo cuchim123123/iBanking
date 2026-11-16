@@ -123,14 +123,43 @@ test('web shell, Mailpit, and Nginx API gateway are reachable with correlation t
   const adminToken = JSON.parse(compose('config', '--format', 'json')).services.banking.environment
     .ADMIN_API_TOKEN;
   assert.ok(adminToken, 'ADMIN_API_TOKEN must be configured');
-  for (const adminPath of ['/student-admin/students', '/tuition-admin/obligations']) {
-    const unauth = await request('gateway', adminPath);
-    assert.equal(unauth.status, 401, adminPath);
-    const authed = await fetch(endpoint('gateway', adminPath), {
+
+  // iBanking Nginx gateway must never coordinate or proxy requests to University admin APIs.
+  for (const forbiddenUniversityPath of ['/student-admin/students', '/tuition-admin/obligations']) {
+    const blocked = await request('gateway', forbiddenUniversityPath);
+    assert.equal(
+      blocked.status,
+      404,
+      `iBanking gateway must not expose ${forbiddenUniversityPath}`,
+    );
+    await blocked.body?.cancel();
+  }
+
+  // iBanking gateway serves only iBanking Admin APIs; University has its own separate gateway & portal.
+  const bankAdminUnauth = await request('gateway', '/api/admin/v1/accounts');
+  assert.equal(bankAdminUnauth.status, 401);
+  await bankAdminUnauth.body?.cancel();
+  const bankAdminAuthed = await fetch(endpoint('gateway', '/api/admin/v1/accounts'), {
+    headers: { authorization: 'Bearer ' + adminToken, connection: 'close' },
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(bankAdminAuthed.status, 200);
+  await bankAdminAuthed.body?.cancel();
+
+  const uniUi = await request('university-gateway', '/');
+  assert.equal(uniUi.status, 200);
+  assert.match(await uniUi.text(), /University Admin Portal/);
+
+  for (const uniPath of ['/student-admin/students', '/tuition-admin/obligations']) {
+    const unauth = await request('university-gateway', uniPath);
+    assert.equal(unauth.status, 401, uniPath);
+    await unauth.body?.cancel();
+    const authed = await fetch(endpoint('university-gateway', uniPath), {
       headers: { authorization: 'Bearer ' + adminToken, connection: 'close' },
       signal: AbortSignal.timeout(5000),
     });
-    assert.equal(authed.status, 200, adminPath);
+    assert.equal(authed.status, 200, uniPath);
+    await authed.body?.cancel();
   }
 });
 
@@ -635,22 +664,27 @@ function adminTokenFromCompose() {
   return token;
 }
 
-test('Debezium connectors run for all 3 contexts and Student outage does not block Tuition or Banking', async () => {
-  for (const connector of [
+test('Debezium runs exclusively for Banking DB and University integrates strictly via RESTful APIs', async () => {
+  const connectorsResponse = await request('debezium-connect', '/connectors');
+  assert.equal(connectorsResponse.status, 200);
+  const connectors = await connectorsResponse.json();
+  assert.deepEqual(connectors, ['banking-outbox-connector']);
+
+  const statusRes = await request(
+    'debezium-connect',
+    '/connectors/banking-outbox-connector/status',
+  );
+  assert.equal(statusRes.status, 200, 'Missing Debezium connector banking-outbox-connector');
+  const statusBody = await statusRes.json();
+  assert.equal(statusBody.connector.state, 'RUNNING', 'banking-outbox-connector');
+  assert.ok(
+    statusBody.tasks.length >= 1 && statusBody.tasks[0].state === 'RUNNING',
     'banking-outbox-connector',
-    'tuition-outbox-connector',
-    'student-outbox-connector',
-  ]) {
-    const response = await request('debezium-connect', `/connectors/${connector}/status`);
-    assert.equal(response.status, 200, `Missing Debezium connector ${connector}`);
-    const body = await response.json();
-    assert.equal(body.connector.state, 'RUNNING', connector);
-    assert.ok(body.tasks.length >= 1 && body.tasks[0].state === 'RUNNING', connector);
-  }
+  );
 
   const adminToken = adminTokenFromCompose();
-  const mssv = 'KFK' + crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
-  const createStudent = await fetch(endpoint('gateway', '/student-admin/students'), {
+  const mssv = 'RST' + crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+  const createStudent = await fetch(endpoint('university-gateway', '/student-admin/students'), {
     method: 'POST',
     headers: {
       authorization: 'Bearer ' + adminToken,
@@ -659,7 +693,7 @@ test('Debezium connectors run for all 3 contexts and Student outage does not blo
     },
     body: JSON.stringify({
       mssv,
-      fullName: 'Kafka Initial Student',
+      fullName: 'REST Initial Student',
       faculty: 'Software Engineering',
       enrollmentStatus: 'ACTIVE',
     }),
@@ -667,18 +701,11 @@ test('Debezium connectors run for all 3 contexts and Student outage does not blo
   });
   assert.equal(createStudent.status, 201);
 
-  await eventually(
-    () =>
-      sql(
-        'tuition-db',
-        `SELECT full_name || ':' || faculty || ':' || enrollment_status FROM student_snapshots WHERE mssv = '${mssv}'`,
-      ) === 'Kafka Initial Student:Software Engineering:ACTIVE',
-    'Expected Student CDC snapshot in tuition-db',
-    20_000,
-  );
-
   const putObligation = await fetch(
-    endpoint('gateway', `/tuition-admin/students/${encodeURIComponent(mssv)}/obligation`),
+    endpoint(
+      'university-gateway',
+      `/tuition-admin/students/${encodeURIComponent(mssv)}/obligation`,
+    ),
     {
       method: 'PUT',
       headers: {
@@ -711,7 +738,7 @@ test('Debezium connectors run for all 3 contexts and Student outage does not blo
     assert.equal(lookup.status, 200);
     const body = await lookup.json();
     assert.equal(body.student.studentId, mssv);
-    assert.equal(body.student.fullName, 'Kafka Initial Student');
+    assert.equal(body.student.fullName, 'REST Initial Student');
     assert.equal(body.invoice.amountVnd, '900000');
     assert.equal(body.invoice.status, 'UNPAID');
   } finally {
@@ -719,12 +746,12 @@ test('Debezium connectors run for all 3 contexts and Student outage does not blo
   }
 });
 
-test('3-topic Kafka CDC consolidates MongoDB history, freezes studentName on rename, and supports filters + timeline', async () => {
+test('Banking Kafka CDC projects MongoDB history with REST studentName, filters, and timeline without external Debezium', async () => {
   const adminToken = adminTokenFromCompose();
   const payer = payerFixture();
   const mssv = 'MC' + crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
 
-  const createStudent = await fetch(endpoint('gateway', '/student-admin/students'), {
+  const createStudent = await fetch(endpoint('university-gateway', '/student-admin/students'), {
     method: 'POST',
     headers: {
       authorization: 'Bearer ' + adminToken,
@@ -733,7 +760,7 @@ test('3-topic Kafka CDC consolidates MongoDB history, freezes studentName on ren
     },
     body: JSON.stringify({
       mssv,
-      fullName: 'Original Enrolled Name',
+      fullName: 'REST Enrolled Name',
       faculty: 'Information Systems',
       enrollmentStatus: 'ACTIVE',
     }),
@@ -741,15 +768,11 @@ test('3-topic Kafka CDC consolidates MongoDB history, freezes studentName on ren
   });
   assert.equal(createStudent.status, 201);
 
-  await eventually(
-    () =>
-      sql('tuition-db', `SELECT count(*) FROM student_snapshots WHERE mssv = '${mssv}'`) === '1',
-    'Expected student snapshot before setting obligation',
-    20_000,
-  );
-
   const putObligation = await fetch(
-    endpoint('gateway', `/tuition-admin/students/${encodeURIComponent(mssv)}/obligation`),
+    endpoint(
+      'university-gateway',
+      `/tuition-admin/students/${encodeURIComponent(mssv)}/obligation`,
+    ),
     {
       method: 'PUT',
       headers: {
@@ -811,55 +834,13 @@ test('3-topic Kafka CDC consolidates MongoDB history, freezes studentName on ren
     25_000,
   );
   assert.equal(consolidatedItem.paymentId, issued.paymentId);
-  assert.equal(consolidatedItem.studentName, 'Original Enrolled Name');
-  assert.equal(consolidatedItem.faculty, 'Information Systems');
-  assert.equal(consolidatedItem.enrollmentStatus, 'ACTIVE');
-
-  const rename = await fetch(
-    endpoint('gateway', `/student-admin/students/${encodeURIComponent(mssv)}`),
-    {
-      method: 'PATCH',
-      headers: {
-        authorization: 'Bearer ' + adminToken,
-        'content-type': 'application/json',
-        connection: 'close',
-      },
-      body: JSON.stringify({
-        fullName: 'Renamed Graduate Student',
-        faculty: 'Data Science',
-        enrollmentStatus: 'GRADUATED',
-      }),
-      signal: AbortSignal.timeout(5000),
-    },
-  );
-  assert.equal(rename.status, 200);
-
-  let afterRename;
-  await eventually(
-    async () => {
-      const res = await fetch(
-        endpoint('banking', `/api/v1/payments?mssv=${encodeURIComponent(mssv)}`),
-        {
-          headers: { authorization: 'Bearer ' + client.accessToken, connection: 'close' },
-          signal: AbortSignal.timeout(5000),
-        },
-      );
-      if (res.status !== 200 || res.headers.get('x-read-source') !== 'read-db') return false;
-      const body = await res.json();
-      const hit = body.items[0];
-      if (!hit || hit.studentCurrentName !== 'Renamed Graduate Student') return false;
-      afterRename = hit;
-      return true;
-    },
-    'Expected MongoDB history case to reflect updated studentCurrentName, faculty, and enrollmentStatus',
-    20_000,
-  );
-  assert.equal(afterRename.studentName, 'Original Enrolled Name');
-  assert.equal(afterRename.faculty, 'Data Science');
-  assert.equal(afterRename.enrollmentStatus, 'GRADUATED');
+  assert.equal(consolidatedItem.studentName, 'REST Enrolled Name');
 
   const filteredHit = await fetch(
-    endpoint('banking', `/api/v1/payments?status=SUCCEEDED&q=Renamed`),
+    endpoint(
+      'banking',
+      `/api/v1/payments?status=SUCCEEDED&q=${encodeURIComponent('REST Enrolled')}`,
+    ),
     {
       headers: { authorization: 'Bearer ' + client.accessToken, connection: 'close' },
       signal: AbortSignal.timeout(5000),
@@ -891,8 +872,7 @@ test('3-topic Kafka CDC consolidates MongoDB history, freezes studentName on ren
   assert.equal(timelineRes.status, 200);
   const timeline = await timelineRes.json();
   assert.equal(timeline.enrichmentSource, 'CONSOLIDATED_MONGO');
-  assert.equal(timeline.studentName, 'Original Enrolled Name');
-  assert.equal(timeline.studentCurrentName, 'Renamed Graduate Student');
+  assert.equal(timeline.studentName, 'REST Enrolled Name');
   assert.equal(timeline.tuitionStatus, 'PAID');
   assert.ok(timeline.steps.length >= 3);
 });
@@ -999,8 +979,8 @@ test('Read model rebuilder CLI reconstructs MongoDB views and increments waterma
   );
   const summary = JSON.parse(rebuildOut);
   assert.ok(summary.customers >= 1);
-  assert.ok(summary.students >= 1);
-  assert.ok(summary.tuitions >= 1);
+  assert.equal(summary.students, 0);
+  assert.equal(summary.tuitions, 0);
   assert.ok(summary.paymentStatuses >= 1);
   assert.ok(summary.paymentHistories >= 1);
 

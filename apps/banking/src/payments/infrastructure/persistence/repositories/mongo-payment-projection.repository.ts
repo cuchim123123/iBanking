@@ -512,8 +512,16 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
         doc.obligationId = event.payload.obligationId;
         doc.tuition.obligationId = event.payload.obligationId;
         doc.tuition.obligationVersion = event.payload.obligationVersion;
+        if (doc.tuition.status === null) {
+          doc.tuition.status = 'OPEN';
+        }
         doc.mssv = doc.mssv ?? event.payload.mssv ?? null;
         doc.student.mssv = doc.student.mssv ?? doc.mssv;
+        if (event.payload.studentName) {
+          doc.student.beneficiaryNameAtPayment =
+            doc.student.beneficiaryNameAtPayment ?? event.payload.studentName;
+          doc.student.currentFullName = doc.student.currentFullName ?? event.payload.studentName;
+        }
         doc.amountVnd = toBsonLong(event.payload.amountVnd);
         doc.amountVndText = event.payload.amountVnd;
         doc.otpExpiresAt = new Date(event.payload.otpExpiresAt);
@@ -541,6 +549,9 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
       case 'banking.payment.hold-placed.v1': {
         doc.obligationId = doc.obligationId || event.payload.obligationId;
         doc.tuition.obligationId = doc.obligationId;
+        if (doc.tuition.status === null || doc.tuition.status === 'OPEN') {
+          doc.tuition.status = 'CONFIRMING';
+        }
         doc.amountVnd = doc.amountVnd ?? toBsonLong(event.payload.amountVnd);
         doc.amountVndText = doc.amountVndText ?? event.payload.amountVnd;
         if (doc._sources.lastPaymentVersion < event.aggregateVersion) {
@@ -551,6 +562,10 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
       }
 
       case 'banking.payment.failed.v1': {
+        if (doc.tuition.status !== 'PAID') {
+          doc.tuition.status = 'REJECTED';
+          doc.tuition.rejectionCode = event.payload.failureCode;
+        }
         if (doc._sources.lastPaymentVersion < event.aggregateVersion) {
           doc.status = 'FAILED';
           doc.failureCode = event.payload.failureCode;
@@ -574,6 +589,8 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
         doc.payer.customerId = event.payload.payerId;
         doc.obligationId = event.payload.obligationId;
         doc.tuition.obligationId = event.payload.obligationId;
+        doc.tuition.status = 'PAID';
+        doc.tuition.rejectionCode = null;
         doc.mssv = doc.mssv ?? event.payload.mssv ?? null;
         doc.student.mssv = doc.student.mssv ?? doc.mssv;
         doc.amountVnd = toBsonLong(event.payload.amountVnd);

@@ -1,6 +1,6 @@
 # iBanking Tuition Payment — Enterprise Clean Architecture & Event-Driven Platform
 
-> **Status:** Complete Enterprise Scale-Out Implementation — **3 Bounded Contexts** (`Banking`, `Tuition Management`, `Student Management`), **Hexagonal Architecture & Rich DDD**, **Debezium 50ms WAL CDC + Apache Kafka (`@confluentinc/kafka-javascript` / `librdkafka`)**, **6-Collection MongoDB `rs0` CQRS Read Projection with Watermark Fallback**, **Kafbat UI**, **Nginx Edge API Gateway**, **React 19 Web + Admin Console**, and **Full Automated Test & Fault-Injection Suites**.
+> **Status:** Complete Separated Enterprise Implementation — **Isolated iBanking Platform + External University System (`REST + Webhook` boundary)**, **Hexagonal Architecture & Rich DDD**, **Banking Debezium 50ms WAL CDC + Apache Kafka (`@confluentinc/kafka-javascript` / `librdkafka`)**, **MongoDB `rs0` CQRS Read Projection with Watermark Fallback**, **Kafbat UI**, **Separate iBanking Nginx (`:8080`) & University Admin Gateway (`:8090`)**, **Real-Time Kafka→SSE Updates**, and **Full Automated Test & Fault-Injection Suites**.
 
 ---
 
@@ -14,7 +14,7 @@
   - [2.2 Data Models & Bounded-Context ERDs](#22-data-models--bounded-context-erds)
   - [2.3 Internal Components (C4 Level 3)](#23-internal-components-c4-level-3)
   - [2.4 Use Cases, End-to-End Sequence & State Machines](#24-use-cases-end-to-end-sequence--state-machines)
-  - [2.5 Multi-Context Debezium CDC, Kafka & MongoDB CQRS Projection](#25-multi-context-debezium-cdc-kafka--mongodb-cqrs-projection)
+  - [2.5 Banking Debezium CDC, Kafka & MongoDB CQRS Projection](#25-banking-debezium-cdc-kafka--mongodb-cqrs-projection)
   - [2.6 Financial Correctness, Concurrency & Failure Recovery](#26-financial-correctness-concurrency--failure-recovery)
 - [3. Setup & Local Deployment](#3-setup--local-deployment)
   - [3.1 Prerequisites](#31-prerequisites)
@@ -24,7 +24,7 @@
 - [4. Seeded Accounts, Students & Tokens](#4-seeded-accounts-students--tokens)
 - [5. User Manual](#5-user-manual)
   - [5.1 Customer Tuition Payment Walkthrough](#51-customer-tuition-payment-walkthrough)
-  - [5.2 Registrar / Admin Console (`/admin.html`)](#52-registrar--admin-console-adminhtml)
+  - [5.2 Admin Portals (`/admin.html` & University `:8090`)](#52-admin-portals-adminhtml--university-8090)
   - [5.3 Kafka, Debezium & Read-Model Operations](#53-kafka-debezium--read-model-operations)
 - [6. Codebase Layout & Engineering Standards](#6-codebase-layout--engineering-standards)
 - [7. Testing & Quality Gates](#7-testing--quality-gates)
@@ -38,12 +38,13 @@ iBanking Tuition Payment is an enterprise-grade simulated tuition payment platfo
 
 ### Bounded Contexts & Ownership
 
-| Bounded Context        | Service & Port                                  | Authoritative Database                                                 | Primary Responsibilities                                                                                                                                                                                                                                                     |
-| ---------------------- | ----------------------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Banking**            | `banking` (`:3101`) + Workers (`:3111`–`:3113`) | `banking-db` (PostgreSQL 16) + `banking-read-mongo` (`rs0` Projection) | Customer authentication, wallet holds & double-entry ledger, encrypted `otp_outbox`, payment initiation/verification, settlement orchestration, email notifications, real-time Kafka→SSE notifications (`GET /api/v1/events/stream`), and CQRS history/status/timeline reads |
-| **Tuition Management** | `tuition` (`:3102`)                             | `tuition-db` (PostgreSQL 16)                                           | Tuition obligations, idempotent confirmation admission (`confirmation_operations`), settlement execution (`settlements`), local `student_snapshots` sync from Kafka, and durable callbacks/export                                                                            |
-| **Student Management** | `student` (`:3103`)                             | `student-db` (PostgreSQL 16)                                           | Authoritative student directory (`students`), bulk imports, enrollment status & faculty management, and `student.profile.events.v1` compacted CDC publishing                                                                                                                 |
-| **Edge & Frontend**    | `gateway` (`:8080`), `web` (`:3100`)            | —                                                                      | Nginx reverse proxy (`X-Request-ID`), Customer Payment Portal (`/`), and Registrar/Admin Console (`/admin.html`)                                                                                                                                                             |
+| System / Component            | Service & Port                                             | Authoritative Database                                                 | Primary Responsibilities                                                                                                                                                                                                                                                          |
+| ----------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **iBanking Platform**         | `banking` (`:3101`) + Workers (`:3111`–`:3113`)            | `banking-db` (PostgreSQL 16) + `banking-read-mongo` (`rs0` Projection) | Customer authentication, wallet holds & double-entry ledger, encrypted `otp_outbox`, payment initiation/verification, RESTful partner tuition calls, email notifications, real-time Kafka→SSE notifications (`GET /api/v1/events/stream`), and CQRS history/status/timeline reads |
+| **iBanking Edge & Web**       | `gateway` (`:8080`), `web` (`:3100`)                       | —                                                                      | Nginx reverse proxy (`X-Request-ID`, Banking routes only), Customer Payment Portal (`/`), and **iBanking Accounts Admin** (`/admin.html`)                                                                                                                                         |
+| **University Tuition (Ext.)** | `tuition` (`:3102`)                                        | `tuition-db` (PostgreSQL 16)                                           | External system exposing partner REST lookup/confirmation/closure endpoints, idempotent `confirmation_operations`, settlement execution (`settlements`), and signed webhook callbacks (`/internal/v1/university/tuition-outcomes`)                                                |
+| **University Student (Ext.)** | `student` (`:3103`)                                        | `student-db` (PostgreSQL 16)                                           | External student directory (`students`), bulk imports, and enrollment status/faculty management for University operators                                                                                                                                                          |
+| **University Admin Portal**   | `university-gateway` (`:8090`), `university-web` (`:3104`) | —                                                                      | Dedicated University reverse proxy (`/tuition-admin/*`, `/student-admin/*`, `/`) and standalone React **University Admin Console** completely separated from iBanking Nginx                                                                                                       |
 
 ### Core Invariants
 
@@ -69,7 +70,7 @@ All **26** SVG diagrams in [`docs/diagrams/previews/`](docs/diagrams/previews/RE
 
 ![Container Architecture](docs/diagrams/previews/03-architecture.svg)
 
-#### Runtime Deployment Topology (16-Container Stack)
+#### Runtime Deployment Topology (18-Container Runtime Stack)
 
 ![Runtime Deployment](docs/diagrams/previews/09-deployment.svg)
 
@@ -146,11 +147,11 @@ Generated from [`docs/diagrams/02-erd.dbml`](docs/diagrams/02-erd.dbml) and [`do
 
 ---
 
-### 2.5 Multi-Context Debezium CDC, Kafka & MongoDB CQRS Projection
+### 2.5 Banking Debezium CDC, Kafka & MongoDB CQRS Projection
 
-#### Multi-Context Debezium CDC & Kafka Topology (14 Topics, 50ms WAL Polling)
+#### Banking Debezium CDC & Kafka Topology (10 Topics, 50ms WAL Polling)
 
-![Multi-Context Kafka Topology](docs/diagrams/previews/19-kafka-evolution.svg)
+![Banking Kafka Topology](docs/diagrams/previews/19-kafka-evolution.svg)
 
 #### Consolidated MongoDB `rs0` CQRS Projection & Watermark Fallback
 
@@ -190,12 +191,12 @@ Copy-Item .env.example .env
 
 Key environment groups in [`.env.example`](.env.example):
 
-| Variable Group      | Default Values                                                                                                                                                                                                                                 | Purpose                                                       |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| **Ports**           | `GATEWAY_PORT=8080`, `WEB_PORT=3100`, `BANKING_PORT=3101`, `TUITION_PORT=3102`, `STUDENT_PORT=3103`, `KAFKA_UI_PORT=8085`, `MAILPIT_UI_PORT=8125`, `DEBEZIUM_CONNECT_PORT=8083`, `KAFKA_EXTERNAL_PORT=19092`, `MONGO_READ_EXTERNAL_PORT=27017` | Host port bindings for gateway, services, brokers, and UIs    |
-| **Databases**       | `BANKING_DB_*`, `TUITION_DB_*`, `STUDENT_DB_*`, `MONGO_READ_DB_NAME=banking_read`, `DATABASE_POOL_MAX=10`, `PRISMA_POOL_MAX=5`                                                                                                                 | Isolated PostgreSQL credentials/schemas + MongoDB replica set |
-| **Auth & Security** | `ADMIN_API_TOKEN`, `BANK_PARTNER_TOKEN`, `TUITION_CALLBACK_TOKEN`, `BANKING_JWT_SECRET`, `OTP_HMAC_KEY`                                                                                                                                        | Bearer/service/HMAC tokens (local dev placeholders)           |
-| **Kafka & Workers** | `SETTLEMENT_TRANSPORT_MODE=kafka`, `EMAIL_TRANSPORT_MODE=kafka`, `BANKING_WORKERS_MODE=external`, `READ_MODEL_MODE=read_with_watermark_fallback`, `EMAIL_RETRY_15S_MS=15000`, `EMAIL_RETRY_60S_MS=60000`                                       | Async CDC workers, retry delays, and CQRS watermark routing   |
+| Variable Group      | Default Values                                                                                                                                                                                                                                                                                           | Purpose                                                               |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| **Ports**           | `GATEWAY_PORT=8080`, `UNIVERSITY_ADMIN_PORT=8090`, `WEB_PORT=3100`, `UNIVERSITY_WEB_PORT=3104`, `BANKING_PORT=3101`, `TUITION_PORT=3102`, `STUDENT_PORT=3103`, `KAFKA_UI_PORT=8085`, `MAILPIT_UI_PORT=8125`, `DEBEZIUM_CONNECT_PORT=8083`, `KAFKA_EXTERNAL_PORT=19092`, `MONGO_READ_EXTERNAL_PORT=27017` | Host port bindings for separated gateways, services, brokers, and UIs |
+| **Databases**       | `BANKING_DB_*`, `TUITION_DB_*`, `STUDENT_DB_*`, `MONGO_READ_DB_NAME=banking_read`, `DATABASE_POOL_MAX=10`, `PRISMA_POOL_MAX=5`                                                                                                                                                                           | Isolated PostgreSQL credentials/schemas + MongoDB replica set         |
+| **Auth & Security** | `ADMIN_API_TOKEN`, `BANK_PARTNER_TOKEN`, `TUITION_CALLBACK_TOKEN`, `BANKING_JWT_SECRET`, `OTP_HMAC_KEY`                                                                                                                                                                                                  | Bearer/service/HMAC tokens (local dev placeholders)                   |
+| **Kafka & Workers** | `SETTLEMENT_TRANSPORT_MODE=kafka`, `EMAIL_TRANSPORT_MODE=kafka`, `BANKING_WORKERS_MODE=external`, `READ_MODEL_MODE=read_with_watermark_fallback`, `EMAIL_RETRY_15S_MS=15000`, `EMAIL_RETRY_60S_MS=60000`                                                                                                 | Async CDC workers, retry delays, and CQRS watermark routing           |
 
 ### 3.3 Start the Enterprise Stack
 
@@ -210,7 +211,7 @@ docker compose up --build --wait
 pnpm seed:local
 ```
 
-> **Note:** On startup, `kafka-topics-init` creates all **14** Kafka topics before services boot, and `debezium-init` registers the **3** Debezium PostgreSQL logical-replication connectors (`50ms` `poll.interval.ms`). All services run their own SQL migrations on boot.
+> **Note:** On startup, `kafka-topics-init` creates all **10** Banking Kafka topics before services boot, and `debezium-init` registers the **1** Debezium PostgreSQL logical-replication connector on `banking-db` (`banking-outbox-connector`, `50ms` `poll.interval.ms`). All services run their own SQL migrations on boot.
 >
 > To stop the stack while keeping database volumes: `docker compose down`. To wipe volumes and start fresh: `docker compose down -v`.
 
@@ -218,31 +219,39 @@ pnpm seed:local
 
 #### Host-Exposed Services (`compose.yaml`)
 
-| Service                     | Host URL / Address                                                | Notes                                                                            |
-| --------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| **Nginx API Gateway**       | `http://localhost:8080`                                           | Primary entry point (`/` Web App, `/admin.html` Admin Console)                   |
-| **Kafbat UI**               | `http://localhost:8085`                                           | Live Kafka brokers, 14 topics, 6 consumer groups, DLQs & Debezium Connect status |
-| **Mailpit Web UI**          | `http://localhost:8125` (or `http://localhost:8080/mailpit/`)     | Inspect OTP emails and payment receipts                                          |
-| **Debezium Connect API**    | `http://localhost:8083`                                           | REST control plane for `banking`, `tuition`, and `student` connectors            |
-| **Web Dev/Preview Server**  | `http://localhost:3100`                                           | Direct React + Vite UI (prefer `:8080` in browser)                               |
-| **Banking API**             | `http://localhost:3101`                                           | Direct Banking REST service                                                      |
-| **Tuition API**             | `http://localhost:3102`                                           | Direct Tuition Management REST service                                           |
-| **Student Management API**  | `http://localhost:3103`                                           | Direct Student Management REST service                                           |
-| **Banking Workers**         | `:3111` (settlement), `:3112` (notification), `:3113` (projector) | Internal worker health endpoints                                                 |
-| **Kafka External Listener** | `127.0.0.1:19092`                                                 | `SASL_PLAINTEXT`/local external listener for host tools/tests                    |
-| **MongoDB `rs0`**           | `127.0.0.1:27017`                                                 | Single-node `rs0` replica set for `banking_read`                                 |
+| Service                      | Host URL / Address                                                | Notes                                                                                                 |
+| ---------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **iBanking Nginx Gateway**   | `http://localhost:8080`                                           | iBanking entry point (`/` Customer Web UI, `/admin.html` iBanking Accounts Console, `/api/`, SSE)     |
+| **University Admin Gateway** | `http://localhost:8090`                                           | Separated University Admin entry point (`/` University Console, `/tuition-admin/`, `/student-admin/`) |
+| **Kafbat UI**                | `http://localhost:8085`                                           | Live Kafka brokers, 10 Banking topics, consumer groups, DLQs & Debezium Connect status                |
+| **Mailpit Web UI**           | `http://localhost:8125` (or `http://localhost:8080/mailpit/`)     | Inspect OTP emails and payment receipts                                                               |
+| **Debezium Connect API**     | `http://localhost:8083`                                           | REST control plane for `banking-outbox-connector`                                                     |
+| **Banking Web UI**           | `http://localhost:3100`                                           | Direct Customer + iBanking Accounts Admin Vite UI (prefer `:8080` in browser)                         |
+| **University Web UI**        | `http://localhost:3104`                                           | Direct University Admin Console Vite UI (prefer `:8090` in browser)                                   |
+| **Banking API**              | `http://localhost:3101`                                           | Direct Banking REST service                                                                           |
+| **Tuition API**              | `http://localhost:3102`                                           | Direct External University Tuition REST service                                                       |
+| **Student Management API**   | `http://localhost:3103`                                           | Direct External University Student Management REST service                                            |
+| **Banking Workers**          | `:3111` (settlement), `:3112` (notification), `:3113` (projector) | Internal Banking worker health endpoints                                                              |
+| **Kafka External Listener**  | `127.0.0.1:19092`                                                 | Local external listener for host tools/tests                                                          |
+| **MongoDB `rs0`**            | `127.0.0.1:27017`                                                 | Single-node `rs0` replica set for `banking_read`                                                      |
 
-#### Nginx Gateway Routing ([`gateway/default.conf.template`](gateway/default.conf.template))
+#### iBanking Nginx Gateway Routing ([`gateway/default.conf.template`](gateway/default.conf.template))
 
-| Path Prefix             | Upstream Target                 | Purpose                                                                                            |
-| ----------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `/api/v1/events/stream` | `http://banking:3101`           | Authenticated unbuffered SSE stream (`proxy_buffering off`, `gzip off`, `3600s` read/send timeout) |
-| `/api/`                 | `http://banking:3101/api/`      | Customer auth, tuition lookup, payment initiation/OTP/status/history/timeline, admin customer API  |
-| `/tuition-admin/`       | `http://tuition:3102/v1/admin/` | Registrar tuition obligation admin API                                                             |
-| `/student-admin/`       | `http://student:3103/v1/admin/` | Registrar student directory admin API                                                              |
-| `/health/`              | `http://banking:3101/health/`   | `/health/live`, `/health/ready`, `/health/tuition` probes                                          |
-| `/mailpit/`             | `http://mailpit:8025`           | Proxied Mailpit UI + WebSocket updates                                                             |
-| `/`                     | `http://web:3100`               | React frontend (`index.html`, `admin.html`)                                                        |
+| Path Prefix             | Upstream Target            | Purpose                                                                                            |
+| ----------------------- | -------------------------- | -------------------------------------------------------------------------------------------------- |
+| `/api/v1/events/stream` | `http://banking:3101`      | Authenticated unbuffered SSE stream (`proxy_buffering off`, `gzip off`, `3600s` read/send timeout) |
+| `/api/`                 | `http://banking:3101/api/` | Customer auth, tuition lookup, payment initiation/OTP/status/history/timeline, Banking admin API   |
+| `/health/`              | `http://banking:3101/`     | `/health/live`, `/health/ready`, `/health/tuition` probes                                          |
+| `/mailpit/`             | `http://mailpit:8025`      | Proxied Mailpit UI + WebSocket updates                                                             |
+| `/`                     | `http://web:3100`          | iBanking React frontend (`index.html`, iBanking Accounts `admin.html`)                             |
+
+#### University Admin Gateway Routing ([`university-gateway/default.conf.template`](university-gateway/default.conf.template))
+
+| Path Prefix       | Upstream Target                 | Purpose                                                           |
+| ----------------- | ------------------------------- | ----------------------------------------------------------------- |
+| `/tuition-admin/` | `http://tuition:3102/v1/admin/` | External University tuition obligation admin API                  |
+| `/student-admin/` | `http://student:3103/v1/admin/` | External University student directory admin API                   |
+| `/`               | `http://university-web:3104`    | Standalone University Admin React console (`apps/university-web`) |
 
 ---
 
@@ -250,12 +259,12 @@ pnpm seed:local
 
 Running `pnpm seed:local` ([`scripts/seed-local.mjs`](scripts/seed-local.mjs)) safely inserts idempotent development fixtures without overwriting existing rows:
 
-| Entity                                      | Identifier / Username       | Password / Token                         | Initial State                                                                               |
-| ------------------------------------------- | --------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------- |
-| **Demo Payer** (`banking-db`)               | `demo`                      | `local-tuition-demo`                     | `Demo Payer`, email `payer@example.test`, posted balance **`1,000,000 VND`**                |
-| **Student 1** (`student-db` & `tuition-db`) | `DEMO001`                   | —                                        | `Demo Student`, `Software Engineering`, `ACTIVE`, **`800,000 VND` OPEN** tuition obligation |
-| **Student 2** (`student-db` & `tuition-db`) | `DEMO002`                   | —                                        | `Student Without Tuition`, `Information Systems`, `ACTIVE`, **no tuition obligation**       |
-| **Admin Console** (`/admin.html`)           | `Authorization: Bearer ...` | `dev_admin_token_for_local_compose_only` | Full access to Customer, Student, and Tuition Admin APIs (`ADMIN_API_TOKEN`)                |
+| Entity                                          | Identifier / Username       | Password / Token                         | Initial State                                                                                     |
+| ----------------------------------------------- | --------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| **Demo Payer** (`banking-db`)                   | `demo`                      | `local-tuition-demo`                     | `Demo Payer`, email `payer@example.test`, posted balance **`1,000,000 VND`**                      |
+| **Student 1** (`student-db` & `tuition-db`)     | `DEMO001`                   | —                                        | `Demo Student`, `Software Engineering`, `ACTIVE`, **`800,000 VND` OPEN** tuition obligation       |
+| **Student 2** (`student-db` & `tuition-db`)     | `DEMO002`                   | —                                        | `Student Without Tuition`, `Information Systems`, `ACTIVE`, **no tuition obligation**             |
+| **Admin Portals** (`:8080/admin.html`, `:8090`) | `Authorization: Bearer ...` | `dev_admin_token_for_local_compose_only` | Access to Banking Accounts (`:8080/admin.html`) and University Admin (`:8090`, `ADMIN_API_TOKEN`) |
 
 ---
 
@@ -277,20 +286,18 @@ Running `pnpm seed:local` ([`scripts/seed-local.mjs`](scripts/seed-local.mjs)) s
    - Filter history by search text, MSSV, or status.
    - Observe the read-source badge (**`Consolidated view`** when `x-read-source: read-db` is served by MongoDB `rs0`, or **`Write fallback`** when `x-read-source: write-fallback` routes directly to PostgreSQL during projection lag or MongoDB unavailability).
 
-### 5.2 Registrar / Admin Console (`/admin.html`)
+### 5.2 Admin Portals (`/admin.html` & University `:8090`)
 
-1. Open **`http://localhost:8080/admin.html`**.
-2. Authenticate using the local `ADMIN_API_TOKEN`: **`dev_admin_token_for_local_compose_only`**.
-3. Use the three admin panels:
-   - **Customer Wallets** (`/api/v1/admin/customers`): Create payer accounts or top up balances.
-   - **Student Management** (`/student-admin/students*`): Register or edit students (`fullName`, `faculty`, `enrollmentStatus`). Edits publish Debezium CDC events to `student.profile.events.v1` and sync `tuition-db.student_snapshots` + MongoDB `student_snapshots`, while historical payment receipts keep their point-in-time snapshot.
-   - **Tuition Obligations** (`/tuition-admin/obligations`, `/tuition-admin/students/:mssv/obligation`): Issue new obligations or inspect existing tuition versions/statuses.
+Admin responsibilities are cleanly isolated across two separate consoles:
+
+- **iBanking Accounts Admin (`http://localhost:8080/admin.html`)**: Authenticate with `ADMIN_API_TOKEN` (`dev_admin_token_for_local_compose_only`) to create iBanking customer accounts or top up balances via `/api/v1/admin/customers`. No University routes exist on `:8080`.
+- **University Admin Console (`http://localhost:8090`)**: Separate portal behind `university-gateway` for managing University students (`/student-admin/students*`) and issuing/inspecting tuition obligations (`/tuition-admin/obligations`, `/tuition-admin/students/:mssv/obligation`). Historical payments stored in iBanking retain their point-in-time student name captured at payment initiation.
 
 ### 5.3 Kafka, Debezium & Read-Model Operations
 
-- **Kafbat UI (`http://localhost:8085`)**: Inspect all **14** topics (`banking.domain.events.v1`, `banking.settlement.requests.v1`, `banking.settlement.signals.v1`, `banking.email.requests.v1`, `banking.email.retry.15s.v1`, `banking.email.retry.60s.v1`, `banking.email.dlq.v1`, `banking.projector.dlq.v1`, `tuition.obligation.events.v1`, `tuition.settlement.outcomes.v1`, `tuition.dlq.v1`, `student.profile.events.v1`, `student.dlq.v1`, `debezium.heartbeats.v1`), monitor the **6** active consumer groups, and inspect poisoned/dead-lettered messages in `.dlq.v1` topics.
-- **Debezium Connectors (`http://localhost:8083/connectors`)**: Verify `banking-outbox-connector`, `tuition-outbox-connector`, and `student-outbox-connector` are `RUNNING`.
-- **Rebuild MongoDB Read Model**: Replay authoritative PostgreSQL state into the 6 MongoDB `rs0` collections at any time:
+- **Kafbat UI (`http://localhost:8085`)**: Inspect all **10** Banking Kafka topics (`banking.payment.events.v1`, `banking.customer.events.v1`, `banking.settlement.signals.v1`, `banking.email.requests.v1`, `banking.email.retry.15s.v1`, `banking.email.retry.60s.v1`, `banking.email.dlq.v1`, `banking.email.events.v1`, `banking.projector.dlq.v1`, `__debezium-heartbeat.ibanking`), monitor active consumer groups (`banking-settlement-worker`, `banking-notification-worker`, `banking-projector`, per-instance `banking-sse-<instanceId>-v1`), and inspect dead-lettered messages in `.dlq.v1` topics.
+- **Debezium Connectors (`http://localhost:8083/connectors`)**: Verify `banking-outbox-connector` is `RUNNING` (University DBs run zero Debezium connectors).
+- **Rebuild MongoDB Read Model**: Replay authoritative `banking-db` PostgreSQL state into the 6 MongoDB `rs0` collections at any time:
   ```powershell
   pnpm build:services
   pnpm ops:rebuild-read-model
@@ -305,14 +312,16 @@ Running `pnpm seed:local` ([`scripts/seed-local.mjs`](scripts/seed-local.mjs)) s
 f:/Desktop/iBanking/
 ├── apps/
 │   ├── banking/              # Banking REST API (:3101) + settlement, notification & projector workers (:3111-3113)
-│   ├── tuition/              # Tuition Management REST API (:3102) + WorkRunner + StudentSnapshotConsumer
-│   ├── student-management/   # Student Management REST API (:3103)
-│   └── web/                  # React 19 + Vite Customer Portal (/) & Admin Console (/admin.html)
+│   ├── tuition/              # External University Tuition REST API (:3102) + WorkRunner
+│   ├── student-management/   # External University Student Management REST API (:3103)
+│   ├── web/                  # iBanking React 19 + Vite Customer Portal (/) & Banking Accounts Admin (/admin.html)
+│   └── university-web/       # Standalone University React 19 + Vite Admin Console (:3104 -> :8090)
 ├── packages/
 │   ├── contracts/            # Shared Zod schemas, wire DTOs, event envelopes & timestamps
 │   └── runtime/              # Config, Postgres pool, KafkaJS-compat (@confluentinc/kafka-javascript), WorkRunner, guards
-├── debezium/                 # 3 Debezium outbox connectors (50ms poll) + init-kafka-and-connect.mjs
-├── gateway/                  # Nginx reverse proxy configuration (default.conf.template)
+├── debezium/                 # Banking Debezium outbox connector (50ms poll) + init-kafka-and-connect.mjs
+├── gateway/                  # iBanking Nginx reverse proxy (default.conf.template, :8080)
+├── university-gateway/       # University Nginx reverse proxy (default.conf.template, :8090)
 ├── scripts/                  # seed-local.mjs idempotent fixture seeder
 ├── tests/                    # Vitest architecture fitness, Compose integration, settlement, operations & Playwright E2E
 ├── tools/diagrams/           # Reproducible PlantUML, Graphviz DBML & Mermaid generators + validators
@@ -337,10 +346,10 @@ All static, unit, integration, fault-injection, and browser E2E suites:
 | `pnpm diagrams:validate` | SQL migration parity, MongoDB model parity & ERD SVG port geometry across all **26** previews                    | Passed                                                       |
 | `pnpm typecheck`         | TypeScript strict typecheck across services & web                                                                | Passed (`0` errors)                                          |
 | `pnpm build`             | Prisma client generation + isolated `tsc -b` builds + Vite bundle                                                | Passed                                                       |
-| `pnpm test:unit`         | Vitest unit, architecture fitness, SSE & RTL UI specs                                                            | **87** files / **278** tests passed                          |
+| `pnpm test:unit`         | Vitest unit, architecture fitness, SSE & RTL UI specs                                                            | **88** files / **282** tests passed                          |
 | `pnpm test:legacy`       | Node test runner domain & config specs                                                                           | **15/15** passed                                             |
-| `pnpm test:integration`  | Live 16-container Compose stack (CDC, MongoDB `rs0`, Kafbat UI, `write-fallback`, DLQs, admin APIs)              | **14/14** passed                                             |
-| `pnpm test:sse`          | Live Nginx + Kafka SSE push, isolation, concurrent multi-tab, multi-instance, catchup, fault & latency benchmark | **7/7** passed (`26.89ms` min, `40.56ms` avg, `74.07ms` p95) |
+| `pnpm test:integration`  | Live 18-container Compose stack (gateway split, Banking CDC, MongoDB `rs0`, Kafbat UI, `write-fallback`, DLQs)   | **14/14** passed                                             |
+| `pnpm test:sse`          | Live Nginx + Kafka SSE push, isolation, concurrent multi-tab, multi-instance, catchup, fault & latency benchmark | **7/7** passed (`28.09ms` min, `33.81ms` avg, `46.05ms` p95) |
 | `pnpm test:settlement`   | Disposable fault harness concurrency & race tests (`ibanking-phase7`)                                            | **18/18** passed                                             |
 | `pnpm test:operations`   | Disposable fault harness crash/callback recovery tests                                                           | **4/4** passed                                               |
 | `pnpm test:e2e`          | Headless Playwright full payment, timeline, zero-polling & live cross-tab SSE flow                               | **1/1** passed                                               |

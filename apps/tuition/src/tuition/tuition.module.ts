@@ -51,7 +51,6 @@ import { TerminalExportHandler } from './application/queries/terminal-export.han
 import { TuitionLookupHandler } from './application/queries/tuition-lookup.handler';
 import { BankingCallbackClient } from './infrastructure/clients/banking-callback.client';
 import { StudentDirectoryClient } from './infrastructure/clients/student-directory.client';
-import { StudentSnapshotConsumer } from './infrastructure/messaging/student-snapshot.consumer';
 import { PostgresConfirmationDao } from './infrastructure/persistence/dao/postgres-confirmation.dao';
 import { PrismaObligationAdminDao } from './infrastructure/persistence/dao/prisma-obligation-admin.dao';
 import { PrismaObligationDao } from './infrastructure/persistence/dao/prisma-obligation.dao';
@@ -81,11 +80,6 @@ export const TUITION_WORK_RUNNERS = {
     PostgresConfirmationUnitOfWork,
     BankingCallbackClient,
     StudentDirectoryClient,
-    {
-      provide: StudentSnapshotConsumer,
-      useFactory: (config: TuitionConfig, db: Postgres) => new StudentSnapshotConsumer(config, db),
-      inject: [SERVICE_CONFIG, Postgres],
-    },
     { provide: OBLIGATION_READ_PORT, useExisting: PrismaObligationDao },
     { provide: OBLIGATION_ADMIN_READ_PORT, useExisting: PrismaObligationAdminDao },
     { provide: OBLIGATION_ADMIN_UOW_PORT, useExisting: PrismaObligationAdminUnitOfWork },

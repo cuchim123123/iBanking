@@ -25,8 +25,6 @@ const PROJECTOR_SOURCE_TOPICS = [
   KAFKA_TOPICS.CUSTOMER_EVENTS,
   KAFKA_TOPICS.EMAIL_EVENTS,
   KAFKA_TOPICS.EMAIL_REQUESTS,
-  KAFKA_TOPICS.TUITION_EVENTS,
-  KAFKA_TOPICS.STUDENT_EVENTS,
 ] as const;
 
 const TRANSIENT_RETRY_DELAY_MS = 1_000;
@@ -63,9 +61,8 @@ export interface ProjectorRunnerDependencies {
 }
 
 /**
- * Standalone Kafka projection consumer draining all Banking event topics
- * (`PAYMENT_EVENTS`, `CUSTOMER_EVENTS`, `EMAIL_EVENTS`, `EMAIL_REQUESTS`,
- * `TUITION_EVENTS`, `STUDENT_EVENTS`)
+ * Standalone Kafka projection consumer draining Banking event topics
+ * (`PAYMENT_EVENTS`, `CUSTOMER_EVENTS`, `EMAIL_EVENTS`, `EMAIL_REQUESTS`)
  * to maintain contiguous per-payer watermarks and Read DB projections.
  */
 export class ProjectorRunner implements OnApplicationBootstrap, OnApplicationShutdown {

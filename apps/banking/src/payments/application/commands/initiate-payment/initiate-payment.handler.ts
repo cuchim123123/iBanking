@@ -78,6 +78,7 @@ export class InitiatePaymentHandler {
         normalizedInput.termsVersion,
         payer.recipientEmail,
         payer.accountId,
+        obligation.fullName,
       );
     });
 

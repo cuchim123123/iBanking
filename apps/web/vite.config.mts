@@ -25,8 +25,6 @@ export default defineConfig(({ isPreview }) => {
   const config = z
     .object({
       BANKING_BASE_URL: z.url({ protocol: /^https?$/ }),
-      TUITION_BASE_URL: z.url({ protocol: /^https?$/ }).optional(),
-      STUDENT_BASE_URL: z.url({ protocol: /^https?$/ }).optional(),
     })
     .parse(process.env);
   return {
@@ -40,22 +38,6 @@ export default defineConfig(({ isPreview }) => {
           proxyTimeout: 0,
         },
         '/api': config.BANKING_BASE_URL,
-        ...(config.TUITION_BASE_URL
-          ? {
-              '/tuition-admin': {
-                target: config.TUITION_BASE_URL,
-                rewrite: (routePath: string) => routePath.replace(/^\/tuition-admin/, '/v1/admin'),
-              },
-            }
-          : {}),
-        ...(config.STUDENT_BASE_URL
-          ? {
-              '/student-admin': {
-                target: config.STUDENT_BASE_URL,
-                rewrite: (routePath: string) => routePath.replace(/^\/student-admin/, '/v1/admin'),
-              },
-            }
-          : {}),
       },
     },
   };

@@ -1,16 +1,15 @@
 flowchart TB
-  subgraph Topics["6 Source Topics Merged by banking-projector (:3113)"]
+  subgraph Topics["4 Banking Source Topics Merged by banking-projector (:3113)"]
     direction LR
-    T1["banking.payment.events.v1<br/>(key=payerId · payerSeq)"]
+    T1["banking.payment.events.v1<br/>(key=payerId · payerSeq · REST studentName)"]
     T2["banking.customer.events.v1<br/>(key=customerId)"]
-    T3["banking.email.{requests,events}.v1<br/>(key=paymentId / payerId)"]
-    T4["tuition.obligation.events.v1<br/>(key=obligationId)"]
-    T5["student.profile.events.v1<br/>(key=mssv · compacted)"]
+    T3["banking.email.requests.v1<br/>(key=paymentId / payerId)"]
+    T4["banking.email.events.v1<br/>(key=paymentId / payerId)"]
   end
 
   Topics --> P["banking-projector (:3113 · librdkafka)<br/>processed_events dedupe · source-version merge"]
 
-  P -->|"MongoDB rs0 Session Txn<br/>w:majority, j:true"| MDB[("banking-read-mongo (rs0 · 6 Collections)<br/>payment_history_cases · student_snapshots<br/>tuition_snapshots · customer_snapshots<br/>payer_projection_watermarks · processed_events")]
+  P -->|"MongoDB rs0 Session Txn<br/>w:majority, j:true"| MDB[("banking-read-mongo (rs0 · 6 Collections)<br/>payment_history_cases · customer_snapshots<br/>payer_projection_watermarks · processed_events<br/>(+ optional snapshot collections)")]
   P -->|"Poison Pill / Parse Error"| DLQ[["banking.projector.dlq.v1<br/>Leaves watermark gap open → safe fallback"]]
 
   subgraph Reads["CQRS Read Routing & Full Rebuild"]
@@ -21,4 +20,4 @@ flowchart TB
 
   R -->|"Healthy & caught up<br/>(x-read-source: read-db)"| MDB
   R -->|"Lag, DLQ gap, or Mongo outage<br/>(x-read-source: write-fallback)"| PG[("banking-db Authoritative Fallback<br/>Exact cursor order")]
-  RB -->|"Cross-context DB snapshots →<br/>bumped generation"| MDB
+  RB -->|"REPEATABLE READ banking-db snapshot →<br/>bumped generation"| MDB

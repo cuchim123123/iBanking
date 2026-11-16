@@ -1,31 +1,25 @@
 sequenceDiagram
   actor P as Customer
-  participant G as Web /<br/>Gateway
-  participant S as Student<br/>API / DB
+  participant G as Web UI /<br/>Nginx Gateway
+  participant T as University<br/>Tuition API (REST)
+  participant B as iBanking<br/>API / Workers
   participant K as Debezium<br/>& Kafka
-  participant T as Tuition<br/>API / DB
-  participant B as Banking<br/>API / Workers
   participant M as Mailpit<br/>SMTP
   participant Q as MongoDB<br/>rs0
 
-  Note over S,Q: 1. Async Student Roster Sync (Zero Settlement Coupling)
-  S->>S: Commit Student CRUD +<br/>outbox_events
-  S-->>K: student.profile.events.v1 (key=mssv)
-  K-->>T: Update student_snapshots
-  K-->>Q: Sync student_snapshots & currentFullName
-
-  Note over P,B: 2. Auth, Real-Time SSE Subscription & Tuition Lookup
+  Note over P,B: 1. Auth, Real-Time SSE Subscription & RESTful Tuition Lookup
   P->>G: Sign in & open GET /api/v1/events/stream<br/>(Bearer JWT + Last-Event-ID via unbuffered Nginx)
   G->>B: Validate JWT + catch up missed payer_seq from banking-db
   B-->>P: SSE stream.ready (mode=kafka|fallback) + snapshot
   P->>G: Look up MSSV → GET /api/v1/students/{mssv}/tuition
+  G->>B: Proxy /api/v1/students/{mssv}/tuition
   B->>T: GET /v1/students/{mssv}/tuition
-  T-->>B: Student snapshot, obligationId, amountVnd
+  T-->>B: Student name, obligationId, amountVnd
   B-->>P: Display tuition & available balance
 
   P->>G: POST /api/v1/payments (+ termsVersion)
   G->>B: Validate obligation & available funds
-  B->>B: Commit PENDING_OTP, otp_challenges,<br/>otp_outbox + outbox_events
+  B->>B: Commit PENDING_OTP, otp_challenges,<br/>otp_outbox + outbox_events (incl. studentName)
   B-->>P: 201 Created
   B-->>K: email.requests.v1 + payment.events.v1
   K->>B: Notification worker decrypts otp_outbox
@@ -35,13 +29,13 @@ sequenceDiagram
   K->>B: SSE Consumer wakes on committed event,<br/>reads banking-db snapshot
   B-->>P: SSE payment.updated (deliveryStatus=ACCEPTED_BY_SMTP)
 
-  Note over P,B: 3. OTP Verification & Hold-First Settlement (Zero Polling)
+  Note over P,B: 2. OTP Verification & Hold-First REST/Webhook Settlement
   P->>G: POST /api/v1/payments/{id}/verify-otp
   G->>B: Consume OTP, commit PROCESSING + REVALIDATE
   B-->>P: 202 Accepted (updates arrive via SSE · HTTP fallback if degraded)
   B-->>K: settlement.signals.v1 + payment.events.v1
   K-->>B: Signal wakes REVALIDATE worker
-  B->>T: Revalidate obligation
+  B->>T: GET /v1/obligations/{id} (revalidate)
   B->>B: Commit guard, ACTIVE hold & RESOLVE
   B-->>K: payment.events.v1 (hold-placed) + settlement.signals.v1
   K->>B: SSE Consumer reads banking-db wallet & payment
@@ -49,20 +43,19 @@ sequenceDiagram
   K-->>B: Signal wakes RESOLVE worker
   B->>T: PUT /v1/banks/{id}/tuition-confirmations/{id}
   T-->>B: 202 Accepted (QUEUED + DECIDE work)
-  T->>T: DECIDE commits ACCEPTED,<br/>settlements, PAID + CALLBACK
-  T-->>K: tuition.obligation.events.v1
-  T->>B: POST /internal/v1/university/tuition-outcomes
+  T->>T: University DECIDE commits ACCEPTED,<br/>settlements & PAID
+  T->>B: Webhook POST /internal/v1/university/tuition-outcomes
   B->>B: university_inbox → CAPTURE, SUCCEEDED
   B-->>T: 204 No Content
   B-->>K: payment.events.v1 (captured) + email.requests.v1
   K->>B: SSE Consumer reads authoritative banking-db state
   B-->>P: SSE payment.updated (SUCCEEDED) & balance.updated (all tabs/instances)
 
-  Note over B,Q: 4. Receipt Email, 6-Topic Projection & CQRS Read
+  Note over B,Q: 3. Receipt Email, Banking-Only 4-Topic Projection & CQRS Read
   B-->>K: payment.events.v1 + email.requests.v1
   K->>B: Notification worker sends receipt
   B->>M: Receipt email
-  K->>Q: banking-projector merges 6 topics
+  K->>Q: banking-projector merges 4 Banking topics
   P->>G: GET /api/v1/payments or /timeline
   G->>B: Compare payer_watermarks vs maxContiguousSeq
   alt maxContiguousSeq ≥ last_seq AND Mongo healthy

@@ -1,36 +1,37 @@
 flowchart TB
-  subgraph EdgeZone["Edge & Ingress Zone (web network · 127.0.0.1 host ports)"]
+  subgraph BankingEdge["iBanking Edge Zone (web network · 127.0.0.1 ports)"]
     direction LR
-    GW["gateway · Nginx :8080<br/>Unbuffered /api/v1/events/stream (3600s timeout)"]
-    WEB["web · Vite :3100"]
+    GW["gateway · Nginx :8080<br/>Unbuffered /api/v1/events/stream (3600s)<br/>/ · /admin.html · /api · /health · /mailpit"]
+    WEB["web · Vite :3100<br/>Customer Portal & Banking Admin"]
     MAIL["mailpit · :1025 / :8125"]
     GW --> WEB
     GW --> MAIL
   end
 
-  subgraph Services["Service Containers (partner / web networks)"]
+  subgraph BankingZone["iBanking Services & Workers (banking-data / partner / messaging)"]
     direction LR
-    subgraph BankingZone["Banking (:3101 host · :3111–:3113 internal)"]
-      direction TB
-      BAPI["banking :3101 (scalable)<br/>HTTP + SSE Group per Instance"] --> BDB[("banking-db (PG 16 WAL)")]
-      BSW["settlement-worker :3111"] --> BDB
-      BNW["notification-worker :3112"] --> BDB
-    end
-    subgraph TuitionZone["Tuition (:3102 host)"]
-      direction TB
-      TAPI["tuition :3102<br/>API + WorkRunner +<br/>StudentSnapshotConsumer"] --> TDB[("tuition-db (PG 16 WAL)")]
-    end
-    subgraph StudentZone["Student (:3103 host)"]
-      direction TB
-      SAPI["student :3103"] --> SDB[("student-db (PG 16 WAL)")]
-    end
+    BAPI["banking :3101 (scalable)<br/>HTTP + SSE Group per Instance"] --> BDB[("banking-db (PG 16 WAL)")]
+    BSW["settlement-worker :3111"] --> BDB
+    BNW["notification-worker :3112"] --> BDB
   end
 
-  subgraph MessagingZone["Event, CDC & Read Platform (messaging & internal banking-read-data)"]
+  subgraph UniversityZone["Separated External University System (university-web / partner)"]
+    direction LR
+    UGW["university-gateway · Nginx :8090<br/>/ · /tuition-admin · /student-admin"]
+    UWEB["university-web · Vite :3104<br/>University Admin Portal"]
+    TAPI["tuition :3102<br/>API + WorkRunner"] --> TDB[("tuition-db (PG 16)")]
+    SAPI["student :3103"] --> SDB[("student-db (PG 16)")]
+    UGW --> UWEB
+    UGW --> TAPI
+    UGW --> SAPI
+    TAPI -.->|"internal REST sync"| SAPI
+  end
+
+  subgraph MessagingZone["iBanking CDC, Kafka & Read Store (messaging & banking-read-data)"]
     direction LR
     TINIT["kafka-topics-init<br/>debezium-init"]
-    DEB["debezium-connect :8083<br/>3 slots · 50ms WAL"]
-    K[["kafka KRaft :9092/:19092<br/>nc -z probe · 14 topics"]]
+    DEB["debezium-connect :8083<br/>1 slot · 50ms WAL"]
+    K[["kafka KRaft :9092/:19092<br/>nc -z probe · 10 topics"]]
     KUI["kafbat-ui :8085"]
     BPW["banking-projector :3113"]
     MDB[("banking-read-mongo :27017<br/>MongoDB 7 rs0 (dev; 3-node PSS HA)<br/>6 Collections")]
@@ -45,18 +46,12 @@ flowchart TB
   end
 
   GW --> BAPI
-  GW --> TAPI
-  GW --> SAPI
-  BAPI <-->|"partner HTTP"| TAPI
-  BSW <-->|"partner HTTP"| TAPI
-  TAPI -->|"partner callback"| BAPI
-  TAPI -.->|"admin check"| SAPI
+  BAPI <-->|"partner REST HTTP"| TAPI
+  BSW <-->|"partner REST HTTP"| TAPI
+  TAPI -->|"webhook callback"| BAPI
   BNW -->|"SMTP :1025"| MAIL
   BDB -->|"debezium_outbox_slot"| DEB
-  TDB -->|"debezium_tuition_outbox_slot"| DEB
-  SDB -->|"debezium_student_outbox_slot"| DEB
   K --> BNW
   K --> BSW
   K -->|"SSE fan-out"| BAPI
-  K --> TAPI
   BAPI -->|"Watermark reads"| MDB

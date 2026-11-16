@@ -60,10 +60,6 @@ const bankingSchema = workerServiceSchema
         .optional(),
     ),
     MONGO_READ_DB_NAME: z.string().trim().min(1).default('banking_read'),
-    STUDENT_BASE_URL: z.preprocess(
-      (value) => (value === '' ? undefined : value),
-      z.url({ protocol: /^https?$/ }).optional(),
-    ),
     WORK_SWEEP_MS: z.coerce.number().int().min(100).max(60_000).default(5_000),
     SETTLEMENT_TRANSPORT_MODE: z.enum(['pg', 'kafka']).default('pg'),
     KAFKA_BROKERS: z.preprocess(

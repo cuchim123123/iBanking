@@ -94,7 +94,7 @@ function makeConfig(): BankingConfig {
 }
 
 describe('ProjectorRunner', () => {
-  it('subscribes to all 6 consolidated domain topics, commits offset after projection, and sends poison pills to DLQ', async () => {
+  it('subscribes to Banking domain topics, commits offset after projection, and sends poison pills to DLQ', async () => {
     const subscribedTopics: string[] = [];
     const committedOffsets: Array<{ topic: string; partition: number; offset: string }> = [];
     const sentMessages: Array<{ topic: string; value: string }> = [];
@@ -156,8 +156,6 @@ describe('ProjectorRunner', () => {
       KAFKA_TOPICS.CUSTOMER_EVENTS,
       KAFKA_TOPICS.EMAIL_EVENTS,
       KAFKA_TOPICS.EMAIL_REQUESTS,
-      KAFKA_TOPICS.TUITION_EVENTS,
-      KAFKA_TOPICS.STUDENT_EVENTS,
     ]);
 
     const validEvent: BankingDomainEvent = {

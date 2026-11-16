@@ -62,6 +62,16 @@ export default defineConfig({
           include: ['apps/web/src/**/*.spec.{ts,tsx}'],
         },
       },
+      {
+        resolve: { alias: sharedAliases },
+        test: {
+          name: 'university-web',
+          globals: true,
+          environment: 'jsdom',
+          setupFiles: ['./apps/university-web/src/test-setup.ts'],
+          include: ['apps/university-web/src/**/*.spec.{ts,tsx}'],
+        },
+      },
     ],
   },
 });

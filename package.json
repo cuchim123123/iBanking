@@ -7,9 +7,9 @@
   },
   "scripts": {
     "prisma:generate": "prisma generate --schema apps/banking/prisma/schema.prisma && prisma generate --schema apps/tuition/prisma/schema.prisma && prisma generate --schema apps/student-management/prisma/schema.prisma",
-    "build": "pnpm prisma:generate && pnpm build:services && pnpm --filter @ibanking/web build",
+    "build": "pnpm prisma:generate && pnpm build:services && pnpm --filter @ibanking/web build && pnpm --filter @ibanking/university-web build",
     "build:services": "tsc -b apps/banking/tsconfig.build.json apps/tuition/tsconfig.build.json apps/student-management/tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.services.json --noEmit && pnpm --filter @ibanking/banking typecheck && pnpm --filter @ibanking/tuition typecheck && pnpm --filter @ibanking/student-management typecheck && pnpm --filter @ibanking/web typecheck",
+    "typecheck": "tsc -p tsconfig.services.json --noEmit && pnpm --filter @ibanking/banking typecheck && pnpm --filter @ibanking/tuition typecheck && pnpm --filter @ibanking/student-management typecheck && pnpm --filter @ibanking/web typecheck && pnpm --filter @ibanking/university-web typecheck",
     "seed:local": "node scripts/seed-local.mjs",
     "lint": "eslint .",
     "format": "prettier --write \"**/*.{ts,tsx,json,md}\"",

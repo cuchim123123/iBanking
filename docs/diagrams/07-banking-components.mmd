@@ -29,7 +29,7 @@ flowchart TB
   PG --> DB[("banking-db · PostgreSQL 16 + WAL")]
   MONGO --> MDB[("banking-read-mongo · MongoDB rs0")]
 
-  DB -->|"debezium_outbox_slot (50ms poll)"| MSG["Kafka Consumers & Workers (@confluentinc/kafka-javascript)<br/>SettlementSignalRunner · SseKafkaConsumerRunner (per-instance)<br/>NotificationWorkerRunner (main, 15s, 60s → email.dlq.v1)<br/>ProjectorRunner (6 topics → projector.dlq.v1)"]
-  MSG -->|"Project 6 topics"| MONGO
+  DB -->|"debezium_outbox_slot (50ms poll)"| MSG["Kafka Consumers & Workers (@confluentinc/kafka-javascript)<br/>SettlementSignalRunner · SseKafkaConsumerRunner (per-instance)<br/>NotificationWorkerRunner (main, 15s, 60s → email.dlq.v1)<br/>ProjectorRunner (4 Banking topics → projector.dlq.v1)"]
+  MSG -->|"Project 4 topics"| MONGO
   MSG -->|"Signal & SSE wakeup"| CMD
   MSG -->|"OTP & receipt mail"| EXT

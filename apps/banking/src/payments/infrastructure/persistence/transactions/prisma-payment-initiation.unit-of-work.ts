@@ -104,6 +104,7 @@ export class PrismaPaymentInitiationUnitOfWork implements PaymentInitiationUnitO
           termsVersion: string,
           recipientEmail: string,
           accountId: string,
+          studentName?: string,
         ) => {
           const createdPayment = await tx.payment.create({
             data: {
@@ -166,6 +167,7 @@ export class PrismaPaymentInitiationUnitOfWork implements PaymentInitiationUnitO
               obligationId: payment.obligationId,
               obligationVersion: payment.version,
               ...(payment.studentId ? { mssv: payment.studentId } : {}),
+              ...(studentName ? { studentName } : {}),
               amountVnd: payment.amountVnd,
               recipientEmail,
               termsVersion,

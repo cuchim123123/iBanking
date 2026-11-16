@@ -42,8 +42,13 @@ rectangle "iBanking Tuition Payment Platform" {
     usecase "Send Payment Receipt" as UC_Receipt
   }
 
-  package "Admin Console (/admin.html)" {
+  package "iBanking Admin Console (:8080/admin.html)" {
     usecase "Manage Customer\nAccounts" as UC_AdminAccounts
+  }
+}
+
+rectangle "University System (External · :8090)" {
+  package "University Admin Portal" {
     usecase "Manage Student\nDirectory" as UC_AdminStudents
     usecase "Set Open Tuition\nObligations" as UC_AdminTuition
   }

@@ -21,16 +21,6 @@ const fullEnvSchema = topicsEnvSchema.extend({
   BANKING_DB_NAME: z.string().trim().min(1),
   BANKING_DB_USER: z.string().trim().min(1),
   BANKING_DB_PASSWORD: z.string().trim().min(1),
-  TUITION_DB_HOST: z.string().trim().min(1).default('tuition-db'),
-  TUITION_DB_PORT: z.string().trim().min(1).default('5432'),
-  TUITION_DB_NAME: z.string().trim().min(1),
-  TUITION_DB_USER: z.string().trim().min(1),
-  TUITION_DB_PASSWORD: z.string().trim().min(1),
-  STUDENT_DB_HOST: z.string().trim().min(1).default('student-db'),
-  STUDENT_DB_PORT: z.string().trim().min(1).default('5432'),
-  STUDENT_DB_NAME: z.string().trim().min(1),
-  STUDENT_DB_USER: z.string().trim().min(1),
-  STUDENT_DB_PASSWORD: z.string().trim().min(1),
 });
 
 function sleep(ms) {
@@ -79,17 +69,6 @@ async function ensureTopics(env, heartbeatTopics) {
         partitions: env.KAFKA_TOPIC_PARTITIONS,
         cleanupPolicy: 'delete',
         retentionMs: '86400000',
-      },
-      {
-        topic: 'tuition.obligation.events.v1',
-        partitions: env.KAFKA_TOPIC_PARTITIONS,
-        cleanupPolicy: 'delete',
-        retentionMs: '604800000',
-      },
-      {
-        topic: 'student.profile.events.v1',
-        partitions: env.KAFKA_TOPIC_PARTITIONS,
-        cleanupPolicy: 'compact',
       },
       {
         topic: 'banking.email.requests.v1',
@@ -264,11 +243,7 @@ async function loadHeartbeatTopic(scriptDir, fileName) {
 async function main() {
   const topicsOnly = process.argv.includes('--topics-only');
   const scriptDir = dirname(fileURLToPath(import.meta.url));
-  const connectorFiles = [
-    'banking-outbox-connector.json',
-    'tuition-outbox-connector.json',
-    'student-outbox-connector.json',
-  ];
+  const connectorFiles = ['banking-outbox-connector.json'];
 
   if (topicsOnly) {
     const env = topicsEnvSchema.parse(process.env);
@@ -287,20 +262,6 @@ async function main() {
       name: env.BANKING_DB_NAME,
       user: env.BANKING_DB_USER,
       password: env.BANKING_DB_PASSWORD,
-    }),
-    loadConnectorSpec(scriptDir, 'tuition-outbox-connector.json', {
-      host: env.TUITION_DB_HOST,
-      port: env.TUITION_DB_PORT,
-      name: env.TUITION_DB_NAME,
-      user: env.TUITION_DB_USER,
-      password: env.TUITION_DB_PASSWORD,
-    }),
-    loadConnectorSpec(scriptDir, 'student-outbox-connector.json', {
-      host: env.STUDENT_DB_HOST,
-      port: env.STUDENT_DB_PORT,
-      name: env.STUDENT_DB_NAME,
-      user: env.STUDENT_DB_USER,
-      password: env.STUDENT_DB_PASSWORD,
     }),
   ]);
 

@@ -19,6 +19,7 @@ export interface PaymentInitiationContext {
     termsVersion: string,
     recipientEmail: string,
     accountId: string,
+    studentName?: string,
   ): Promise<{ pending: Pending; enqueuedOtp: true }>;
 }
 
