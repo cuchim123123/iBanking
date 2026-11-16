@@ -1,10 +1,29 @@
 flowchart LR
   P["Banking customer · Person"]
-  B["iBanking · Software system<br/>Accounts, OTP, tuition payment and history"]
-  U["University Tuition · External software system<br/>Students, obligations and settlement"]
-  M["Email provider · External software system"]
-  P -->|"Uses banking web app"| B
-  B -->|"HTTPS · lookup and settlement operations"| U
-  U -->|"HTTPS · terminal outcome callback"| B
-  B -->|"Requests OTP and receipt delivery"| M
-  M -->|"Delivers email"| P
+  AD["Registrar / SIS Admin · Person"]
+  GW["Edge API Gateway · Nginx :8080<br/>/api · /tuition-admin · /student-admin · /mailpit · /"]
+  B["iBanking · Financial Context :3101<br/>Accounts, Holds, Ledger, OTP, Settlement & Notification"]
+  U["Tuition Management · Billing Context :3102<br/>Obligations, Cutoffs, Settlements & Local Student Snapshots"]
+  S["Student Management · Academic Context :3103<br/>Canonical Student Profiles, Enrollment Status & Bulk Import"]
+  MR[("Consolidated Read Store · MongoDB rs0<br/>6 Collections incl. payment_history_cases")]
+  K[["Event Backbone · Debezium + Kafka KRaft<br/>Confluent librdkafka + 14 Topics + DLQs"]]
+  KUI["Kafbat UI · Ops Console :8085<br/>Topics, Consumer Groups & Debezium Connect"]
+  M["Email provider · Mailpit / SMTP"]
+
+  P -->|"Customer Web UI / API"| GW
+  AD -->|"Admin Console /admin.html"| GW
+  GW -->|"Banking API & Health"| B
+  GW -->|"Tuition Admin API"| U
+  GW -->|"Student Admin API"| S
+  B -->|"S2S HTTP · lookup, confirm, inquire, close"| U
+  U -->|"S2S HTTP · terminal callback"| B
+  U -.->|"Admin obligation verify only (never settlement)"| S
+  B -->|"Outbox CDC + Signals"| K
+  U -->|"Outbox CDC events"| K
+  S -->|"Compacted profile CDC events"| K
+  K -->|"Sync student_snapshots"| U
+  K -->|"Project 6 cross-context topics"| MR
+  B -->|"Watermark-verified history & timeline"| MR
+  KUI -.->|"Monitor topics, lag & connectors"| K
+  B -->|"Send OTP & receipt emails"| M
+  M -->|"Deliver emails"| P

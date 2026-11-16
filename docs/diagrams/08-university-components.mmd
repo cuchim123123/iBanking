@@ -1,13 +1,15 @@
 flowchart TB
-  B[Banking HTTPS client] --> H[Authenticated University controllers]
-  H --> Q["Query handlers<br/>MSSV lookup, operation inquiry, terminal export"]
-  H --> S["Submission and closure handlers<br/>Identity, fingerprint and deadline"]
-  W[University work runner] --> D["Decision handler and overdue sweeper<br/>Lock operation, decide against current obligation and clock"]
-  W --> C["Callback delivery adapter<br/>Stable event ID and retry"]
-  S --> R[Repository ports and local Unit of Work]
+  B["Banking Service & Admin Gateway (/tuition-admin)"] --> H["HTTP Controllers & Guards<br/>TuitionController · ConfirmationController · TuitionAdminController · HealthController<br/>PartnerAuthGuard · AdminAuthGuard · ZodValidationPipe"]
+  H --> Q["Query Handlers<br/>TuitionLookupHandler · ConfirmationStatusHandler<br/>TerminalExportHandler · ObligationAdminHandler"]
+  H --> S["Command Handlers<br/>SubmitConfirmation · CloseConfirmation<br/>SetStudentObligation (HTTP verify fallback to Student API)"]
+  W["In-Process WorkRunner (200ms poll)<br/>DECIDE & CALLBACK"] --> D["DecideConfirmationHandler<br/>Locks confirmation_operations + obligations + clock_timestamp()"]
+  W --> C["DeliverConfirmationCallbackHandler & BankingCallbackClient<br/>Authenticated HTTP Callback -> Banking"]
+  K["StudentSnapshotConsumer (@confluentinc/kafka-javascript)<br/>student.profile.events.v1 · 5s metadata refresh · studentVersion fence"] --> R["Tuition Repositories & UoWs<br/>PostgresConfirmationUnitOfWork · PrismaObligationAdminUnitOfWork"]
+  S --> R
   D --> R
-  Q --> A[Read ports and SQL DAOs]
-  R --> DB[(University PostgreSQL)]
+  Q --> A["Read DAOs<br/>PrismaObligationDao · PrismaObligationAdminDao · PostgresConfirmationDao · PrismaTerminalExportDao"]
+  R --> DB[("tuition-db · PostgreSQL 16 + WAL<br/>obligations · confirmation_operations · settlements<br/>work · student_snapshots · outbox_events · debezium_heartbeat")]
   A --> DB
-  W -->|"Claim durable work"| DB
-  C -->|"Authenticated HTTPS"| BA[Banking callback API]
+  DB -->|"tuition_outbox_slot (50ms poll)"| O[["tuition.obligation.events.v1"]]
+  C --> BA["Banking Callback API (/internal/v1/university/tuition-outcomes)"]
+  S -.->|"Admin obligation verify only (never settlement)"| SA["Student Management API (:3103)"]

@@ -1,19 +1,26 @@
 flowchart TB
-  W[Customer web app] --> C[Customer HTTP controllers]
-  U[University callback] --> I[Authenticated callback controller]
-  C --> CB["Command handlers<br/>Initiate and authorize OTP"]
-  C --> QB["Query handlers<br/>Profile, balances, status and posted history"]
-  I --> IB["Outcome inbox handler<br/>Authenticate, bind, deduplicate"]
-  X[Banking work runner] --> O["Payment workflow coordinator<br/>Revalidate, reserve, dispatch, inquire and close"]
-  X --> F["Finalization handler<br/>Capture or release"]
-  CB --> R[Repository ports and local Unit of Work]
-  O --> R
-  F --> R
-  IB --> R
-  QB --> Q[Read ports and SQL DAOs]
-  R --> D[(Banking PostgreSQL)]
-  Q --> D
-  O --> A[University HTTPS adapter]
-  QB --> A
-  X -->|"Receipt after capture commit"| M[Email adapter]
-  CB -.->|"After challenge commit"| M
+  C["HTTP Controllers & Interceptors<br/>CustomerController · CustomerAdminController · TuitionLookupController<br/>PaymentController · PaymentTimelineController · UniversityCallbackController<br/>ReadSourceHeaderInterceptor (x-read-source)"]
+  CMD["Command Handlers<br/>Create/UpdateCustomer · Login · InitiatePayment · VerifyOtp<br/>RevalidatePayment · ResolvePayment · ReceiveUniversityOutcome · FinalizePayment<br/>ProcessEmailJob · SendOtp · SendReceipt · ProjectDomainEvent · ReconcileTerminals"]
+  QRY["Query Handlers & CQRS Router<br/>CustomerQueries · TuitionQueryHandler · CqrsReadRouter<br/>PaymentStatusHandler · PaymentHistoryHandler · PaymentTimelineHandler"]
+  PORTS["Application Ports<br/>UoW Ports · LedgerPosting · OtpDeliveryQueue · PaymentProjectionStore<br/>History/Status/Timeline Read Ports · WatermarkPorts · UniversitySettlementPort"]
+  PG["PostgreSQL Adapters (pg + Prisma)<br/>PostgresPaymentInitiation/Authorization/Settlement/Otp UoWs<br/>PostgresLedgerPostingRepository · OutboxEventWriter<br/>PrismaPaymentHistoryDao · PrismaPaymentStatusDao · PostgresWritePaymentTimelineDao"]
+  MONGO["MongoDB Read Adapters (rs0)<br/>MongoReadService (6 collections) · MongoPaymentProjectionRepository<br/>MongoPaymentHistoryDao · MongoPaymentTimelineDao · MongoPaymentStatusDao · ReadModelRebuilderService"]
+  MSG["Kafka Workers & Debezium CDC (@confluentinc/kafka-javascript)<br/>SettlementSignalRunner (banking.settlement.signals.v1)<br/>NotificationWorkerRunner (main, 15s, 60s -> banking.email.dlq.v1)<br/>ProjectorRunner (6 topics -> banking.projector.dlq.v1)"]
+  EXT["External S2S & SMTP Adapters<br/>UniversitySettlementClient · SmtpMailAdapter"]
+  DB[("banking-db · PostgreSQL 16 + WAL")]
+  MDB[("banking-read-mongo · MongoDB rs0")]
+
+  C --> CMD
+  C --> QRY
+  CMD --> PORTS
+  QRY -->|"Account & Fallback"| PORTS
+  QRY -->|"History, Timeline & Status"| PORTS
+  PORTS --> PG
+  PORTS -->|"Watermark >= last_seq"| MONGO
+  PORTS --> EXT
+  PG --> DB
+  MONGO --> MDB
+  DB -->|"Debezium banking_outbox_slot (50ms)"| MSG
+  MSG -->|"Projector 6 topics"| MONGO
+  MSG -->|"Claim-token WorkRunner + Signal wakeup"| CMD
+  MSG -->|"OTP & Receipt SMTP"| EXT

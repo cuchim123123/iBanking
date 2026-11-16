@@ -1,29 +1,63 @@
 flowchart TB
-  W[Browser]
-  subgraph bank["Banking operational boundary"]
-    BI["Banking HTTPS ingress"]
-    BA["Banking API instances"]
-    BW["Banking worker instances"]
-    BDB[("Banking PostgreSQL<br/>Authoritative reads and writes<br/>Require proven commit continuity")]
-    BI --> BA
-    BA --> BDB
-    BW --> BDB
-  BG["Unproven continuity<br/>Freeze affected writes and reconcile"] -.-> BDB
+  subgraph EdgeZone["Edge & Ops Ingress Zone (web network · host 127.0.0.1)"]
+    GW["gateway · Nginx :8080<br/>/api · /tuition-admin · /student-admin · /health · /mailpit · /"]
+    WEB["web · React + Vite Preview :3100"]
+    MAIL["mailpit · SMTP :1025 & UI :8125"]
+    GW --> WEB
+    GW --> MAIL
   end
-  subgraph uni["University operational boundary"]
-    UI["University HTTPS ingress"]
-    UA["University API instances"]
-    UW["University worker instances"]
-    UDB[("University PostgreSQL<br/>Authoritative reads and writes<br/>Require proven commit continuity")]
-    UI --> UA
-    UA --> UDB
-    UW --> UDB
-  UG["Unproven continuity<br/>Freeze affected writes and reconcile"] -.-> UDB
+
+  subgraph BankingZone["Banking Bounded Context (:3101 / :3111-3113)"]
+    BAPI["banking :3101<br/>Auth, Payments, Admin & Callback API"]
+    BSW["banking-settlement-worker :3111<br/>REVALIDATE & RESOLVE (Signal + 5s Sweep)"]
+    BNW["banking-notification-worker :3112<br/>OTP/Receipt Email + Retry Lanes + DLQ"]
+    BPW["banking-projector :3113<br/>6-Topic Fan-In -> MongoDB"]
+    BDB[("banking-db · PostgreSQL 16<br/>wal_level=logical")]
+    BAPI --> BDB
+    BSW --> BDB
+    BNW --> BDB
   end
-  M[Mail provider]
-  W --> BI
-  BA -->|"Lookup"| UI
-  BW -->|"Partner APIs over TLS"| UI
-  UW -->|"Authenticated callback over TLS"| BI
-  BA -->|"OTP"| M
-  BW -->|"Receipt"| M
+
+  subgraph TuitionZone["Tuition Bounded Context (:3102)"]
+    TAPI["tuition :3102<br/>API + WorkRunner (DECIDE/CALLBACK) + StudentSnapshotConsumer"]
+    TDB[("tuition-db · PostgreSQL 16<br/>wal_level=logical")]
+    TAPI --> TDB
+  end
+
+  subgraph StudentZone["Student Bounded Context (:3103)"]
+    SAPI["student :3103<br/>Roster Lookup, Admin CRUD & Bulk Import"]
+    SDB[("student-db · PostgreSQL 16<br/>wal_level=logical")]
+    SAPI --> SDB
+  end
+
+  subgraph MessagingZone["Event, CDC & Read Platform (messaging & banking-read-data)"]
+    TINIT["kafka-topics-init (--topics-only)<br/>Runs before tuition & workers"]
+    DINIT["debezium-init<br/>Registers 3 outbox connectors"]
+    DEB["debezium-connect :8083<br/>3 Slots · 50ms WAL poll"]
+    K[["kafka · Apache Kafka 3.9.1 KRaft :9092 / :19092<br/>nc -z healthcheck · 14 topics"]]
+    KUI["kafbat-ui :8085<br/>Inspect Cluster, Consumers & Connect"]
+    MDB[("banking-read-mongo :27017<br/>MongoDB 7 rs0 (Single-node dev; 3-node PSS HA target)<br/>6 Consolidated Collections")]
+    BDB -->|"pgoutput slot"| DEB
+    TDB -->|"pgoutput slot"| DEB
+    SDB -->|"pgoutput slot"| DEB
+    TINIT -.-> K
+    DINIT -.-> DEB
+    DEB --> K
+    KUI -.-> K
+    KUI -.-> DEB
+    K --> BNW
+    K --> BSW
+    K --> TAPI
+    K --> BPW
+    BPW -->|"Multi-doc rs0 Txn"| MDB
+  end
+
+  GW --> BAPI
+  GW --> TAPI
+  GW --> SAPI
+  BAPI -->|"Watermark-verified Reads"| MDB
+  BAPI <-->|"partner net HTTP lookup"| TAPI
+  BSW <-->|"partner net HTTP settle / inquire / close"| TAPI
+  TAPI -->|"partner net HTTP Callback"| BAPI
+  TAPI -.->|"Admin obligation verify only"| SAPI
+  BNW -->|"SMTP :1025"| MAIL

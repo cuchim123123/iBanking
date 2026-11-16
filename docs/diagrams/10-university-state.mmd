@@ -1,17 +1,18 @@
 stateDiagram-v2
   [*] --> ABSENT
-  ABSENT --> QUEUED: Valid submit before cutoff commits work
-  ABSENT --> CLOSED: Elapsed submit or close records tombstone
-  QUEUED --> ACCEPTED: Eligible under locks before cutoff
-  QUEUED --> REJECTED: Ineligible decision before cutoff
-  QUEUED --> CLOSED: At or beyond cutoff under lock
-  ACCEPTED --> ACCEPTED: Replay or inquiry returns stored result
-  REJECTED --> REJECTED: Replay or inquiry returns stored result
+  ABSENT --> QUEUED: Valid PUT confirmation before cutoff commits tuition.work
+  ABSENT --> CLOSED: Elapsed submit or PUT closure records tombstone
+  QUEUED --> ACCEPTED: Eligible under obligations lock before cutoff -> schedules CALLBACK
+  QUEUED --> REJECTED: Ineligible decision before cutoff -> schedules CALLBACK
+  QUEUED --> CLOSED: At or beyond accept_until under lock -> schedules CALLBACK
+  ACCEPTED --> ACCEPTED: Replay, inquiry, or export returns stored terminal result
+  REJECTED --> REJECTED: Replay, inquiry, or export returns stored terminal result
   CLOSED --> CLOSED: Delayed matching submit replays closure
   note right of ACCEPTED
-    Settlement and PAID commit with outcome and callback work.
+    Tuition settlements row & obligation PAID commit atomically
+    with tuition.outbox_events & CALLBACK work.
   end note
   note right of QUEUED
-    Changed fingerprint conflicts in any existing state.
+    Changed request_fingerprint conflicts (409) in any existing state.
     Early close without terminal evidence returns 409 TOO_EARLY.
   end note

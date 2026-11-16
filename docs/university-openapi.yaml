@@ -1,8 +1,9 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "University Tuition Integration",
-    "version": "0.3.0"
+    "title": "Tuition Management Integration API",
+    "version": "0.4.0",
+    "description": "Tuition Management bounded context (ADR-0006 & ADR-0008). Owns canonical obligations, bounded cutoffs, confirmation operations, settlements, and local Kafka-synced student_snapshots for single-hop lookup. Authoritative student CRUD lives in Student Management (docs/student-openapi.yaml)."
   },
   "servers": [
     {
@@ -31,7 +32,7 @@
       ],
       "get": {
         "operationId": "lookupTuition",
-        "summary": "Read canonical obligation",
+        "summary": "Read canonical obligation and cached student display snapshot",
         "responses": {
           "200": {
             "description": "Current obligation",
@@ -93,7 +94,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Joins tuition.obligations with local Kafka-synchronized tuition.student_snapshots without requiring runtime synchronous calls to Student Management."
       }
     },
     "/v1/banks/{bankId}/tuition-confirmations/{bankPaymentId}": {
@@ -154,16 +156,6 @@
               }
             }
           },
-          "409": {
-            "description": "IDEMPOTENCY_CONFLICT. No terminal evidence.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "400": {
             "description": "Invalid envelope",
             "content": {
@@ -186,6 +178,16 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT. No terminal evidence.",
             "content": {
               "application/json": {
                 "schema": {
@@ -256,16 +258,6 @@
               }
             }
           },
-          "404": {
-            "description": "No result visible. Outcome unknown.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "400": {
             "description": "Invalid envelope",
             "content": {
@@ -288,6 +280,16 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No result visible. Outcome unknown.",
             "content": {
               "application/json": {
                 "schema": {
@@ -370,16 +372,6 @@
               }
             }
           },
-          "409": {
-            "description": "TOO_EARLY or IDEMPOTENCY_CONFLICT. No terminal evidence.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "400": {
             "description": "Invalid envelope",
             "content": {
@@ -402,6 +394,16 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "TOO_EARLY or IDEMPOTENCY_CONFLICT. No terminal evidence.",
             "content": {
               "application/json": {
                 "schema": {

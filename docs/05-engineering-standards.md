@@ -43,7 +43,7 @@
 
 ## 4. NestJS + CQRS contract
 
-- Use typed Command/Query handlers with explicit NestJS DI binding (rather than runtime `@nestjs/cqrs` bus indirection or a separate read DB unless explicitly approved).
+- Use typed Command/Query handlers with explicit NestJS DI binding over role-segregated ports (`PaymentHistoryReadPort`, `UnitOfWorkPort`) so adapters swap cleanly between Banking PostgreSQL fallback and the consolidated MongoDB Replica Set (`rs0`) CQRS projection approved under [ADR-0008](adr/0008-student-context-and-mongodb-read-projection.md).
 - One request may dispatch a high-level command; it must not dispatch multiple independently committing commands inside an atomic financial operation.
 - Handler → injected ports → UnitOfWork transaction; no import from `infrastructure` into `domain` or `application`.
 - Keep NestJS decorators, Zod HTTP schemas and serialization at the outer boundary; database constraints enforce invariants.
@@ -72,16 +72,16 @@ Each deployable keeps a small entry point and an app module. Organize business c
 
 Place each command use case in `application/commands/<use-case>/` with matching `<use-case>.command.ts` and `<use-case>.handler.ts` files. HTTP, CLI and queue adapters construct the command and invoke its handler. A worker lane invokes its own use case. Inside a transaction, tell an aggregate to perform the business operation and persist its resulting state through a repository port. Read DAOs return purpose-built DTOs.
 
-| Location                            | Responsibility                                                                  |
-| ----------------------------------- | ------------------------------------------------------------------------------- |
-| apps/banking/src/customers          | Login, payer identity, profile and balances                                     |
-| apps/banking/src/tuition-lookup     | Banking lookup API and University HTTP client                                   |
-| apps/banking/src/payments           | Initiation, OTP, payment status and future settlement                           |
-| apps/university-tuition/src/tuition | University-owned student and obligation lookup, with settlement to follow       |
-| apps/web/src                        | Entry point, app composition, pages, feature components and Banking HTTP client |
-| packages/contracts                  | Shared wire validation and versioned terms                                      |
-| packages/runtime                    | NestJS bootstrap, typed config, PostgreSQL and operational HTTP plumbing        |
-| tests                               | Feature unit tests and cross-service Compose tests                              |
+| Location                            | Responsibility                                                                                                                       |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| apps/banking/src/customers          | Login, payer identity, profile and balances                                                                                          |
+| apps/banking/src/tuition-lookup     | Banking lookup API and University HTTP client                                                                                        |
+| apps/banking/src/payments           | Initiation, OTP, payment status and future settlement                                                                                |
+| apps/university-tuition/src/tuition | Tuition-owned obligation/settlement + `student_snapshots` cache (migrating student CRUD to `apps/student-management` under ADR-0008) |
+| apps/web/src                        | Entry point, app composition, pages, feature components and Banking HTTP client                                                      |
+| packages/contracts                  | Shared wire validation and versioned terms                                                                                           |
+| packages/runtime                    | NestJS bootstrap, typed config, PostgreSQL and operational HTTP plumbing                                                             |
+| tests                               | Feature unit tests and cross-service Compose tests                                                                                   |
 
 - pnpm workspace, TypeScript strict mode, NestJS, PostgreSQL, Zod, Vitest, Testcontainers, React, Docker Compose are **proposals** consistent with user experience.
 - Use one formatting/linting policy, typecheck in CI, and disallow unsafe `any` at core domain boundaries.

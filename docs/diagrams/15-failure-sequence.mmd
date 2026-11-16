@@ -1,34 +1,34 @@
 sequenceDiagram
   actor P as Customer
   participant I as Banking API
-  participant B as Banking worker
-  participant U as University
-  opt OTP email handoff fails or is unknown
-    I->>I: Challenge and verifier committed before send
-    I->>I: Crash before send or before delivery status update
-    P->>I: Read status and OTP expiry
-    I-->>P: Current attempt and delivery state
-    Note over P,I: Same-key replay does not resend the OTP.<br/>Use a fresh attempt after expiry or lock.
+  participant B as Banking Workers
+  participant T as Tuition Service
+  opt OTP email fails SMTP or stalls
+    I->>I: Commit otp_challenges & encrypted otp_outbox + email outbox_event
+    B->>B: Notification worker retries (15s -> 60s -> banking.email.dlq.v1)
+    P->>I: GET payment status & OTP delivery state
+    I-->>P: Current attempt & otpDeliveryStatus
+    Note over P,I: Same-key replay does not re-encrypt or resend OTP.<br/>Start a fresh attempt after expiry or lock.
   end
-  Note over B,U: For an authorized attempt with a committed hold
-  B->>B: Commit dispatch permission
+  Note over B,T: For an authorized attempt with a committed hold
+  B->>B: Commit dispatch_permitted_at
   opt Banking crashes before submit
-    B->>B: Recover work and pinned operation
+    B->>B: Reclaim leased RESOLVE outbox work & pinned request_envelope
   end
-  B->>U: Submit immutable operation
-  U->>U: Commit QUEUED and work
-  U--xB: 202 lost
-  B->>U: Retry same operation or inquire
-  U-->>B: QUEUED
-  U->>U: Commit ACCEPTED, PAID and callback work
-  U--xI: Callback lost
-  B->>U: Inquire after backoff
-  alt University reachable
-    U-->>B: Matching durable ACCEPTED
-    B->>B: Capture once and persist SUCCEEDED
-  else University unavailable
-    B->>B: Retain hold, retry and escalate
+  B->>T: PUT confirmation operation
+  T->>T: Commit QUEUED & tuition.work (DECIDE)
+  T--xB: 202 reply lost
+  B->>T: Retry same PUT or GET inquiry (RetryAfter / WORK_INQUIRY_MS)
+  T-->>B: QUEUED
+  T->>T: Commit ACCEPTED, settlements, PAID & CALLBACK work
+  T--xI: Callback lost
+  B->>T: GET authoritative outcome after backoff
+  alt Tuition reachable
+    T-->>B: Matching durable ACCEPTED
+    B->>B: Capture once, post journal, clear hold & persist SUCCEEDED
+  else Tuition unavailable
+    B->>B: Retain hold, retry and reconcile via terminal export
   end
-  U->>I: Replay callback with same event ID
-  I->>I: Persist or deduplicate before acknowledgment
-  I-->>U: 204
+  T->>I: Replay callback with stable eventId
+  I->>I: Persist or deduplicate via university_inbox before 204
+  I-->>T: 204 No Content

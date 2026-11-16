@@ -1,41 +1,66 @@
 sequenceDiagram
   actor P as Customer
-  participant B as Banking API
-  participant W as Banking worker
-  participant U as University API
-  participant D as University worker
-  participant M as Email provider
-  P->>B: Sign in and look up MSSV
-  B->>U: GET canonical tuition by MSSV
-  U-->>B: Obligation ID, version and full amount
-  B-->>P: Tuition and available balance
-  P->>B: Initiate with terms and idempotency key
-  B->>U: Re-fetch canonical tuition
-  B->>B: Commit attempt and OTP verifier
-  B->>M: Request OTP delivery after commit
-  M-->>P: OTP email
-  B-->>P: 201 and status URL
-  P->>B: Verify OTP with operation key
-  B->>B: Consume OTP and commit authorization work
-  B-->>P: 202 Processing and status URL
-  W->>W: Claim committed authorization work
-  W->>U: Revalidate canonical obligation
-  U-->>W: Current obligation
-  W->>W: Commit guard, hold and immutable dispatch work
-  W->>W: Commit dispatch permission under attempt lock
-  W->>U: PUT stable operation and pinned envelope
-  U->>U: Commit QUEUED and decision work
-  U-->>W: 202 and inquiry URL
-  D->>D: Claim decision work and commit terminal outcome + callback intent
-  D->>B: POST authenticated terminal callback
-  B->>B: Commit inbox and finalization work
-  B-->>D: 204 acknowledgment
-  W->>W: Claim committed finalization work
-  alt ACCEPTED
-    W->>W: Capture and commit journal, success and receipt work
-    W->>M: Send receipt from committed work
-  else REJECTED or CLOSED
-    W->>W: Release and commit Failed
+  participant G as Web / Nginx Gateway
+  participant S as Student API / DB
+  participant K as Debezium & Kafka
+  participant T as Tuition API / DB
+  participant B as Banking API / Workers
+  participant M as Mailpit / SMTP
+  participant Q as MongoDB rs0 Read Store
+
+  Note over S,T: Async Student Roster Sync (Zero Settlement Coupling)
+  S->>S: Commit Student CRUD + student.outbox_events
+  S-->>K: student.profile.events.v1 (key=mssv)
+  K-->>T: Update tuition.student_snapshots
+  K-->>Q: banking-projector updates student_snapshots & currentFullName
+
+  P->>G: Sign in & look up MSSV
+  G->>B: GET /api/v1/students/{mssv}/tuition
+  B->>T: GET /v1/students/{mssv}/tuition
+  T->>T: SQL JOIN (obligations + student_snapshots)
+  T-->>B: Student snapshot, obligationId, version, amountVnd
+  B-->>P: Display tuition & available balance
+
+  P->>G: POST /api/v1/payments + termsVersion
+  G->>B: Validate tuition & payer funds
+  B->>B: Commit PENDING_OTP, otp_challenges, encrypted otp_outbox + outbox_events
+  B-->>P: 201 Created
+  B-->>K: banking.email.requests.v1 + banking.payment.events.v1
+  K->>B: Notification worker claims & decrypts OTP from otp_outbox
+  B->>M: SMTP OTP delivery -> marks DONE & clears encrypted_otp
+  M-->>P: 6-digit OTP email
+
+  P->>G: POST /api/v1/payments/{id}/verify-otp (Idempotency-Key)
+  G->>B: Consume OTP, commit PROCESSING, outbox REVALIDATE & signal
+  B-->>P: 202 Accepted (UI polls 250ms -> 500ms -> 1500ms)
+  B-->>K: banking.settlement.signals.v1 + banking.payment.events.v1
+
+  K-->>B: Settlement signal wakes REVALIDATE worker
+  B->>T: Revalidate obligation
+  B->>B: Commit guard, ACTIVE hold, envelope, RESOLVE & signal
+  B-->>K: banking.settlement.signals.v1
+  K-->>B: Settlement signal wakes RESOLVE worker
+  B->>T: PUT /v1/banks/{bankId}/tuition-confirmations/{paymentId}
+  T->>T: Commit QUEUED + tuition.work (DECIDE)
+  T-->>B: 202 Accepted
+
+  T->>T: WorkRunner DECIDE commits ACCEPTED, settlements, PAID + CALLBACK work
+  T-->>K: tuition.obligation.events.v1
+  T->>B: POST /internal/v1/university/tuition-outcomes
+  B->>B: Commit university_inbox -> Finalize Ledger CAPTURE, SUCCEEDED & outbox
+  B-->>T: 204 No Content
+
+  B-->>K: banking.payment.events.v1 + banking.email.requests.v1
+  K->>B: Notification worker sends receipt -> commits email_deliveries + banking.email.events.v1
+  B->>M: Receipt email
+  K->>Q: banking-projector merges 6 topics into payment_history_cases
+
+  P->>G: GET /api/v1/payments or /payments/{id}/timeline
+  G->>B: CqrsReadRouter checks payer_watermarks vs maxContiguousSeq
+  alt maxContiguousSeq >= last_seq AND Mongo healthy
+    B->>Q: Read consolidated payment_history_cases (x-read-source: read-db)
+    Q-->>B: Enriched history (frozen beneficiaryNameAtPayment + timeline[])
+  else Watermark lag, DLQ gap or Mongo outage
+    B->>B: Authoritative fallback query on banking-db (x-read-source: write-fallback)
   end
-  P->>B: GET payment status, balance and posted history
-  B-->>P: Committed customer-visible result
+  B-->>P: Payment history & case timeline

@@ -1,0 +1,11 @@
+flowchart TB
+  GW["Nginx Edge Gateway (/student-admin) & Tuition Admin API (:3102)"] --> C["Controllers & Guards<br/>StudentController (/v1/students/:mssv) · StudentAdminController (/v1/admin/students)<br/>PartnerAuthGuard / AdminAuthGuard + ZodValidationPipe"]
+  C --> CMD["Command Handlers<br/>CreateStudent · UpdateStudent · BulkImportStudents"]
+  C --> QRY["Query Handlers<br/>StudentQueryHandler (getByMssv · listStudents)"]
+  CMD --> PORTS["Application Ports<br/>StudentUnitOfWork · OutboxEventWriter"]
+  QRY --> RPORTS["StudentReadPort"]
+  PORTS --> PRISMA["PrismaStudentUnitOfWork + OutboxEventWriter"]
+  RPORTS --> DAO["PrismaStudentDao"]
+  PRISMA --> DB[("student-db · PostgreSQL 16 + WAL<br/>students · outbox_events · debezium_heartbeat")]
+  DAO --> DB
+  DB -->|"student_outbox_slot (Debezium 50ms poll)"| K[["Kafka: student.profile.events.v1<br/>key=mssv · cleanup.policy=compact"]]

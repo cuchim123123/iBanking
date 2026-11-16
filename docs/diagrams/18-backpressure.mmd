@@ -1,17 +1,17 @@
 flowchart TB
-  subgraph new["Admission and dispatch"]
-    C["New customer work"] --> G["Banking admission<br/>Queue age and held value"]
-    G -->|"Capacity"| H["Authorize and reserve"]
-    G -->|"Over limit"| T["Throttle new work<br/>Honor existing-key replay"]
-    H --> S["Submit held operation<br/>Bound concurrency"]
-    S --> U["University admission<br/>Bound queued work"]
-    U -->|"Capacity"| D["Decision workers<br/>Commit outcome and callback work"]
-    U -->|"429 or 503"| R["Backoff, jitter and Retry-After"]
-    R -->|"Same operation"| S
+  subgraph new["Implemented Admission, Pool & Retry Controls"]
+    C["Customer / Admin requests"] --> G["PostgreSQL Pool & Statement Timeouts<br/>DATABASE_POOL_MAX=10 · PRISMA_POOL_MAX=5 · DATABASE_TIMEOUT_MS=5s"]
+    G --> H["Authorize + Reserve Hold<br/>Per-payer & obligation_guards row locks"]
+    H -->|"Signal or 5s sweep"| S["banking-settlement-worker<br/>FOR UPDATE SKIP LOCKED + 30s lease"]
+    S -->|"HTTP PUT (2s timeout)"| U["Tuition Service<br/>Durable 202 + Retry-After · 200ms WorkRunner"]
+    U -->|"Capacity / DB"| D["Decide Work<br/>Commit outcome + CALLBACK work"]
+    U -->|"429 or 503 Retry-After"| R["RetryLater backoff + WORK_MAX_RETRY_AFTER_MS"]
+    R -->|"Same pinned envelope"| S
   end
-  subgraph recovery["Protected capacity for work already accepted"]
-    I["Banking inquiry, close and reconciliation"] --> Q["University inquiry and closure lane"]
-    Q --> F["Banking finalization lane<br/>Drain existing holds"]
-    O["University callback retry lane"] --> F
+  subgraph recovery["Protected Recovery & Dead-Letter Lanes"]
+    I["Timed-out holds (accept_until) & Terminal Export"] --> Q["Tuition inquiry & closure lane"]
+    Q --> F["Banking finalizer<br/>Capture or safe release"]
+    O["Tuition callback retry lane (WorkRunner)"] --> F
+    E["Email retries (15s -> 60s -> banking.email.dlq.v1)"]
   end
   D --> O

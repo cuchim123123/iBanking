@@ -1,17 +1,43 @@
 flowchart TB
-  U["University Tuition · independent system"]
-  A["Banking payment workflow"]
-  A -->|"HTTPS submit, inquire and close"| U
-  U -->|"HTTPS terminal callback"| A
-  subgraph B["Banking · conditional event and read infrastructure"]
-    P[("Authoritative PostgreSQL<br/>Capture and outbox commit")]
-    R["Outbox relay · stable event identity"]
-    K[("Internal Kafka · partition by payer")]
-    W["History consumer · idempotent apply"]
-    S[("Dedicated PostgreSQL · posted history")]
-    P --> R
-    R -->|"Publish and await broker acknowledgment"| K
-    K -->|"At-least-once consumption"| W
-    W -->|"Commit store before offset"| S
+  subgraph Init["Startup Provisioning & Ops"]
+    TI["kafka-topics-init (--topics-only)<br/>Creates all 14 topics before tuition boots"]
+    DI["debezium-init<br/>Registers 3 connectors after DB migrations"]
+    KUI["Kafbat UI (:8085)<br/>Topics, Lag & Debezium Connect UI"]
   end
-  A --> P
+
+  subgraph BankingWrite["Banking Context (banking-db)"]
+    BC["Commit Command + payer_watermarks + outbox_events + otp_outbox"]
+    SW["banking-settlement-worker (:3111)<br/>Confluent librdkafka Signal Wakeup + 5s Sweep"]
+    NW["banking-notification-worker (:3112)<br/>3 Consumer Groups (main, retry-15s, retry-60s)"]
+  end
+
+  subgraph TuitionWrite["Tuition Context (tuition-db)"]
+    TC["Commit Obligation / Settlement / Cutoff + outbox_events"]
+    TSC["StudentSnapshotConsumer<br/>group=tuition-student-snapshot-v1 (5s refresh)"]
+  end
+
+  subgraph StudentWrite["Student Context (student-db)"]
+    SC["Commit Student CRUD / Bulk Import + outbox_events"]
+  end
+
+  subgraph DebeziumKafka["Debezium Connect (:8083 · 50ms Poll) -> Apache Kafka 3.9.1 KRaft"]
+    D["Debezium EventRouter SMT (3 isolated slots + heartbeats)"]
+    TP["banking.payment.events.v1 (key=payerId)<br/>banking.customer.events.v1 (key=customerId)<br/>banking.email.requests.v1 (key=paymentId)<br/>banking.email.events.v1 (key=payerId)<br/>banking.settlement.signals.v1 (key=paymentId)<br/>tuition.obligation.events.v1 (key=obligationId)<br/>student.profile.events.v1 (key=mssv · compacted)<br/>Retry & DLQ: email.retry.15s / 60s · email.dlq.v1 · projector.dlq.v1"]
+    D --> TP
+  end
+
+  BC -->|"banking_outbox_slot"| D
+  TC -->|"tuition_outbox_slot"| D
+  SC -->|"student_outbox_slot"| D
+  TI -.-> TP
+  DI -.-> D
+  KUI -.-> TP
+
+  TP -->|"Signals (fast wakeup)"| SW
+  TP -->|"email.requests + 15s/60s retries"| NW
+  NW -->|"Exhausted / Poison"| DLQE[["banking.email.dlq.v1"]]
+  NW -->|"SMTP"| SMTP["Mailpit / SMTP"]
+  TP -->|"student.profile.events.v1"| TSC
+  TP -->|"6 Projection Topics"| P["banking-projector (:3113)"]
+  P -->|"Poison Pill"| DLQP[["banking.projector.dlq.v1"]]
+  P -->|"Multi-doc rs0 Txn"| MDB[("MongoDB Replica Set rs0 (:27017)<br/>6 Consolidated Collections")]

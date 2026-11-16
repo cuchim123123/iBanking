@@ -1,16 +1,16 @@
 flowchart TB
-  subgraph rebuild["Conditional projection build and recovery"]
-    A[("Banking PostgreSQL<br/>Posting, payer cursor and outbox co-commit")]
-    E["Replay retained events or snapshot<br/>plus verified catch-up"]
-    P["Apply idempotently<br/>Commit rows and contiguous coverage"]
-    D[("Dedicated PostgreSQL projection")]
-    A --> E --> P --> D
-  end
-  subgraph read["History query routing"]
-    C["Payer, required sequence<br/>and stable cursor"] --> G{"Coverage verified<br/>in active generation?"}
-    G -->|"Yes"| R["Serve projected page"]
-    G -->|"Gap, outage or rebuild"| F["Serve whole page from authority"]
-  end
-  D -.->|"Coverage"| G
-  D -.-> R
-  A -.-> F
+  K1["banking.payment.events.v1<br/>key=payerId · payerSeq"] --> P["banking-projector (:3113 · librdkafka)<br/>Inbox processed_events dedupe<br/>Source-version gated merge"]
+  K2["banking.customer.events.v1<br/>key=customerId"] --> P
+  K3["banking.email.events.v1<br/>key=payerId"] --> P
+  K4["banking.email.requests.v1<br/>key=paymentId"] --> P
+  K5["tuition.obligation.events.v1<br/>key=obligationId · paymentId & mssv"] --> P
+  K6["student.profile.events.v1<br/>key=mssv · compacted"] --> P
+
+  P -->|"MongoDB rs0 Session Txn<br/>w:majority, j:true"| MDB[("banking-read-mongo (MongoDB rs0 · 6 Collections)<br/>payment_history_cases (BSON Int64 + amountVndText, frozen studentName + currentFullName)<br/>student_snapshots · tuition_snapshots · customer_snapshots<br/>payer_projection_watermarks (maxContiguousSeq) · processed_events")]
+  P -->|"Poison Pill / Schema Error"| DLQ[["banking.projector.dlq.v1<br/>Logs & leaves watermark gap open -> safe fallback"]]
+
+  A["GET /api/v1/payments · /status · /timeline<br/>ReadSourceHeaderInterceptor (x-read-source)"] --> R{"Compare banking payer_watermarks.last_seq<br/>vs Mongo maxContiguousSeq"}
+  R -->|"maxContiguousSeq >= last_seq AND healthy"| MDB
+  R -->|"Gap, lag, rebuild, or Mongo outage"| PG[("banking-db Authoritative Fallback<br/>read-source: write-fallback · Exact cursor order")]
+
+  RB["ReadModelRebuilderService (ops:rebuild-read-model)"] -->|"Cross-context DB snapshots -> bumped generation"| MDB

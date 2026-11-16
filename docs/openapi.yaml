@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "iBanking Tuition Payment API",
-    "version": "0.3.0",
-    "description": "Banking API for the external University Tuition integration. Payer identity comes from the bearer principal."
+    "version": "0.4.0",
+    "description": "Banking API for the Tuition Management and Student Management enterprise architecture (ADR-0006 & ADR-0008). Payer identity comes from the bearer principal. History and case timeline routes query the consolidated MongoDB Replica Set projection verified by payer_watermarks with transparent Banking PostgreSQL primary fallback."
   },
   "security": [
     {
@@ -397,8 +397,8 @@
       },
       "get": {
         "operationId": "listPayments",
-        "summary": "Read authenticated payer posted tuition history",
-        "description": "Posted entries only. Ordered by posting time and payment ID descending.",
+        "summary": "Read authenticated payer consolidated posted tuition history",
+        "description": "Posted entries ordered by posting microsecond UTC timestamp and payment ID descending. Served from MongoDB payment_history_cases when payer watermark coverage holds, with automatic fallback to Banking PostgreSQL.",
         "parameters": [
           {
             "name": "cursor",
@@ -416,6 +416,40 @@
               "minimum": 1,
               "maximum": 100,
               "default": 20
+            },
+            "required": false
+          },
+          {
+            "name": "mssv",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "required": false
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "SUCCEEDED",
+                "FAILED",
+                "EXPIRED",
+                "PROCESSING"
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
             },
             "required": false
           }
@@ -553,6 +587,86 @@
         }
       }
     },
+    "/api/v1/payments/{paymentId}/timeline": {
+      "get": {
+        "operationId": "getPaymentTimeline",
+        "summary": "Read consolidated multi-context payment case timeline",
+        "description": "Returns unified Banking, Tuition, Student, and Notification milestones from MongoDB payment_history_cases when watermark coverage matches, falling back gracefully to Banking PostgreSQL.",
+        "parameters": [
+          {
+            "name": "paymentId",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Consolidated payment case timeline",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "": "#/components/schemas/PaymentCaseTimeline"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "PAYMENT_NOT_FOUND, including payments owned by another payer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "DEPENDENCY_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/payments/{paymentId}/verify-otp": {
       "post": {
         "operationId": "verifyOtp",
@@ -590,6 +704,24 @@
         },
         "description": "Valid OTP commits authorization and queues revalidation. Poll status after 202 or an ambiguous response. Same-key replay returns the stored result.",
         "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Authorization"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Payment status URL",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Authorization committed"
+          },
           "400": {
             "description": "VALIDATION_ERROR",
             "content": {
@@ -669,24 +801,6 @@
                 }
               }
             }
-          },
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Authorization"
-                }
-              }
-            },
-            "headers": {
-              "Location": {
-                "description": "Payment status URL",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Authorization committed"
           }
         }
       }
@@ -1078,6 +1192,219 @@
           "postedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "mssv": {
+            "type": "string",
+            "nullable": true
+          },
+          "studentName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Immutable beneficiary name snapshot recorded at payment completion"
+          },
+          "studentCurrentName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Latest asynchronously synchronized name from Student Management"
+          },
+          "faculty": {
+            "type": "string",
+            "nullable": true
+          },
+          "enrollmentStatus": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING_OTP",
+              "PROCESSING",
+              "AWAITING_UNIVERSITY",
+              "SUCCEEDED",
+              "FAILED",
+              "EXPIRED"
+            ],
+            "nullable": true
+          },
+          "tuitionStatus": {
+            "type": "string",
+            "nullable": true
+          },
+          "receiptDeliveryStatus": {
+            "type": "string",
+            "nullable": true
+          },
+          "journalId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "enrichmentSource": {
+            "type": "string",
+            "enum": [
+              "MONGO_CONSOLIDATED",
+              "WRITE_DB_FALLBACK"
+            ],
+            "nullable": true
+          }
+        },
+        "description": "Posted payment history item. Core 4 financial fields are always guaranteed even during Banking PG fallback; cross-context Tuition and Student attributes enrich the item when served from MongoDB."
+      },
+      "TimelineMilestone": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "eventId",
+          "source",
+          "eventType",
+          "occurredAt",
+          "summary"
+        ],
+        "properties": {
+          "eventId": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "BANKING",
+              "TUITION",
+              "STUDENT",
+              "NOTIFICATION"
+            ]
+          },
+          "eventType": {
+            "type": "string"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "summary": {
+            "type": "string"
+          }
+        }
+      },
+      "PaymentCaseTimeline": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "paymentId",
+          "invoiceId",
+          "amountVnd",
+          "status",
+          "enrichmentSource",
+          "timeline"
+        ],
+        "properties": {
+          "paymentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "invoiceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mssv": {
+            "type": "string",
+            "nullable": true
+          },
+          "amountVnd": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "status": {
+            "type": "string"
+          },
+          "postedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "student": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "mssv": {
+                "type": "string"
+              },
+              "beneficiaryNameAtPayment": {
+                "type": "string",
+                "nullable": true
+              },
+              "currentFullName": {
+                "type": "string",
+                "nullable": true
+              },
+              "faculty": {
+                "type": "string",
+                "nullable": true
+              },
+              "program": {
+                "type": "string",
+                "nullable": true
+              },
+              "enrollmentStatus": {
+                "type": "string",
+                "nullable": true
+              }
+            }
+          },
+          "tuition": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "obligationId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "obligationVersion": {
+                "type": "string",
+                "nullable": true
+              },
+              "settlementStatus": {
+                "type": "string",
+                "nullable": true
+              },
+              "universitySettlementId": {
+                "type": "string",
+                "format": "uuid",
+                "nullable": true
+              }
+            }
+          },
+          "notifications": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "otpDeliveryStatus": {
+                "type": "string",
+                "nullable": true
+              },
+              "receiptDeliveryStatus": {
+                "type": "string",
+                "nullable": true
+              },
+              "receiptSentAt": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              }
+            }
+          },
+          "enrichmentSource": {
+            "type": "string",
+            "enum": [
+              "MONGO_CONSOLIDATED",
+              "WRITE_DB_FALLBACK"
+            ]
+          },
+          "timeline": {
+            "type": "array",
+            "items": {
+              "": "#/components/schemas/TimelineMilestone"
+            }
           }
         }
       }

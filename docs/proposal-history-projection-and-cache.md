@@ -1,15 +1,15 @@
 # Proposal — History projection and student metadata cache
 
-**Status:** Proposed for review. ADR-0001 through ADR-0004 govern the baseline.
+**Status:** Superseded by [ADR-0008](adr/0008-student-context-and-mongodb-read-projection.md) for Enterprise Scale-Out (original baseline recommendation below retained for historical context). Under ADR-0008, separating **Student Management (`student-db`)** from **Tuition Management (`tuition-db`)** introduces multi-context payment history consolidation across three databases, elevating **MongoDB Replica Set (`rs0`)** as the selected CQRS read model hydrated via Kafka and Debezium CDC across Banking, Tuition, and Student streams.
 
 ## Recommendation
 
-| Technology | Scope | Adoption gate |
-|---|---|---|
-| PostgreSQL | Payment owns the authoritative invoice, wallet, ledger, payment state and history, OTP, idempotency and outbox. Academic Directory owns student data in its database. | Baseline. Measure the indexed, payer-scoped history query and the MSSV lookup before adding stores. |
-| Kafka | Post-commit history event transport if the projection is approved. | Use Kafka as specified for the projection. Provision it when a replay or independent consumer requirement justifies a stream. Preserve the existing HTTP receipt flow. |
-| MongoDB | Rebuildable history projection owned by the Payment context. Start with shadow reads. | Defer until PostgreSQL profiling shows meaningful history load on the financial database, or a separate history use case needs independent scaling or denormalized reads. |
-| Redis | Cache only display metadata inside the Academic Directory read adapter. | Defer until repeated MSSV lookups show a meaningful hit rate and measurable latency or database-load benefit. Evaluate separately from the projection. |
+| Technology | Scope                                                                                                                                                                    | Adoption gate                                                                                                                                                       |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PostgreSQL | Banking (`banking-db`), Tuition (`tuition-db` + `student_snapshots`), and Student (`student-db`) own authoritative write transactions, ledger, settlement, and outboxes. | Authoritative write tier (`INV-001`..`INV-008`) and emergency fallback source for posted payment history.                                                           |
+| Kafka      | Multi-context post-commit Debezium outbox transport (`banking.*`, `tuition.*`, `student.*`), async email retries/DLQ, and optional settlement wakeups.                   | Active enterprise backbone under Pass 1–3 & ADR-0008.                                                                                                               |
+| MongoDB    | **Selected Enterprise Read Projection** (`banking-read-mongo` Replica Set `rs0`): consolidates `payment_history_cases`, `student_snapshots`, and `tuition_snapshots`.    | Adopted under ADR-0008 with multi-doc ACID inbox/watermarks, `Int64`/string VND precision, 27-char microsecond ISO cursors, shadow parity, and primary PG fallback. |
+| Redis      | Optional cache-aside inside Student Management (`student-db` read adapter) for ultra-high-frequency profile lookups only.                                                | Deferred unless `student-db` profiling demonstrates hot-key MSSV lookup pressure not absorbed by `tuition.student_snapshots`.                                       |
 
 The current history DTO is a small, stable projection of committed records. An index aligned with payer and descending completion time/payment ID is the first optimization. A separate store adds a broker, relay and projector lifecycle, schema evolution, monitoring and rebuild procedures. Redis adds a network round trip on misses and may save little on seeded, indexed data.
 

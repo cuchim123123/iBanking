@@ -2,17 +2,17 @@
 
 **Source:** `rubric-midterm.pdf` — CS504070 SOA Midterm, HK1 2026–2027, 3 pages. Summaries below preserve the rubric's actual point allocation. This is a planning/evidence checklist, not a prediction of grade.
 
-| No. | Assessed area | Max | Required proof | Refs |
-|---|---|---:|---|---|
-| 1 | Business analysis & UML | **1.0** | Correct Use Case Diagram (0.5); correct ERD with entities, fields, keys, relations (0.5). | FR-001..018; diagrams 01–02 |
-| 2 | Microservices architecture | **1.5** | Clear architecture diagram (0.5); sensible service decomposition (0.5); communications, data stores, external services and rationale (0.5). | Architecture diagram, ownership/ADR |
-| 3 | REST API design | **1.0** | Full URI+HTTP methods (0.5); request/response models, status codes, validation/errors (0.5). | OpenAPI/HTTP tests |
-| 4 | Database & data persistence | **1.0** | Correct DB implementation (0.5); constraints/validation/seed/persistence (0.5). | Migrations, seed, integration tests |
-| 5 | Functional implementation / Payment workflow | **2.0** | Login/profile/tuition lookup (0.5); initiation/debit/balance and invoice status (0.5); transaction OTP, TTL, single use, email (0.5); debit+PAID+history+confirmation receipt (0.5). | E2E + OTP and payment integration |
-| 6 | Transaction & concurrency | **1.5** | Consistency across related data (0.5); same-wallet overspending prevention (0.5); same-invoice concurrency (0.5). | Two real-DB race tests + crash tests |
-| 7 | User Interface & integration | **0.5** | Integrated web app for login, lookup, payment, OTP, result/history. | Browser E2E / demo |
-| 8 | Documentation, deployment & demonstration | **1.5** | README/setup/run (0.5); integrated deployable system, Compose encouraged (0.5); working demonstration and architecture/API/concurrency explanation (0.5). | Docker Compose, README, slides/demo |
-| | **TOTAL** | **10.0** | | |
+| No. | Assessed area                                |      Max | Required proof                                                                                                                                                                       | Refs                                 |
+| --- | -------------------------------------------- | -------: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ |
+| 1   | Business analysis & UML                      |  **1.0** | Correct Use Case Diagram (0.5); correct ERD with entities, fields, keys, relations (0.5).                                                                                            | FR-001..018; diagrams 01–02          |
+| 2   | Microservices architecture                   |  **1.5** | Clear architecture diagram (0.5); sensible service decomposition (0.5); communications, data stores, external services and rationale (0.5).                                          | Architecture diagram, ownership/ADR  |
+| 3   | REST API design                              |  **1.0** | Full URI+HTTP methods (0.5); request/response models, status codes, validation/errors (0.5).                                                                                         | OpenAPI/HTTP tests                   |
+| 4   | Database & data persistence                  |  **1.0** | Correct DB implementation (0.5); constraints/validation/seed/persistence (0.5).                                                                                                      | Migrations, seed, integration tests  |
+| 5   | Functional implementation / Payment workflow |  **2.0** | Login/profile/tuition lookup (0.5); initiation/debit/balance and invoice status (0.5); transaction OTP, TTL, single use, email (0.5); debit+PAID+history+confirmation receipt (0.5). | E2E + OTP and payment integration    |
+| 6   | Transaction & concurrency                    |  **1.5** | Consistency across related data (0.5); same-wallet overspending prevention (0.5); same-invoice concurrency (0.5).                                                                    | Two real-DB race tests + crash tests |
+| 7   | User Interface & integration                 |  **0.5** | Integrated web app for login, lookup, payment, OTP, result/history.                                                                                                                  | Browser E2E / demo                   |
+| 8   | Documentation, deployment & demonstration    |  **1.5** | README/setup/run (0.5); integrated deployable system, Compose encouraged (0.5); working demonstration and architecture/API/concurrency explanation (0.5).                            | Docker Compose, README, slides/demo  |
+|     | **TOTAL**                                    | **10.0** |                                                                                                                                                                                      |                                      |
 
 ## Rubric target-score bands (source page 3)
 
@@ -25,13 +25,13 @@ These are **grading expectations**, not explicit commands to use Kafka, CDC, Red
 
 ## Hard score caps (source page 3)
 
-| Missing item | Maximum score |
-|---|---:|
-| No runnable/demoable product | **4.0** |
-| Monolithic-only application with no genuinely communicating services | **6.5** |
-| No implemented OTP verification workflow | **7.0** |
-| No transaction/concurrency solution | **7.5** |
-| No Microservices Architecture Diagram | **8.0** |
+| Missing item                                                         | Maximum score |
+| -------------------------------------------------------------------- | ------------: |
+| No runnable/demoable product                                         |       **4.0** |
+| Monolithic-only application with no genuinely communicating services |       **6.5** |
+| No implemented OTP verification workflow                             |       **7.0** |
+| No transaction/concurrency solution                                  |       **7.5** |
+| No Microservices Architecture Diagram                                |       **8.0** |
 
 ## Evidence capture matrix
 

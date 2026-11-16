@@ -45,10 +45,11 @@ Markers in these documents:
 ## Scope discipline
 
 - This is a **simulation**. There is no requirement for real banking rails, payment processors, cash deposits, KYC, real-money settlement or user registration.
-- Read/write database separation, event sourcing, Redis, Kafka, CDC, Saga, Kubernetes and elaborate performance benchmarking are **not required**. Add them only with evidence and explicit approval.
+- The current runnable Compose baseline operates two PostgreSQL write systems (`banking-db`, `university-db`), Debezium CDC + Kafka KRaft (`kafka`, `debezium-connect`), async `banking-notification-worker`, external `banking-settlement-worker`, and `banking-projector` populating `banking-read-db`.
+- Under the approved **Enterprise Scale-Out Plan ([ADR-0008](docs/adr/0008-student-context-and-mongodb-read-projection.md))**, **Student Management** is planned to separate into `student-db` (see [`docs/student-openapi.yaml`](docs/student-openapi.yaml)) while **MongoDB Replica Set (`rs0`)** supersedes `banking-read-db` to consolidate Banking, Tuition, and Student payment history (Phases 9A–9D in [`docs/11-implementation-plan.md`](docs/11-implementation-plan.md); not yet implemented in runtime code).
 - Requirements are NOT a SQL schema. Architecture decisions must trace back to requirements and a passing test.
 - Every service must have a clearly documented owner for each domain datum. No shared tables/ORM entities across services.
-- Banking and University Tuition independently own their data under ADR-0006. See the [editable diagrams](docs/diagrams/README.md) and [API contracts](docs/06-api-design.md).
+- Banking, Tuition Management, and Student Management independently own their write authorities under [ADR-0006](docs/adr/0006-hold-first-async-university-settlement.md) and [ADR-0008](docs/adr/0008-student-context-and-mongodb-read-projection.md). See the [editable diagrams](docs/diagrams/README.md) and [API contracts](docs/06-api-design.md).
 
 ## Run locally
 

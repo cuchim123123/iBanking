@@ -2,7 +2,7 @@
 
 ## 1. Modeling and ownership
 
-Banking owns Customer, Account, Payment, OTP, journal and workflow. University Tuition owns Student and TuitionObligation. The Banking authorization, hold, capture and release transitions each use a local Unit of Work. University confirmation uses its own Unit of Work. Domain code remains pure. Separate query handlers use purpose-built DTOs.
+Banking owns Customer, Account, Hold, Payment, OTP, double-entry Journal, EmailDelivery, and payment workflow. Under the current baseline, University Tuition owns Student and TuitionObligation; under the approved **Enterprise Scale-Out Target ([ADR-0008](adr/0008-student-context-and-mongodb-read-projection.md))**, **Student Management** owns the canonical `Student` aggregate in `student-db` while **Tuition Management** owns `TuitionObligation`, `ConfirmationOperation`, `Settlement`, and a replicated read-only `StudentDirectorySnapshot` (`tuition-db`). Banking authorization, hold, capture, and release transitions each coordinate a local Unit of Work (`banking-db`). Tuition confirmation uses its own Unit of Work (`tuition-db`) with zero runtime settlement dependency on Student Management. Domain code remains pure TypeScript. Separate CQRS Query handlers call application-defined read ports (`PaymentHistoryReadPort`) backed by either PostgreSQL DAOs or the consolidated **MongoDB Replica Set (`rs0`) `payment_history_cases` Read Model** with automatic `payer_watermarks`-verified fallback to `banking-db`.
 
 ## 3. Entities and proposed aggregate roots
 

@@ -1,25 +1,52 @@
 flowchart TB
-  P[Customer]
-  subgraph B["iBanking system"]
-    W["Web app · Browser"]
-    A["Banking API · NestJS<br/>Customer API and authenticated callback"]
-    BW["Banking workers · Node.js<br/>Dispatch, inquiry, finalization, mail"]
-    BD[("Banking PostgreSQL<br/>Accounts, journal, inbox and work queue")]
-    W -->|"HTTPS · commands and queries"| A
-    A -->|"Banking-owned SQL"| BD
-    BW -->|"Claim work and commit effects"| BD
+  P["Customer / Admin"] -->|"HTTP Ingress :8080"| GW["Nginx Edge Gateway<br/>/api, /tuition-admin, /student-admin, /health, /mailpit, /"]
+  GW -->|"/api/* & /health/*"| A["Banking API · NestJS :3101<br/>Commands, Watermark Router & Callback"]
+  GW -->|"/tuition-admin/*"| UA["Tuition API · NestJS :3102<br/>Obligations, Confirmations & Snapshot Sync"]
+  GW -->|"/student-admin/*"| SA["Student API · NestJS :3103<br/>Roster CRUD & Bulk SIS Import"]
+  GW -->|"/mailpit/*"| M["Mailpit / SMTP :8025 / :1025"]
+  GW -->|"/"| W["Web & Admin Shell · React + Vite :3100"]
+
+  subgraph B["Banking Bounded Context"]
+    A -->|"Authoritative SQL / Write Fallback"| BD[("banking-db · PostgreSQL 16 + WAL")]
+    BW["banking-settlement-worker :3111<br/>Revalidate, Dispatch, Inquire, Finalize"] -->|"PG Lease + Claim Token"| BD
+    BNW["banking-notification-worker :3112<br/>OTP Decrypt, Receipt Mail & Retries/DLQ"] -->|"email_deliveries + otp_outbox"| BD
+    BPW["banking-projector :3113<br/>6-Topic CQRS Fan-In Consumer"]
   end
-  subgraph U["University Tuition system"]
-    UA["University API · NestJS"]
-    UW["University workers · Node.js<br/>Decide, close overdue work, deliver callback"]
-    UD[("University PostgreSQL<br/>Obligations, results and work queue")]
-    UA -->|"University-owned SQL"| UD
-    UW -->|"Claim work and commit decision"| UD
+
+  subgraph U["Tuition Management Bounded Context"]
+    UA -->|"Local SQL + DECIDE/CALLBACK WorkRunner"| UD[("tuition-db · PostgreSQL 16 + WAL")]
   end
-  M[Mail provider]
-  P --> W
-  A -->|"HTTPS · tuition lookup"| UA
-  BW -->|"HTTPS · revalidate, submit, inquire, close, export"| UA
-  UW -->|"HTTPS · authenticated terminal callback"| A
-  A -->|"OTP after challenge commit"| M
-  BW -->|"Receipt after capture commit"| M
+
+  subgraph S["Student Management Bounded Context"]
+    SA -->|"Canonical Roster SQL"| SD[("student-db · PostgreSQL 16 + WAL")]
+  end
+
+  subgraph MESH["Debezium CDC, Kafka KRaft & MongoDB Read Projection"]
+    INIT["kafka-topics-init & debezium-init<br/>Pre-boot 14 Topics + 3 Connectors"]
+    DEB["Debezium Connect :8083<br/>3 Slots · 50ms Poll + Heartbeats"]
+    K[["Apache Kafka 3.9.1 KRaft :9092/:19092<br/>Confluent librdkafka Clients"]]
+    KUI["Kafbat UI :8085<br/>Topics, Consumer Groups & Connect"]
+    MDB[("banking-read-mongo · MongoDB rs0 :27017<br/>6 Consolidated Collections")]
+    BD -->|"pgoutput slot"| DEB
+    UD -->|"pgoutput slot"| DEB
+    SD -->|"pgoutput slot"| DEB
+    INIT -.->|"Provision topics & connectors"| K
+    INIT -.-> DEB
+    DEB --> K
+    KUI -.->|"Inspect broker & Connect"| K
+    KUI -.-> DEB
+    K -->|"email.requests + 15s/60s retries"| BNW
+    BNW -->|"Permanent failure -> email.dlq.v1"| K
+    K -->|"settlement.signals (fast wakeup)"| BW
+    K -->|"student.profile.events.v1 (5s refresh)"| UA
+    K -->|"6 cross-context topics"| BPW
+    BPW -->|"Poison pill -> projector.dlq.v1"| K
+    BPW -->|"Multi-doc rs0 Txn"| MDB
+  end
+
+  A -->|"Watermark-verified consolidated reads"| MDB
+  A -.->|"S2S HTTP tuition lookup"| UA
+  BW <-->|"S2S HTTP submit, inquire & close"| UA
+  UA -->|"S2S HTTP terminal callback"| A
+  UA -.->|"Admin obligation verify only"| SA
+  BNW -->|"SMTP OTP & receipts"| M

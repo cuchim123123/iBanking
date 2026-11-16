@@ -1,7 +1,11 @@
 Project iBanking {
   database_type: 'PostgreSQL'
-  Note: 'bank and university prefixes designate independently owned databases. Cross-system identifiers are opaque.'
+  Note: 'bank, tuition, and student prefixes designate three independently owned PostgreSQL databases (banking-db, tuition-db, student-db). Cross-system identifiers are opaque; zero cross-database foreign keys exist.'
 }
+
+// =======================
+// Banking Database (banking-db)
+// =======================
 
 Table bank.customers {
   id uuid [pk]
@@ -11,59 +15,88 @@ Table bank.customers {
   phone text [not null]
   email text [not null]
 }
+
 Table bank.accounts {
   id uuid [pk]
   customer_id uuid [unique, ref: > bank.customers.id]
-  role text [not null, note: 'PAYER or TUITION_POSTING']
+  role text [not null, note: 'PAYER or single TUITION_POSTING account']
   posted_balance_vnd bigint [not null]
-  reserved_vnd bigint [not null, note: 'Payer reserved between zero and posted']
+  reserved_vnd bigint [not null, note: 'Payer reserved between 0 and posted_balance_vnd']
 }
+
 Table bank.payments {
   id uuid [pk]
   account_id uuid [not null, ref: > bank.accounts.id]
   obligation_id uuid [not null]
   obligation_version text [not null]
+  mssv text [note: 'Scalar student identifier for fallback filtering']
   amount_vnd bigint [not null, note: 'Positive and immutable']
   terms_version text [not null]
   recipient_email text [not null]
-  otp_delivery_status text [not null]
+  otp_delivery_status text [not null, note: 'REQUESTED | ACCEPTED_BY_SMTP | FAILED | UNKNOWN']
+  status text [not null, note: 'PENDING_OTP | PROCESSING | AWAITING_UNIVERSITY | SUCCEEDED | FAILED | EXPIRED']
   failure_code text
-  status text [not null]
+  version integer [not null, default: 1]
   dispatch_permitted_at timestamptz
   accept_until timestamptz
-  request_envelope text [note: 'Pinned serialized University payload after hold commit']
+  request_envelope text [note: 'Pinned serialized Tuition confirmation payload after hold commit']
   request_fingerprint text
   outcome_evidence jsonb
   created_at timestamptz [not null]
   completed_at timestamptz
 }
+
 Table bank.obligation_guards {
   obligation_id uuid [pk]
   payment_id uuid [unique, not null, ref: - bank.payments.id]
 }
+
 Table bank.otp_challenges {
   id uuid [pk]
   payment_id uuid [not null, ref: > bank.payments.id]
-  fingerprint bytea [not null, note: 'Partial unique when ACTIVE. Also one ACTIVE challenge per payment.']
-  status text [not null]
+  fingerprint bytea [not null, note: 'Partial unique when ACTIVE; one ACTIVE challenge per payment']
+  status text [not null, note: 'ACTIVE | CONSUMED | LOCKED | EXPIRED']
   failed_attempts integer [not null]
   created_at timestamptz [not null]
-  expires_at timestamptz [not null, note: 'At most five minutes after creation']
+  expires_at timestamptz [not null, note: 'At most 5 minutes after creation']
 }
+
+Table bank.otp_outbox {
+  id uuid [pk]
+  payment_id uuid [not null, unique, ref: - bank.payments.id]
+  operation text [not null, note: 'OTP_EMAIL']
+  status text [not null, note: 'PENDING | DONE | STALLED']
+  encrypted_otp bytea [note: 'AES-GCM encrypted at rest; cleared to NULL when status = DONE']
+  attempts integer [not null]
+  lease_until timestamptz
+  claim_token uuid
+  next_attempt_at timestamptz [not null]
+}
+
+Table bank.holds {
+  payment_id uuid [pk, ref: - bank.payments.id]
+  amount_vnd bigint [not null]
+  status text [not null, note: 'ACTIVE | CAPTURED | RELEASED']
+  created_at timestamptz [not null]
+  resolved_at timestamptz
+}
+
 Table bank.journals {
   id uuid [pk]
   payment_id uuid [not null, unique, ref: - bank.payments.id]
   operation text [not null, note: 'CAPTURE']
   created_at timestamptz [not null]
 }
+
 Table bank.journal_entries {
   journal_id uuid [not null, ref: > bank.journals.id]
   account_id uuid [not null, ref: > bank.accounts.id]
-  signed_amount_vnd bigint [not null, note: 'Balanced per journal']
+  signed_amount_vnd bigint [not null, note: 'Balanced zero-sum pair per journal']
   indexes {
     (journal_id, account_id) [pk]
   }
 }
+
 Table bank.operations {
   payer_id uuid [not null, ref: > bank.customers.id]
   operation text [not null]
@@ -74,11 +107,12 @@ Table bank.operations {
     (payer_id, operation, key) [pk]
   }
 }
+
 Table bank.outbox {
   id uuid [pk]
   payment_id uuid [not null, ref: > bank.payments.id]
-  operation text [not null]
-  status text [not null]
+  operation text [not null, note: 'REVALIDATE | RESOLVE | RECEIPT (legacy)']
+  status text [not null, note: 'PENDING | DONE | STALLED']
   attempts integer [not null]
   lease_until timestamptz
   claim_token uuid
@@ -87,74 +121,17 @@ Table bank.outbox {
     (payment_id, operation) [unique]
   }
 }
-Table university.students {
-  mssv text [pk]
-  full_name text [not null]
-}
-Table university.obligations {
-  id uuid [pk]
-  mssv text [not null, unique, ref: - university.students.mssv]
-  amount_vnd bigint [not null]
-  version text [not null]
-  status text [not null]
-}
-Table university.confirmation_operations {
-  bank_id text [not null]
-  payment_id uuid [not null]
-  fingerprint text [not null]
-  accept_until timestamptz [not null]
-  request_envelope jsonb [not null]
-  outcome text [not null, note: 'QUEUED or immutable terminal']
-  result jsonb
-  export_position bigint [note: 'Assigned at terminal publication under bank-scoped transaction lock']
-  indexes {
-    (bank_id, payment_id) [pk]
-  }
-}
-Table university.settlements {
-  id uuid [pk]
-  obligation_id uuid [not null, unique, ref: - university.obligations.id]
-  bank_id text [not null]
-  payment_id uuid [not null]
-  accepted_at timestamptz [not null]
-  indexes {
-    (bank_id, payment_id) [unique]
-  }
-}
-Ref: university.settlements.(bank_id, payment_id) - university.confirmation_operations.(bank_id, payment_id)
 
-Table bank.holds {
-  payment_id uuid [pk, ref: - bank.payments.id]
-  amount_vnd bigint [not null]
-  status text [not null, note: 'ACTIVE, CAPTURED or RELEASED']
-  created_at timestamptz [not null]
-  resolved_at timestamptz
-}
 Table bank.university_inbox {
   event_id uuid [pk]
   payment_id uuid [not null, ref: > bank.payments.id]
   evidence jsonb [not null]
 }
-Table university.work {
-  id uuid [pk, note: 'Stable callback event ID when operation is CALLBACK']
-  bank_id text [not null]
-  payment_id uuid [not null]
-  operation text [not null, note: 'DECIDE or CALLBACK']
-  attempts integer [not null]
-  next_attempt_at timestamptz
-  lease_until timestamptz
-  claim_token uuid
-  status text [not null]
-  indexes {
-    (bank_id, payment_id, operation) [unique]
-  }
-}
-Ref: university.work.(bank_id, payment_id) > university.confirmation_operations.(bank_id, payment_id)
 
 Table bank.settlement_quarantine {
   digest text [pk]
   payment_id uuid [not null, note: 'May refer to evidence for an unknown payment']
-  source text [not null]
+  source text [not null, note: 'CALLBACK | INQUIRY | EXPORT']
   reason text [not null]
   event_id uuid
   evidence jsonb [not null]
@@ -170,15 +147,6 @@ Table bank.work_redrives {
   recorded_at timestamptz [not null]
 }
 
-Table university.work_redrives {
-  id uuid [pk]
-  work_id uuid [not null, ref: > university.work.id]
-  actor text [not null]
-  reason text [not null]
-  previous_attempts integer [not null]
-  recorded_at timestamptz [not null]
-}
-
 Table bank.reconciliation_pages {
   id uuid [pk]
   actor text [not null]
@@ -187,4 +155,174 @@ Table bank.reconciliation_pages {
   matched integer [not null]
   quarantined integer [not null]
   recorded_at timestamptz [not null]
+}
+
+Table bank.payer_watermarks {
+  payer_id uuid [pk, ref: - bank.customers.id]
+  last_seq bigint [not null, default: 0]
+  updated_at timestamptz [not null]
+}
+
+Table bank.outbox_events {
+  id uuid [pk]
+  aggregate_type text [not null]
+  aggregate_id uuid [not null]
+  aggregate_version integer [not null]
+  payer_id uuid [not null]
+  payer_seq bigint [note: 'Monotonic per-payer watermark sequence when payer-scoped']
+  event_type text [not null]
+  topic text [not null]
+  partition_key text [not null]
+  payload jsonb [not null]
+  occurred_at timestamptz [not null]
+  indexes {
+    (aggregate_type, aggregate_id, aggregate_version, event_type) [unique]
+  }
+}
+
+Table bank.email_deliveries {
+  dedupe_key text [pk]
+  kind text [not null, note: 'OTP_EMAIL | RECEIPT_EMAIL']
+  payment_id uuid [not null, ref: > bank.payments.id]
+  status text [not null, note: 'ACCEPTED_BY_SMTP | FAILED | UNKNOWN | SKIPPED_EXPIRED | DLQ']
+  attempts integer [not null]
+  last_error text
+  updated_at timestamptz [not null]
+}
+
+Table bank.debezium_heartbeat {
+  id integer [pk]
+  last_heartbeat timestamptz [not null]
+}
+
+// =======================
+// Student Database (student-db)
+// =======================
+
+Table student.students {
+  mssv text [pk]
+  full_name text [not null]
+  faculty text [not null, default: 'General Studies']
+  enrollment_status text [not null, note: 'ACTIVE | SUSPENDED | GRADUATED | WITHDRAWN']
+  student_version bigint [not null, default: 1]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+}
+
+Table student.outbox_events {
+  id uuid [pk]
+  aggregate_type text [not null]
+  aggregate_id text [not null]
+  aggregate_version bigint [not null]
+  event_type text [not null]
+  topic text [not null, note: 'student.profile.events.v1']
+  partition_key text [not null, note: 'mssv']
+  payload jsonb [not null]
+  occurred_at timestamptz [not null]
+  indexes {
+    (aggregate_type, aggregate_id, aggregate_version, event_type) [unique]
+  }
+}
+
+Table student.debezium_heartbeat {
+  id integer [pk]
+  ts timestamptz [not null]
+}
+
+// =======================
+// Tuition Database (tuition-db)
+// =======================
+
+Table tuition.student_snapshots {
+  mssv text [pk, note: 'Eventually consistent local projection from student.profile.events.v1']
+  full_name text [not null]
+  faculty text [not null, default: 'General Studies']
+  enrollment_status text [not null, note: 'ACTIVE | SUSPENDED | GRADUATED | WITHDRAWN']
+  student_version bigint [not null, default: 1]
+  updated_at timestamptz [not null]
+}
+
+Table tuition.obligations {
+  id uuid [pk]
+  mssv text [not null, unique, note: 'Matches tuition.student_snapshots(mssv) with zero cross-DB FK']
+  amount_vnd bigint [not null]
+  version text [not null]
+  status text [not null, note: 'OPEN | PAID']
+  tuition_version bigint [not null, default: 1]
+  updated_at timestamptz [not null]
+}
+
+Table tuition.confirmation_operations {
+  bank_id text [not null]
+  payment_id uuid [not null]
+  fingerprint text [not null]
+  accept_until timestamptz [not null]
+  request_envelope jsonb [not null]
+  outcome text [not null, note: 'QUEUED | ACCEPTED | REJECTED | CLOSED']
+  result jsonb
+  export_position bigint [note: 'Allocated by publish_terminal_confirmation trigger']
+  indexes {
+    (bank_id, payment_id) [pk]
+  }
+}
+
+Table tuition.settlements {
+  id uuid [pk]
+  obligation_id uuid [not null, unique, ref: - tuition.obligations.id]
+  bank_id text [not null]
+  payment_id uuid [not null]
+  accepted_at timestamptz [not null]
+  indexes {
+    (bank_id, payment_id) [unique]
+  }
+}
+Ref: tuition.settlements.(bank_id, payment_id) - tuition.confirmation_operations.(bank_id, payment_id)
+
+Table tuition.work {
+  id uuid [pk, note: 'Stable callback event ID when operation = CALLBACK']
+  bank_id text [not null]
+  payment_id uuid [not null]
+  operation text [not null, note: 'DECIDE | CALLBACK']
+  status text [not null, note: 'PENDING | DONE | STALLED']
+  attempts integer [not null]
+  next_attempt_at timestamptz [not null]
+  lease_until timestamptz
+  claim_token uuid
+  indexes {
+    (bank_id, payment_id, operation) [unique]
+  }
+}
+Ref: tuition.work.(bank_id, payment_id) > tuition.confirmation_operations.(bank_id, payment_id)
+
+Table tuition.work_redrives {
+  id uuid [pk]
+  work_id uuid [not null, ref: > tuition.work.id]
+  actor text [not null]
+  reason text [not null]
+  previous_attempts integer [not null]
+  recorded_at timestamptz [not null]
+}
+
+Table tuition.outbox_events {
+  id uuid [pk]
+  aggregate_type text [not null]
+  aggregate_id uuid [not null]
+  aggregate_version bigint [not null]
+  event_type text [not null]
+  topic text [not null, note: 'tuition.obligation.events.v1']
+  partition_key text [not null, note: 'obligationId']
+  payload jsonb [not null]
+  occurred_at timestamptz [not null]
+  indexes {
+    (aggregate_type, aggregate_id, aggregate_version, event_type) [unique]
+  }
+}
+
+Table tuition.debezium_heartbeat {
+  id integer [pk]
+  ts timestamptz [not null]
+}
+
+Note mongo_read_projection {
+  'Consolidated CQRS Read Store (MongoDB Replica Set rs0 - banking_read): 6 collections: payment_history_cases (_id=paymentId, BSON Int64 amountVnd + amountVndText, sortAtIso/postedAtIso, embedded payer/student/tuition/receipt/timeline[]/_sources), student_snapshots (_id=mssv), tuition_snapshots (_id=obligationId), customer_snapshots (_id=customerId), payer_projection_watermarks (_id=payerId, maxContiguousSeq, bufferedSeqs, generation), processed_events (_id=topic:eventId).'
 }
