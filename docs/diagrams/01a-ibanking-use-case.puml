@@ -1,0 +1,67 @@
+@startuml
+left to right direction
+skinparam shadowing false
+skinparam roundcorner 10
+skinparam actorStyle awesome
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam packageStyle rectangle
+skinparam ArrowColor #334155
+skinparam PackageBorderColor #CBD5E1
+skinparam PackageBackgroundColor #FFFFFF
+skinparam PackageFontStyle bold
+skinparam UsecaseBackgroundColor #EFF6FF
+skinparam UsecaseBorderColor #2563EB
+skinparam UsecaseFontColor #0F172A
+
+title iBanking System — UML Use Case Diagram
+
+actor "Customer\n(Account Holder)" as Customer
+actor "iBanking Administrator" as BankAdmin
+
+rectangle "iBanking System" {
+  usecase "Sign In" as UC_Login
+  usecase "View Wallet Balance" as UC_Balance
+  usecase UC_History as "View Payment History
+  --
+  extension points
+    filter criteria applied"
+  usecase "Filter & Search History" as UC_Filter
+  usecase "Track Payment Status\n& Timeline" as UC_Timeline
+  usecase "Look Up Student Tuition" as UC_Lookup
+  usecase UC_Pay as "Pay Student Tuition
+  --
+  extension points
+    payment succeeded"
+  usecase "Authorize Payment\nvia OTP" as UC_Otp
+  usecase "Confirm Tuition Settlement" as UC_Confirm
+  usecase "Send Payment Receipt" as UC_Receipt
+  usecase "Manage Customer Accounts" as UC_AdminAccounts
+}
+
+actor "University System\n<<external system>>" as UniSystem
+actor "SMTP Email Service\n<<external system>>" as EmailService
+
+' Primary actor associations
+Customer -- UC_Login
+Customer -- UC_Balance
+Customer -- UC_History
+Customer -- UC_Timeline
+Customer -- UC_Lookup
+Customer -- UC_Pay
+
+BankAdmin -- UC_AdminAccounts
+
+' UML <<include>> and <<extend>> relationships
+UC_Filter ..> UC_History : <<extend>>\n[filter or query entered]
+UC_Pay ..> UC_Lookup : <<include>>
+UC_Pay ..> UC_Otp : <<include>>
+UC_Pay ..> UC_Confirm : <<include>>
+UC_Receipt ..> UC_Pay : <<extend>>\n[payment succeeded]
+
+' Secondary external system associations
+UC_Lookup -- UniSystem
+UC_Confirm -- UniSystem
+UC_Otp -- EmailService
+UC_Receipt -- EmailService
+@enduml

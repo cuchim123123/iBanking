@@ -41,11 +41,19 @@ async function main() {
   const mongoModel = loadMongoModel();
   problems.push(...validateMongoModel(mongoModel));
 
-  // 3. Validate PlantUML semantic hygiene on 01-use-case.puml
-  const useCasePath = path.join(DIAGRAMS_DIR, '01-use-case.puml');
-  const useCaseSrc = readText(useCasePath);
-  if (/\bencrypted\b|\bAES-GCM\b|\bPrisma\b|\botp_outbox\b/i.test(useCaseSrc)) {
-    problems.push('01-use-case.puml mixes implementation details into user-goal use cases');
+  // 3. Validate PlantUML semantic hygiene on use case diagrams
+  const useCaseFiles = fs
+    .readdirSync(DIAGRAMS_DIR)
+    .filter((f) => f.endsWith('.puml') && f.includes('use-case'))
+    .sort();
+  if (useCaseFiles.length === 0) {
+    problems.push('No PlantUML use case diagrams found under docs/diagrams');
+  }
+  for (const useCaseFile of useCaseFiles) {
+    const useCaseSrc = readText(path.join(DIAGRAMS_DIR, useCaseFile));
+    if (/\bencrypted\b|\bAES-GCM\b|\bPrisma\b|\botp_outbox\b/i.test(useCaseSrc)) {
+      problems.push(`${useCaseFile} mixes implementation details into user-goal use cases`);
+    }
   }
 
   // 4. Validate every rendered preview SVG and manifest freshness

@@ -1,0 +1,61 @@
+@startuml
+left to right direction
+skinparam shadowing false
+skinparam roundcorner 10
+skinparam actorStyle awesome
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam packageStyle rectangle
+skinparam nodesep 36
+skinparam ranksep 64
+skinparam ArrowColor #334155
+skinparam PackageBorderColor #CBD5E1
+skinparam PackageBackgroundColor #FFFFFF
+skinparam PackageFontStyle bold
+skinparam UsecaseBackgroundColor #FFF7ED
+skinparam UsecaseBorderColor #EA580C
+skinparam UsecaseFontColor #0F172A
+
+title University System — UML Use Case Diagram
+
+actor "University Administrator" as UniAdmin
+actor "iBanking System\n<<external system>>" as BankingPartner
+
+rectangle "University System" {
+  package "Student Management" {
+    usecase "Manage Student Profiles" as UC_ManageStudents
+    usecase "Bulk Import Students" as UC_BulkImport
+    usecase "Validate Student Profile" as UC_ValidateStudent
+  }
+
+  package "Tuition Management" {
+    usecase "Set Tuition Obligation" as UC_SetTuition
+    usecase "Look Up Tuition Obligation" as UC_LookupTuition
+    usecase UC_Confirm as "Confirm Tuition Settlement
+    --
+    extension points
+      decision completed"
+    usecase "Deliver Settlement Outcome" as UC_Callback
+    usecase "Inquire Confirmation Status" as UC_Inquire
+    usecase "Close Expired Confirmation" as UC_Close
+    usecase "Export Terminal Settlements" as UC_Export
+  }
+}
+
+' University Admin associations
+UniAdmin -- UC_ManageStudents
+UniAdmin -- UC_BulkImport
+UniAdmin -- UC_SetTuition
+
+' Partner iBanking System associations
+BankingPartner -- UC_LookupTuition
+BankingPartner -- UC_Confirm
+BankingPartner -- UC_Inquire
+BankingPartner -- UC_Close
+BankingPartner -- UC_Export
+BankingPartner -- UC_Callback
+
+' UML <<include>> and <<extend>> relationships
+UC_SetTuition ..> UC_ValidateStudent : <<include>>
+UC_Callback ..> UC_Confirm : <<extend>>\n[outcome ready]
+@enduml

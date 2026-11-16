@@ -92,7 +92,7 @@ async function main() {
     ? JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'))
     : { diagrams: {} };
 
-  const diagramsManifest = { ...(prevManifest.diagrams ?? {}) };
+  const diagramsManifest = only ? { ...(prevManifest.diagrams ?? {}) } : {};
   for (const [filename, { svg, sources }] of [...rendered.entries()].sort((a, b) =>
     a[0].localeCompare(b[0]),
   )) {

@@ -715,4 +715,17 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
   - Static, diagram, unit & build gates: `pnpm format:check`, `pnpm lint` (0 errors), `pnpm typecheck`, `pnpm diagrams:validate`, `pnpm build`, `pnpm test:unit` (**88** files / **282** tests), and `pnpm test:legacy` (**15/15**).
   - Live Separated Docker Compose stack (`compose.yaml`, `18` runtime containers + `2` init jobs, `1` Debezium connector, `pnpm seed:local`): `pnpm test:integration` (**14/14**), `pnpm test:sse` (**7/7**, `28.09ms` min / `33.81ms` avg / `46.05ms` p95 post-commit push with `0` settlement status polls), and Playwright `pnpm test:e2e` (**1/1**).
   - Disposable fault harness (`ibanking-phase7`, `compose.yaml;tests/compose.faults.yaml`, `PHASE6_PROXY_PORT=3910`): `pnpm test:settlement` (**18/18**) and `pnpm test:operations` (**4/4** with `PHASE7_CALLBACK_ATTEMPTS=6`), followed by clean teardown (`down -v`) and restoration of the seeded default Compose stack.
+- **Next Action**: Completed focused diagram redraw & cleanup below.
+
+### 2026-11-16 — Diagram Redraw (`03-architecture.puml`), Dual Use Case Diagrams (`01a`/`01b`) & Diagram Set Pruning
+
+- **Redrawn System Architecture ([`docs/diagrams/03-architecture.puml`](docs/diagrams/03-architecture.puml))**:
+  - Deleted stale untracked `docs/diagrams/03-architecture.mmd` and redesigned [`docs/diagrams/03-architecture.puml`](docs/diagrams/03-architecture.puml) with a logical left-to-right flow (`Customer` / `Web UI` / `Nginx Gateway` / `Mailpit` -> `iBanking System` -> `University System (External)`), orthogonal `linetype ortho` square lines, zero prose descriptions, and full database visibility across `Banking DB`, `MongoDB`, `Tuition DB`, and `Student DB`.
+- **Two Separate Academic UML 2.5 Use Case Diagrams**:
+  - Replaced single `01-use-case.puml` with independent system boundary diagrams: [`docs/diagrams/01a-ibanking-use-case.puml`](docs/diagrams/01a-ibanking-use-case.puml) (`iBanking System`) and [`docs/diagrams/01b-university-use-case.puml`](docs/diagrams/01b-university-use-case.puml) (`University System` with `Tuition Management` and `Student Management` packages).
+- **Focused 13-Diagram Set (`docs/diagrams/`, `tools/diagrams/`)**:
+  - Removed non-core context/component/deployment/operational `.mmd` diagrams (`04`, `07`–`09`, `11`–`14`, `16`–`21`) and their SVG previews, retaining strictly **Use Cases**, **ERDs**, **Architecture**, **State**, and **Sequence** (`13` rendered previews).
+  - Updated [`tools/diagrams/generate.mjs`](tools/diagrams/generate.mjs) to prune removed entries from `manifest.json` on full builds and [`tools/diagrams/validate.mjs`](tools/diagrams/validate.mjs) to validate all `*use-case*.puml` files.
+- **Verification**:
+  - `pnpm diagrams:build`, `pnpm diagrams:validate`, `pnpm format:check`, `pnpm lint`, and `pnpm test:unit` executed after final changes.
 - **Next Action**: Ready for review and commit.

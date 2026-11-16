@@ -10,12 +10,10 @@
   - [Bounded Contexts & Ownership](#bounded-contexts--ownership)
   - [Core Invariants](#core-invariants)
 - [2. Architecture & Visual Diagrams](#2-architecture--visual-diagrams)
-  - [2.1 System Context, Containers & Runtime Deployment](#21-system-context-containers--runtime-deployment)
-  - [2.2 Data Models & Bounded-Context ERDs](#22-data-models--bounded-context-erds)
-  - [2.3 Internal Components (C4 Level 3)](#23-internal-components-c4-level-3)
-  - [2.4 Use Cases, End-to-End Sequence & State Machines](#24-use-cases-end-to-end-sequence--state-machines)
-  - [2.5 Banking Debezium CDC, Kafka & MongoDB CQRS Projection](#25-banking-debezium-cdc-kafka--mongodb-cqrs-projection)
-  - [2.6 Financial Correctness, Concurrency & Failure Recovery](#26-financial-correctness-concurrency--failure-recovery)
+  - [2.1 UML Use Case Diagrams (Independent Systems)](#21-uml-use-case-diagrams-independent-systems)
+  - [2.2 System Architecture](#22-system-architecture)
+  - [2.3 Data Models & Bounded-Context ERDs](#23-data-models--bounded-context-erds)
+  - [2.4 State Machines & Payment Sequences](#24-state-machines--payment-sequences)
 - [3. Setup & Local Deployment](#3-setup--local-deployment)
   - [3.1 Prerequisites](#31-prerequisites)
   - [3.2 Environment Configuration](#32-environment-configuration)
@@ -58,25 +56,27 @@ iBanking Tuition Payment is an enterprise-grade simulated tuition payment platfo
 
 ## 2. Architecture & Visual Diagrams
 
-All **26** SVG diagrams in [`docs/diagrams/previews/`](docs/diagrams/previews/README.md) are generated reproducibly via `pnpm diagrams:build` and validated against live PostgreSQL migrations and MongoDB schemas via `pnpm diagrams:validate` ([ERD connector report](docs/diagrams/erd-connectors.md)).
+All **13** SVG diagrams in [`docs/diagrams/previews/`](docs/diagrams/previews/README.md) (strictly **Use Cases**, **Architecture**, **ERDs**, **State**, and **Sequence**) are generated reproducibly via `pnpm diagrams:build` and validated against live PostgreSQL migrations and MongoDB schemas via `pnpm diagrams:validate` ([ERD connector report](docs/diagrams/erd-connectors.md)).
 
-### 2.1 System Context, Containers & Runtime Deployment
+### 2.1 UML Use Case Diagrams (Independent Systems)
 
-#### System Context (C4 Level 1)
+#### iBanking System Use Cases
 
-![System Context](docs/diagrams/previews/04-context-map.svg)
+![iBanking System Use Cases](docs/diagrams/previews/01a-ibanking-use-case.svg)
 
-#### Container Architecture (C4 Level 2)
+#### University System Use Cases (Tuition Management & Student Management)
 
-![Container Architecture](docs/diagrams/previews/03-architecture.svg)
-
-#### Runtime Deployment Topology (18-Container Runtime Stack)
-
-![Runtime Deployment](docs/diagrams/previews/09-deployment.svg)
+![University System Use Cases](docs/diagrams/previews/01b-university-use-case.svg)
 
 ---
 
-### 2.2 Data Models & Bounded-Context ERDs
+### 2.2 System Architecture
+
+![System Architecture](docs/diagrams/previews/03-architecture.svg)
+
+---
+
+### 2.3 Data Models & Bounded-Context ERDs
 
 Generated from [`docs/diagrams/02-erd.dbml`](docs/diagrams/02-erd.dbml) and [`docs/diagrams/02-mongodb-model.json`](docs/diagrams/02-mongodb-model.json), validated against all PostgreSQL migrations and `MongoReadService` via `pnpm diagrams:validate`, with exact column-port connector attachments checked in [`docs/diagrams/erd-connectors.md`](docs/diagrams/erd-connectors.md):
 
@@ -111,31 +111,7 @@ Generated from [`docs/diagrams/02-erd.dbml`](docs/diagrams/02-erd.dbml) and [`do
 
 ---
 
-### 2.3 Internal Components (C4 Level 3)
-
-#### Banking Service & Workers
-
-![Banking Components](docs/diagrams/previews/07-banking-components.svg)
-
-#### Tuition Management Service
-
-![Tuition Components](docs/diagrams/previews/08-university-components.svg)
-
-#### Student Management Service
-
-![Student Components](docs/diagrams/previews/21-student-components.svg)
-
----
-
-### 2.4 Use Cases, End-to-End Sequence & State Machines
-
-#### Business Use Cases
-
-![Business Use Cases](docs/diagrams/previews/01-use-case.svg)
-
-#### End-to-End Payment Sequence
-
-![End-to-End Payment Sequence](docs/diagrams/previews/06-payment-sequence.svg)
+### 2.4 State Machines & Payment Sequences
 
 #### Banking Payment & Hold Lifecycle
 
@@ -145,31 +121,13 @@ Generated from [`docs/diagrams/02-erd.dbml`](docs/diagrams/02-erd.dbml) and [`do
 
 ![Tuition Operation States](docs/diagrams/previews/10-university-state.svg)
 
----
+#### End-to-End Payment Sequence
 
-### 2.5 Banking Debezium CDC, Kafka & MongoDB CQRS Projection
+![End-to-End Payment Sequence](docs/diagrams/previews/06-payment-sequence.svg)
 
-#### Banking Debezium CDC & Kafka Topology (10 Topics, 50ms WAL Polling)
+#### Critical Failures & Recovery Sequence
 
-![Banking Kafka Topology](docs/diagrams/previews/19-kafka-evolution.svg)
-
-#### Consolidated MongoDB `rs0` CQRS Projection & Watermark Fallback
-
-![MongoDB Consolidated Projection](docs/diagrams/previews/20-history-projection.svg)
-
----
-
-### 2.6 Financial Correctness, Concurrency & Failure Recovery
-
-| Ledger & Transactions                                                   | Concurrency & Replay                                               |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| ![Ledger Flow](docs/diagrams/previews/11-ledger-flow.svg)               | ![Concurrency Races](docs/diagrams/previews/13-concurrency.svg)    |
-| ![Local Transactions](docs/diagrams/previews/12-local-transactions.svg) | ![Idempotency & Replay](docs/diagrams/previews/14-idempotency.svg) |
-
-| Failure & Work Recovery                                              | Closure & Backpressure                                                          |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| ![Critical Failures](docs/diagrams/previews/15-failure-sequence.svg) | ![Closure Reconciliation](docs/diagrams/previews/17-closure-reconciliation.svg) |
-| ![Worker Lifecycle](docs/diagrams/previews/16-work-lifecycle.svg)    | ![Backpressure & Retries](docs/diagrams/previews/18-backpressure.svg)           |
+![Critical Failures Sequence](docs/diagrams/previews/15-failure-sequence.svg)
 
 ---
 
@@ -325,7 +283,7 @@ f:/Desktop/iBanking/
 ├── scripts/                  # seed-local.mjs idempotent fixture seeder
 ├── tests/                    # Vitest architecture fitness, Compose integration, settlement, operations & Playwright E2E
 ├── tools/diagrams/           # Reproducible PlantUML, Graphviz DBML & Mermaid generators + validators
-└── docs/                     # SRS, ADRs (0002-0008), OpenAPI specs, operations runbook & 26 SVG diagrams
+└── docs/                     # SRS, ADRs (0002-0008), OpenAPI specs, operations runbook & 13 SVG diagrams
 ```
 
 - **Hexagonal Architecture & Rich DDD**: Pure TypeScript domain entities/value objects (`Payment`, `Money`, `CustomerWallet`, `TuitionObligation`, `ConfirmationOperation`, `Student`) enforce invariants via private constructors and factory methods (`create`, `reconstitute`) with zero NestJS/ORM imports.
@@ -343,7 +301,7 @@ All static, unit, integration, fault-injection, and browser E2E suites:
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
 | `pnpm format:check`      | Prettier style check across `*.{ts,tsx,json,md}`                                                                 | Passed                                                       |
 | `pnpm lint`              | ESLint across all workspaces                                                                                     | Passed (`0` errors)                                          |
-| `pnpm diagrams:validate` | SQL migration parity, MongoDB model parity & ERD SVG port geometry across all **26** previews                    | Passed                                                       |
+| `pnpm diagrams:validate` | SQL migration parity, MongoDB model parity & ERD SVG port geometry across all **13** previews                    | Passed                                                       |
 | `pnpm typecheck`         | TypeScript strict typecheck across services & web                                                                | Passed (`0` errors)                                          |
 | `pnpm build`             | Prisma client generation + isolated `tsc -b` builds + Vite bundle                                                | Passed                                                       |
 | `pnpm test:unit`         | Vitest unit, architecture fitness, SSE & RTL UI specs                                                            | **88** files / **282** tests passed                          |
@@ -369,5 +327,5 @@ All static, unit, integration, fault-injection, and browser E2E suites:
 7. [`docs/06-api-design.md`](docs/06-api-design.md), [`docs/openapi.yaml`](docs/openapi.yaml), [`docs/university-openapi.yaml`](docs/university-openapi.yaml), & [`docs/student-openapi.yaml`](docs/student-openapi.yaml) — HTTP/OpenAPI contracts.
 8. [`docs/07-data-and-concurrency.md`](docs/07-data-and-concurrency.md) & [`docs/08-otp-and-reliability.md`](docs/08-otp-and-reliability.md) — locking, idempotency, OTP outbox, and retries.
 9. [`docs/adr/`](docs/adr/0008-student-context-and-mongodb-read-projection.md) — Architecture Decision Records (`0002`, `0005`, `0006`, `0007`, `0008`).
-10. [`docs/diagrams/README.md`](docs/diagrams/README.md), [`docs/diagrams/previews/README.md`](docs/diagrams/previews/README.md), & [`docs/diagrams/erd-connectors.md`](docs/diagrams/erd-connectors.md) — editable diagram sources, **26** SVG previews, and verified FK/logical connector audit.
+10. [`docs/diagrams/README.md`](docs/diagrams/README.md), [`docs/diagrams/previews/README.md`](docs/diagrams/previews/README.md), & [`docs/diagrams/erd-connectors.md`](docs/diagrams/erd-connectors.md) — editable diagram sources, **13** SVG previews, and verified FK/logical connector audit.
 11. [`docs/10-testing-and-demo.md`](docs/10-testing-and-demo.md), [`docs/11-implementation-plan.md`](docs/11-implementation-plan.md), [`docs/12-rubric-traceability.md`](docs/12-rubric-traceability.md), & [`docs/13-operations-runbook.md`](docs/13-operations-runbook.md) — testing, roadmap, rubric coverage, and operations runbook.
