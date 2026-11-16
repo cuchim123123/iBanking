@@ -76,8 +76,20 @@ test('full browser UI end-to-end flow through Nginx gateway from login to PAID t
     const accountSection = page.locator('section[aria-label="Account"]');
     await accountSection.getByRole('heading', { name: 'Demo Payer' }).waitFor();
     await accountSection.getByText('payer@example.test · 0000000000').waitFor();
+    await accountSection.getByText('Live updates').waitFor({ timeout: 10_000 });
     await accountSection.getByText(/Posted balance:.*1\.000\.000/).waitFor();
     await accountSection.getByText(/Available balance:.*1\.000\.000/).waitFor();
+
+    // Open a second browser tab logged into the same customer account to verify cross-tab SSE push.
+    const secondTab = await context.newPage();
+    secondTab.on('pageerror', (error) => pageErrors.push(error.message));
+    await secondTab.goto(gatewayRoot.href, { waitUntil: 'domcontentloaded' });
+    await secondTab.getByLabel('Username').fill('demo');
+    await secondTab.getByLabel('Password').fill('local-tuition-demo');
+    await secondTab.getByRole('button', { name: 'Sign in' }).click();
+    const tab2Account = secondTab.locator('section[aria-label="Account"]');
+    await tab2Account.getByText('Live updates').waitFor({ timeout: 10_000 });
+    await tab2Account.getByText(/Available balance:.*1\.000\.000/).waitFor();
 
     // 3. History initially has no completed payments
     const historySection = page.locator('section[aria-label="Transaction history"]');
@@ -98,7 +110,16 @@ test('full browser UI end-to-end flow through Nginx gateway from login to PAID t
     await tuitionSection.getByText(/Tuition:.*800\.000/).waitFor();
     await tuitionSection.getByText('Status: Unpaid').waitFor();
 
-    // 6. Accept terms and initiate OTP challenge through UI
+    // 6. Accept terms and initiate OTP challenge through UI while verifying zero status polling
+    const statusGetRequests = [];
+    page.on('request', (req) => {
+      if (
+        req.method() === 'GET' &&
+        /^\/api\/v1\/payments\/[a-f0-9-]+$/.test(new URL(req.url()).pathname)
+      ) {
+        statusGetRequests.push(req.url());
+      }
+    });
     const beforeIds = new Set((await listMailpitMessages(gatewayRoot)).map((m) => m.ID));
     const authSection = page.locator('section[aria-label="Payment authorization"]');
     await authSection.getByRole('checkbox').check();
@@ -143,6 +164,18 @@ test('full browser UI end-to-end flow through Nginx gateway from login to PAID t
 
     await accountSection.getByText(/Posted balance:.*200\.000/).waitFor();
     await accountSection.getByText(/Available balance:.*200\.000/).waitFor();
+
+    // Verify SSE drove completion without polling loops (only the single immediate post-verify fetch)
+    assert.equal(
+      statusGetRequests.length,
+      1,
+      `Expected only 1 explicit GET /api/v1/payments/:id (post-verify) and zero polling; got ${statusGetRequests.length}`,
+    );
+
+    // Verify second browser tab synced live via SSE without reload or clicks
+    await tab2Account.getByText(/Posted balance:.*200\.000/).waitFor({ timeout: 10_000 });
+    await tab2Account.getByText(/Available balance:.*200\.000/).waitFor({ timeout: 10_000 });
+    await secondTab.close();
 
     // 10. History row automatically populates after completion
     const historyItem = historySection.locator('li').first();
