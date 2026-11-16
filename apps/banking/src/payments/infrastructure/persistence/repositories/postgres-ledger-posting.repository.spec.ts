@@ -27,16 +27,18 @@ describe('PostgresLedgerPostingRepository', () => {
         }),
       } as unknown as PoolClient;
 
-      await repository.executeCapture(client, {
+      const journalId = await repository.executeCapture(client, {
         paymentId: 'payment-123',
         accountId: 'payer-acc-456',
         holdAmount: 800000n,
       });
 
+      expect(journalId).toMatch(/^[0-9a-f-]{36}$/i);
       expect(client.query).toHaveBeenCalledTimes(4);
       const journalQuery = queries.find((q) => q.sql.includes('INSERT INTO journals'));
       expect(journalQuery?.sql).toContain("'CAPTURE'");
       expect(journalQuery?.values).toContain('payment-123');
+      expect(journalQuery?.values).toContain(journalId);
 
       const entryQuery = queries.find((q) => q.sql.includes('INSERT INTO journal_entries'));
       expect(entryQuery?.values).toContain(-800000n);

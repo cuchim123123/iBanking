@@ -5,6 +5,7 @@ export type PaymentStatus =
 
 export interface AuthorizedTuition {
   readonly obligationId: string;
+  readonly studentId?: string;
   readonly amount: Money;
   readonly amountVnd: string;
   readonly version: string;
@@ -72,6 +73,7 @@ export interface PaymentProps {
   readonly failureCode: string | null;
   readonly tuition: {
     readonly obligationId: string;
+    readonly studentId?: string;
     readonly amountVnd: string;
     readonly version: string;
   };

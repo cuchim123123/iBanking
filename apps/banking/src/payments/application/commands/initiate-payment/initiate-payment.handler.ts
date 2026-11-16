@@ -68,6 +68,7 @@ export class InitiatePaymentHandler {
 
       const payment = Payment.start(randomUUID(), {
         obligationId: normalizedInput.invoiceId,
+        studentId: normalizedInput.studentId,
         amountVnd: obligation.amountVnd,
         version: obligation.version,
       });

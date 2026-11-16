@@ -13,7 +13,7 @@ export class UniversityCallbackGuard implements CanActivate {
 
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest<PartnerRequest>();
-    if (!validPartnerToken(request.headers?.authorization, this.config.UNIVERSITY_CALLBACK_TOKEN)) {
+    if (!validPartnerToken(request.headers?.authorization, this.config.TUITION_CALLBACK_TOKEN)) {
       throw apiError(401, 'UNAUTHENTICATED', 'University credentials required');
     }
     return true;

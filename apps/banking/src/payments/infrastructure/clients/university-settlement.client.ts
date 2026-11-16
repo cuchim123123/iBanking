@@ -23,13 +23,13 @@ export class UniversitySettlementClient implements UniversitySettlementPort {
   async resolve(dispatch: Dispatch) {
     const base = new URL(
       `/v1/banks/${encodeURIComponent(this.config.PARTNER_BANK_ID)}/tuition-confirmations/${dispatch.paymentId}`,
-      this.config.UNIVERSITY_BASE_URL,
+      this.config.TUITION_BASE_URL,
     );
     const headers = { authorization: `Bearer ${this.config.BANK_PARTNER_TOKEN}` };
     const inquire = await fetch(base, {
       headers,
       redirect: 'error',
-      signal: AbortSignal.timeout(this.config.UNIVERSITY_TIMEOUT_MS),
+      signal: AbortSignal.timeout(this.config.TUITION_TIMEOUT_MS),
     });
     const current = inquire.ok ? operationStatusSchema.parse(await inquire.json()) : null;
     if (!inquire.ok) {
@@ -49,7 +49,7 @@ export class UniversitySettlementClient implements UniversitySettlementPort {
       redirect: 'error',
       headers: { ...headers, 'content-type': 'application/json' },
       body: dispatch.payload,
-      signal: AbortSignal.timeout(this.config.UNIVERSITY_TIMEOUT_MS),
+      signal: AbortSignal.timeout(this.config.TUITION_TIMEOUT_MS),
     });
     if (!response.ok) {
       if (due && response.status === 409) {

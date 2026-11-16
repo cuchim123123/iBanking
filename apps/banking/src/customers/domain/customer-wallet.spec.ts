@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { CustomerDomainViolation, CustomerIdentity, CustomerWallet } from './customer-wallet';
+import {
+  CustomerAccount,
+  CustomerDomainViolation,
+  CustomerIdentity,
+  CustomerWallet,
+} from './customer-wallet';
 
 describe('CustomerWallet & CustomerIdentity domain models', () => {
   it('computes exact bigint available balance while preserving PostgreSQL int64 limits', () => {
@@ -52,5 +57,50 @@ describe('CustomerWallet & CustomerIdentity domain models', () => {
     expect(() =>
       CustomerIdentity.reconstitute({ fullName: 'Demo', phone: '000', email: 'invalid-email' }),
     ).toThrow(CustomerDomainViolation);
+  });
+
+  it('enforces INV-001 reserved balance floor and profile validity on CustomerAccount mutations', () => {
+    const created = CustomerAccount.create({
+      customerId: '8ac7c32e-5440-4fb9-afd3-e6b6f494186a',
+      accountId: '4c6fec81-dc9d-4491-bdcf-0a88946a28c9',
+      username: ' student_payer ',
+      fullName: ' Student Payer ',
+      phone: '0901234567',
+      email: 'student@example.test',
+      postedBalanceVnd: '2500000',
+    });
+
+    expect(created.toSummary()).toEqual({
+      customerId: '8ac7c32e-5440-4fb9-afd3-e6b6f494186a',
+      accountId: '4c6fec81-dc9d-4491-bdcf-0a88946a28c9',
+      username: 'student_payer',
+      fullName: 'Student Payer',
+      phone: '0901234567',
+      email: 'student@example.test',
+      postedBalanceVnd: '2500000',
+      reservedVnd: '0',
+      availableBalanceVnd: '2500000',
+    });
+
+    const held = CustomerAccount.reconstitute({
+      customerId: '8ac7c32e-5440-4fb9-afd3-e6b6f494186a',
+      accountId: '4c6fec81-dc9d-4491-bdcf-0a88946a28c9',
+      username: 'demo',
+      fullName: 'Demo Payer',
+      phone: '0000000000',
+      email: 'payer@example.test',
+      postedBalanceVnd: 1_000_000n,
+      reservedVnd: 800_000n,
+    });
+
+    expect(() => held.setPostedBalance('799999')).toThrow(CustomerDomainViolation);
+    held.setPostedBalance('1200000');
+    held.updateProfile({ fullName: 'Updated Payer' });
+    expect(held.toSummary()).toMatchObject({
+      fullName: 'Updated Payer',
+      postedBalanceVnd: '1200000',
+      reservedVnd: '800000',
+      availableBalanceVnd: '400000',
+    });
   });
 });

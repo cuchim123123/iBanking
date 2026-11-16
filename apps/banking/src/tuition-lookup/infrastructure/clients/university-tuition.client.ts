@@ -34,9 +34,9 @@ export class UniversityTuitionClient implements TuitionReadPort {
     value: string,
   ): Promise<TuitionResult> {
     try {
-      const response = await fetch(new URL(path, this.config.UNIVERSITY_BASE_URL), {
+      const response = await fetch(new URL(path, this.config.TUITION_BASE_URL), {
         headers: { authorization: `Bearer ${this.config.BANK_PARTNER_TOKEN}` },
-        signal: AbortSignal.timeout(this.config.UNIVERSITY_TIMEOUT_MS),
+        signal: AbortSignal.timeout(this.config.TUITION_TIMEOUT_MS),
         redirect: 'error',
       });
 

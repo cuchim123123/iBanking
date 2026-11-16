@@ -34,7 +34,7 @@ async function main() {
       };
     });
   } finally {
-    await prisma?.$disconnect();
+    await prisma?.onModuleDestroy();
   }
 }
 

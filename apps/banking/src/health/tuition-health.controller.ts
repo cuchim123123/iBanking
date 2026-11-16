@@ -1,12 +1,12 @@
 import { Controller, Get } from '@nestjs/common';
 import { apiError } from '@ibanking/runtime/http-errors';
-import { UniversityHealthClient } from './university-health.client';
+import { TuitionHealthClient } from './tuition-health.client';
 
 @Controller('health')
-export class UniversityHealthController {
-  constructor(private readonly university: UniversityHealthClient) {}
+export class TuitionHealthController {
+  constructor(private readonly university: TuitionHealthClient) {}
 
-  @Get('university')
+  @Get('tuition')
   async readiness() {
     try {
       await this.university.checkReadiness();

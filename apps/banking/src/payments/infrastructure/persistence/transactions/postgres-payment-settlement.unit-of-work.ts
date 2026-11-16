@@ -5,6 +5,12 @@ import { terminalSchema, type TerminalResult } from '@ibanking/contracts/settlem
 import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
 import { submissionFingerprint } from '@ibanking/runtime/partner-identity';
 import { Postgres } from '@ibanking/runtime/postgres';
+import {
+  appendOutboxEvent,
+  appendSettlementSignalOutbox,
+  formatUtcMicrosecondIso,
+  pgOutboxRunner,
+} from '../../../../database/outbox-event.writer';
 import type {
   Dispatch,
   EvidenceContext,
@@ -20,9 +26,12 @@ import { Payment, type PaymentStatus, type SettlementTransition } from '../../..
 import { PostgresLedgerPostingRepository } from '../repositories/postgres-ledger-posting.repository';
 
 type PaymentRow = HoldRequest & {
+  mssv: string | null;
   status: PaymentStatus;
   failureCode: string | null;
   accountId: string;
+  payerId: string | null;
+  recipientEmail: string;
   fingerprint: string | null;
   dispatchPermitted: boolean;
   terminal: unknown;
@@ -100,18 +109,26 @@ export class PostgresPaymentSettlementUnitOfWork
             rows: [{ deadline }],
           } = await client.query<{ deadline: Date }>(
             "SELECT clock_timestamp() + $1 * interval '1 second' AS deadline",
-            [this.config.UNIVERSITY_WINDOW_SECONDS],
+            [this.config.TUITION_WINDOW_SECONDS],
           );
           return deadline;
         },
         saveHeld: async (payment, body) => {
+          if (!lockedRow?.payerId) {
+            throw new Error(`Payment ${paymentId} is missing payer linkage while saving hold`);
+          }
+          const { payerId, obligationId, amountVnd } = lockedRow;
           await client.query(
             "INSERT INTO holds (payment_id, amount_vnd, status) VALUES ($1, $2, 'ACTIVE')",
             [paymentId, body.amountVnd],
           );
-          await client.query(
+          const {
+            rows: [updated],
+          } = await client.query<{ version: number }>(
             `UPDATE payments SET status = $5, accept_until = $2,
-             request_envelope = $3, request_fingerprint = $4 WHERE id = $1`,
+             request_envelope = $3, request_fingerprint = $4, version = version + 1
+             WHERE id = $1
+             RETURNING version`,
             [
               paymentId,
               body.acceptUntil,
@@ -121,12 +138,60 @@ export class PostgresPaymentSettlementUnitOfWork
             ],
           );
           await this.enqueue(client, paymentId, 'RESOLVE');
+          const runner = pgOutboxRunner(client);
+          await appendSettlementSignalOutbox(runner, {
+            signalType: 'banking.settlement.resolve-requested.v1',
+            paymentId,
+            payerId,
+          });
+          await appendOutboxEvent(runner, {
+            eventType: 'banking.payment.hold-placed.v1',
+            aggregateType: 'Payment',
+            aggregateId: paymentId,
+            aggregateVersion: Number(updated.version),
+            payerId,
+            buildPayload: () => ({
+              paymentId,
+              payerId,
+              obligationId,
+              amountVnd,
+              status: 'AWAITING_UNIVERSITY',
+              acceptUntil: formatUtcMicrosecondIso(new Date(body.acceptUntil)),
+            }),
+          });
         },
         saveFailed: async (payment) => {
-          await client.query(
-            'UPDATE payments SET status = $2, failure_code = $3, completed_at = clock_timestamp() WHERE id = $1',
+          if (!lockedRow?.payerId) {
+            throw new Error(`Payment ${paymentId} is missing payer linkage while saving failure`);
+          }
+          const { payerId, obligationId, amountVnd } = lockedRow;
+          const {
+            rows: [updated],
+          } = await client.query<{ version: number; completedAtUs: string }>(
+            `UPDATE payments
+             SET status = $2, failure_code = $3, completed_at = clock_timestamp(), version = version + 1
+             WHERE id = $1
+             RETURNING version,
+                       to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "completedAtUs"`,
             [paymentId, payment.status, payment.failureCode],
           );
+          await appendOutboxEvent(pgOutboxRunner(client), {
+            eventType: 'banking.payment.failed.v1',
+            aggregateType: 'Payment',
+            aggregateId: paymentId,
+            aggregateVersion: Number(updated.version),
+            payerId,
+            buildPayload: () => ({
+              paymentId,
+              payerId,
+              obligationId,
+              amountVnd,
+              status: 'FAILED',
+              failureCode: payment.failureCode ?? 'HOLD_FAILED',
+              releasedHold: false,
+              completedAt: updated.completedAtUs,
+            }),
+          });
         },
       };
       return work(context);
@@ -184,9 +249,15 @@ export class PostgresPaymentSettlementUnitOfWork
     transition: SettlementTransition,
     result: TerminalResult,
   ): Promise<boolean> {
-    const { paymentId, accountId, amountVnd } = payment;
+    const { paymentId, accountId, amountVnd, payerId, recipientEmail, obligationId, mssv } =
+      payment;
+    if (!payerId) {
+      throw new Error(`Payment ${paymentId} is missing payer linkage while persisting settlement`);
+    }
+
+    let journalId: string | null = null;
     if (transition.kind === 'CAPTURE') {
-      await this.ledger.executeCapture(client, {
+      journalId = await this.ledger.executeCapture(client, {
         paymentId,
         accountId,
         holdAmount: BigInt(amountVnd),
@@ -203,11 +274,80 @@ export class PostgresPaymentSettlementUnitOfWork
       'UPDATE holds SET status = $2, resolved_at = clock_timestamp() WHERE payment_id = $1',
       [paymentId, transition.holdStatus],
     );
-    await client.query(
-      'UPDATE payments SET status = $2, failure_code = $3, outcome_evidence = $4, completed_at = clock_timestamp() WHERE id = $1',
+    const {
+      rows: [updated],
+    } = await client.query<{ version: number; completedAtUs: string }>(
+      `UPDATE payments
+       SET status = $2, failure_code = $3, outcome_evidence = $4,
+           completed_at = clock_timestamp(), version = version + 1
+       WHERE id = $1
+       RETURNING version,
+                 to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "completedAtUs"`,
       [paymentId, transition.paymentStatus, transition.failureCode, result],
     );
-    if (transition.kind === 'CAPTURE') await this.enqueue(client, paymentId, 'RECEIPT');
+
+    const runner = pgOutboxRunner(client);
+    const aggregateVersion = Number(updated.version);
+
+    if (transition.kind === 'CAPTURE') {
+      if (!journalId) {
+        throw new Error(`Missing captured journalId for payment ${paymentId}`);
+      }
+      if (this.config.EMAIL_TRANSPORT_MODE === 'legacy') {
+        await this.enqueue(client, paymentId, 'RECEIPT');
+      }
+      await appendOutboxEvent(runner, {
+        eventType: 'banking.payment.captured.v1',
+        aggregateType: 'Payment',
+        aggregateId: paymentId,
+        aggregateVersion,
+        payerId,
+        buildPayload: () => ({
+          paymentId,
+          payerId,
+          accountId,
+          obligationId,
+          ...(mssv ? { mssv } : {}),
+          amountVnd,
+          recipientEmail,
+          journalId,
+          completedAt: updated.completedAtUs,
+        }),
+      });
+      await appendOutboxEvent(runner, {
+        eventType: 'banking.email.receipt-requested.v1',
+        aggregateType: 'EmailJob',
+        aggregateId: paymentId,
+        aggregateVersion: 1,
+        payerId,
+        buildPayload: () => ({
+          kind: 'RECEIPT_EMAIL',
+          paymentId,
+          payerId,
+          recipientEmail,
+          amountVnd,
+          completedAt: updated.completedAtUs,
+        }),
+      });
+    } else {
+      await appendOutboxEvent(runner, {
+        eventType: 'banking.payment.failed.v1',
+        aggregateType: 'Payment',
+        aggregateId: paymentId,
+        aggregateVersion,
+        payerId,
+        buildPayload: () => ({
+          paymentId,
+          payerId,
+          obligationId,
+          amountVnd,
+          status: 'FAILED',
+          failureCode: transition.failureCode ?? 'UNIVERSITY_REJECTED',
+          releasedHold: true,
+          completedAt: updated.completedAtUs,
+        }),
+      });
+    }
     return true;
   }
 
@@ -255,10 +395,15 @@ export class PostgresPaymentSettlementUnitOfWork
     const {
       rows: [payment],
     } = await client.query<PaymentRow>(
-      `SELECT id AS "paymentId", obligation_id AS "obligationId", obligation_version AS version,
-       amount_vnd::text AS "amountVnd", account_id AS "accountId", status, failure_code AS "failureCode",
+      `SELECT id AS "paymentId", obligation_id AS "obligationId", mssv, obligation_version AS version,
+       amount_vnd::text AS "amountVnd", account_id AS "accountId",
+       (SELECT a.customer_id::text FROM accounts a WHERE a.id = account_id) AS "payerId",
+       recipient_email AS "recipientEmail", status, failure_code AS "failureCode",
        request_fingerprint AS fingerprint, dispatch_permitted_at IS NOT NULL AS "dispatchPermitted",
-       outcome_evidence AS terminal FROM payments WHERE id = $1 FOR UPDATE`,
+       outcome_evidence AS terminal
+       FROM payments
+       WHERE id = $1
+       FOR UPDATE`,
       [paymentId],
     );
     return payment;
@@ -274,7 +419,12 @@ export class PostgresPaymentSettlementUnitOfWork
       status: row.status,
       failureCode: row.failureCode,
       challenge: null,
-      tuition: { obligationId: row.obligationId, amountVnd: row.amountVnd, version: row.version },
+      tuition: {
+        obligationId: row.obligationId,
+        ...(row.mssv ? { studentId: row.mssv } : {}),
+        amountVnd: row.amountVnd,
+        version: row.version,
+      },
       dispatch: {
         permitted: row.dispatchPermitted,
         fingerprint: row.fingerprint,

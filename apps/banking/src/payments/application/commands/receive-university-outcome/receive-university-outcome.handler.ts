@@ -6,6 +6,11 @@ export class ReceiveUniversityOutcomeHandler {
   constructor(private readonly finalize: FinalizePaymentHandler) {}
 
   execute({ callback }: ReceiveUniversityOutcomeCommand): Promise<boolean> {
-    return this.finalize.execute(new FinalizePaymentCommand(callback.result, { source: 'CALLBACK', eventId: callback.eventId }));
+    return this.finalize.execute(
+      new FinalizePaymentCommand(callback.result, {
+        source: 'CALLBACK',
+        eventId: callback.eventId,
+      }),
+    );
   }
 }

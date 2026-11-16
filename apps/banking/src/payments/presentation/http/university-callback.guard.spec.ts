@@ -6,7 +6,7 @@ import { UniversityCallbackGuard } from './university-callback.guard';
 describe('UniversityCallbackGuard', () => {
   const token = 'university-callback-secret-token';
   const guard = new UniversityCallbackGuard({
-    UNIVERSITY_CALLBACK_TOKEN: token,
+    TUITION_CALLBACK_TOKEN: token,
   } as unknown as BankingConfig);
 
   const contextWithAuth = (authorization?: string) =>

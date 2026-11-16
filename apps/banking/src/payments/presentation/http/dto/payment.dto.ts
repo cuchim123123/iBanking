@@ -20,6 +20,20 @@ export const paymentIdParamSchema = normalizedUuidSchema;
 
 export const historyLimitQuerySchema = pageLimitQuerySchema(20, 100);
 
+const optionalQueryParam = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess((value) => {
+    if (typeof value === 'string' && value.trim() === '') return undefined;
+    return value;
+  }, schema.optional());
+
+export const historyMssvQuerySchema = optionalQueryParam(studentIdSchema);
+
+export const historyStatusQuerySchema = optionalQueryParam(
+  z.enum(['PENDING_OTP', 'PROCESSING', 'AWAITING_UNIVERSITY', 'SUCCEEDED', 'FAILED', 'EXPIRED']),
+);
+
+export const historySearchQuerySchema = optionalQueryParam(z.string().trim().min(1).max(100));
+
 const cursorPatternSchema = z
   .string()
   .regex(/^[A-Za-z0-9_-]+$/)

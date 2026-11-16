@@ -6,6 +6,7 @@ import { Payment, type PaymentStatus, type UniversityEvidence } from './payment'
 describe('Payment Aggregate Root (Rich DDD)', () => {
   const tuitionFixture = {
     obligationId: '987fcdeb-51a2-43d7-9876-ba0987654321',
+    studentId: 'STU001',
     amountVnd: '1500000',
     version: 'v1',
   };

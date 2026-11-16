@@ -96,3 +96,138 @@ export class CustomerWallet {
     };
   }
 }
+
+const USERNAME_REGEX = /^[A-Za-z0-9._-]{2,64}$/;
+
+export type CustomerAccountSummary = {
+  customerId: string;
+  accountId: string;
+  username: string;
+  fullName: string;
+  phone: string;
+  email: string;
+  postedBalanceVnd: string;
+  reservedVnd: string;
+  availableBalanceVnd: string;
+};
+
+/**
+ * Rich Aggregate Root encapsulating a Banking payer customer and their VND wallet.
+ * Enforces INV-001 (postedBalanceVnd >= reservedVnd >= 0) across admin mutations.
+ */
+export class CustomerAccount {
+  private constructor(
+    private readonly _customerId: string,
+    private readonly _accountId: string,
+    private readonly _username: string,
+    private _identity: CustomerIdentity,
+    private _wallet: CustomerWallet,
+  ) {}
+
+  static create(input: {
+    customerId: string;
+    accountId: string;
+    username: string;
+    fullName: string;
+    phone: string;
+    email: string;
+    postedBalanceVnd?: bigint | string;
+  }): CustomerAccount {
+    const username = input.username.trim();
+    if (!USERNAME_REGEX.test(username)) {
+      throw new CustomerDomainViolation(
+        'Username must be 2–64 characters using letters, numbers, dots, underscores, or hyphens',
+      );
+    }
+    return new CustomerAccount(
+      input.customerId.toLowerCase(),
+      input.accountId.toLowerCase(),
+      username,
+      CustomerIdentity.reconstitute({
+        fullName: input.fullName,
+        phone: input.phone,
+        email: input.email,
+      }),
+      CustomerWallet.reconstitute({
+        postedBalanceVnd: input.postedBalanceVnd ?? 0n,
+        reservedVnd: 0n,
+      }),
+    );
+  }
+
+  static reconstitute(input: {
+    customerId: string;
+    accountId: string;
+    username: string;
+    fullName: string;
+    phone: string;
+    email: string;
+    postedBalanceVnd: bigint | string;
+    reservedVnd: bigint | string;
+  }): CustomerAccount {
+    const username = input.username.trim();
+    if (!USERNAME_REGEX.test(username)) {
+      throw new CustomerDomainViolation('Persisted customer username is invalid');
+    }
+    return new CustomerAccount(
+      input.customerId.toLowerCase(),
+      input.accountId.toLowerCase(),
+      username,
+      CustomerIdentity.reconstitute({
+        fullName: input.fullName,
+        phone: input.phone,
+        email: input.email,
+      }),
+      CustomerWallet.reconstitute({
+        postedBalanceVnd: input.postedBalanceVnd,
+        reservedVnd: input.reservedVnd,
+      }),
+    );
+  }
+
+  get customerId(): string {
+    return this._customerId;
+  }
+
+  get accountId(): string {
+    return this._accountId;
+  }
+
+  get username(): string {
+    return this._username;
+  }
+
+  updateProfile(patch: { fullName?: string; phone?: string; email?: string }): void {
+    const current = this._identity.toProfile();
+    this._identity = CustomerIdentity.reconstitute({
+      fullName: patch.fullName ?? current.fullName,
+      phone: patch.phone ?? current.phone,
+      email: patch.email ?? current.email,
+    });
+  }
+
+  /**
+   * Sets a new posted balance while preserving all currently reserved settlement holds (INV-001).
+   */
+  setPostedBalance(nextPostedBalanceVnd: bigint | string): void {
+    this._wallet = CustomerWallet.reconstitute({
+      postedBalanceVnd: nextPostedBalanceVnd,
+      reservedVnd: this._wallet.reservedBalanceVnd,
+    });
+  }
+
+  toSummary(): CustomerAccountSummary {
+    const profile = this._identity.toProfile();
+    return {
+      customerId: this._customerId,
+      accountId: this._accountId,
+      username: this._username,
+      fullName: profile.fullName,
+      phone: profile.phone,
+      email: profile.email,
+      postedBalanceVnd: this._wallet.postedBalanceVnd.toString(),
+      reservedVnd: this._wallet.reservedBalanceVnd.toString(),
+      availableBalanceVnd: this._wallet.availableBalanceVnd.toString(),
+    };
+  }
+}

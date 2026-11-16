@@ -18,7 +18,7 @@ export interface ReleaseReservationParams {
  * Enforces INV-003: Exactly one double-entry debit in ledger per successful payment.
  */
 export class PostgresLedgerPostingRepository {
-  async executeCapture(client: PoolClient, params: CaptureLedgerParams): Promise<void> {
+  async executeCapture(client: PoolClient, params: CaptureLedgerParams): Promise<string> {
     const {
       rows: [posting],
     } = await client.query<{ id: string }>(
@@ -42,6 +42,7 @@ export class PostgresLedgerPostingRepository {
        VALUES ($1, $2, $3), ($1, $4, $5)`,
       [targetJournal, params.accountId, -params.holdAmount, posting.id, params.holdAmount],
     );
+    return targetJournal;
   }
 
   async releaseReservation(client: PoolClient, params: ReleaseReservationParams): Promise<boolean> {

@@ -85,6 +85,7 @@ export class Payment {
     }
     const tuition: AuthorizedTuition = {
       obligationId: props.tuition.obligationId,
+      ...(props.tuition.studentId ? { studentId: props.tuition.studentId } : {}),
       amount: money,
       amountVnd: money.toString(),
       version: props.tuition.version,
@@ -101,7 +102,7 @@ export class Payment {
 
   public static start(
     id: string,
-    tuition: { obligationId: string; amountVnd: string; version: string },
+    tuition: { obligationId: string; studentId?: string; amountVnd: string; version: string },
   ): Payment {
     return Payment.reconstitute({
       id,
@@ -119,6 +120,10 @@ export class Payment {
 
   get obligationId(): string {
     return this._tuition.obligationId;
+  }
+
+  get studentId(): string | undefined {
+    return this._tuition.studentId;
   }
 
   get version(): string {

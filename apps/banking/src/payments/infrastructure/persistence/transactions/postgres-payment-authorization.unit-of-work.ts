@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
 import { Postgres } from '@ibanking/runtime/postgres';
+import {
+  appendSettlementSignalOutbox,
+  pgOutboxRunner,
+} from '../../../../database/outbox-event.writer';
 import type { VerifyOtpCommand } from '../../../application/commands/verify-otp/verify-otp.command';
 import type {
   PaymentAuthorizationContext,
@@ -58,6 +62,11 @@ export class PostgresPaymentAuthorizationUnitOfWork implements PaymentAuthorizat
             "INSERT INTO outbox (id, payment_id, operation, status) VALUES ($1, $2, 'REVALIDATE', 'PENDING')",
             [randomUUID(), paymentId],
           );
+          await appendSettlementSignalOutbox(pgOutboxRunner(client), {
+            signalType: 'banking.settlement.revalidate-requested.v1',
+            paymentId,
+            payerId,
+          });
         },
       });
     });

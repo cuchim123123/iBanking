@@ -17,6 +17,7 @@ model Customer {
   email        String
   accounts     Account[]
   operations   Operation[]
+  payerWatermark PayerWatermark?
 
   @@map("customers")
 }
@@ -40,12 +41,14 @@ model Payment {
   account              Account           @relation(fields: [accountId], references: [id])
   obligationId         String            @map("obligation_id") @db.Uuid
   obligationVersion    String            @map("obligation_version")
+  mssv                 String?
   amountVnd            BigInt            @map("amount_vnd")
   termsVersion         String            @map("terms_version")
   recipientEmail       String            @map("recipient_email")
   otpDeliveryStatus    String            @map("otp_delivery_status")
   status               String
   failureCode          String?           @map("failure_code")
+  version              Int               @default(1)
   createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz
   completedAt          DateTime?         @map("completed_at") @db.Timestamptz
   dispatchPermittedAt  DateTime?         @map("dispatch_permitted_at") @db.Timestamptz
@@ -60,6 +63,7 @@ model Payment {
   journal              Journal?
   otpOutbox            OtpOutbox?
   universityInboxes    UniversityInbox[]
+  emailDeliveries      EmailDelivery[]
 
   @@map("payments")
 }
@@ -204,4 +208,52 @@ model ReconciliationPage {
   recordedAt  DateTime @default(now()) @map("recorded_at") @db.Timestamptz
 
   @@map("reconciliation_pages")
+}
+
+model PayerWatermark {
+  payerId   String   @id @map("payer_id") @db.Uuid
+  payer     Customer @relation(fields: [payerId], references: [id])
+  lastSeq   BigInt   @default(0) @map("last_seq")
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz
+
+  @@map("payer_watermarks")
+}
+
+model DebeziumHeartbeat {
+  id            Int      @id
+  lastHeartbeat DateTime @default(now()) @map("last_heartbeat") @db.Timestamptz
+
+  @@map("debezium_heartbeat")
+}
+
+model OutboxEvent {
+  id               String   @id @db.Uuid
+  aggregateType    String   @map("aggregate_type")
+  aggregateId      String   @map("aggregate_id") @db.Uuid
+  aggregateVersion Int      @map("aggregate_version")
+  payerId          String   @map("payer_id") @db.Uuid
+  payerSeq         BigInt   @map("payer_seq")
+  eventType        String   @map("event_type")
+  topic            String
+  partitionKey     String   @map("partition_key")
+  payload          Json
+  occurredAt       DateTime @default(now()) @map("occurred_at") @db.Timestamptz
+
+  @@unique([aggregateType, aggregateId, aggregateVersion, eventType])
+  @@index([occurredAt])
+  @@index([payerId, payerSeq])
+  @@map("outbox_events")
+}
+
+model EmailDelivery {
+  dedupeKey String   @id @map("dedupe_key")
+  kind      String
+  paymentId String   @map("payment_id") @db.Uuid
+  payment   Payment  @relation(fields: [paymentId], references: [id])
+  status    String
+  attempts  Int      @default(1)
+  lastError String?  @map("last_error")
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz
+
+  @@map("email_deliveries")
 }

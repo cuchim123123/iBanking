@@ -1,4 +1,4 @@
-import { scrypt, timingSafeEqual } from 'node:crypto';
+import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { Inject, Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -9,6 +9,7 @@ import type {
   AuthenticationPort,
   TokenVerifierPort,
 } from '../../application/ports/authentication.port';
+import type { PasswordHasherPort } from '../../application/ports/password-hasher.port';
 
 const deriveKey = promisify(scrypt);
 const encodedHash = /^scrypt\$([a-f0-9]{32})\$([a-f0-9]{128})$/;
@@ -16,10 +17,18 @@ const issuer = 'ibanking';
 const audience = 'ibanking-web';
 
 @Injectable()
-export class JwtAuthenticationAdapter implements AuthenticationPort, TokenVerifierPort {
+export class JwtAuthenticationAdapter
+  implements AuthenticationPort, TokenVerifierPort, PasswordHasherPort
+{
   private readonly jwt = new JwtService();
 
   constructor(@Inject(SERVICE_CONFIG) private readonly config: BankingConfig) {}
+
+  async hashPassword(password: string): Promise<string> {
+    const salt = randomBytes(16);
+    const derived = (await deriveKey(password, salt, 64)) as Buffer;
+    return `scrypt$${salt.toString('hex')}$${derived.toString('hex')}`;
+  }
 
   async verifyPassword(password: string, hash: string | undefined): Promise<boolean> {
     const parts = encodedHash.exec(hash ?? '');

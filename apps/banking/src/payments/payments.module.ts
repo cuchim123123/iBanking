@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
 import { PAYMENT_TERMS_VERSION } from '@ibanking/contracts/payment-terms';
 import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
 import { Postgres } from '@ibanking/runtime/postgres';
@@ -40,6 +41,18 @@ import {
   type PaymentStatusReadPort,
 } from './application/ports/dao/payment-status.dao.port';
 import {
+  PAYMENT_TIMELINE_READ_PORT,
+  type PaymentTimelineReadPort,
+} from './application/ports/dao/payment-timeline.dao.port';
+import {
+  READ_MODEL_OBSERVABILITY_PORT,
+  READ_PROJECTION_WATERMARK_PORT,
+  WRITE_PAYER_WATERMARK_PORT,
+  type ReadModelObservabilityPort,
+  type ReadProjectionWatermarkPort,
+  type WritePayerWatermarkPort,
+} from './application/ports/dao/read-model-watermark.port';
+import {
   PAYMENT_INITIATION_UOW_PORT,
   type PaymentInitiationUnitOfWork,
 } from './application/ports/transactions/payment-initiation.unit-of-work.port';
@@ -68,18 +81,34 @@ import {
   UNIVERSITY_SETTLEMENT_PORT,
   type UniversitySettlementPort,
 } from './application/ports/external/university-settlement.port';
+import {
+  CqrsPaymentHistoryRouter,
+  CqrsPaymentStatusRouter,
+  CqrsPaymentTimelineRouter,
+} from './application/queries/cqrs-read-routers';
 import { PaymentHistoryHandler } from './application/queries/payment-history.handler';
 import { PaymentStatusHandler } from './application/queries/payment-status.handler';
+import { PaymentTimelineHandler } from './application/queries/payment-timeline.handler';
 import { UniversitySettlementClient } from './infrastructure/clients/university-settlement.client';
+import { SettlementSignalRunner } from './infrastructure/messaging/kafka/settlement-signal.runner';
 import { SmtpMailAdapter } from './infrastructure/messaging/smtp-mail.adapter';
+import { ReadModelObservabilityService } from './infrastructure/observability/read-model-observability.service';
+import { MongoPaymentHistoryDao } from './infrastructure/persistence/dao/mongo-payment-history.dao';
+import { MongoPaymentStatusDao } from './infrastructure/persistence/dao/mongo-payment-status.dao';
+import { MongoPaymentTimelineDao } from './infrastructure/persistence/dao/mongo-payment-timeline.dao';
+import { MongoReadProjectionWatermarkDao } from './infrastructure/persistence/dao/mongo-read-projection-watermark.dao';
+import { PostgresWritePayerWatermarkDao } from './infrastructure/persistence/dao/postgres-payer-watermark.dao';
 import { PostgresReceiptDao } from './infrastructure/persistence/dao/postgres-receipt.dao';
+import { PostgresWritePaymentTimelineDao } from './infrastructure/persistence/dao/postgres-write-payment-timeline.dao';
 import { PrismaPaymentHistoryDao } from './infrastructure/persistence/dao/prisma-payment-history.dao';
 import { PrismaPaymentStatusDao } from './infrastructure/persistence/dao/prisma-payment-status.dao';
 import { PostgresOtpDeliveryUnitOfWork } from './infrastructure/persistence/transactions/postgres-otp-delivery.unit-of-work';
 import { PostgresPaymentAuthorizationUnitOfWork } from './infrastructure/persistence/transactions/postgres-payment-authorization.unit-of-work';
 import { PostgresPaymentSettlementUnitOfWork } from './infrastructure/persistence/transactions/postgres-payment-settlement.unit-of-work';
 import { PrismaPaymentInitiationUnitOfWork } from './infrastructure/persistence/transactions/prisma-payment-initiation.unit-of-work';
+import { PaymentTimelineController } from './presentation/http/payment-timeline.controller';
 import { PaymentController } from './presentation/http/payment.controller';
+import { ReadSourceHeaderInterceptor } from './presentation/http/read-source.interceptor';
 import { UniversityCallbackController } from './presentation/http/university-callback.controller';
 import { UniversityCallbackGuard } from './presentation/http/university-callback.guard';
 
@@ -121,18 +150,26 @@ const workHandlers = {
 
 @Module({
   imports: [CustomersModule, TuitionLookupModule],
-  controllers: [PaymentController, UniversityCallbackController],
+  controllers: [PaymentController, PaymentTimelineController, UniversityCallbackController],
   providers: [
     PrismaPaymentInitiationUnitOfWork,
     PostgresOtpDeliveryUnitOfWork,
     PrismaPaymentStatusDao,
     PrismaPaymentHistoryDao,
+    MongoPaymentHistoryDao,
+    MongoPaymentStatusDao,
+    MongoPaymentTimelineDao,
+    PostgresWritePaymentTimelineDao,
+    PostgresWritePayerWatermarkDao,
+    MongoReadProjectionWatermarkDao,
+    ReadModelObservabilityService,
     PostgresReceiptDao,
     SmtpMailAdapter,
     PostgresPaymentSettlementUnitOfWork,
     UniversitySettlementClient,
     PostgresPaymentAuthorizationUnitOfWork,
     UniversityCallbackGuard,
+    { provide: APP_INTERCEPTOR, useClass: ReadSourceHeaderInterceptor },
     { provide: PAYMENT_HOLD_PORT, useExisting: PostgresPaymentSettlementUnitOfWork },
     { provide: PAYMENT_DISPATCH_PORT, useExisting: PostgresPaymentSettlementUnitOfWork },
     { provide: RECEIPT_READ_PORT, useExisting: PostgresReceiptDao },
@@ -146,8 +183,89 @@ const workHandlers = {
       provide: PAYMENT_AUTHORIZATION_UOW_PORT,
       useExisting: PostgresPaymentAuthorizationUnitOfWork,
     },
-    { provide: PAYMENT_HISTORY_READ_PORT, useExisting: PrismaPaymentHistoryDao },
-    { provide: PAYMENT_STATUS_READ_PORT, useExisting: PrismaPaymentStatusDao },
+    { provide: WRITE_PAYER_WATERMARK_PORT, useExisting: PostgresWritePayerWatermarkDao },
+    { provide: READ_PROJECTION_WATERMARK_PORT, useExisting: MongoReadProjectionWatermarkDao },
+    { provide: READ_MODEL_OBSERVABILITY_PORT, useExisting: ReadModelObservabilityService },
+    {
+      provide: PAYMENT_HISTORY_READ_PORT,
+      useFactory: (
+        writeDao: PrismaPaymentHistoryDao,
+        readDao: MongoPaymentHistoryDao,
+        config: BankingConfig,
+        writeWatermarks: WritePayerWatermarkPort,
+        readWatermarks: ReadProjectionWatermarkPort,
+        observability: ReadModelObservabilityPort,
+      ) =>
+        new CqrsPaymentHistoryRouter(writeDao, readDao, {
+          mode: config.READ_MODEL_MODE,
+          writeWatermarks,
+          readWatermarks,
+          observability,
+        }),
+      inject: [
+        PrismaPaymentHistoryDao,
+        MongoPaymentHistoryDao,
+        SERVICE_CONFIG,
+        WRITE_PAYER_WATERMARK_PORT,
+        READ_PROJECTION_WATERMARK_PORT,
+        READ_MODEL_OBSERVABILITY_PORT,
+      ],
+    },
+    {
+      provide: PAYMENT_STATUS_READ_PORT,
+      useFactory: (
+        writeDao: PrismaPaymentStatusDao,
+        readDao: MongoPaymentStatusDao,
+        config: BankingConfig,
+        writeWatermarks: WritePayerWatermarkPort,
+        readWatermarks: ReadProjectionWatermarkPort,
+        observability: ReadModelObservabilityPort,
+      ) =>
+        new CqrsPaymentStatusRouter(writeDao, readDao, {
+          mode: config.READ_MODEL_MODE,
+          writeWatermarks,
+          readWatermarks,
+          observability,
+        }),
+      inject: [
+        PrismaPaymentStatusDao,
+        MongoPaymentStatusDao,
+        SERVICE_CONFIG,
+        WRITE_PAYER_WATERMARK_PORT,
+        READ_PROJECTION_WATERMARK_PORT,
+        READ_MODEL_OBSERVABILITY_PORT,
+      ],
+    },
+    {
+      provide: PAYMENT_TIMELINE_READ_PORT,
+      useFactory: (
+        writeDao: PostgresWritePaymentTimelineDao,
+        readDao: MongoPaymentTimelineDao,
+        config: BankingConfig,
+        writeWatermarks: WritePayerWatermarkPort,
+        readWatermarks: ReadProjectionWatermarkPort,
+        observability: ReadModelObservabilityPort,
+      ) =>
+        new CqrsPaymentTimelineRouter(writeDao, readDao, {
+          mode: config.READ_MODEL_MODE,
+          writeWatermarks,
+          readWatermarks,
+          observability,
+        }),
+      inject: [
+        PostgresWritePaymentTimelineDao,
+        MongoPaymentTimelineDao,
+        SERVICE_CONFIG,
+        WRITE_PAYER_WATERMARK_PORT,
+        READ_PROJECTION_WATERMARK_PORT,
+        READ_MODEL_OBSERVABILITY_PORT,
+      ],
+    },
+    {
+      provide: PaymentTimelineHandler,
+      useFactory: (timelines: PaymentTimelineReadPort) => new PaymentTimelineHandler(timelines),
+      inject: [PAYMENT_TIMELINE_READ_PORT],
+    },
     {
       provide: FinalizePaymentHandler,
       useFactory: (uow: PaymentFinalizationUnitOfWork, config: BankingConfig) =>
@@ -173,6 +291,9 @@ const workHandlers = {
         deliveries: OtpDeliveryUnitOfWork,
         mail: OtpMailPort,
       ) => {
+        if (config.EMAIL_TRANSPORT_MODE === 'kafka') {
+          return { trigger() {} };
+        }
         const handler = new SendOtpHandler(deliveries, mail);
         return new WorkRunner(db, config, 'otp_outbox', ['OTP_EMAIL'], ({ payment_id }: WorkItem) =>
           handler.execute(new SendOtpCommand(payment_id)),
@@ -182,7 +303,7 @@ const workHandlers = {
     },
     {
       provide: OTP_DELIVERY_QUEUE_PORT,
-      useFactory: (runner: WorkRunner): OtpDeliveryQueuePort => ({
+      useFactory: (runner: Pick<WorkRunner, 'trigger'>): OtpDeliveryQueuePort => ({
         scheduleImmediate: () => runner.trigger(),
       }),
       inject: [PAYMENT_WORK_RUNNERS.OTP_EMAIL],
@@ -199,12 +320,26 @@ const workHandlers = {
         mail: ReceiptMailPort,
         finalize: FinalizePaymentHandler,
       ) => {
+        const disabledForKafkaEmail =
+          operation === 'RECEIPT' && config.EMAIL_TRANSPORT_MODE === 'kafka';
+        const disabledForExternalWorker =
+          (operation === 'REVALIDATE' || operation === 'RESOLVE') &&
+          config.BANKING_WORKERS_MODE === 'external';
+        if (disabledForKafkaEmail || disabledForExternalWorker) {
+          return { trigger() {} };
+        }
+        const pollMs =
+          (operation === 'REVALIDATE' || operation === 'RESOLVE') &&
+          config.SETTLEMENT_TRANSPORT_MODE === 'kafka'
+            ? config.WORK_SWEEP_MS
+            : config.WORK_POLL_MS;
         return new WorkRunner(
           db,
           config,
           'outbox',
           [operation],
           workHandlers[operation]({ holds, dispatches, receipts, university, mail, finalize }),
+          pollMs,
         );
       },
       inject: [
@@ -244,6 +379,27 @@ const workHandlers = {
         OTP_DELIVERY_QUEUE_PORT,
         SERVICE_CONFIG,
       ],
+    },
+    {
+      provide: SettlementSignalRunner,
+      useFactory: (
+        config: BankingConfig,
+        revalidateRunner: Pick<WorkRunner, 'trigger'>,
+        resolveRunner: Pick<WorkRunner, 'trigger'>,
+      ) =>
+        new SettlementSignalRunner(
+          config,
+          {
+            triggerRevalidate: () => revalidateRunner.trigger(),
+            triggerResolve: () => resolveRunner.trigger(),
+          },
+          {
+            active:
+              config.BANKING_WORKERS_MODE === 'inline' &&
+              config.SETTLEMENT_TRANSPORT_MODE === 'kafka',
+          },
+        ),
+      inject: [SERVICE_CONFIG, PAYMENT_WORK_RUNNERS.REVALIDATE, PAYMENT_WORK_RUNNERS.RESOLVE],
     },
     {
       provide: VerifyOtpHandler,

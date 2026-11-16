@@ -6,8 +6,11 @@ import { BankingAppModule } from './app.module';
 
 async function main(): Promise<void> {
   const config = loadConfig('banking');
-  await startService(BankingAppModule.register(config), config,
-    resolve(__dirname, '../../../../apps/banking/migrations'));
+  await startService(
+    BankingAppModule.register(config),
+    config,
+    resolve(__dirname, '../../../../apps/banking/migrations'),
+  );
 }
 
 void main().catch(reportStartupError);

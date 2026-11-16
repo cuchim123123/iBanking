@@ -2,6 +2,11 @@ import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client-banking';
 import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
+import {
+  appendOutboxEvent,
+  formatUtcMicrosecondIso,
+  prismaOutboxRunner,
+} from '../../../../database/outbox-event.writer';
 import { PrismaService } from '../../../../database/prisma.service';
 import type { InitiatePaymentCommand } from '../../../application/commands/initiate-payment/initiate-payment.command';
 import type {
@@ -100,17 +105,19 @@ export class PrismaPaymentInitiationUnitOfWork implements PaymentInitiationUnitO
           recipientEmail: string,
           accountId: string,
         ) => {
-          await tx.payment.create({
+          const createdPayment = await tx.payment.create({
             data: {
               id: payment.id,
               accountId,
               obligationId: payment.obligationId,
               obligationVersion: payment.version,
+              mssv: payment.studentId ?? null,
               amountVnd: payment.amount.amount,
               termsVersion,
               recipientEmail,
               otpDeliveryStatus: 'REQUESTED',
               status: payment.status,
+              version: 1,
             },
           });
 
@@ -143,6 +150,46 @@ export class PrismaPaymentInitiationUnitOfWork implements PaymentInitiationUnitO
             },
           });
 
+          const runner = prismaOutboxRunner(tx);
+          const otpExpiresAtUs = formatUtcMicrosecondIso(challenge.expiresAt);
+          const paymentCreatedAtUs = formatUtcMicrosecondIso(createdPayment.createdAt);
+          await appendOutboxEvent(runner, {
+            eventType: 'banking.payment.initiated.v1',
+            aggregateType: 'Payment',
+            aggregateId: payment.id,
+            aggregateVersion: 1,
+            payerId: input.payerId,
+            buildPayload: () => ({
+              paymentId: payment.id,
+              payerId: input.payerId,
+              accountId,
+              obligationId: payment.obligationId,
+              obligationVersion: payment.version,
+              ...(payment.studentId ? { mssv: payment.studentId } : {}),
+              amountVnd: payment.amountVnd,
+              recipientEmail,
+              termsVersion,
+              otpDeliveryStatus: 'REQUESTED',
+              status: 'PENDING_OTP',
+              otpExpiresAt: otpExpiresAtUs,
+              createdAt: paymentCreatedAtUs,
+            }),
+          });
+          await appendOutboxEvent(runner, {
+            eventType: 'banking.email.otp-requested.v1',
+            aggregateType: 'EmailJob',
+            aggregateId: payment.id,
+            aggregateVersion: 1,
+            payerId: input.payerId,
+            buildPayload: () => ({
+              kind: 'OTP_EMAIL',
+              paymentId: payment.id,
+              payerId: input.payerId,
+              recipientEmail,
+              expiresAt: otpExpiresAtUs,
+            }),
+          });
+
           return { pending, enqueuedOtp: true as const };
         },
       };
@@ -153,6 +200,7 @@ export class PrismaPaymentInitiationUnitOfWork implements PaymentInitiationUnitO
 
   private async createChallengeTx(tx: Prisma.TransactionClient, paymentId: string) {
     const collisionLimit = 8;
+    const runner = prismaOutboxRunner(tx);
     for (let attempt = 0; attempt < collisionLimit; attempt++) {
       const otp = randomInt(1_000_000).toString().padStart(6, '0');
       const fingerprint = otpFingerprint(this.config.OTP_HMAC_KEY, 'code', otp);
@@ -168,14 +216,50 @@ export class PrismaPaymentInitiationUnitOfWork implements PaymentInitiationUnitO
         RETURNING c.payment_id::text AS payment_id
       `;
       for (const row of expired) {
-        await tx.$executeRaw`
-          UPDATE payments
-          SET status = 'EXPIRED', completed_at = COALESCE(completed_at, clock_timestamp())
-          WHERE id = ${row.payment_id}::uuid AND status = 'PENDING_OTP'
+        const updatedPayments = await tx.$queryRaw<
+          Array<{
+            paymentId: string;
+            payerId: string | null;
+            obligationId: string;
+            version: number;
+            completedAtUs: string;
+          }>
+        >`
+          UPDATE payments p
+          SET status = 'EXPIRED',
+              completed_at = COALESCE(p.completed_at, clock_timestamp()),
+              version = p.version + 1
+          FROM accounts a
+          WHERE p.id = ${row.payment_id}::uuid
+            AND p.account_id = a.id
+            AND p.status = 'PENDING_OTP'
+          RETURNING p.id::text AS "paymentId",
+                    a.customer_id::text AS "payerId",
+                    p.obligation_id::text AS "obligationId",
+                    p.version AS "version",
+                    to_char(p.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "completedAtUs"
         `;
         await tx.$executeRaw`
           UPDATE otp_outbox SET encrypted_otp = NULL WHERE payment_id = ${row.payment_id}::uuid
         `;
+        for (const stale of updatedPayments) {
+          if (!stale.payerId) continue;
+          const stalePayerId = stale.payerId;
+          await appendOutboxEvent(runner, {
+            eventType: 'banking.payment.expired.v1',
+            aggregateType: 'Payment',
+            aggregateId: stale.paymentId,
+            aggregateVersion: Number(stale.version),
+            payerId: stalePayerId,
+            buildPayload: () => ({
+              paymentId: stale.paymentId,
+              payerId: stalePayerId,
+              obligationId: stale.obligationId,
+              status: 'EXPIRED',
+              completedAt: stale.completedAtUs,
+            }),
+          });
+        }
       }
       const result = await tx.$queryRaw<Array<{ expires_at: Date }>>`
         WITH stamp AS (SELECT clock_timestamp() AS issued_at)

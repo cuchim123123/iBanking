@@ -7,8 +7,8 @@ export class PrismaPaymentStatusDao implements PaymentStatusReadPort {
   constructor(private readonly prisma: PrismaService) {}
 
   async find(payerId: string, paymentId: string) {
-    const [payment, [{ now }]] = await Promise.all([
-      this.prisma.payment.findFirst({
+    const result = await this.prisma.$transaction(async (tx) => {
+      const payment = await tx.payment.findFirst({
         where: {
           id: paymentId,
           account: { customerId: payerId },
@@ -19,11 +19,15 @@ export class PrismaPaymentStatusDao implements PaymentStatusReadPort {
             take: 1,
           },
         },
-      }),
-      this.prisma.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AS now`,
-    ]);
+      });
+      if (!payment) return null;
 
-    if (!payment) return null;
+      const [{ now }] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AS now`;
+      return { payment, now };
+    });
+
+    if (!result) return null;
+    const { payment, now } = result;
 
     const latestChallenge = payment.otpChallenges[0];
     let computedStatus = payment.status;

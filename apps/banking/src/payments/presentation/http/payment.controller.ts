@@ -23,10 +23,17 @@ import {
 } from '../../application/commands';
 import { PaymentHistoryHandler } from '../../application/queries/payment-history.handler';
 import { PaymentStatusHandler } from '../../application/queries/payment-status.handler';
+import type {
+  HistoryFilters,
+  HistoryStatusFilter,
+} from '../../application/ports/dao/payment-history.dao.port';
 import type { Failure, PaymentError } from '../../application/shared/payment.types';
 import {
   decodeHistoryCursor,
   historyLimitQuerySchema,
+  historyMssvQuerySchema,
+  historySearchQuerySchema,
+  historyStatusQuerySchema,
   idempotencyKeySchema,
   initiatePaymentSchema,
   paymentIdParamSchema,
@@ -137,9 +144,23 @@ export class PaymentController {
     @Query('limit', new ZodValidationPipe(historyLimitQuerySchema, 'Invalid payment request'))
     size: number,
     @Query('cursor') rawCursor: string | undefined,
+    @Query('mssv', new ZodValidationPipe(historyMssvQuerySchema, 'Invalid payment request'))
+    mssv: string | undefined,
+    @Query('status', new ZodValidationPipe(historyStatusQuerySchema, 'Invalid payment request'))
+    status: HistoryStatusFilter | undefined,
+    @Query('q', new ZodValidationPipe(historySearchQuerySchema, 'Invalid payment request'))
+    q: string | undefined,
   ) {
     const position = decodeHistoryCursor(rawCursor);
-    return this.history.execute(payerId, position, size);
+    const filters: HistoryFilters | undefined =
+      mssv || status || q
+        ? {
+            ...(mssv ? { mssv } : {}),
+            ...(status ? { status } : {}),
+            ...(q ? { q } : {}),
+          }
+        : undefined;
+    return this.history.execute(payerId, position, size, filters);
   }
 
   @Get(':paymentId')

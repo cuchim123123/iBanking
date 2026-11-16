@@ -1,6 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
 import { Postgres } from '@ibanking/runtime/postgres';
+import {
+  appendOutboxEvent,
+  nextAggregateVersion,
+  pgOutboxRunner,
+} from '../../../../database/outbox-event.writer';
 import type {
   OtpDeliveryTarget,
   OtpDeliveryUnitOfWork,
@@ -49,10 +54,44 @@ export class PostgresOtpDeliveryUnitOfWork implements OtpDeliveryUnitOfWork {
         await client.query('UPDATE otp_outbox SET encrypted_otp = NULL WHERE payment_id = $1', [
           paymentId,
         ]);
-        await client.query(
-          "UPDATE payments SET otp_delivery_status = 'FAILED' WHERE id = $1 AND otp_delivery_status = 'REQUESTED'",
+        const {
+          rows: [skipped],
+        } = await client.query<{ payerId: string | null }>(
+          `UPDATE payments p
+           SET otp_delivery_status = 'FAILED'
+           FROM accounts a
+           WHERE p.id = $1
+             AND p.account_id = a.id
+             AND p.otp_delivery_status = 'REQUESTED'
+           RETURNING a.customer_id::text AS "payerId"`,
           [paymentId],
         );
+        const payerId = skipped?.payerId;
+        if (payerId) {
+          const runner = pgOutboxRunner(client);
+          const deliveryVersion = await nextAggregateVersion(
+            runner,
+            'EmailJob',
+            paymentId,
+            'banking.email.delivery-recorded.v1',
+          );
+          await appendOutboxEvent(runner, {
+            eventType: 'banking.email.delivery-recorded.v1',
+            aggregateType: 'EmailJob',
+            aggregateId: paymentId,
+            aggregateVersion: deliveryVersion,
+            payerId,
+            buildPayload: (occurredAtUs) => ({
+              kind: 'OTP_EMAIL',
+              paymentId,
+              payerId,
+              deliveryVersion,
+              status: 'FAILED',
+              recordedAt: occurredAtUs,
+              errorReason: 'INACTIVE_OR_EXPIRED',
+            }),
+          });
+        }
         return { kind: 'skip', reason: 'INACTIVE_OR_EXPIRED' };
       }
 
@@ -66,14 +105,47 @@ export class PostgresOtpDeliveryUnitOfWork implements OtpDeliveryUnitOfWork {
 
   async recordDeliveryOutcome(paymentId: string, status: DeliveryStatus): Promise<void> {
     await this.db.transaction(async (client) => {
-      await client.query(
-        "UPDATE payments SET otp_delivery_status = $2 WHERE id = $1 AND otp_delivery_status IN ('REQUESTED', 'FAILED', 'UNKNOWN')",
+      const {
+        rows: [updated],
+      } = await client.query<{ payerId: string | null }>(
+        `UPDATE payments p
+         SET otp_delivery_status = $2
+         FROM accounts a
+         WHERE p.id = $1
+           AND p.account_id = a.id
+           AND p.otp_delivery_status IN ('REQUESTED', 'FAILED', 'UNKNOWN')
+         RETURNING a.customer_id::text AS "payerId"`,
         [paymentId, status],
       );
       if (status === 'ACCEPTED_BY_SMTP') {
         await client.query('UPDATE otp_outbox SET encrypted_otp = NULL WHERE payment_id = $1', [
           paymentId,
         ]);
+      }
+      const payerId = updated?.payerId;
+      if (payerId && status !== 'REQUESTED') {
+        const runner = pgOutboxRunner(client);
+        const deliveryVersion = await nextAggregateVersion(
+          runner,
+          'EmailJob',
+          paymentId,
+          'banking.email.delivery-recorded.v1',
+        );
+        await appendOutboxEvent(runner, {
+          eventType: 'banking.email.delivery-recorded.v1',
+          aggregateType: 'EmailJob',
+          aggregateId: paymentId,
+          aggregateVersion: deliveryVersion,
+          payerId,
+          buildPayload: (occurredAtUs) => ({
+            kind: 'OTP_EMAIL',
+            paymentId,
+            payerId,
+            deliveryVersion,
+            status,
+            recordedAt: occurredAtUs,
+          }),
+        });
       }
     });
   }
