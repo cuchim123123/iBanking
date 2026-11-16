@@ -1,90 +1,341 @@
-# iBanking Tuition Payment — Production-Ready Clean Architecture & SOA Specification Pack
+# iBanking Tuition Payment — Enterprise Clean Architecture & Event-Driven Platform
 
-**Status:** Complete — Clean / Hexagonal Architecture, Rich Domain-Driven Design (DDD) across all business contexts (`payments`, `customers`, `tuition-lookup`, `university-tuition`), Role-Segregated Ports (`dao/`, `repositories/`, `transactions/`, `external/`), Hybrid Persistence (`Prisma` CRUD/DAOs + `pg` locking/queues), Transactional Encrypted OTP Outbox (`otp_outbox`), Isolated Service `tsconfig.build.json` Builds, Husky/Commitlint Hooks, Nginx Edge API Gateway, React Testing Library Specs, and Playwright Browser E2E Verification.
-**Scope:** Simulated iBanking tuition-payment subsystem for TDTU, based on the three assignment screenshots and SOA Midterm Rubric (CS504070, Fall 2026, 10.0 target score).  
-**Architecture & Standards:** Hexagonal Architecture (Ports & Adapters), Rich DDD ("Tell, Don't Ask"), Use-Case CQRS, Double-Entry Accounting (`INV-003`), Nginx Edge Reverse Proxy Gateway, and Typed Zod Configuration.
+> **Status:** Complete Enterprise Scale-Out Implementation — **3 Bounded Contexts** (`Banking`, `Tuition Management`, `Student Management`), **Hexagonal Architecture & Rich DDD**, **Debezium 50ms WAL CDC + Apache Kafka (`@confluentinc/kafka-javascript` / `librdkafka`)**, **6-Collection MongoDB `rs0` CQRS Read Projection with Watermark Fallback**, **Kafbat UI**, **Nginx Edge API Gateway**, **React 19 Web + Admin Console**, and **Full Automated Test & Fault-Injection Suites**.
 
-## Reading order (the agent MUST follow)
+---
 
-1. [`AGENTS.md`](AGENTS.md) — binding execution and coding contract.
-2. [`docs/00-original-assignment-transcription.md`](docs/00-original-assignment-transcription.md) and [`docs/00-source-analysis.md`](docs/00-source-analysis.md) — original Vietnamese assignment and source analysis.
-3. [`docs/01-srs.md`](docs/01-srs.md) — functional and non-functional requirements with acceptance criteria.
-4. [`docs/02-business-rules-and-open-decisions.md`](docs/02-business-rules-and-open-decisions.md) and [`docs/decision-review.md`](docs/decision-review.md) — financial invariants and approval gates.
-5. [`docs/03-architecture-and-boundaries.md`](docs/03-architecture-and-boundaries.md) — candidate microservices, ownership, ACID boundary, communication.
-6. [`docs/04-ddd-and-cqrs-model.md`](docs/04-ddd-and-cqrs-model.md) — entities, aggregates, VOs, ports, command/query catalog.
-7. [`docs/05-engineering-standards.md`](docs/05-engineering-standards.md) — non-negotiable code quality rules.
-8. [`docs/06-api-design.md`](docs/06-api-design.md) — proposed REST contracts, errors, security.
-9. [`docs/07-data-and-concurrency.md`](docs/07-data-and-concurrency.md) — schema constraints, atomic settlement, failure semantics.
-10. [`docs/08-otp-and-reliability.md`](docs/08-otp-and-reliability.md) — OTP and email/outbox design.
-11. [`docs/09-diagram-deliverables.md`](docs/09-diagram-deliverables.md) — diagram construction order and quality gates.
-12. [`docs/10-testing-and-demo.md`](docs/10-testing-and-demo.md) — tests and observable proof of correctness.
-13. [`docs/11-implementation-plan.md`](docs/11-implementation-plan.md) — phases, task dependencies, definitions of done.
-14. [`docs/12-rubric-traceability.md`](docs/12-rubric-traceability.md) — coverage matrix and score caps.
-15. [`PROGRESS.md`](PROGRESS.md) — implementation checkpoint, update after every completed unit.
-16. [`docs/13-operations-runbook.md`](docs/13-operations-runbook.md) — inspect stalled work, reconcile terminal results and re-drive work.
+## Table of Contents
 
-## Source hierarchy
+- [1. System Overview & Financial Invariants](#1-system-overview--financial-invariants)
+  - [Bounded Contexts & Ownership](#bounded-contexts--ownership)
+  - [Core Invariants](#core-invariants)
+- [2. Architecture & Visual Diagrams](#2-architecture--visual-diagrams)
+  - [2.1 System Context, Containers & Runtime Deployment](#21-system-context-containers--runtime-deployment)
+  - [2.2 Data Models & Bounded-Context ERDs](#22-data-models--bounded-context-erds)
+  - [2.3 Internal Components (C4 Level 3)](#23-internal-components-c4-level-3)
+  - [2.4 Use Cases, End-to-End Sequence & State Machines](#24-use-cases-end-to-end-sequence--state-machines)
+  - [2.5 Multi-Context Debezium CDC, Kafka & MongoDB CQRS Projection](#25-multi-context-debezium-cdc-kafka--mongodb-cqrs-projection)
+  - [2.6 Financial Correctness, Concurrency & Failure Recovery](#26-financial-correctness-concurrency--failure-recovery)
+- [3. Setup & Local Deployment](#3-setup--local-deployment)
+  - [3.1 Prerequisites](#31-prerequisites)
+  - [3.2 Environment Configuration](#32-environment-configuration)
+  - [3.3 Start the Enterprise Stack](#33-start-the-enterprise-stack)
+  - [3.4 Service Endpoints, Ports & Gateway Routes](#34-service-endpoints-ports--gateway-routes)
+- [4. Seeded Accounts, Students & Tokens](#4-seeded-accounts-students--tokens)
+- [5. User Manual](#5-user-manual)
+  - [5.1 Customer Tuition Payment Walkthrough](#51-customer-tuition-payment-walkthrough)
+  - [5.2 Registrar / Admin Console (`/admin.html`)](#52-registrar--admin-console-adminhtml)
+  - [5.3 Kafka, Debezium & Read-Model Operations](#53-kafka-debezium--read-model-operations)
+- [6. Codebase Layout & Engineering Standards](#6-codebase-layout--engineering-standards)
+- [7. Testing & Quality Gates](#7-testing--quality-gates)
+- [8. Documentation Map & Reading Order](#8-documentation-map--reading-order)
 
-When requirements conflict, apply these rules and **do not silently invent a resolution**:
+---
 
-1. Written assignment (3 screenshots) for mandated business behavior.
-2. Grading rubric (3-page PDF) for assessed deliverables and top-score extras.
-3. User's explicit engineering rules (DDD, CQRS, SOLID, architecture, config).
-4. Approved ADRs and recorded decisions.
-5. Suggested implementation details in this pack (changeable after rationale).
+## 1. System Overview & Financial Invariants
 
-Markers in these documents:
+iBanking Tuition Payment is an enterprise-grade simulated tuition payment platform modeled on TDTU's iBanking specification and SOA engineering standards. Every financial state transition is owned strictly by its bounded context, enforced inside pure TypeScript domain aggregates, and synchronized across services via transactional outboxes, PostgreSQL logical WAL CDC (Debezium), and Apache Kafka.
 
-- `[A]` Explicit assignment requirement.
-- `[R]` Explicit rubric requirement or grading expectation.
-- `[U]` User-imposed engineering requirement.
-- `[P]` Proposed default/engineering recommendation; **not** mandated by assignment.
-- `[Q]` Open question/decision gate.
-- `[D]` Implication derived from stated requirements, to be verified in design.
+### Bounded Contexts & Ownership
 
-## Scope discipline
+| Bounded Context        | Service & Port                                  | Authoritative Database                                                 | Primary Responsibilities                                                                                                                                                                                    |
+| ---------------------- | ----------------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Banking**            | `banking` (`:3101`) + Workers (`:3111`–`:3113`) | `banking-db` (PostgreSQL 16) + `banking-read-mongo` (`rs0` Projection) | Customer authentication, wallet holds & double-entry ledger, encrypted `otp_outbox`, payment initiation/verification, settlement orchestration, email notifications, and CQRS history/status/timeline reads |
+| **Tuition Management** | `tuition` (`:3102`)                             | `tuition-db` (PostgreSQL 16)                                           | Tuition obligations, idempotent confirmation admission (`confirmation_operations`), settlement execution (`settlements`), local `student_snapshots` sync from Kafka, and durable callbacks/export           |
+| **Student Management** | `student` (`:3103`)                             | `student-db` (PostgreSQL 16)                                           | Authoritative student directory (`students`), bulk imports, enrollment status & faculty management, and `student.profile.events.v1` compacted CDC publishing                                                |
+| **Edge & Frontend**    | `gateway` (`:8080`), `web` (`:3100`)            | —                                                                      | Nginx reverse proxy (`X-Request-ID`), Customer Payment Portal (`/`), and Registrar/Admin Console (`/admin.html`)                                                                                            |
 
-- This is a **simulation**. There is no requirement for real banking rails, payment processors, cash deposits, KYC, real-money settlement or user registration.
-- The current runnable Compose baseline operates two PostgreSQL write systems (`banking-db`, `university-db`), Debezium CDC + Kafka KRaft (`kafka`, `debezium-connect`), async `banking-notification-worker`, external `banking-settlement-worker`, and `banking-projector` populating `banking-read-db`.
-- Under the approved **Enterprise Scale-Out Plan ([ADR-0008](docs/adr/0008-student-context-and-mongodb-read-projection.md))**, **Student Management** is planned to separate into `student-db` (see [`docs/student-openapi.yaml`](docs/student-openapi.yaml)) while **MongoDB Replica Set (`rs0`)** supersedes `banking-read-db` to consolidate Banking, Tuition, and Student payment history (Phases 9A–9D in [`docs/11-implementation-plan.md`](docs/11-implementation-plan.md); not yet implemented in runtime code).
-- Requirements are NOT a SQL schema. Architecture decisions must trace back to requirements and a passing test.
-- Every service must have a clearly documented owner for each domain datum. No shared tables/ORM entities across services.
-- Banking, Tuition Management, and Student Management independently own their write authorities under [ADR-0006](docs/adr/0006-hold-first-async-university-settlement.md) and [ADR-0008](docs/adr/0008-student-context-and-mongodb-read-projection.md). See the [editable diagrams](docs/diagrams/README.md) and [API contracts](docs/06-api-design.md).
+### Core Invariants
 
-## Run locally
+- **`INV-001` (Wallet Coverage)**: Payer posted balances are non-negative integers (`bigint` VND), and active holds remain covered until explicit ledger capture or release.
+- **`INV-002` (Single Settlement)**: At most one successful settlement per canonical tuition obligation (`tuition.obligations` + `tuition.settlements` row locks and version fencing).
+- **`INV-003` (Double-Entry Ledger)**: Exactly one balanced double-entry debit/credit ledger posting per successful payment.
+- **`INV-006` (Single-Use OTP)**: Verification codes are single-use, capped at a 5-minute TTL (`300s`), rate-limited, and encrypted at rest inside `bank.otp_outbox`.
+- **Snapshot Immutability**: Historical payment receipts in MongoDB (`payment_history_cases`) retain point-in-time student and tuition metadata even if a student's name or faculty is updated later.
 
-Install Node.js 22.13 or newer on the 22.x line, pnpm 10.33.2, and Docker with Compose. From the repository root:
+---
+
+## 2. Architecture & Visual Diagrams
+
+All **23** SVG diagrams in [`docs/diagrams/previews/`](docs/diagrams/previews/README.md) are generated directly from the editable sources in [`docs/diagrams/`](docs/diagrams/README.md) (PlantUML, DBML, and Mermaid v11).
+
+### 2.1 System Context, Containers & Runtime Deployment
+
+#### System Context (C4 Level 1)
+
+![System Context](docs/diagrams/previews/04-context-map.svg)
+
+#### Container Architecture (C4 Level 2)
+
+![Container Architecture](docs/diagrams/previews/03-architecture.svg)
+
+#### Runtime Deployment Topology (16-Container Stack)
+
+![Runtime Deployment](docs/diagrams/previews/09-deployment.svg)
+
+---
+
+### 2.2 Data Models & Bounded-Context ERDs
+
+Generated from the canonical schema [`docs/diagrams/02-erd.dbml`](docs/diagrams/02-erd.dbml) aligned with all PostgreSQL migrations and the 6-collection MongoDB `rs0` projection.
+
+#### Banking Database (`banking-db`)
+
+![Banking ERD](docs/diagrams/previews/02-banking-erd.svg)
+
+#### Tuition Database (`tuition-db`)
+
+![Tuition ERD](docs/diagrams/previews/02-university-erd.svg)
+
+#### Student Management Database (`student-db`)
+
+![Student Management ERD](docs/diagrams/previews/02-student-erd.svg)
+
+---
+
+### 2.3 Internal Components (C4 Level 3)
+
+#### Banking Service & Workers
+
+![Banking Components](docs/diagrams/previews/07-banking-components.svg)
+
+#### Tuition Management Service
+
+![Tuition Components](docs/diagrams/previews/08-university-components.svg)
+
+#### Student Management Service
+
+![Student Components](docs/diagrams/previews/21-student-components.svg)
+
+---
+
+### 2.4 Use Cases, End-to-End Sequence & State Machines
+
+#### Business Use Cases
+
+![Business Use Cases](docs/diagrams/previews/01-use-case.svg)
+
+#### End-to-End Payment Sequence
+
+![End-to-End Payment Sequence](docs/diagrams/previews/06-payment-sequence.svg)
+
+#### Banking Payment & Hold Lifecycle
+
+![Banking Payment States](docs/diagrams/previews/05-payment-state.svg)
+
+#### Tuition Confirmation & Settlement States
+
+![Tuition Operation States](docs/diagrams/previews/10-university-state.svg)
+
+---
+
+### 2.5 Multi-Context Debezium CDC, Kafka & MongoDB CQRS Projection
+
+#### Multi-Context Debezium CDC & Kafka Topology (14 Topics, 50ms WAL Polling)
+
+![Multi-Context Kafka Topology](docs/diagrams/previews/19-kafka-evolution.svg)
+
+#### Consolidated MongoDB `rs0` CQRS Projection & Watermark Fallback
+
+![MongoDB Consolidated Projection](docs/diagrams/previews/20-history-projection.svg)
+
+---
+
+### 2.6 Financial Correctness, Concurrency & Failure Recovery
+
+| Ledger & Transactions                                                   | Concurrency & Replay                                               |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| ![Ledger Flow](docs/diagrams/previews/11-ledger-flow.svg)               | ![Concurrency Races](docs/diagrams/previews/13-concurrency.svg)    |
+| ![Local Transactions](docs/diagrams/previews/12-local-transactions.svg) | ![Idempotency & Replay](docs/diagrams/previews/14-idempotency.svg) |
+
+| Failure & Work Recovery                                              | Closure & Backpressure                                                          |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| ![Critical Failures](docs/diagrams/previews/15-failure-sequence.svg) | ![Closure Reconciliation](docs/diagrams/previews/17-closure-reconciliation.svg) |
+| ![Worker Lifecycle](docs/diagrams/previews/16-work-lifecycle.svg)    | ![Backpressure & Retries](docs/diagrams/previews/18-backpressure.svg)           |
+
+---
+
+## 3. Setup & Local Deployment
+
+### 3.1 Prerequisites
+
+- **Node.js** `>= 22.13.0` (22.x LTS)
+- **pnpm** `10.33.2`
+- **Docker** + **Docker Compose v2**
+
+### 3.2 Environment Configuration
+
+Copy the tracked development defaults before starting Docker Compose:
 
 ```powershell
 Copy-Item .env.example .env
-docker compose up --build --wait
-pnpm install --frozen-lockfile
-pnpm lint
-pnpm typecheck
-pnpm test
-pnpm seed:local
-pnpm test:integration
 ```
 
-For the local demo, sign in as **demo** with password **local-tuition-demo**, look up **DEMO001**, accept the terms and request a verification code. Read the code in Mailpit and verify it. Refresh payment status while it is Processing. On success the page refreshes the balance, tuition status and transaction history. The receipt appears separately in Mailpit after Banking commits the payment.
+Key environment groups in [`.env.example`](.env.example):
 
-The defaults expose the Nginx Edge API Gateway at http://localhost:8080 (routing `/` to the web app, `/api/` to Banking, `/health/` to readiness probes, and `/mailpit/` to Mailpit UI). Direct services are also mapped for development: Web app at http://localhost:3100, Banking at http://localhost:3101, University at http://localhost:3102, and Mailpit at http://localhost:8125. If you already have a local `.env`, merge the additional settlement settings from `.env.example` before rebuilding. The services apply their own migrations on startup and use distinct database volumes, credentials and data networks.
+| Variable Group      | Default Values                                                                                                                                                                                                                                 | Purpose                                                       |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| **Ports**           | `GATEWAY_PORT=8080`, `WEB_PORT=3100`, `BANKING_PORT=3101`, `TUITION_PORT=3102`, `STUDENT_PORT=3103`, `KAFKA_UI_PORT=8085`, `MAILPIT_UI_PORT=8125`, `DEBEZIUM_CONNECT_PORT=8083`, `KAFKA_EXTERNAL_PORT=19092`, `MONGO_READ_EXTERNAL_PORT=27017` | Host port bindings for gateway, services, brokers, and UIs    |
+| **Databases**       | `BANKING_DB_*`, `TUITION_DB_*`, `STUDENT_DB_*`, `MONGO_READ_DB_NAME=banking_read`, `DATABASE_POOL_MAX=10`, `PRISMA_POOL_MAX=5`                                                                                                                 | Isolated PostgreSQL credentials/schemas + MongoDB replica set |
+| **Auth & Security** | `ADMIN_API_TOKEN`, `BANK_PARTNER_TOKEN`, `TUITION_CALLBACK_TOKEN`, `BANKING_JWT_SECRET`, `OTP_HMAC_KEY`                                                                                                                                        | Bearer/service/HMAC tokens (local dev placeholders)           |
+| **Kafka & Workers** | `SETTLEMENT_TRANSPORT_MODE=kafka`, `EMAIL_TRANSPORT_MODE=kafka`, `BANKING_WORKERS_MODE=external`, `READ_MODEL_MODE=read_with_watermark_fallback`, `EMAIL_RETRY_15S_MS=15000`, `EMAIL_RETRY_60S_MS=60000`                                       | Async CDC workers, retry delays, and CQRS watermark routing   |
 
-Run integration tests in a disposable Compose project. They restart services and create payment fixtures. The suite expects an unpaid, seeded DEMO001 at the start. The seed command preserves existing rows.
+### 3.3 Start the Enterprise Stack
 
-Use `docker compose down` to stop the stack and retain local data. The example credentials and Vite preview server are for local use. For credentials containing reserved URL characters, use URL-safe development values in this Compose configuration.
+```powershell
+# 1. Install workspace dependencies
+pnpm install --frozen-lockfile
 
-## Code layout
+# 2. Build and start all containers (waits for healthchecks + init jobs)
+docker compose up --build --wait
 
-Banking and University Tuition follow Hexagonal Architecture (Ports and Adapters). Core domain models and value objects (`Payment`, `Money`, `CustomerWallet`, `TuitionObligationSummary`, `TuitionObligation`, `ConfirmationOperation`) are pure TypeScript with zero framework dependencies. Application handlers coordinate domain models across role-segregated ports (`application/ports/{dao,repositories,transactions,external}/`), implemented by driver-explicit persistence classes (`Postgres*UnitOfWork`, `Prisma*UnitOfWork`, `Postgres*Repository`, `Prisma*Repository`, `Postgres*Dao`, `Prisma*Dao`), external HTTP clients (`infrastructure/clients/*.client.ts`), and genuine messaging/security adapters (`infrastructure/{messaging,security}/*.adapter.ts`). HTTP controllers, guards, and extracted Zod validation DTOs live under `presentation/http/`. Shared wire contracts live in `packages/contracts` and runtime infrastructure lives in `packages/runtime`. See the [engineering standards](docs/05-engineering-standards.md) for the folder map.
+# 3. Seed demo customer, students, and tuition obligation (idempotent)
+pnpm seed:local
+```
 
-## Testing & Quality Gates
+> **Note:** On startup, `kafka-topics-init` creates all **14** Kafka topics before services boot, and `debezium-init` registers the **3** Debezium PostgreSQL logical-replication connectors (`50ms` `poll.interval.ms`). All services run their own SQL migrations on boot.
+>
+> To stop the stack while keeping database volumes: `docker compose down`. To wipe volumes and start fresh: `docker compose down -v`.
 
-All static, unit, UI component, build, legacy, and live Docker Compose integration/race/operations/browser E2E suites pass 100% (live Compose suites require a running Docker Engine):
+### 3.4 Service Endpoints, Ports & Gateway Routes
 
-- `pnpm lint`: 0 ESLint errors.
-- `pnpm typecheck`: 0 TypeScript errors across all workspaces (`tsc` + `@ibanking/banking` + `@ibanking/university-tuition` + `@ibanking/web`).
-- `pnpm test:unit`: 45 Vitest test files / 153 unit, architecture fitness, and React UI component (`@testing-library/react`) tests passing.
-- `pnpm test:legacy`: 15/15 Node test runner tests passing.
-- `pnpm build`: Prisma Client generation (`@prisma/client-banking`, `@prisma/client-university`), isolated per-app project-reference service builds (`tsconfig.build.json`), and Vite web production bundle.
-- `pnpm test:integration` (9 tests), `pnpm test:settlement` (18 race/fault tests), `pnpm test:operations` (4 recovery tests), `pnpm test:e2e` (1 headless browser full-flow E2E suite): run against live Docker Compose PostgreSQL 16 + Mailpit + Nginx gateway stack (`docker compose up -d --build && pnpm seed:local`).
+#### Host-Exposed Services (`compose.yaml`)
+
+| Service                     | Host URL / Address                                                | Notes                                                                            |
+| --------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| **Nginx API Gateway**       | `http://localhost:8080`                                           | Primary entry point (`/` Web App, `/admin.html` Admin Console)                   |
+| **Kafbat UI**               | `http://localhost:8085`                                           | Live Kafka brokers, 14 topics, 6 consumer groups, DLQs & Debezium Connect status |
+| **Mailpit Web UI**          | `http://localhost:8125` (or `http://localhost:8080/mailpit/`)     | Inspect OTP emails and payment receipts                                          |
+| **Debezium Connect API**    | `http://localhost:8083`                                           | REST control plane for `banking`, `tuition`, and `student` connectors            |
+| **Web Dev/Preview Server**  | `http://localhost:3100`                                           | Direct React + Vite UI (prefer `:8080` in browser)                               |
+| **Banking API**             | `http://localhost:3101`                                           | Direct Banking REST service                                                      |
+| **Tuition API**             | `http://localhost:3102`                                           | Direct Tuition Management REST service                                           |
+| **Student Management API**  | `http://localhost:3103`                                           | Direct Student Management REST service                                           |
+| **Banking Workers**         | `:3111` (settlement), `:3112` (notification), `:3113` (projector) | Internal worker health endpoints                                                 |
+| **Kafka External Listener** | `127.0.0.1:19092`                                                 | `SASL_PLAINTEXT`/local external listener for host tools/tests                    |
+| **MongoDB `rs0`**           | `127.0.0.1:27017`                                                 | Single-node `rs0` replica set for `banking_read`                                 |
+
+#### Nginx Gateway Routing ([`gateway/default.conf.template`](gateway/default.conf.template))
+
+| Path Prefix       | Upstream Target                 | Purpose                                                                                           |
+| ----------------- | ------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `/api/`           | `http://banking:3101/api/`      | Customer auth, tuition lookup, payment initiation/OTP/status/history/timeline, admin customer API |
+| `/tuition-admin/` | `http://tuition:3102/v1/admin/` | Registrar tuition obligation admin API                                                            |
+| `/student-admin/` | `http://student:3103/v1/admin/` | Registrar student directory admin API                                                             |
+| `/health/`        | `http://banking:3101/health/`   | `/health/live`, `/health/ready`, `/health/tuition` probes                                         |
+| `/mailpit/`       | `http://mailpit:8025`           | Proxied Mailpit UI + WebSocket updates                                                            |
+| `/`               | `http://web:3100`               | React frontend (`index.html`, `admin.html`)                                                       |
+
+---
+
+## 4. Seeded Accounts, Students & Tokens
+
+Running `pnpm seed:local` ([`scripts/seed-local.mjs`](scripts/seed-local.mjs)) safely inserts idempotent development fixtures without overwriting existing rows:
+
+| Entity                                      | Identifier / Username       | Password / Token                         | Initial State                                                                               |
+| ------------------------------------------- | --------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------- |
+| **Demo Payer** (`banking-db`)               | `demo`                      | `local-tuition-demo`                     | `Demo Payer`, email `payer@example.test`, posted balance **`1,000,000 VND`**                |
+| **Student 1** (`student-db` & `tuition-db`) | `DEMO001`                   | —                                        | `Demo Student`, `Software Engineering`, `ACTIVE`, **`800,000 VND` OPEN** tuition obligation |
+| **Student 2** (`student-db` & `tuition-db`) | `DEMO002`                   | —                                        | `Student Without Tuition`, `Information Systems`, `ACTIVE`, **no tuition obligation**       |
+| **Admin Console** (`/admin.html`)           | `Authorization: Bearer ...` | `dev_admin_token_for_local_compose_only` | Full access to Customer, Student, and Tuition Admin APIs (`ADMIN_API_TOKEN`)                |
+
+---
+
+## 5. User Manual
+
+### 5.1 Customer Tuition Payment Walkthrough
+
+1. Open **`http://localhost:8080/`** in your browser.
+2. **Sign In**: Enter username **`demo`** and password **`local-tuition-demo`**.
+3. **Tuition Lookup**: Enter MSSV **`DEMO001`** (or test **`DEMO002`** to observe the zero-debt state). The dashboard displays student identity, faculty, and **`800,000 VND`** tuition due.
+4. **Confirm & Request OTP**: Accept the **Terms & Conditions** checkbox and submit payment confirmation. Banking creates a `PENDING_OTP` hold (`INV-001`) and publishes an encrypted claim-check event via `otp_outbox` + Kafka.
+5. **Retrieve OTP in Mailpit**: Open **`http://localhost:8080/mailpit/`** (or **`http://localhost:8125/`**) and copy the 6-digit OTP code (`INV-006`, valid for 5 minutes).
+6. **Verify & Track Settlement**:
+   - Paste the OTP and click **Verify**.
+   - The UI polls progressively (`250ms -> 500ms -> 1500ms`) while settlement completes via Kafka + Tuition Management + Banking ledger capture.
+   - Once **`Paid`** (`SUCCEEDED`) renders, the wallet balance updates (`1,000,000` -> `200,000 VND`), the **Payment Timeline** displays completed milestones, and a separate **Payment Receipt** email arrives in Mailpit.
+7. **Consolidated Payment History & Search**:
+   - Filter history by search text, MSSV, or status.
+   - Observe the read-source badge (**`Consolidated view`** when `x-read-source: read-db` is served by MongoDB `rs0`, or **`Write fallback`** when `x-read-source: write-fallback` routes directly to PostgreSQL during projection lag or MongoDB unavailability).
+
+### 5.2 Registrar / Admin Console (`/admin.html`)
+
+1. Open **`http://localhost:8080/admin.html`**.
+2. Authenticate using the local `ADMIN_API_TOKEN`: **`dev_admin_token_for_local_compose_only`**.
+3. Use the three admin panels:
+   - **Customer Wallets** (`/api/v1/admin/customers`): Create payer accounts or top up balances.
+   - **Student Management** (`/student-admin/students*`): Register or edit students (`fullName`, `faculty`, `enrollmentStatus`). Edits publish Debezium CDC events to `student.profile.events.v1` and sync `tuition-db.student_snapshots` + MongoDB `student_snapshots`, while historical payment receipts keep their point-in-time snapshot.
+   - **Tuition Obligations** (`/tuition-admin/obligations`, `/tuition-admin/students/:mssv/obligation`): Issue new obligations or inspect existing tuition versions/statuses.
+
+### 5.3 Kafka, Debezium & Read-Model Operations
+
+- **Kafbat UI (`http://localhost:8085`)**: Inspect all **14** topics (`banking.domain.events.v1`, `banking.settlement.requests.v1`, `banking.settlement.signals.v1`, `banking.email.requests.v1`, `banking.email.retry.15s.v1`, `banking.email.retry.60s.v1`, `banking.email.dlq.v1`, `banking.projector.dlq.v1`, `tuition.obligation.events.v1`, `tuition.settlement.outcomes.v1`, `tuition.dlq.v1`, `student.profile.events.v1`, `student.dlq.v1`, `debezium.heartbeats.v1`), monitor the **6** active consumer groups, and inspect poisoned/dead-lettered messages in `.dlq.v1` topics.
+- **Debezium Connectors (`http://localhost:8083/connectors`)**: Verify `banking-outbox-connector`, `tuition-outbox-connector`, and `student-outbox-connector` are `RUNNING`.
+- **Rebuild MongoDB Read Model**: Replay authoritative PostgreSQL state into the 6 MongoDB `rs0` collections at any time:
+  ```powershell
+  pnpm build:services
+  pnpm ops:rebuild-read-model
+  ```
+- **Runbook**: See [`docs/13-operations-runbook.md`](docs/13-operations-runbook.md) for stalled-work recovery, DLQ inspection, and reconciliation procedures.
+
+---
+
+## 6. Codebase Layout & Engineering Standards
+
+```text
+f:/Desktop/iBanking/
+├── apps/
+│   ├── banking/              # Banking REST API (:3101) + settlement, notification & projector workers (:3111-3113)
+│   ├── tuition/              # Tuition Management REST API (:3102) + WorkRunner + StudentSnapshotConsumer
+│   ├── student-management/   # Student Management REST API (:3103)
+│   └── web/                  # React 19 + Vite Customer Portal (/) & Admin Console (/admin.html)
+├── packages/
+│   ├── contracts/            # Shared Zod schemas, wire DTOs, event envelopes & timestamps
+│   └── runtime/              # Config, Postgres pool, KafkaJS-compat (@confluentinc/kafka-javascript), WorkRunner, guards
+├── debezium/                 # 3 Debezium outbox connectors (50ms poll) + init-kafka-and-connect.mjs
+├── gateway/                  # Nginx reverse proxy configuration (default.conf.template)
+├── scripts/                  # seed-local.mjs idempotent fixture seeder
+├── tests/                    # Vitest architecture fitness, Compose integration, settlement, operations & Playwright E2E
+└── docs/                     # SRS, ADRs (0002-0008), OpenAPI specs, operations runbook & 23 SVG diagrams
+```
+
+- **Hexagonal Architecture & Rich DDD**: Pure TypeScript domain entities/value objects (`Payment`, `Money`, `CustomerWallet`, `TuitionObligation`, `ConfirmationOperation`, `Student`) enforce invariants via private constructors and factory methods (`create`, `reconstitute`) with zero NestJS/ORM imports.
+- **CQRS with Watermark Consistency**: `CqrsReadRouter` checks `payer_projection_watermarks.maxContiguousSeq >= payer_watermarks.last_seq` before reading from MongoDB `rs0` (`x-read-source: read-db`), falling back transparently to PostgreSQL (`write-fallback`) on lag, rebuilds, or outage.
+- **Native Kafka Client**: All producers and consumers use `@confluentinc/kafka-javascript` (`librdkafka`) with `metadataMaxAge: 5_000` to eliminate cold-boot topic discovery stalls.
+
+---
+
+## 7. Testing & Quality Gates
+
+All static, unit, integration, fault-injection, and browser E2E suites:
+
+| Command                 | Scope                                                                                               | Latest Verified Result              |
+| ----------------------- | --------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| `pnpm format:check`     | Prettier style check across `*.{ts,tsx,json,md}`                                                    | Passed                              |
+| `pnpm lint`             | ESLint across all workspaces                                                                        | Passed (`0` errors)                 |
+| `pnpm typecheck`        | TypeScript strict typecheck across services & web                                                   | Passed (`0` errors)                 |
+| `pnpm build`            | Prisma client generation + isolated `tsc -b` builds + Vite bundle                                   | Passed                              |
+| `pnpm test:unit`        | Vitest unit, architecture fitness & RTL UI specs                                                    | **79** files / **250** tests passed |
+| `pnpm test:legacy`      | Node test runner domain & config specs                                                              | **15/15** passed                    |
+| `pnpm test:integration` | Live 16-container Compose stack (CDC, MongoDB `rs0`, Kafbat UI, `write-fallback`, DLQs, admin APIs) | **14/14** passed                    |
+| `pnpm test:settlement`  | Disposable fault harness concurrency & race tests (`ibanking-phase7`)                               | **18/18** passed                    |
+| `pnpm test:operations`  | Disposable fault harness crash/callback recovery tests                                              | **4/4** passed                      |
+| `pnpm test:e2e`         | Headless Playwright full payment & timeline E2E flow                                                | **1/1** passed                      |
+
+> Live Compose suites (`test:integration`, `test:settlement`, `test:operations`, `test:e2e`) require a running Docker Engine and `pnpm seed:local` (note: `test:settlement` and `test:operations` manage their own disposable `ibanking-phase7` Compose project).
+
+---
+
+## 8. Documentation Map & Reading Order
+
+1. [`AGENTS.md`](AGENTS.md) — binding AI/engineering working agreement and architectural rules.
+2. [`PROGRESS.md`](PROGRESS.md) — milestone history and latest verification ledger.
+3. [`docs/00-source-analysis.md`](docs/00-source-analysis.md) & [`docs/01-srs.md`](docs/01-srs.md) — requirements and acceptance criteria.
+4. [`docs/02-business-rules-and-open-decisions.md`](docs/02-business-rules-and-open-decisions.md) & [`docs/decision-review.md`](docs/decision-review.md) — financial invariants and approved decisions.
+5. [`docs/03-architecture-and-boundaries.md`](docs/03-architecture-and-boundaries.md) & [`docs/04-ddd-and-cqrs-model.md`](docs/04-ddd-and-cqrs-model.md) — bounded contexts, DDD, and CQRS model.
+6. [`docs/05-engineering-standards.md`](docs/05-engineering-standards.md) — folder structure and coding standards.
+7. [`docs/06-api-design.md`](docs/06-api-design.md), [`docs/openapi.yaml`](docs/openapi.yaml), [`docs/university-openapi.yaml`](docs/university-openapi.yaml), & [`docs/student-openapi.yaml`](docs/student-openapi.yaml) — HTTP/OpenAPI contracts.
+8. [`docs/07-data-and-concurrency.md`](docs/07-data-and-concurrency.md) & [`docs/08-otp-and-reliability.md`](docs/08-otp-and-reliability.md) — locking, idempotency, OTP outbox, and retries.
+9. [`docs/adr/`](docs/adr/0008-student-context-and-mongodb-read-projection.md) — Architecture Decision Records (`0002`, `0005`, `0006`, `0007`, `0008`).
+10. [`docs/diagrams/README.md`](docs/diagrams/README.md) & [`docs/diagrams/previews/README.md`](docs/diagrams/previews/README.md) — editable diagram sources and all 23 SVG previews.
+11. [`docs/10-testing-and-demo.md`](docs/10-testing-and-demo.md), [`docs/11-implementation-plan.md`](docs/11-implementation-plan.md), [`docs/12-rubric-traceability.md`](docs/12-rubric-traceability.md), & [`docs/13-operations-runbook.md`](docs/13-operations-runbook.md) — testing, roadmap, rubric coverage, and operations runbook.
