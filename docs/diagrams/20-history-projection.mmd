@@ -1,16 +1,24 @@
 flowchart TB
-  K1["banking.payment.events.v1<br/>key=payerId · payerSeq"] --> P["banking-projector (:3113 · librdkafka)<br/>Inbox processed_events dedupe<br/>Source-version gated merge"]
-  K2["banking.customer.events.v1<br/>key=customerId"] --> P
-  K3["banking.email.events.v1<br/>key=payerId"] --> P
-  K4["banking.email.requests.v1<br/>key=paymentId"] --> P
-  K5["tuition.obligation.events.v1<br/>key=obligationId · paymentId & mssv"] --> P
-  K6["student.profile.events.v1<br/>key=mssv · compacted"] --> P
+  subgraph Topics["6 Source Topics Merged by banking-projector (:3113)"]
+    direction LR
+    T1["banking.payment.events.v1<br/>(key=payerId · payerSeq)"]
+    T2["banking.customer.events.v1<br/>(key=customerId)"]
+    T3["banking.email.{requests,events}.v1<br/>(key=paymentId / payerId)"]
+    T4["tuition.obligation.events.v1<br/>(key=obligationId)"]
+    T5["student.profile.events.v1<br/>(key=mssv · compacted)"]
+  end
 
-  P -->|"MongoDB rs0 Session Txn<br/>w:majority, j:true"| MDB[("banking-read-mongo (MongoDB rs0 · 6 Collections)<br/>payment_history_cases (BSON Int64 + amountVndText, frozen studentName + currentFullName)<br/>student_snapshots · tuition_snapshots · customer_snapshots<br/>payer_projection_watermarks (maxContiguousSeq) · processed_events")]
-  P -->|"Poison Pill / Schema Error"| DLQ[["banking.projector.dlq.v1<br/>Logs & leaves watermark gap open -> safe fallback"]]
+  Topics --> P["banking-projector (:3113 · librdkafka)<br/>processed_events dedupe · source-version merge"]
 
-  A["GET /api/v1/payments · /status · /timeline<br/>ReadSourceHeaderInterceptor (x-read-source)"] --> R{"Compare banking payer_watermarks.last_seq<br/>vs Mongo maxContiguousSeq"}
-  R -->|"maxContiguousSeq >= last_seq AND healthy"| MDB
-  R -->|"Gap, lag, rebuild, or Mongo outage"| PG[("banking-db Authoritative Fallback<br/>read-source: write-fallback · Exact cursor order")]
+  P -->|"MongoDB rs0 Session Txn<br/>w:majority, j:true"| MDB[("banking-read-mongo (rs0 · 6 Collections)<br/>payment_history_cases · student_snapshots<br/>tuition_snapshots · customer_snapshots<br/>payer_projection_watermarks · processed_events")]
+  P -->|"Poison Pill / Parse Error"| DLQ[["banking.projector.dlq.v1<br/>Leaves watermark gap open → safe fallback"]]
 
-  RB["ReadModelRebuilderService (ops:rebuild-read-model)"] -->|"Cross-context DB snapshots -> bumped generation"| MDB
+  subgraph Reads["CQRS Read Routing & Full Rebuild"]
+    direction LR
+    A["GET /api/v1/payments · /status · /timeline<br/>ReadSourceHeaderInterceptor (x-read-source)"] --> R{"payer_watermarks.last_seq ≤<br/>Mongo maxContiguousSeq?"}
+    RB["ReadModelRebuilderService<br/>(ops:rebuild-read-model)"]
+  end
+
+  R -->|"Healthy & caught up<br/>(x-read-source: read-db)"| MDB
+  R -->|"Lag, DLQ gap, or Mongo outage<br/>(x-read-source: write-fallback)"| PG[("banking-db Authoritative Fallback<br/>Exact cursor order")]
+  RB -->|"Cross-context DB snapshots →<br/>bumped generation"| MDB

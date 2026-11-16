@@ -1,29 +1,43 @@
-flowchart LR
-  P["Banking customer · Person"]
-  AD["Registrar / SIS Admin · Person"]
-  GW["Edge API Gateway · Nginx :8080<br/>/api · /tuition-admin · /student-admin · /mailpit · /"]
-  B["iBanking · Financial Context :3101<br/>Accounts, Holds, Ledger, OTP, Settlement & Notification"]
-  U["Tuition Management · Billing Context :3102<br/>Obligations, Cutoffs, Settlements & Local Student Snapshots"]
-  S["Student Management · Academic Context :3103<br/>Canonical Student Profiles, Enrollment Status & Bulk Import"]
-  MR[("Consolidated Read Store · MongoDB rs0<br/>6 Collections incl. payment_history_cases")]
-  K[["Event Backbone · Debezium + Kafka KRaft<br/>Confluent librdkafka + 14 Topics + DLQs"]]
-  KUI["Kafbat UI · Ops Console :8085<br/>Topics, Consumer Groups & Debezium Connect"]
-  M["Email provider · Mailpit / SMTP"]
+flowchart TB
+  subgraph Users["External Actors"]
+    direction LR
+    P["Account Holder<br/>(Payer · Customer UI)"]
+    AD["Administrator<br/>(ADMIN_API_TOKEN)"]
+  end
 
-  P -->|"Customer Web UI / API"| GW
-  AD -->|"Admin Console /admin.html"| GW
-  GW -->|"Banking API & Health"| B
-  GW -->|"Tuition Admin API"| U
-  GW -->|"Student Admin API"| S
-  B -->|"S2S HTTP · lookup, confirm, inquire, close"| U
-  U -->|"S2S HTTP · terminal callback"| B
-  U -.->|"Admin obligation verify only (never settlement)"| S
-  B -->|"Outbox CDC + Signals"| K
-  U -->|"Outbox CDC events"| K
-  S -->|"Compacted profile CDC events"| K
+  GW["Nginx Edge Gateway :8080<br/>/ · /api · /api/v1/events/stream (SSE)<br/>/tuition-admin · /student-admin · /health · /mailpit"]
+  P -->|"Customer UI / SSE"| GW
+  AD -->|"Admin Console"| GW
+
+  subgraph CTX["Authoritative Bounded Contexts"]
+    direction LR
+    B["Banking :3101<br/>Accounts, Holds, Ledger,<br/>OTP, Settlement & SSE (banking-db)"]
+    U["Tuition :3102<br/>Obligations, Cutoffs &<br/>Snapshots (tuition-db)"]
+    S["Student :3103<br/>Roster CRUD, Status &<br/>Bulk Import (student-db)"]
+    B -->|"S2S lookup / confirm"| U
+    U -->|"S2S callback"| B
+    U -.->|"Admin verify only"| S
+  end
+
+  GW -->|"/api, SSE & /health"| B
+  GW -->|"/tuition-admin"| U
+  GW -->|"/student-admin"| S
+
+  subgraph MESH["Event Backbone, CQRS Read Store & External Systems"]
+    direction LR
+    M["SMTP Email Service<br/>Mailpit :1025 / :8125"]
+    K[["Debezium CDC + Kafka KRaft<br/>50ms WAL · librdkafka · 14 Topics + 2 DLQs"]]
+    MR[("MongoDB rs0 Read Store<br/>6 Collections incl. payment_history_cases")]
+    KUI["Kafbat UI :8085<br/>Topics, Lag & Connect"]
+    K -->|"Project 6 topics"| MR
+    KUI -.->|"Inspect"| K
+  end
+
+  B -->|"Send OTP & receipts"| M
+  M -.->|"Deliver emails"| P
+  B -->|"CDC + signals"| K
+  K -->|"Post-commit SSE fan-out"| B
+  U -->|"Obligation CDC"| K
+  S -->|"Compacted profile CDC"| K
   K -->|"Sync student_snapshots"| U
-  K -->|"Project 6 cross-context topics"| MR
-  B -->|"Watermark-verified history & timeline"| MR
-  KUI -.->|"Monitor topics, lag & connectors"| K
-  B -->|"Send OTP & receipt emails"| M
-  M -->|"Deliver emails"| P
+  B -->|"Watermark reads"| MR

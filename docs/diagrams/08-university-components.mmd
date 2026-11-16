@@ -1,15 +1,21 @@
 flowchart TB
-  B["Banking Service & Admin Gateway (/tuition-admin)"] --> H["HTTP Controllers & Guards<br/>TuitionController · ConfirmationController · TuitionAdminController · HealthController<br/>PartnerAuthGuard · AdminAuthGuard · ZodValidationPipe"]
-  H --> Q["Query Handlers<br/>TuitionLookupHandler · ConfirmationStatusHandler<br/>TerminalExportHandler · ObligationAdminHandler"]
-  H --> S["Command Handlers<br/>SubmitConfirmation · CloseConfirmation<br/>SetStudentObligation (HTTP verify fallback to Student API)"]
-  W["In-Process WorkRunner (200ms poll)<br/>DECIDE & CALLBACK"] --> D["DecideConfirmationHandler<br/>Locks confirmation_operations + obligations + clock_timestamp()"]
-  W --> C["DeliverConfirmationCallbackHandler & BankingCallbackClient<br/>Authenticated HTTP Callback -> Banking"]
-  K["StudentSnapshotConsumer (@confluentinc/kafka-javascript)<br/>student.profile.events.v1 · 5s metadata refresh · studentVersion fence"] --> R["Tuition Repositories & UoWs<br/>PostgresConfirmationUnitOfWork · PrismaObligationAdminUnitOfWork"]
+  B["Banking Service & Admin Gateway (/tuition-admin)"] --> H["HTTP Controllers & Guards<br/>Tuition · Confirmation · TuitionAdmin · Health<br/>PartnerAuthGuard · AdminAuthGuard · ZodValidationPipe"]
+
+  H --> Q["Query Handlers<br/>TuitionLookup · ConfirmationStatus<br/>TerminalExport · ObligationAdmin"]
+  H --> S["Command Handlers<br/>SubmitConfirmation · CloseConfirmation<br/>SetStudentObligation"]
+
+  W["In-Process WorkRunner (200ms poll)<br/>DECIDE & CALLBACK"] --> D["DecideConfirmationHandler<br/>Locks confirmation_operations +<br/>obligations + clock_timestamp()"]
+  W --> C["DeliverConfirmationCallbackHandler<br/>& BankingCallbackClient"]
+
+  K["StudentSnapshotConsumer (librdkafka)<br/>student.profile.events.v1 · 5s metadataMaxAge<br/>studentVersion monotonic fence"] --> R["Repositories & UoWs<br/>PostgresConfirmationUnitOfWork<br/>PrismaObligationAdminUnitOfWork"]
+
   S --> R
   D --> R
-  Q --> A["Read DAOs<br/>PrismaObligationDao · PrismaObligationAdminDao · PostgresConfirmationDao · PrismaTerminalExportDao"]
-  R --> DB[("tuition-db · PostgreSQL 16 + WAL<br/>obligations · confirmation_operations · settlements<br/>work · student_snapshots · outbox_events · debezium_heartbeat")]
+  Q --> A["Read DAOs<br/>PrismaObligationDao · PrismaObligationAdminDao<br/>PostgresConfirmationDao · PrismaTerminalExportDao"]
+
+  S -.->|"Admin verify fallback only<br/>(never settlement)"| SA["Student Management API (:3103)"]
+  C --> BA["Banking Callback API<br/>(/internal/v1/university/<br/>tuition-outcomes)"]
+
+  R --> DB[("tuition-db · PostgreSQL 16 + WAL<br/>obligations · confirmation_operations<br/>settlements · work · student_snapshots<br/>outbox_events · debezium_heartbeat")]
   A --> DB
-  DB -->|"tuition_outbox_slot (50ms poll)"| O[["tuition.obligation.events.v1"]]
-  C --> BA["Banking Callback API (/internal/v1/university/tuition-outcomes)"]
-  S -.->|"Admin obligation verify only (never settlement)"| SA["Student Management API (:3103)"]
+  DB -->|"debezium_tuition_outbox_slot (50ms)"| O[["Kafka: tuition.obligation.events.v1"]]

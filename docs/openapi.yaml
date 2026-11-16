@@ -702,7 +702,7 @@
             }
           }
         },
-        "description": "Valid OTP commits authorization and queues revalidation. Poll status after 202 or an ambiguous response. Same-key replay returns the stored result.",
+        "description": "Valid OTP commits authorization and queues revalidation. Subscribe to GET /api/v1/events/stream for live post-commit SSE updates or query payment status directly as fallback/recovery. Same-key replay returns the stored result.",
         "responses": {
           "202": {
             "content": {
@@ -794,6 +794,89 @@
           },
           "503": {
             "description": "DEPENDENCY_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/events/stream": {
+      "get": {
+        "summary": "Subscribe to real-time payer SSE notifications",
+        "description": "Streams post-commit payment.updated, balance.updated, and stream.ready events scoped exclusively to the authenticated payer. Supports reconnection replay via Last-Event-ID header or sinceSeq query parameter against PostgreSQL payer_watermarks.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]*)$"
+            }
+          },
+          {
+            "name": "sinceSeq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]*)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-Sent Events stream (stream.ready, payment.updated, balance.updated)",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_SSE_CURSOR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "SSE_CONNECTION_LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SSE_DISABLED",
             "content": {
               "application/json": {
                 "schema": {

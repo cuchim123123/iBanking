@@ -1,21 +1,24 @@
 stateDiagram-v2
   state Payment {
+    direction LR
     [*] --> PENDING_OTP
     PENDING_OTP --> EXPIRED: Unused challenge expires
     PENDING_OTP --> FAILED: Challenge locks
-    PENDING_OTP --> PROCESSING: Consume valid OTP and commit work
-    PROCESSING --> FAILED: Definitive pre-hold rejection
-    PROCESSING --> AWAITING_UNIVERSITY: Hold and guard commit
-    AWAITING_UNIVERSITY --> SUCCEEDED: Matching ACCEPTED and capture commit
-    AWAITING_UNIVERSITY --> FAILED: Safe hold release commits
-    AWAITING_UNIVERSITY --> AWAITING_UNIVERSITY: Unknown result, retry or escalate
+    PENDING_OTP --> PROCESSING: Consume valid OTP
+    PROCESSING --> FAILED: Pre-hold rejection
+    PROCESSING --> AWAITING_UNIVERSITY: Commit hold & guard
+    AWAITING_UNIVERSITY --> SUCCEEDED: ACCEPTED & ledger capture
+    AWAITING_UNIVERSITY --> FAILED: Safe hold release
+    AWAITING_UNIVERSITY --> AWAITING_UNIVERSITY: Unknown outcome → retry
   }
+
   state FundsHold {
-    [*] --> ACTIVE: Reserve covered funds
+    direction LR
+    [*] --> ACTIVE
     ACTIVE --> CAPTURED: Matching ACCEPTED
-    ACTIVE --> RELEASED: Matching REJECTED or CLOSED
-    ACTIVE --> RELEASED: Proved non-dispatch under Banking lock
+    ACTIVE --> RELEASED: REJECTED / CLOSED / proved non-dispatch
   }
+
   note right of Payment
-    Public status for AWAITING_UNIVERSITY is Processing.
+    Public UI displays AWAITING_UNIVERSITY as Processing.
   end note

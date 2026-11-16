@@ -1,43 +1,49 @@
 flowchart TB
-  subgraph Init["Startup Provisioning & Ops"]
-    TI["kafka-topics-init (--topics-only)<br/>Creates all 14 topics before tuition boots"]
-    DI["debezium-init<br/>Registers 3 connectors after DB migrations"]
-    KUI["Kafbat UI (:8085)<br/>Topics, Lag & Debezium Connect UI"]
+  subgraph Producers["Authoritative PostgreSQL Contexts & Outbox Slots"]
+    direction LR
+    BC["Banking Context (banking-db)<br/>Payments, Customers, Accounts,<br/>payer_watermarks + otp_outbox"]
+    TC["Tuition Context (tuition-db)<br/>Obligations, Settlements,<br/>Cutoffs + outbox_events"]
+    SC["Student Context (student-db)<br/>Canonical Roster CRUD<br/>& Bulk Import + outbox_events"]
   end
 
-  subgraph BankingWrite["Banking Context (banking-db)"]
-    BC["Commit Command + payer_watermarks + outbox_events + otp_outbox"]
-    SW["banking-settlement-worker (:3111)<br/>Confluent librdkafka Signal Wakeup + 5s Sweep"]
-    NW["banking-notification-worker (:3112)<br/>3 Consumer Groups (main, retry-15s, retry-60s)"]
+  subgraph InitOps["Provisioning & Ops UI"]
+    direction LR
+    TI["kafka-topics-init (--topics-only)<br/>Pre-creates all 14 Kafka topics"]
+    DI["debezium-init<br/>Registers 3 outbox connectors"]
+    KUI["Kafbat UI (:8085)<br/>Topics, Lag & Connect UI"]
   end
 
-  subgraph TuitionWrite["Tuition Context (tuition-db)"]
-    TC["Commit Obligation / Settlement / Cutoff + outbox_events"]
-    TSC["StudentSnapshotConsumer<br/>group=tuition-student-snapshot-v1 (5s refresh)"]
-  end
-
-  subgraph StudentWrite["Student Context (student-db)"]
-    SC["Commit Student CRUD / Bulk Import + outbox_events"]
-  end
-
-  subgraph DebeziumKafka["Debezium Connect (:8083 · 50ms Poll) -> Apache Kafka 3.9.1 KRaft"]
-    D["Debezium EventRouter SMT (3 isolated slots + heartbeats)"]
-    TP["banking.payment.events.v1 (key=payerId)<br/>banking.customer.events.v1 (key=customerId)<br/>banking.email.requests.v1 (key=paymentId)<br/>banking.email.events.v1 (key=payerId)<br/>banking.settlement.signals.v1 (key=paymentId)<br/>tuition.obligation.events.v1 (key=obligationId)<br/>student.profile.events.v1 (key=mssv · compacted)<br/>Retry & DLQ: email.retry.15s / 60s · email.dlq.v1 · projector.dlq.v1"]
+  subgraph Kafka["Debezium Connect (:8083 · 50ms WAL Poll) → Apache Kafka 3.9.1 KRaft"]
+    direction TB
+    D["Debezium EventRouter SMT (3 isolated pgoutput slots)"]
+    TP["11 Event/Signal/Retry/DLQ Topics + 3 Heartbeats (14 Total)<br/>banking.{payment,customer,email}.events.v1 · email.requests.v1<br/>banking.settlement.signals.v1 · tuition.obligation.events.v1<br/>student.profile.events.v1 (compacted, key=mssv)<br/>email.retry.15s/60s.v1 · email.dlq.v1 · projector.dlq.v1<br/>__debezium-heartbeat.{ibanking, tuition, student}"]
     D --> TP
   end
 
-  BC -->|"banking_outbox_slot"| D
-  TC -->|"tuition_outbox_slot"| D
-  SC -->|"student_outbox_slot"| D
+  BC -->|"debezium_outbox_slot"| D
+  TC -->|"debezium_tuition_outbox_slot"| D
+  SC -->|"debezium_student_outbox_slot"| D
   TI -.-> TP
   DI -.-> D
   KUI -.-> TP
 
-  TP -->|"Signals (fast wakeup)"| SW
-  TP -->|"email.requests + 15s/60s retries"| NW
-  NW -->|"Exhausted / Poison"| DLQE[["banking.email.dlq.v1"]]
-  NW -->|"SMTP"| SMTP["Mailpit / SMTP"]
+  subgraph Consumers["Kafka Consumers (Confluent librdkafka · 5s metadataMaxAge)"]
+    direction LR
+    TSC["Tuition StudentSnapshotConsumer<br/>group=tuition-student-snapshot-v1"]
+    SW["banking-settlement-worker (:3111)<br/>Signal Wakeup + 5s PG Sweep"]
+    NW["banking-notification-worker (:3112)<br/>3 Consumer Groups (main, 15s, 60s)"]
+    P["banking-projector (:3113)<br/>6-Topic Fan-In Consumer"]
+    SSE["banking SSE Consumers (per-instance)<br/>group=banking-sse-<instanceId>-v1"]
+  end
+
   TP -->|"student.profile.events.v1"| TSC
-  TP -->|"6 Projection Topics"| P["banking-projector (:3113)"]
-  P -->|"Poison Pill"| DLQP[["banking.projector.dlq.v1"]]
+  TP -->|"settlement.signals.v1"| SW
+  TP -->|"email.requests + retries"| NW
+  TP -->|"6 projection topics"| P
+  TP -->|"payment, customer, email events"| SSE
+
+  SSE -->|"PG catchup snapshot → Nginx SSE"| BROWSER["Browser Tabs (Live / Fallback Sync)"]
+  NW -->|"SMTP"| SMTP["Mailpit / SMTP :1025"]
+  NW -->|"Poison / max retries"| DLQE[["banking.email.dlq.v1"]]
+  P -->|"Poison pill"| DLQP[["banking.projector.dlq.v1"]]
   P -->|"Multi-doc rs0 Txn"| MDB[("MongoDB Replica Set rs0 (:27017)<br/>6 Consolidated Collections")]

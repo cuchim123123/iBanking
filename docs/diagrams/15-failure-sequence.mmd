@@ -4,31 +4,31 @@ sequenceDiagram
   participant B as Banking Workers
   participant T as Tuition Service
   opt OTP email fails SMTP or stalls
-    I->>I: Commit otp_challenges & encrypted otp_outbox + email outbox_event
-    B->>B: Notification worker retries (15s -> 60s -> banking.email.dlq.v1)
-    P->>I: GET payment status & OTP delivery state
+    I->>I: Commit otp_challenges & encrypted<br/>otp_outbox + email outbox_events
+    B->>B: Notification worker retries<br/>(15s → 60s → banking.email.dlq.v1)
+    P->>I: GET payment status & OTP delivery
     I-->>P: Current attempt & otpDeliveryStatus
-    Note over P,I: Same-key replay does not re-encrypt or resend OTP.<br/>Start a fresh attempt after expiry or lock.
+    Note over P,I: Same-key replay never re-encrypts OTP.<br/>Start a fresh attempt after expiry or lock.
   end
   Note over B,T: For an authorized attempt with a committed hold
   B->>B: Commit dispatch_permitted_at
-  opt Banking crashes before submit
-    B->>B: Reclaim leased RESOLVE outbox work & pinned request_envelope
+  opt Banking worker crashes before submit
+    B->>B: Reclaim expired lease on RESOLVE work<br/>& pinned request_envelope
   end
   B->>T: PUT confirmation operation
   T->>T: Commit QUEUED & tuition.work (DECIDE)
   T--xB: 202 reply lost
-  B->>T: Retry same PUT or GET inquiry (RetryAfter / WORK_INQUIRY_MS)
+  B->>T: Retry same PUT or GET inquiry<br/>(Retry-After / WORK_INQUIRY_MS)
   T-->>B: QUEUED
-  T->>T: Commit ACCEPTED, settlements, PAID & CALLBACK work
+  T->>T: Commit ACCEPTED, settlements,<br/>PAID & CALLBACK work
   T--xI: Callback lost
   B->>T: GET authoritative outcome after backoff
   alt Tuition reachable
     T-->>B: Matching durable ACCEPTED
-    B->>B: Capture once, post journal, clear hold & persist SUCCEEDED
+    B->>B: Capture once, post journal,<br/>clear hold & commit SUCCEEDED
   else Tuition unavailable
-    B->>B: Retain hold, retry and reconcile via terminal export
+    B->>B: Retain hold, retry & reconcile<br/>via terminal export cursor
   end
   T->>I: Replay callback with stable eventId
-  I->>I: Persist or deduplicate via university_inbox before 204
+  I->>I: Commit or dedupe university_inbox
   I-->>T: 204 No Content

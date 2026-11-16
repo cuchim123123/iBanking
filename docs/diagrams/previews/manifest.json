@@ -1,0 +1,241 @@
+{
+  "tooling": {
+    "plantuml": "1.2026.10",
+    "graphviz": "12.2.1",
+    "mermaid": "11.17.2"
+  },
+  "diagrams": {
+    "01-use-case.svg": {
+      "sources": {
+        "docs/diagrams/01-use-case.puml": "93f24365c36a2c3c75dbadc5bfb6f4ce8a09ac9886b1e745694d4a8a8a759145"
+      },
+      "svgSha256": "54540f01eb9bb4b0078504283db1a178b5af976639e9043678aaaa488812fbd4",
+      "width": 1295,
+      "height": 1027
+    },
+    "02-banking-erd.svg": {
+      "sources": {
+        "docs/diagrams/02-erd.dbml": "a57fc2f060e8d262ffc2ed4fc287001922589142aab6ec4a2720dc0803162bc7",
+        "docs/diagrams/erd-views.json": "6fb2ef0c80c2c1133062dde46efc48e6e63bbdb066abf464a2cd83fc61c1d819"
+      },
+      "svgSha256": "1fdff3551b9e3a52c089cc0d2d767196d9d9a9ece0f7597df376c8c0eb341b69",
+      "width": 1452,
+      "height": 873
+    },
+    "02-cross-context-erd.svg": {
+      "sources": {
+        "docs/diagrams/02-erd.dbml": "a57fc2f060e8d262ffc2ed4fc287001922589142aab6ec4a2720dc0803162bc7",
+        "docs/diagrams/erd-views.json": "6fb2ef0c80c2c1133062dde46efc48e6e63bbdb066abf464a2cd83fc61c1d819"
+      },
+      "svgSha256": "b605b9e4f1f949f8d8c36492f623e5c09b0dd67052baa123414084e2659ff605",
+      "width": 1732,
+      "height": 565
+    },
+    "02-mongodb-read-model.svg": {
+      "sources": {
+        "docs/diagrams/02-mongodb-model.json": "d93b9c9fac2c7cd8ddb23c9980abc4aba74bdc1aabefe3aed3bb574a7e810677"
+      },
+      "svgSha256": "7754b174e78280d6fee34267bb46cb07b88818467be4c5bcb48312c20ee39133",
+      "width": 1811,
+      "height": 1451
+    },
+    "02-physical-erd.svg": {
+      "sources": {
+        "docs/diagrams/02-erd.dbml": "a57fc2f060e8d262ffc2ed4fc287001922589142aab6ec4a2720dc0803162bc7",
+        "docs/diagrams/erd-views.json": "6fb2ef0c80c2c1133062dde46efc48e6e63bbdb066abf464a2cd83fc61c1d819"
+      },
+      "svgSha256": "91264edb2d1eb3ffa8d6c21afffcacdd60853d61f687d14724a90b1950b616c1",
+      "width": 1656,
+      "height": 3175
+    },
+    "02-student-erd.svg": {
+      "sources": {
+        "docs/diagrams/02-erd.dbml": "a57fc2f060e8d262ffc2ed4fc287001922589142aab6ec4a2720dc0803162bc7",
+        "docs/diagrams/erd-views.json": "6fb2ef0c80c2c1133062dde46efc48e6e63bbdb066abf464a2cd83fc61c1d819"
+      },
+      "svgSha256": "53835c234fb1e3a84f317bc4ec5f3b74c727a3b4406c073ad69f3db27abc1bbd",
+      "width": 1062,
+      "height": 342
+    },
+    "02-university-erd.svg": {
+      "sources": {
+        "docs/diagrams/02-erd.dbml": "a57fc2f060e8d262ffc2ed4fc287001922589142aab6ec4a2720dc0803162bc7",
+        "docs/diagrams/erd-views.json": "6fb2ef0c80c2c1133062dde46efc48e6e63bbdb066abf464a2cd83fc61c1d819"
+      },
+      "svgSha256": "caeb34fd07855d63e8a620e97e09db6334102fcd2ab98ffb0196ad7952dd8d0d",
+      "width": 1099,
+      "height": 656
+    },
+    "03-architecture.svg": {
+      "sources": {
+        "docs/diagrams/03-architecture.mmd": "513bb1c8ece15bfd9478b2cb8b9bb72a2f97835e1dfb5456b026a4361f12d631",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "5ee04d55233bda19cb2e4ca0fe3ebd3ca706189f64e901ccf9bea55cbf0a54da",
+      "width": 2773,
+      "height": 1402
+    },
+    "04-context-map.svg": {
+      "sources": {
+        "docs/diagrams/04-context-map.mmd": "6b77b9d7ec986a01c77f90d00445e11ba3a45447dce4ab21d3e0f9cdfd4853c2",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "e56449ae6f1f17c0dbaff4b097594f114720d68902e823f19344a40a6135c85d",
+      "width": 1804,
+      "height": 973
+    },
+    "05-payment-state.svg": {
+      "sources": {
+        "docs/diagrams/05-payment-state.mmd": "52b57993557ec610fce7fbca0699cbe7fec731b8f4af4830f1dd9011e44a243a",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "5bf842d0dc0bc3aa5a300d4e58a2012fbec6e1185eec3ff4f8e9246a414c388c",
+      "width": 2198,
+      "height": 519
+    },
+    "06-payment-sequence.svg": {
+      "sources": {
+        "docs/diagrams/06-payment-sequence.mmd": "8936e9d5c507901fd7c3be537b2d9501865af5bb26124ad957fe2c00482a13cf",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "3f6e74fb8dacca9e18e90bff7c88965319b354e32278c1ac3aecdc2bee8c7c8c",
+      "width": 2385,
+      "height": 3000
+    },
+    "07-banking-components.svg": {
+      "sources": {
+        "docs/diagrams/07-banking-components.mmd": "f2f7e49b2b3476a685056badae90f427170a530901ef67778fa13067d1aa73a6",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "4da17037a7f23db7abb8b6988c303a9dcc35f1acbf1c7cf3ef76ce51da78a185",
+      "width": 1110,
+      "height": 1252
+    },
+    "08-university-components.svg": {
+      "sources": {
+        "docs/diagrams/08-university-components.mmd": "ec8077597a16c5dda1cc359e3f6f59977b0ac4669cef273ee28c128fcc644bb4",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "aa3a328b4b8a4f9d5c9f2a8ec7a1e084e3a435d141ce7cfd41ed03ef706f615e",
+      "width": 1427,
+      "height": 742
+    },
+    "09-deployment.svg": {
+      "sources": {
+        "docs/diagrams/09-deployment.mmd": "f3350051d8022f56dbcd84a367c81c0877829479b57ee973f1f8773cb9d944e6",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "168ae524efb7a26aed8466981c773683002b7e57ada498030f149f84d81e0103",
+      "width": 2091,
+      "height": 1223
+    },
+    "10-university-state.svg": {
+      "sources": {
+        "docs/diagrams/10-university-state.mmd": "51f2a5de39ac923466aca59d9183dfa0963f9cb5a1af607dfbe212408e961c95",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "f6d00a268697ee986d59a190f50d458061f185745ae3e03152dbf9d51b34a678",
+      "width": 1012,
+      "height": 714
+    },
+    "11-ledger-flow.svg": {
+      "sources": {
+        "docs/diagrams/11-ledger-flow.mmd": "2b45a446d01f05e23e1b8a970dfd19694391b4e3d06e767889d051f8fea7b954",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "d3a52b96e0fd7b3730fbca23ea4a22f17391de4036369fdb8c72723ef3cc6881",
+      "width": 1035,
+      "height": 479
+    },
+    "12-local-transactions.svg": {
+      "sources": {
+        "docs/diagrams/12-local-transactions.mmd": "2f045b5ce292dac5ae7cf1e1a71f8b36eaf58ca2a3c0b476de6ccfa206b0800b",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "b1f48a45de12e1ad72813e3657da5eb40fcb2aa70dd4f736b440fe34759fb301",
+      "width": 865,
+      "height": 1068
+    },
+    "13-concurrency.svg": {
+      "sources": {
+        "docs/diagrams/13-concurrency.mmd": "c2ea2f38563b076c9a4b88d013d97ae23d38fd86ffb5e96894b2d9a2747184f8",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "b4faee6c7131f61ab4013c058310cac40a6de0b94ab413b051e32773107e1d8c",
+      "width": 978,
+      "height": 404
+    },
+    "14-idempotency.svg": {
+      "sources": {
+        "docs/diagrams/14-idempotency.mmd": "e6ff282f0a7e27315b6feedd1b2de695811024e952b62ea97ecc61cbb58db618",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "af74e6b7fed5a35e11cee3ca398133c90cdd1bb3026690622dbed961f13bc4ef",
+      "width": 581,
+      "height": 752
+    },
+    "15-failure-sequence.svg": {
+      "sources": {
+        "docs/diagrams/15-failure-sequence.mmd": "0919842e0b42a312e8dab9baab4af9e11a512fb6e473d2841f79ee18fa416534",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "2f9047f37599e16740d7516e3e6983b755987abacfbf97be99d2b59694736583",
+      "width": 1157,
+      "height": 1749
+    },
+    "16-work-lifecycle.svg": {
+      "sources": {
+        "docs/diagrams/16-work-lifecycle.mmd": "48618dc147578d9ba58612bae1e99408e2f53559acf4b1bb26256dfdb3e78bb6",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "6ed26e35ec50321f05832ce84d2098b67dfe449a71ef8c0742c1fb5a34c5fe01",
+      "width": 723,
+      "height": 589
+    },
+    "17-closure-reconciliation.svg": {
+      "sources": {
+        "docs/diagrams/17-closure-reconciliation.mmd": "5dfbd63a02601e084ef917d7a630b90f4b56c356f7b172b398bf023526b9363c",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "01c4283dc0af840495bf76c6ab6029abf23d8b014db153c1861b6578617a0756",
+      "width": 824,
+      "height": 575
+    },
+    "18-backpressure.svg": {
+      "sources": {
+        "docs/diagrams/18-backpressure.mmd": "52ff4d15d1e498f50f0d6c1961c54dba998be5c49e27c988e06b43b1e51aba32",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "5a45a19be05fda9778195b820567e61349f67a9fdd076097fff021d24ccaa526",
+      "width": 1299,
+      "height": 892
+    },
+    "19-kafka-evolution.svg": {
+      "sources": {
+        "docs/diagrams/19-kafka-evolution.mmd": "8829beb58fe6197c41b1c1278aac35f387c523d8061d7d505fc1d66a87ec343a",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "b786e5783730799c64ed781072feafc9f78e41b91cccb068b96d2eb5de980a8d",
+      "width": 1675,
+      "height": 836
+    },
+    "20-history-projection.svg": {
+      "sources": {
+        "docs/diagrams/20-history-projection.mmd": "6496d39660dcb7eee667c9790960814aeff4440290684d5a0461145c70d5d62c",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "fc8896760ee61c4ce01168999e9b4ef4b8f08ff08064622b9b9d1afc5ea91ca2",
+      "width": 1127,
+      "height": 930
+    },
+    "21-student-components.svg": {
+      "sources": {
+        "docs/diagrams/21-student-components.mmd": "2a6dbcaca5f74756e57b51500112b8f6e38130765adb34d1172a6a941ae91316",
+        "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
+      },
+      "svgSha256": "2bb9ff0ba0ecdf5f805980621125354ff540f0e67d7b6f4c9f49a77c2977fa40",
+      "width": 456,
+      "height": 772
+    }
+  }
+}

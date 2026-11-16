@@ -1,8 +1,10 @@
 {
   "look": "classic",
   "theme": "base",
-  "fontFamily": "Arial, sans-serif",
+  "fontFamily": "Arial, Helvetica, 'Liberation Sans', sans-serif",
+  "htmlLabels": false,
   "themeVariables": {
+    "fontSize": "13px",
     "primaryColor": "#EDF4FC",
     "primaryBorderColor": "#537398",
     "primaryTextColor": "#132B45",
@@ -16,15 +18,26 @@
     "noteTextColor": "#312409"
   },
   "flowchart": {
+    "htmlLabels": false,
     "useMaxWidth": false,
-    "wrappingWidth": 220,
-    "nodeSpacing": 28,
-    "rankSpacing": 42
+    "wrappingWidth": 260,
+    "nodeSpacing": 26,
+    "rankSpacing": 44,
+    "padding": 10,
+    "curve": "basis"
   },
   "sequence": {
     "useMaxWidth": false,
     "mirrorActors": false,
-    "actorMargin": 60,
-    "messageMargin": 28
+    "actorMargin": 32,
+    "messageMargin": 22,
+    "wrap": false
+  },
+  "state": {
+    "useMaxWidth": false
+  },
+  "class": {
+    "htmlLabels": false,
+    "useMaxWidth": false
   }
 }

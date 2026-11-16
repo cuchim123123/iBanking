@@ -1,0 +1,199 @@
+{
+  "database": "banking_read",
+  "deployment": "MongoDB 7 Replica Set rs0 (w:majority, j:true multi-document transactions)",
+  "title": "MongoDB Consolidated CQRS Read Model (banking_read · rs0)",
+  "subtitle": "Six collections maintained transactionally by banking-projector from 6 Kafka CDC topics; queried when maxContiguousSeq >= payer_watermarks.last_seq.",
+  "collections": [
+    {
+      "name": "payment_history_cases",
+      "role": "Primary consolidated read document (queries: history, status, timeline)",
+      "sourceTopics": [
+        "banking.payment.events.v1",
+        "banking.email.requests.v1",
+        "banking.email.events.v1",
+        "tuition.obligation.events.v1",
+        "student.profile.events.v1",
+        "banking.customer.events.v1"
+      ],
+      "indexes": [
+        "idx_payer_posted (payerId: 1, sortAtIso: -1, _id: -1)",
+        "idx_payer_mssv_posted (payerId: 1, mssv: 1, sortAtIso: -1, _id: -1)",
+        "idx_payer_status_posted (payerId: 1, status: 1, sortAtIso: -1, _id: -1)",
+        "idx_obligation (obligationId: 1)",
+        "idx_mssv_status (mssv: 1, status: 1)"
+      ],
+      "fields": [
+        { "name": "_id", "type": "String (= paymentId)", "badge": "PK" },
+        { "name": "paymentId", "type": "String" },
+        { "name": "payerId", "type": "String", "badge": "IDX" },
+        { "name": "obligationId", "type": "String", "badge": "IDX" },
+        { "name": "mssv", "type": "String | null", "badge": "IDX" },
+        { "name": "amountVnd", "type": "BSON Long | null" },
+        { "name": "amountVndText", "type": "String | null" },
+        { "name": "status", "type": "PaymentCaseStatus", "badge": "IDX" },
+        { "name": "failureCode", "type": "String | null" },
+        { "name": "otpDeliveryStatus", "type": "String" },
+        { "name": "receiptDeliveryStatus", "type": "ReceiptDeliveryState" },
+        { "name": "otpExpiresAt", "type": "Date | null" },
+        { "name": "createdAt", "type": "Date | null" },
+        { "name": "createdAtIso", "type": "String | null" },
+        { "name": "sortAtIso", "type": "String", "badge": "IDX" },
+        { "name": "completedAt", "type": "Date | null" },
+        { "name": "postedAt", "type": "Date | null" },
+        { "name": "postedAtIso", "type": "String | null" },
+        { "name": "journalId", "type": "String | null" },
+        { "name": "payer", "type": "{ customerId, fullName, email }", "badge": "EMB" },
+        {
+          "name": "student",
+          "type": "{ mssv, beneficiaryNameAtPayment,\n  currentFullName, faculty,\n  enrollmentStatus, studentVersion: Long }",
+          "badge": "EMB"
+        },
+        {
+          "name": "tuition",
+          "type": "{ obligationId, academicTerm,\n  obligationVersion, status, settlementId,\n  rejectionCode, tuitionVersion: Long }",
+          "badge": "EMB"
+        },
+        {
+          "name": "receipt",
+          "type": "{ deliveryStatus, recipientEmail,\n  lastError }",
+          "badge": "EMB"
+        },
+        {
+          "name": "timeline",
+          "type": "[ { eventId, stepType, title,\n  detail, occurredAtIso, aggregateVersion } ]",
+          "badge": "ARR"
+        },
+        {
+          "name": "_sources",
+          "type": "{ lastPaymentVersion, lastOtpVersion,\n  lastReceiptVersion, tuitionVersion: Long,\n  studentVersion: Long, projectionGeneration }",
+          "badge": "EMB"
+        }
+      ]
+    },
+    {
+      "name": "customer_snapshots",
+      "role": "Cached Banking customer identity for enriching new payment cases",
+      "sourceTopics": ["banking.customer.events.v1"],
+      "indexes": ["idx_customer_updated (updatedAt: -1)"],
+      "fields": [
+        { "name": "_id", "type": "String (= customerId)", "badge": "PK" },
+        { "name": "customerId", "type": "String" },
+        { "name": "accountId", "type": "String" },
+        { "name": "username", "type": "String" },
+        { "name": "fullName", "type": "String" },
+        { "name": "email", "type": "String" },
+        { "name": "phone", "type": "String" },
+        { "name": "lastVersion", "type": "Number" },
+        { "name": "updatedAt", "type": "Date" }
+      ]
+    },
+    {
+      "name": "student_snapshots",
+      "role": "Cached Student identity for enriching cases & updating currentFullName",
+      "sourceTopics": ["student.profile.events.v1"],
+      "indexes": ["idx_student_updated (updatedAt: -1)"],
+      "fields": [
+        { "name": "_id", "type": "String (= mssv)", "badge": "PK" },
+        { "name": "mssv", "type": "String" },
+        { "name": "fullName", "type": "String" },
+        { "name": "faculty", "type": "String" },
+        { "name": "enrollmentStatus", "type": "EnrollmentStatus" },
+        { "name": "studentVersion", "type": "BSON Long" },
+        { "name": "updatedAt", "type": "Date" }
+      ]
+    },
+    {
+      "name": "tuition_snapshots",
+      "role": "Cached Tuition obligation & settlement status",
+      "sourceTopics": ["tuition.obligation.events.v1"],
+      "indexes": ["idx_tuition_mssv_updated (mssv: 1, updatedAt: -1)"],
+      "fields": [
+        { "name": "_id", "type": "String (= obligationId)", "badge": "PK" },
+        { "name": "obligationId", "type": "String" },
+        { "name": "mssv", "type": "String | null", "badge": "IDX" },
+        { "name": "academicTerm", "type": "String | null" },
+        { "name": "amountVnd", "type": "BSON Long | null" },
+        { "name": "amountVndText", "type": "String | null" },
+        { "name": "version", "type": "String | null" },
+        { "name": "obligationStatus", "type": "'OPEN' | 'PAID' | null" },
+        { "name": "caseStatus", "type": "TuitionCaseStatus | null" },
+        { "name": "settlementId", "type": "String | null" },
+        { "name": "paymentId", "type": "String | null" },
+        { "name": "rejectionCode", "type": "String | null" },
+        { "name": "tuitionVersion", "type": "BSON Long" },
+        { "name": "updatedAt", "type": "Date" }
+      ]
+    },
+    {
+      "name": "payer_projection_watermarks",
+      "role": "Contiguous per-payer Kafka projection watermark compared against banking-db",
+      "sourceTopics": [
+        "banking.payment.events.v1",
+        "banking.customer.events.v1",
+        "banking.email.events.v1"
+      ],
+      "indexes": ["idx_watermark_updated (updatedAt: -1)"],
+      "fields": [
+        { "name": "_id", "type": "String (= payerId)", "badge": "PK" },
+        { "name": "payerId", "type": "String" },
+        { "name": "maxContiguousSeq", "type": "BSON Long" },
+        { "name": "bufferedSeqs", "type": "BSON Long[]", "badge": "ARR" },
+        { "name": "generation", "type": "Number" },
+        { "name": "updatedAt", "type": "Date" }
+      ]
+    },
+    {
+      "name": "processed_events",
+      "role": "Idempotent consumer inbox deduplicating replayed Kafka events",
+      "sourceTopics": ["All 6 projection topics"],
+      "indexes": ["idx_processed_at (processedAt: -1)"],
+      "fields": [
+        { "name": "_id", "type": "String (= topic:eventId)", "badge": "PK" },
+        { "name": "eventType", "type": "String" },
+        { "name": "processedAt", "type": "Date" }
+      ]
+    }
+  ],
+  "links": [
+    {
+      "id": "m1",
+      "fromCollection": "payment_history_cases",
+      "fromField": "payerId",
+      "toCollection": "customer_snapshots",
+      "toField": "_id",
+      "label": "denormalizes payer.*"
+    },
+    {
+      "id": "m2",
+      "fromCollection": "payment_history_cases",
+      "fromField": "mssv",
+      "toCollection": "student_snapshots",
+      "toField": "_id",
+      "label": "enriches student.*"
+    },
+    {
+      "id": "m3",
+      "fromCollection": "payment_history_cases",
+      "fromField": "obligationId",
+      "toCollection": "tuition_snapshots",
+      "toField": "_id",
+      "label": "enriches tuition.*"
+    },
+    {
+      "id": "m4",
+      "fromCollection": "payment_history_cases",
+      "fromField": "payerId",
+      "toCollection": "payer_projection_watermarks",
+      "toField": "_id",
+      "label": "gated by maxContiguousSeq"
+    },
+    {
+      "id": "m5",
+      "fromCollection": "processed_events",
+      "fromField": "_id",
+      "toCollection": "payment_history_cases",
+      "toField": "_sources",
+      "label": "same rs0 Txn dedupe"
+    }
+  ]
+}

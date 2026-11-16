@@ -22,6 +22,9 @@ Table bank.accounts {
   role text [not null, note: 'PAYER or single TUITION_POSTING account']
   posted_balance_vnd bigint [not null]
   reserved_vnd bigint [not null, note: 'Payer reserved between 0 and posted_balance_vnd']
+  indexes {
+    role [unique, name: 'one_tuition_posting_account', note: "partial: WHERE role = 'TUITION_POSTING'"]
+  }
 }
 
 Table bank.payments {
@@ -59,6 +62,10 @@ Table bank.otp_challenges {
   failed_attempts integer [not null]
   created_at timestamptz [not null]
   expires_at timestamptz [not null, note: 'At most 5 minutes after creation']
+  indexes {
+    fingerprint [unique, name: 'otp_active_code', note: "partial: WHERE status = 'ACTIVE'"]
+    payment_id [unique, name: 'otp_active_payment', note: "partial: WHERE status = 'ACTIVE'"]
+  }
 }
 
 Table bank.otp_outbox {
@@ -263,6 +270,7 @@ Table tuition.confirmation_operations {
   export_position bigint [note: 'Allocated by publish_terminal_confirmation trigger']
   indexes {
     (bank_id, payment_id) [pk]
+    (bank_id, export_position) [unique, name: 'terminal_export_by_bank', note: 'partial: WHERE export_position IS NOT NULL']
   }
 }
 
