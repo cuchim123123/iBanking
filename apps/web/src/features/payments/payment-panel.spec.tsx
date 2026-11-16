@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PaymentPanel } from './payment-panel';
+import { nextStatusPollDelayMs, PaymentPanel } from './payment-panel';
 
 const paymentId = '33333333-3333-4333-8333-333333333333';
 const invoiceId = '11111111-1111-4111-8111-111111111111';
@@ -132,5 +132,42 @@ describe('<PaymentPanel /> component', () => {
     ).toBeInTheDocument();
     expect(screen.queryByLabelText(/verification code/i)).not.toBeInTheDocument();
     expect(onStatus).toHaveBeenCalledWith('EXPIRED');
+  });
+
+  it('displays live OTP expiry countdown while pending verification', async () => {
+    const futureIso = new Date(Date.now() + 185_000).toISOString();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      jsonResponse(
+        {
+          paymentId,
+          status: 'PENDING_OTP',
+          amountVnd: '800000',
+          otpExpiresAt: futureIso,
+          deliveryStatus: 'REQUESTED',
+        },
+        201,
+      ),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <PaymentPanel
+        token="jwt-1"
+        invoiceId={invoiceId}
+        studentId="DEMO001"
+        onStatus={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: 'Email verification code' }));
+
+    expect(await screen.findByText(/Expires in 03:0[45]/)).toBeInTheDocument();
+  });
+
+  it('polls quickly at first before backing off to 1500ms while waiting on settlement', () => {
+    expect([0, 1, 2, 3].map(nextStatusPollDelayMs)).toEqual([250, 250, 250, 250]);
+    expect([4, 5, 6, 7].map(nextStatusPollDelayMs)).toEqual([500, 500, 500, 500]);
+    expect([8, 9, 20].map(nextStatusPollDelayMs)).toEqual([1500, 1500, 1500]);
   });
 });

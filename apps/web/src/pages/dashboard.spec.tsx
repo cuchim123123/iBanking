@@ -49,6 +49,24 @@ describe('<Dashboard /> component', () => {
           nextCursor: null,
         });
       }
+      if (url === `/api/v1/payments/${paymentId}/timeline`) {
+        return jsonResponse({
+          paymentId,
+          invoiceId,
+          amountVnd: '800000',
+          status: 'SUCCEEDED',
+          deliveryStatus: 'ACCEPTED_BY_SMTP',
+          receiptStatus: 'ACCEPTED_BY_SMTP',
+          steps: [
+            {
+              stepType: 'PAYMENT_SUCCEEDED',
+              title: 'Payment completed',
+              detail: 'Captured 800000 VND',
+              occurredAt: '2026-11-15T10:00:00.000000Z',
+            },
+          ],
+        });
+      }
       throw new Error('Unexpected URL: ' + url);
     });
 
@@ -77,6 +95,63 @@ describe('<Dashboard /> component', () => {
 
     await user.click(screen.getByRole('button', { name: 'View transaction history' }));
     expect(await screen.findByText(new RegExp(paymentId))).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'View timeline' }));
+    expect(await screen.findByText('Payment completed')).toBeInTheDocument();
+    expect(screen.getByText('Captured 800000 VND')).toBeInTheDocument();
+  });
+
+  it('renders consolidated MongoDB history fields, rename immutability indicator, and query filters', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/v1/payments') {
+        return jsonResponse({
+          items: [
+            {
+              paymentId,
+              invoiceId,
+              amountVnd: '800000',
+              postedAt: '2026-11-16T01:00:00.000000Z',
+              mssv: 'DEMO001',
+              studentName: 'Historic Frozen Name',
+              studentCurrentName: 'Current Updated Name',
+              faculty: 'Computer Science',
+              enrollmentStatus: 'ACTIVE',
+              status: 'SUCCEEDED',
+              tuitionStatus: 'PAID',
+              receiptDeliveryStatus: 'ACCEPTED_BY_SMTP',
+              enrichmentSource: 'CONSOLIDATED_MONGO',
+            },
+          ],
+          nextCursor: null,
+        });
+      }
+      if (url === '/api/v1/payments?mssv=DEMO001&status=SUCCEEDED&q=Frozen') {
+        return jsonResponse({ items: [], nextCursor: null });
+      }
+      throw new Error('Unexpected URL: ' + url);
+    });
+
+    const user = userEvent.setup();
+    render(<Dashboard session={baseSession} onLogout={vi.fn()} />);
+
+    await user.click(screen.getByRole('button', { name: 'View transaction history' }));
+    expect(await screen.findByText('Historic Frozen Name')).toBeInTheDocument();
+    expect(screen.getByText(/Current profile: Current Updated Name/)).toBeInTheDocument();
+    expect(screen.getByText('Computer Science')).toBeInTheDocument();
+    expect(screen.getByText('Tuition: PAID')).toBeInTheDocument();
+    expect(screen.getByText('Consolidated view')).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Search payment history'), 'Frozen');
+    await user.type(screen.getByLabelText('Filter history by MSSV'), 'demo001');
+    await user.selectOptions(screen.getByLabelText('Filter history by status'), 'SUCCEEDED');
+    await user.click(screen.getByRole('button', { name: 'Filter' }));
+
+    expect(await screen.findByText('No matching tuition payments found.')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/payments?mssv=DEMO001&status=SUCCEEDED&q=Frozen',
+      expect.anything(),
+    );
   });
 
   it('triggers onLogout when Sign out is clicked', async () => {
@@ -86,5 +161,34 @@ describe('<Dashboard /> component', () => {
     render(<Dashboard session={baseSession} onLogout={onLogout} />);
     await user.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(onLogout).toHaveBeenCalledTimes(1);
+  });
+
+  it('displays reserved held funds breakdown, quick-fill pills, and insufficient balance notice', async () => {
+    const heldSession: Session = {
+      token: 'jwt-held',
+      account: [
+        { fullName: 'Demo Payer', phone: '0000000000', email: 'payer@example.test' },
+        { postedBalanceVnd: '1000000', availableBalanceVnd: '200000' },
+      ],
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      jsonResponse({
+        student: { studentId: 'DEMO001', fullName: 'Demo Student' },
+        invoice: { invoiceId, amountVnd: '800000', status: 'UNPAID' },
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<Dashboard session={heldSession} onLogout={vi.fn()} />);
+
+    expect(screen.getByText(/Held funds:/)).toHaveTextContent(/800\.000/);
+
+    await user.click(screen.getByRole('button', { name: 'DEMO001' }));
+    expect(screen.getByLabelText(/Student ID/i)).toHaveValue('DEMO001');
+
+    await user.click(screen.getByRole('button', { name: 'Look up tuition' }));
+    expect(await screen.findByText(/Insufficient available balance/i)).toBeInTheDocument();
+    expect(screen.getByText(/Shortfall:/)).toHaveTextContent(/600\.000/);
   });
 });

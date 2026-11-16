@@ -1,3 +1,7 @@
+import {
+  consolidatedHistoryEntrySchema,
+  type ConsolidatedHistoryEntry,
+} from '@ibanking/contracts/events';
 import { PAYMENT_TERMS_VERSION } from '@ibanking/contracts/payment-terms';
 import { studentIdSchema } from '@ibanking/contracts/tuition';
 import {
@@ -131,19 +135,29 @@ export const paymentSchema = z.object({
   completedAt: z.iso.datetime().optional(),
 });
 const historySchema = z.object({
-  items: z.array(
-    z.object({
-      paymentId: z.uuid(),
-      invoiceId: z.uuid(),
-      amountVnd: positiveVndAmountSchema,
-      postedAt: z.iso.datetime(),
-    }),
-  ),
+  items: z.array(consolidatedHistoryEntrySchema),
   nextCursor: z.string().nullable(),
 });
 
-export function paymentHistory(token: string, cursor?: string) {
-  const query = cursor ? '?' + new URLSearchParams({ cursor }) : '';
+export type HistoryEntry = ConsolidatedHistoryEntry;
+export type HistoryStatusFilter = NonNullable<ConsolidatedHistoryEntry['status']>;
+export type HistoryFilterParams = {
+  cursor?: string;
+  mssv?: string;
+  status?: HistoryStatusFilter;
+  q?: string;
+};
+
+export function paymentHistory(token: string, cursorOrFilters?: string | HistoryFilterParams) {
+  const filters: HistoryFilterParams =
+    typeof cursorOrFilters === 'string' ? { cursor: cursorOrFilters } : (cursorOrFilters ?? {});
+  const params = new URLSearchParams();
+  if (filters.cursor) params.set('cursor', filters.cursor);
+  if (filters.mssv?.trim()) params.set('mssv', filters.mssv.trim().toUpperCase());
+  if (filters.status) params.set('status', filters.status);
+  if (filters.q?.trim()) params.set('q', filters.q.trim());
+  const encoded = params.toString();
+  const query = encoded ? `?${encoded}` : '';
   return request('/payments' + query, historySchema, {
     headers: { authorization: 'Bearer ' + token },
   });

@@ -1,11 +1,43 @@
 import { useState, type FormEvent } from 'react';
-import { getWallet, isUnauthorizedError, paymentStatus } from '../api/banking';
+import {
+  describeError,
+  getWallet,
+  isUnauthorizedError,
+  paymentStatus,
+  type HistoryEntry,
+  type HistoryFilterParams,
+  type HistoryStatusFilter,
+} from '../api/banking';
+import { paymentTimeline } from '../api/banking-timeline';
+import type { PaymentTimelineResponse } from '@ibanking/contracts/events';
+import { CopyButton } from '../components/copy-button';
+import { LogOutIcon, SearchIcon } from '../components/icons';
+import { StatusBadge, type BadgeTone } from '../components/status-badge';
+import { WalletCards } from '../components/wallet-cards';
 import type { Session } from '../features/auth/sign-in';
 import { PaymentPanel } from '../features/payments/payment-panel';
 import { usePaymentHistory } from '../hooks/use-payment-history';
 import { useTuitionLookup } from '../hooks/use-tuition-lookup';
+import { avatarInitials, evaluateTuitionCoverage, formatVnd } from '../lib/format';
 
-const vnd = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' });
+const QUICK_FILL_STUDENTS = ['DEMO001', 'DEMO002'] as const;
+
+function paymentBadge(status?: HistoryEntry['status']): { tone: BadgeTone; label: string } {
+  switch (status) {
+    case undefined:
+    case 'SUCCEEDED':
+      return { tone: 'success', label: 'Settled' };
+    case 'PENDING_OTP':
+      return { tone: 'warning', label: 'Pending OTP' };
+    case 'PROCESSING':
+    case 'AWAITING_UNIVERSITY':
+      return { tone: 'info', label: 'Processing' };
+    case 'FAILED':
+      return { tone: 'danger', label: 'Failed' };
+    case 'EXPIRED':
+      return { tone: 'neutral', label: 'Expired' };
+  }
+}
 
 export function Dashboard({
   session,
@@ -16,6 +48,14 @@ export function Dashboard({
 }) {
   const [profile] = session.account;
   const [balance, setBalance] = useState(session.account[1]);
+  const [studentIdInput, setStudentIdInput] = useState('');
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [historyMssv, setHistoryMssv] = useState('');
+  const [historyStatus, setHistoryStatus] = useState<'' | HistoryStatusFilter>('');
+  const [timelines, setTimelines] = useState<Record<string, PaymentTimelineResponse>>({});
+  const [expandedTimelineId, setExpandedTimelineId] = useState<string | null>(null);
+  const [timelinePendingId, setTimelinePendingId] = useState<string | null>(null);
+  const [timelineError, setTimelineError] = useState('');
   const notifyExpired = () => onLogout('Your session has expired. Please sign in again.');
 
   const {
@@ -31,8 +71,58 @@ export function Dashboard({
     history,
     pending: historyPending,
     error: historyError,
-    load: showHistory,
+    load: loadHistory,
   } = usePaymentHistory(session.token, notifyExpired);
+
+  function buildHistoryFilters(cursor?: string): HistoryFilterParams {
+    const q = historyQuery.trim();
+    const mssv = historyMssv.trim().toUpperCase();
+    return {
+      ...(cursor ? { cursor } : {}),
+      ...(q ? { q } : {}),
+      ...(mssv ? { mssv } : {}),
+      ...(historyStatus ? { status: historyStatus } : {}),
+    };
+  }
+
+  function showHistory(cursor?: string) {
+    return loadHistory(buildHistoryFilters(cursor));
+  }
+
+  function applyHistoryFilters(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void loadHistory(buildHistoryFilters());
+  }
+
+  function resetHistoryFilters() {
+    setHistoryQuery('');
+    setHistoryMssv('');
+    setHistoryStatus('');
+    void loadHistory({});
+  }
+
+  async function toggleTimeline(paymentId: string) {
+    if (expandedTimelineId === paymentId) {
+      setExpandedTimelineId(null);
+      return;
+    }
+    setTimelineError('');
+    setExpandedTimelineId(paymentId);
+    if (timelines[paymentId]) return;
+    setTimelinePendingId(paymentId);
+    try {
+      const loaded = await paymentTimeline(session.token, paymentId);
+      setTimelines((prev) => ({ ...prev, [paymentId]: loaded }));
+    } catch (failure) {
+      if (isUnauthorizedError(failure)) {
+        notifyExpired();
+        return;
+      }
+      setTimelineError(describeError(failure));
+    } finally {
+      setTimelinePendingId(null);
+    }
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -50,77 +140,474 @@ export function Dashboard({
     }
   }
 
+  const coverage = tuition
+    ? evaluateTuitionCoverage(balance.availableBalanceVnd, tuition.invoice.amountVnd)
+    : null;
+
+  const totalLoadedVnd =
+    history?.items
+      .filter((entry) => !entry.status || entry.status === 'SUCCEEDED')
+      .reduce((sum, entry) => sum + BigInt(entry.amountVnd), 0n) ?? 0n;
+
   return (
-    <>
-      <section aria-label="Account">
-        <h2>{profile.fullName}</h2>
-        <p>
-          {profile.email} · {profile.phone}
-        </p>
-        <p>Posted balance: {vnd.format(BigInt(balance.postedBalanceVnd))}</p>
-        <p>Available balance: {vnd.format(BigInt(balance.availableBalanceVnd))}</p>
-        <button onClick={() => onLogout()}>Sign out</button>
+    <div className="dashboard">
+      <section aria-label="Account" className="account-section">
+        <div className="account-banner">
+          <div className="account-identity">
+            <span className="account-avatar" aria-hidden="true">
+              {avatarInitials(profile.fullName)}
+            </span>
+            <div>
+              <h2 className="account-name">{profile.fullName}</h2>
+              <p className="account-meta">
+                {profile.email} · {profile.phone}
+              </p>
+            </div>
+          </div>
+
+          <div className="account-actions">
+            <StatusBadge tone="success">Authenticated</StatusBadge>
+            <button type="button" className="btn btn--ghost" onClick={() => onLogout()}>
+              <LogOutIcon size={15} />
+              <span>Sign out</span>
+            </button>
+          </div>
+        </div>
+
+        <WalletCards
+          postedBalanceVnd={balance.postedBalanceVnd}
+          availableBalanceVnd={balance.availableBalanceVnd}
+        />
       </section>
-      <form onSubmit={submit}>
-        <h2>Tuition lookup</h2>
-        <label>
-          Student ID (MSSV) <input name="studentId" maxLength={64} required />
-        </label>
-        <button disabled={tuitionPending}>
-          {tuitionPending ? 'Looking up…' : 'Look up tuition'}
-        </button>
-        {tuitionError && <p role="alert">{tuitionError}</p>}
-      </form>
-      {tuition && (
-        <section aria-label="Tuition result" aria-live="polite">
-          <h3>
-            {tuition.student.fullName} ({tuition.student.studentId})
-          </h3>
-          <p>Tuition: {vnd.format(BigInt(tuition.invoice.amountVnd))}</p>
-          <p>Status: {tuition.invoice.status === 'PAID' ? 'Paid' : 'Unpaid'}</p>
-          {completedInvoiceId === tuition.invoice.invoiceId && (
-            <p role="status">Payment succeeded.</p>
-          )}
-          {tuition.invoice.status === 'UNPAID' && (
-            <PaymentPanel
-              key={tuition.invoice.invoiceId}
-              token={session.token}
-              invoiceId={tuition.invoice.invoiceId}
-              studentId={tuition.student.studentId}
-              onStatus={refreshPayment}
-              onSessionExpired={notifyExpired}
-            />
-          )}
-        </section>
-      )}
-      <section aria-label="Transaction history">
-        <h2>Transaction history</h2>
-        <button disabled={historyPending} onClick={() => void showHistory()}>
-          View transaction history
-        </button>
-        {history &&
-          (history.items.length ? (
-            <ul>
-              {history.items.map((entry) => (
-                <li key={entry.paymentId}>
-                  {vnd.format(BigInt(entry.amountVnd))} ·{' '}
-                  {new Date(entry.postedAt).toLocaleString()} · {entry.paymentId}
-                </li>
+
+      <div className="dashboard-grid">
+        <div className="workspace-primary">
+          <form onSubmit={submit} className="card lookup-form">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">Tuition lookup</h2>
+                <p className="card-subtitle">
+                  Query authoritative fee status by student MSSV (1–64 non-whitespace characters).
+                </p>
+              </div>
+            </div>
+
+            <div className="field">
+              <label htmlFor="student-id-input" className="field-label">
+                Student ID (MSSV)
+              </label>
+              <div className="lookup-row">
+                <div className="input-wrap">
+                  <span className="input-icon">
+                    <SearchIcon size={16} />
+                  </span>
+                  <input
+                    id="student-id-input"
+                    name="studentId"
+                    className={`input input--with-icon${studentIdInput ? ' input--with-action' : ''}`}
+                    value={studentIdInput}
+                    onChange={(event) => setStudentIdInput(event.target.value)}
+                    placeholder="e.g. DEMO001"
+                    maxLength={64}
+                    required
+                  />
+                  {studentIdInput && (
+                    <button
+                      type="button"
+                      className="input-action"
+                      aria-label="Clear student input"
+                      onClick={() => setStudentIdInput('')}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+
+                <button type="submit" className="btn btn--primary" disabled={tuitionPending}>
+                  {tuitionPending && <span className="spinner" aria-hidden="true" />}
+                  <span>{tuitionPending ? 'Looking up…' : 'Look up tuition'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="quick-fill">
+              <span className="quick-fill__label">Quick fill:</span>
+              {QUICK_FILL_STUDENTS.map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  className="quick-pill"
+                  onClick={() => setStudentIdInput(code)}
+                >
+                  {code}
+                </button>
               ))}
-            </ul>
-          ) : (
-            <p>No completed tuition payments.</p>
-          ))}
-        {history?.nextCursor && (
-          <button
-            disabled={historyPending}
-            onClick={() => void showHistory(history.nextCursor ?? undefined)}
-          >
-            Load more
-          </button>
-        )}
-        {historyError && <p role="alert">{historyError}</p>}
-      </section>
-    </>
+            </div>
+
+            {tuitionError && (
+              <p role="alert" className="alert alert--error">
+                {tuitionError}
+              </p>
+            )}
+          </form>
+
+          {tuition && (
+            <section aria-label="Tuition result" aria-live="polite" className="card tuition-card">
+              <div className="tuition-header">
+                <div>
+                  <span className="field-hint">Verified University Obligation</span>
+                  <h3 className="tuition-student-name">
+                    {tuition.student.fullName} ({tuition.student.studentId})
+                  </h3>
+                </div>
+                <p
+                  className={`tuition-status-pill ${
+                    tuition.invoice.status === 'PAID'
+                      ? 'tuition-status-pill--paid'
+                      : 'tuition-status-pill--unpaid'
+                  }`}
+                >
+                  Status: {tuition.invoice.status === 'PAID' ? 'Paid' : 'Unpaid'}
+                </p>
+              </div>
+
+              <div className="invoice-box">
+                <p className="tuition-amount">
+                  Tuition:{' '}
+                  <strong className="tuition-amount__value">
+                    {formatVnd(BigInt(tuition.invoice.amountVnd))}
+                  </strong>
+                </p>
+                <div className="invoice-meta">
+                  <span className="invoice-meta__label">Canonical Invoice ID</span>
+                  <div className="invoice-meta__id-row">
+                    <code className="code-pill">{tuition.invoice.invoiceId}</code>
+                    <CopyButton value={tuition.invoice.invoiceId} label="Copy invoice ID" />
+                  </div>
+                </div>
+              </div>
+
+              {tuition.invoice.status === 'UNPAID' && coverage && (
+                <div
+                  className={`coverage-strip ${
+                    coverage.canAfford ? 'coverage-strip--ok' : 'coverage-strip--short'
+                  }`}
+                >
+                  {coverage.canAfford ? (
+                    <>
+                      <span>Wallet covers full tuition amount.</span>
+                      <strong className="tabular">
+                        Est. remaining available: {formatVnd(coverage.remainingAfter)}
+                      </strong>
+                    </>
+                  ) : (
+                    <>
+                      <span>Insufficient available balance for full tuition payment.</span>
+                      <strong className="tabular">
+                        Shortfall: {formatVnd(coverage.shortfall)}
+                      </strong>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {completedInvoiceId === tuition.invoice.invoiceId && (
+                <p role="status" className="alert alert--success">
+                  Payment succeeded.
+                </p>
+              )}
+
+              {tuition.invoice.status === 'UNPAID' && (
+                <PaymentPanel
+                  key={tuition.invoice.invoiceId}
+                  token={session.token}
+                  invoiceId={tuition.invoice.invoiceId}
+                  studentId={tuition.student.studentId}
+                  onStatus={refreshPayment}
+                  onSessionExpired={notifyExpired}
+                />
+              )}
+            </section>
+          )}
+        </div>
+
+        <div className="workspace-secondary">
+          <section aria-label="Transaction history" className="card history-card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">Transaction history</h2>
+                <p className="card-subtitle">
+                  Consolidated payment, tuition, and student view with write-DB fallback.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                disabled={historyPending}
+                onClick={() => void showHistory()}
+              >
+                {historyPending && <span className="spinner" aria-hidden="true" />}
+                <span>View transaction history</span>
+              </button>
+            </div>
+
+            {history && (
+              <form className="history-filters" onSubmit={applyHistoryFilters}>
+                <input
+                  className="input"
+                  aria-label="Search payment history"
+                  placeholder="Search MSSV, name, or ID"
+                  value={historyQuery}
+                  onChange={(e) => setHistoryQuery(e.target.value)}
+                />
+                <input
+                  className="input mono"
+                  aria-label="Filter history by MSSV"
+                  placeholder="MSSV"
+                  value={historyMssv}
+                  onChange={(e) => setHistoryMssv(e.target.value)}
+                />
+                <select
+                  className="input"
+                  aria-label="Filter history by status"
+                  value={historyStatus}
+                  onChange={(e) => setHistoryStatus(e.target.value as '' | HistoryStatusFilter)}
+                >
+                  <option value="">All statuses</option>
+                  <option value="SUCCEEDED">Settled</option>
+                  <option value="PROCESSING">Processing</option>
+                  <option value="AWAITING_UNIVERSITY">Awaiting university</option>
+                  <option value="PENDING_OTP">Pending OTP</option>
+                  <option value="FAILED">Failed</option>
+                  <option value="EXPIRED">Expired</option>
+                </select>
+                <div className="history-filters__actions">
+                  <button
+                    type="submit"
+                    className="btn btn--secondary btn--sm"
+                    disabled={historyPending}
+                  >
+                    Filter
+                  </button>
+                  {(historyQuery || historyMssv || historyStatus) && (
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      disabled={historyPending}
+                      onClick={resetHistoryFilters}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </form>
+            )}
+
+            {!history && (
+              <div className="history-empty">
+                <p>Select View transaction history to inspect settled tuition debits.</p>
+              </div>
+            )}
+
+            {history &&
+              (history.items.length ? (
+                <>
+                  <div className="history-summary">
+                    <span>
+                      Showing <strong>{history.items.length}</strong>{' '}
+                      {history.items.length === 1 ? 'payment' : 'payments'}
+                    </span>
+                    <strong className="tabular">{formatVnd(totalLoadedVnd)}</strong>
+                  </div>
+                  <ul className="ledger-list">
+                    {history.items.map((entry) => {
+                      const badge = paymentBadge(entry.status);
+                      const hasRename =
+                        Boolean(entry.studentCurrentName) &&
+                        Boolean(entry.studentName) &&
+                        entry.studentCurrentName !== entry.studentName;
+                      const displayStudentName =
+                        entry.studentName ?? entry.studentCurrentName ?? null;
+                      return (
+                        <li key={entry.paymentId} className="ledger-item">
+                          <div className="ledger-item__top">
+                            <div className="ledger-item__left">
+                              <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+                              <time dateTime={entry.postedAt} className="ledger-item__date">
+                                {new Date(entry.postedAt).toLocaleString()}
+                              </time>
+                            </div>
+                            <strong className="ledger-item__amount">
+                              -{formatVnd(BigInt(entry.amountVnd))}
+                            </strong>
+                          </div>
+
+                          {(entry.mssv ||
+                            displayStudentName ||
+                            entry.tuitionStatus ||
+                            entry.receiptDeliveryStatus ||
+                            entry.enrichmentSource) && (
+                            <div className="ledger-consolidation">
+                              {entry.mssv && <span className="code-pill mono">{entry.mssv}</span>}
+                              {displayStudentName && <strong>{displayStudentName}</strong>}
+                              {hasRename && (
+                                <span className="ledger-rename-note">
+                                  Current profile: {entry.studentCurrentName}
+                                </span>
+                              )}
+                              {entry.faculty && <span>{entry.faculty}</span>}
+                              {entry.enrollmentStatus && (
+                                <StatusBadge tone="neutral">{entry.enrollmentStatus}</StatusBadge>
+                              )}
+                              {entry.tuitionStatus && (
+                                <StatusBadge
+                                  tone={entry.tuitionStatus === 'PAID' ? 'success' : 'info'}
+                                >
+                                  Tuition: {entry.tuitionStatus}
+                                </StatusBadge>
+                              )}
+                              {entry.receiptDeliveryStatus && (
+                                <StatusBadge tone="neutral">
+                                  Receipt: {entry.receiptDeliveryStatus}
+                                </StatusBadge>
+                              )}
+                              {entry.enrichmentSource && (
+                                <span className="code-pill">
+                                  {entry.enrichmentSource === 'CONSOLIDATED_MONGO'
+                                    ? 'Consolidated view'
+                                    : 'Write fallback'}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="ledger-item__meta">
+                            <div className="ledger-id-row">
+                              <span className="ledger-id-row__label">Payment</span>
+                              <div className="ledger-id-row__value">
+                                <code>{entry.paymentId}</code>
+                                <CopyButton value={entry.paymentId} label="Copy payment ID" />
+                              </div>
+                            </div>
+                            <div className="ledger-id-row">
+                              <span className="ledger-id-row__label">Invoice</span>
+                              <div className="ledger-id-row__value">
+                                <code>{entry.invoiceId}</code>
+                                <CopyButton value={entry.invoiceId} label="Copy invoice ID" />
+                              </div>
+                            </div>
+                            {entry.journalId && (
+                              <div className="ledger-id-row">
+                                <span className="ledger-id-row__label">Journal</span>
+                                <div className="ledger-id-row__value">
+                                  <code>{entry.journalId}</code>
+                                  <CopyButton value={entry.journalId} label="Copy journal ID" />
+                                </div>
+                              </div>
+                            )}
+                            <div className="ledger-timeline-toggle">
+                              <button
+                                type="button"
+                                className="btn btn--ghost btn--sm"
+                                disabled={timelinePendingId === entry.paymentId}
+                                onClick={() => void toggleTimeline(entry.paymentId)}
+                              >
+                                {expandedTimelineId === entry.paymentId
+                                  ? 'Hide timeline'
+                                  : 'View timeline'}
+                              </button>
+                            </div>
+                            {expandedTimelineId === entry.paymentId &&
+                              timelines[entry.paymentId] && (
+                                <ol
+                                  className="ledger-timeline"
+                                  aria-label={`Timeline for payment ${entry.paymentId}`}
+                                >
+                                  {(timelines[entry.paymentId].mssv ||
+                                    timelines[entry.paymentId].tuitionStatus ||
+                                    timelines[entry.paymentId].enrichmentSource) && (
+                                    <li className="ledger-timeline__summary">
+                                      {timelines[entry.paymentId].mssv && (
+                                        <span className="mono">
+                                          MSSV {timelines[entry.paymentId].mssv}
+                                        </span>
+                                      )}
+                                      {timelines[entry.paymentId].studentName && (
+                                        <span>
+                                          Beneficiary: {timelines[entry.paymentId].studentName}
+                                        </span>
+                                      )}
+                                      {timelines[entry.paymentId].faculty && (
+                                        <span>Faculty: {timelines[entry.paymentId].faculty}</span>
+                                      )}
+                                      {timelines[entry.paymentId].tuitionStatus && (
+                                        <span>
+                                          Tuition: {timelines[entry.paymentId].tuitionStatus}
+                                        </span>
+                                      )}
+                                      {timelines[entry.paymentId].enrichmentSource && (
+                                        <span>
+                                          Source: {timelines[entry.paymentId].enrichmentSource}
+                                        </span>
+                                      )}
+                                    </li>
+                                  )}
+                                  {timelines[entry.paymentId].steps.map((step, index) => (
+                                    <li
+                                      key={`${step.stepType}-${step.occurredAt}-${index}`}
+                                      className="ledger-timeline__step"
+                                    >
+                                      <div className="ledger-timeline__head">
+                                        <strong>{step.title}</strong>
+                                        <time dateTime={step.occurredAt}>
+                                          {new Date(step.occurredAt).toLocaleString()}
+                                        </time>
+                                      </div>
+                                      <p className="ledger-timeline__detail">{step.detail}</p>
+                                    </li>
+                                  ))}
+                                </ol>
+                              )}
+                            {expandedTimelineId === entry.paymentId && timelineError && (
+                              <p role="alert" className="alert alert--error">
+                                {timelineError}
+                              </p>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              ) : (
+                <div className="history-empty">
+                  <p>
+                    {historyQuery || historyMssv || historyStatus
+                      ? 'No matching tuition payments found.'
+                      : 'No completed tuition payments.'}
+                  </p>
+                </div>
+              ))}
+
+            {history?.nextCursor && (
+              <button
+                type="button"
+                className="btn btn--ghost btn--full"
+                disabled={historyPending}
+                onClick={() => void showHistory(history.nextCursor ?? undefined)}
+              >
+                Load more
+              </button>
+            )}
+
+            {historyError && (
+              <p role="alert" className="alert alert--error">
+                {historyError}
+              </p>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
   );
 }

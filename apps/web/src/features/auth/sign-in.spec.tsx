@@ -69,4 +69,18 @@ describe('<SignIn /> component', () => {
       });
     });
   });
+
+  it('toggles secret field visibility without disturbing form accessibility', async () => {
+    const user = userEvent.setup();
+    render(<SignIn onLogin={vi.fn()} />);
+
+    const passwordInput = screen.getByLabelText(/password/i);
+    expect(passwordInput).toHaveAttribute('type', 'password');
+
+    await user.click(screen.getByRole('button', { name: 'Show secret characters' }));
+    expect(passwordInput).toHaveAttribute('type', 'text');
+
+    await user.click(screen.getByRole('button', { name: 'Hide secret characters' }));
+    expect(passwordInput).toHaveAttribute('type', 'password');
+  });
 });
