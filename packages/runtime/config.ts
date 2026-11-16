@@ -77,6 +77,25 @@ const bankingSchema = workerServiceSchema
     EMAIL_RETRY_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(20).default(5),
     EMAIL_RETRY_15S_MS: z.coerce.number().int().positive().default(15_000),
     EMAIL_RETRY_60S_MS: z.coerce.number().int().positive().default(60_000),
+    SSE_ENABLED: z
+      .preprocess((value) => {
+        if (typeof value === 'boolean') return value;
+        if (typeof value === 'string') {
+          const normalized = value.trim().toLowerCase();
+          if (normalized === 'true' || normalized === '1') return true;
+          if (normalized === 'false' || normalized === '0') return false;
+        }
+        return value;
+      }, z.boolean())
+      .default(true),
+    SSE_HEARTBEAT_MS: z.coerce.number().int().min(1_000).max(120_000).default(15_000),
+    SSE_MAX_CONNECTIONS_PER_PAYER: z.coerce.number().int().min(1).max(50).default(8),
+    SSE_MAX_TOTAL_CONNECTIONS: z.coerce.number().int().min(10).max(50_000).default(2_000),
+    SSE_CATCHUP_LIMIT: z.coerce.number().int().min(1).max(200).default(50),
+    BANKING_INSTANCE_ID: z.preprocess(
+      (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+      z.string().trim().min(1).max(128).optional(),
+    ),
   })
   .superRefine((cfg, ctx) => {
     if (cfg.READ_MODEL_MODE !== 'write' && !cfg.MONGO_READ_URI) {

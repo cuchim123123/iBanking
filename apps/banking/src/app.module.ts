@@ -4,13 +4,14 @@ import { HealthController } from '@ibanking/runtime/health.controller';
 import { RuntimeModule } from '@ibanking/runtime/runtime.module';
 import { CustomersModule } from './customers/customers.module';
 import { DatabaseModule } from './database/database.module';
+import { EventsModule } from './events/events.module';
 import { TuitionHealthClient } from './health/tuition-health.client';
 import { TuitionHealthController } from './health/tuition-health.controller';
 import { PaymentsModule } from './payments/payments.module';
 import { TuitionLookupModule } from './tuition-lookup/tuition-lookup.module';
 
 @Module({
-  imports: [CustomersModule, TuitionLookupModule, PaymentsModule, DatabaseModule],
+  imports: [CustomersModule, TuitionLookupModule, PaymentsModule, EventsModule, DatabaseModule],
   controllers: [HealthController, TuitionHealthController],
   providers: [TuitionHealthClient],
 })

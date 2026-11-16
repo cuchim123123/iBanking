@@ -53,6 +53,11 @@ function makeConfig(mongoUri: string | undefined): BankingConfig {
     EMAIL_RETRY_MAX_ATTEMPTS: 5,
     EMAIL_RETRY_15S_MS: 15_000,
     EMAIL_RETRY_60S_MS: 60_000,
+    SSE_ENABLED: true,
+    SSE_HEARTBEAT_MS: 15_000,
+    SSE_MAX_CONNECTIONS_PER_PAYER: 8,
+    SSE_MAX_TOTAL_CONNECTIONS: 2_000,
+    SSE_CATCHUP_LIMIT: 50,
   };
 }
 
