@@ -1,7 +1,8 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { nextStatusPollDelayMs, PaymentPanel } from './payment-panel';
+import type { SsePaymentUpdatedPayload } from '@ibanking/contracts/sse';
+import { PaymentPanel } from './payment-panel';
 
 const paymentId = '33333333-3333-4333-8333-333333333333';
 const invoiceId = '11111111-1111-4111-8111-111111111111';
@@ -18,8 +19,8 @@ describe('<PaymentPanel /> component', () => {
     vi.restoreAllMocks();
   });
 
-  it('initiates payment after terms acceptance and updates status from PROCESSING to SUCCEEDED', async () => {
-    let statusPolls = 0;
+  it('initiates payment and transitions PROCESSING -> SUCCEEDED via SSE without HTTP polling', async () => {
+    let statusGetCalls = 0;
     const onStatus = vi.fn().mockResolvedValue(undefined);
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -40,24 +41,21 @@ describe('<PaymentPanel /> component', () => {
         return jsonResponse({ paymentId, status: 'PROCESSING' }, 202);
       }
       if (url === `/api/v1/payments/${paymentId}`) {
-        statusPolls++;
-        return jsonResponse(
-          statusPolls === 1
-            ? { status: 'PROCESSING', deliveryStatus: 'ACCEPTED_BY_SMTP' }
-            : {
-                status: 'SUCCEEDED',
-                deliveryStatus: 'ACCEPTED_BY_SMTP',
-                completedAt: '2026-11-15T12:01:00.000Z',
-              },
-          200,
-        );
+        statusGetCalls += 1;
+        return jsonResponse({ status: 'PROCESSING', deliveryStatus: 'ACCEPTED_BY_SMTP' }, 200);
       }
       throw new Error('Unexpected URL: ' + url);
     });
 
     const user = userEvent.setup();
-    render(
-      <PaymentPanel token="jwt-1" invoiceId={invoiceId} studentId="DEMO001" onStatus={onStatus} />,
+    const { rerender } = render(
+      <PaymentPanel
+        token="jwt-1"
+        invoiceId={invoiceId}
+        studentId="DEMO001"
+        onStatus={onStatus}
+        fallbackSync={false}
+      />,
     );
 
     await user.click(screen.getByRole('checkbox'));
@@ -68,6 +66,27 @@ describe('<PaymentPanel /> component', () => {
       'Check your email for the verification code.',
     );
 
+    // Live delivery update arrives over SSE without polling.
+    const deliveryEvent: SsePaymentUpdatedPayload = {
+      paymentId,
+      invoiceId,
+      status: 'PENDING_OTP',
+      deliveryStatus: 'ACCEPTED_BY_SMTP',
+      amountVnd: '800000',
+      payerSeq: '10',
+    };
+    rerender(
+      <PaymentPanel
+        token="jwt-1"
+        invoiceId={invoiceId}
+        studentId="DEMO001"
+        onStatus={onStatus}
+        ssePaymentUpdate={deliveryEvent}
+        fallbackSync={false}
+      />,
+    );
+    expect(await screen.findByText('SMTP Delivered')).toBeInTheDocument();
+
     await user.type(screen.getByLabelText(/verification code/i), '654321');
     await user.click(screen.getByRole('button', { name: 'Verify code' }));
 
@@ -75,16 +94,35 @@ describe('<PaymentPanel /> component', () => {
       expect(onStatus).toHaveBeenCalledWith('PROCESSING');
     });
     expect(await screen.findByText(/settling asynchronously with University/i)).toBeInTheDocument();
+    expect(statusGetCalls).toBe(1);
 
-    await waitFor(
-      () => {
-        expect(onStatus).toHaveBeenCalledWith('SUCCEEDED');
-      },
-      { timeout: 3000 },
+    const settledEvent: SsePaymentUpdatedPayload = {
+      paymentId,
+      invoiceId,
+      status: 'SUCCEEDED',
+      deliveryStatus: 'ACCEPTED_BY_SMTP',
+      amountVnd: '800000',
+      payerSeq: '12',
+      completedAt: '2026-11-15T12:01:00.000Z',
+    };
+    rerender(
+      <PaymentPanel
+        token="jwt-1"
+        invoiceId={invoiceId}
+        studentId="DEMO001"
+        onStatus={onStatus}
+        ssePaymentUpdate={settledEvent}
+        fallbackSync={false}
+      />,
     );
+
+    await waitFor(() => {
+      expect(onStatus).toHaveBeenCalledWith('SUCCEEDED');
+    });
     expect(screen.getByRole('status')).toHaveTextContent(
       'Payment completed successfully. Receipt has been queued for email delivery.',
     );
+    expect(statusGetCalls).toBe(1);
   });
 
   it('refreshes status and reveals Start a fresh attempt when OTP verification reports OTP_EXPIRED', async () => {
@@ -165,9 +203,65 @@ describe('<PaymentPanel /> component', () => {
     expect(await screen.findByText(/Expires in 03:0[45]/)).toBeInTheDocument();
   });
 
-  it('polls quickly at first before backing off to 1500ms while waiting on settlement', () => {
-    expect([0, 1, 2, 3].map(nextStatusPollDelayMs)).toEqual([250, 250, 250, 250]);
-    expect([4, 5, 6, 7].map(nextStatusPollDelayMs)).toEqual([500, 500, 500, 500]);
-    expect([8, 9, 20].map(nextStatusPollDelayMs)).toEqual([1500, 1500, 1500]);
+  it('falls back to bounded HTTP reconciliation only while fallbackSync is active during SSE/Kafka outage', async () => {
+    let statusCalls = 0;
+    const onStatus = vi.fn().mockResolvedValue(undefined);
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/v1/payments') {
+        return jsonResponse(
+          {
+            paymentId,
+            status: 'PENDING_OTP',
+            amountVnd: '800000',
+            otpExpiresAt: '2026-11-15T12:00:00.000Z',
+            deliveryStatus: 'ACCEPTED_BY_SMTP',
+          },
+          201,
+        );
+      }
+      if (url === `/api/v1/payments/${paymentId}/verify-otp`) {
+        return jsonResponse({ paymentId, status: 'PROCESSING' }, 202);
+      }
+      if (url === `/api/v1/payments/${paymentId}`) {
+        statusCalls += 1;
+        return jsonResponse(
+          statusCalls === 1
+            ? { status: 'PROCESSING', deliveryStatus: 'ACCEPTED_BY_SMTP' }
+            : {
+                status: 'SUCCEEDED',
+                deliveryStatus: 'ACCEPTED_BY_SMTP',
+                completedAt: '2026-11-15T12:01:00.000Z',
+              },
+          200,
+        );
+      }
+      throw new Error('Unexpected URL: ' + url);
+    });
+
+    const user = userEvent.setup();
+    render(
+      <PaymentPanel
+        token="jwt-1"
+        invoiceId={invoiceId}
+        studentId="DEMO001"
+        onStatus={onStatus}
+        fallbackSync={true}
+      />,
+    );
+
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: 'Email verification code' }));
+    await user.type(await screen.findByLabelText(/verification code/i), '654321');
+    await user.click(screen.getByRole('button', { name: 'Verify code' }));
+
+    await waitFor(
+      () => {
+        expect(onStatus).toHaveBeenCalledWith('SUCCEEDED');
+      },
+      { timeout: 3000 },
+    );
+    expect(statusCalls).toBe(2);
   });
 });

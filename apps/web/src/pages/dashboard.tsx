@@ -1,4 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
+import type { SsePaymentUpdatedPayload } from '@ibanking/contracts/sse';
+import type { PaymentTimelineResponse } from '@ibanking/contracts/events';
 import {
   describeError,
   getWallet,
@@ -9,13 +11,13 @@ import {
   type HistoryStatusFilter,
 } from '../api/banking';
 import { paymentTimeline } from '../api/banking-timeline';
-import type { PaymentTimelineResponse } from '@ibanking/contracts/events';
 import { CopyButton } from '../components/copy-button';
 import { LogOutIcon, SearchIcon } from '../components/icons';
 import { StatusBadge, type BadgeTone } from '../components/status-badge';
 import { WalletCards } from '../components/wallet-cards';
 import type { Session } from '../features/auth/sign-in';
 import { PaymentPanel } from '../features/payments/payment-panel';
+import { useBankingEvents, type RealtimeStreamMode } from '../hooks/use-banking-events';
 import { usePaymentHistory } from '../hooks/use-payment-history';
 import { useTuitionLookup } from '../hooks/use-tuition-lookup';
 import { avatarInitials, evaluateTuitionCoverage, formatVnd } from '../lib/format';
@@ -39,6 +41,21 @@ function paymentBadge(status?: HistoryEntry['status']): { tone: BadgeTone; label
   }
 }
 
+function streamStatusBadge(mode: RealtimeStreamMode): {
+  tone: BadgeTone;
+  pulse: boolean;
+  label: string;
+} {
+  switch (mode) {
+    case 'live':
+      return { tone: 'success', pulse: true, label: 'Live updates' };
+    case 'connecting':
+      return { tone: 'info', pulse: false, label: 'Connecting stream' };
+    case 'fallback':
+      return { tone: 'warning', pulse: false, label: 'Fallback sync' };
+  }
+}
+
 export function Dashboard({
   session,
   onLogout,
@@ -56,6 +73,7 @@ export function Dashboard({
   const [expandedTimelineId, setExpandedTimelineId] = useState<string | null>(null);
   const [timelinePendingId, setTimelinePendingId] = useState<string | null>(null);
   const [timelineError, setTimelineError] = useState('');
+  const syncedSucceededInvoicesRef = useRef<Set<string>>(new Set());
   const notifyExpired = () => onLogout('Your session has expired. Please sign in again.');
 
   const {
@@ -73,6 +91,31 @@ export function Dashboard({
     error: historyError,
     load: loadHistory,
   } = usePaymentHistory(session.token, notifyExpired);
+
+  const { streamMode, paymentUpdatesById } = useBankingEvents({
+    token: session.token,
+    onSessionExpired: (message) => onLogout(message),
+    onBalanceUpdated: (payload) => {
+      setBalance({
+        postedBalanceVnd: payload.postedBalanceVnd,
+        availableBalanceVnd: payload.availableBalanceVnd,
+      });
+    },
+    onPaymentUpdated: (payload) => {
+      if (payload.status !== 'SUCCEEDED') return;
+      if (syncedSucceededInvoicesRef.current.has(payload.invoiceId)) return;
+      syncedSucceededInvoicesRef.current.add(payload.invoiceId);
+      if (
+        tuition?.invoice.invoiceId === payload.invoiceId &&
+        completedInvoiceId !== payload.invoiceId
+      ) {
+        void refreshPaidTuition().catch(() => undefined);
+      }
+      if (history !== null || tuition?.invoice.invoiceId === payload.invoiceId) {
+        void loadHistory(buildHistoryFilters());
+      }
+    },
+  });
 
   function buildHistoryFilters(cursor?: string): HistoryFilterParams {
     const q = historyQuery.trim();
@@ -131,14 +174,29 @@ export function Dashboard({
 
   async function refreshPayment(status: Awaited<ReturnType<typeof paymentStatus>>['status']) {
     try {
-      setBalance(await getWallet(session.token));
+      if (streamMode !== 'live') {
+        setBalance(await getWallet(session.token));
+      }
       if (status !== 'SUCCEEDED') return;
+      const invoiceId = tuition?.invoice.invoiceId;
+      if (invoiceId && syncedSucceededInvoicesRef.current.has(invoiceId)) return;
+      if (invoiceId) {
+        syncedSucceededInvoicesRef.current.add(invoiceId);
+      }
       await refreshPaidTuition();
       await showHistory();
     } catch (failure) {
       if (isUnauthorizedError(failure)) notifyExpired();
     }
   }
+
+  const activeInvoiceUpdate: SsePaymentUpdatedPayload | null = tuition
+    ? (Object.values(paymentUpdatesById)
+        .filter((item) => item.invoiceId === tuition.invoice.invoiceId)
+        .sort((a, b) => Number(BigInt(b.payerSeq) - BigInt(a.payerSeq)))[0] ?? null)
+    : null;
+
+  const streamBadge = streamStatusBadge(streamMode);
 
   const coverage = tuition
     ? evaluateTuitionCoverage(balance.availableBalanceVnd, tuition.invoice.amountVnd)
@@ -167,6 +225,9 @@ export function Dashboard({
 
           <div className="account-actions">
             <StatusBadge tone="success">Authenticated</StatusBadge>
+            <StatusBadge tone={streamBadge.tone} pulse={streamBadge.pulse}>
+              {streamBadge.label}
+            </StatusBadge>
             <button type="button" className="btn btn--ghost" onClick={() => onLogout()}>
               <LogOutIcon size={15} />
               <span>Sign out</span>
@@ -325,6 +386,8 @@ export function Dashboard({
                   studentId={tuition.student.studentId}
                   onStatus={refreshPayment}
                   onSessionExpired={notifyExpired}
+                  ssePaymentUpdate={activeInvoiceUpdate}
+                  fallbackSync={streamMode === 'fallback'}
                 />
               )}
             </section>

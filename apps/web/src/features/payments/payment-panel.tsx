@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { SsePaymentUpdatedPayload } from '@ibanking/contracts/sse';
 import { PAYMENT_TERMS } from '@ibanking/contracts/payment-terms';
 import {
   describeError,
@@ -16,11 +17,7 @@ import { useCountdown } from '../../hooks/use-countdown';
 
 type PaymentStatusSnapshot = Awaited<ReturnType<typeof paymentStatus>>;
 
-export function nextStatusPollDelayMs(attempt: number): number {
-  if (attempt < 4) return 250;
-  if (attempt < 8) return 500;
-  return 1500;
-}
+const FALLBACK_SYNC_INTERVAL_MS = 1_500;
 
 function statusMessage(current: PaymentStatusSnapshot): string {
   switch (current.status) {
@@ -73,12 +70,16 @@ export function PaymentPanel({
   studentId,
   onStatus,
   onSessionExpired,
+  ssePaymentUpdate = null,
+  fallbackSync = false,
 }: {
   token: string;
   invoiceId: string;
   studentId: string;
   onStatus(status: PaymentStatusSnapshot['status']): Promise<void>;
   onSessionExpired?(): void;
+  ssePaymentUpdate?: SsePaymentUpdatedPayload | null;
+  fallbackSync?: boolean;
 }) {
   const [attempt, setAttempt] = useState<Awaited<ReturnType<typeof initiatePayment>> | null>(null);
   const [status, setStatus] = useState<PaymentStatusSnapshot | null>(null);
@@ -90,6 +91,7 @@ export function PaymentPanel({
   const onStatusRef = useRef(onStatus);
   const onSessionExpiredRef = useRef(onSessionExpired);
   const lastReportedStatusRef = useRef<PaymentStatusSnapshot['status'] | null>(null);
+  const dismissedPaymentIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     onStatusRef.current = onStatus;
@@ -125,7 +127,11 @@ export function PaymentPanel({
 
   async function applySnapshot(current: PaymentStatusSnapshot, notifyParent: boolean) {
     setStatus(current);
-    setMessage(statusMessage(current));
+    setMessage(
+      current.status === 'PENDING_OTP'
+        ? 'Check your email for the verification code.'
+        : statusMessage(current),
+    );
     if (notifyParent || lastReportedStatusRef.current !== current.status) {
       lastReportedStatusRef.current = current.status;
       await onStatusRef.current(current.status);
@@ -159,32 +165,81 @@ export function PaymentPanel({
   }
 
   useEffect(() => {
-    if (!attempt || status?.status !== 'PROCESSING') return;
+    if (!ssePaymentUpdate || ssePaymentUpdate.invoiceId !== invoiceId) {
+      return;
+    }
+    if (dismissedPaymentIdsRef.current.has(ssePaymentUpdate.paymentId)) {
+      return;
+    }
+
+    if (!attempt) {
+      if (ssePaymentUpdate.status !== 'PENDING_OTP' && ssePaymentUpdate.status !== 'PROCESSING') {
+        return;
+      }
+      setAttempt({
+        paymentId: ssePaymentUpdate.paymentId,
+        status: 'PENDING_OTP',
+        otpExpiresAt: ssePaymentUpdate.otpExpiresAt ?? new Date().toISOString(),
+      });
+    } else if (attempt.paymentId !== ssePaymentUpdate.paymentId) {
+      return;
+    }
+
+    const nextSnapshot: PaymentStatusSnapshot = {
+      status: ssePaymentUpdate.status,
+      deliveryStatus: ssePaymentUpdate.deliveryStatus,
+      ...(ssePaymentUpdate.failureCode ? { failureCode: ssePaymentUpdate.failureCode } : {}),
+      ...(ssePaymentUpdate.completedAt ? { completedAt: ssePaymentUpdate.completedAt } : {}),
+    };
+    setStatus(nextSnapshot);
+    setMessage(
+      nextSnapshot.status === 'PENDING_OTP'
+        ? 'Check your email for the verification code.'
+        : statusMessage(nextSnapshot),
+    );
+    if (lastReportedStatusRef.current !== nextSnapshot.status) {
+      lastReportedStatusRef.current = nextSnapshot.status;
+      void onStatusRef.current(nextSnapshot.status);
+    }
+  }, [attempt, invoiceId, ssePaymentUpdate]);
+
+  useEffect(() => {
+    const paymentId = attempt?.paymentId;
+    const needsFallbackSync =
+      fallbackSync &&
+      Boolean(paymentId) &&
+      (status?.status === 'PROCESSING' ||
+        (status?.status === 'PENDING_OTP' && status.deliveryStatus === 'REQUESTED'));
+    if (!paymentId || !needsFallbackSync) return;
 
     let cancelled = false;
-    let attemptIndex = 0;
     let timerId: ReturnType<typeof setTimeout> | undefined;
-    const paymentId = attempt.paymentId;
 
     const scheduleNext = () => {
       if (!cancelled) {
-        const delayMs = nextStatusPollDelayMs(attemptIndex++);
-        timerId = setTimeout(() => void poll(), delayMs);
+        timerId = setTimeout(() => void reconcile(), FALLBACK_SYNC_INTERVAL_MS);
       }
     };
 
-    const poll = async () => {
+    const reconcile = async () => {
       try {
         const current = await paymentStatus(token, paymentId);
         if (cancelled) return;
         const previous = lastReportedStatusRef.current;
         setStatus(current);
-        setMessage(statusMessage(current));
+        setMessage(
+          current.status === 'PENDING_OTP'
+            ? 'Check your email for the verification code.'
+            : statusMessage(current),
+        );
         if (previous !== current.status) {
           lastReportedStatusRef.current = current.status;
           await onStatusRef.current(current.status);
         }
-        if (current.status === 'PROCESSING') {
+        if (
+          current.status === 'PROCESSING' ||
+          (current.status === 'PENDING_OTP' && current.deliveryStatus === 'REQUESTED')
+        ) {
           scheduleNext();
         }
       } catch (failure) {
@@ -193,7 +248,6 @@ export function PaymentPanel({
           onSessionExpiredRef.current?.();
           return;
         }
-        // Transient network glitch during polling; schedule serialized retry.
         scheduleNext();
       }
     };
@@ -204,7 +258,7 @@ export function PaymentPanel({
       cancelled = true;
       if (timerId !== undefined) clearTimeout(timerId);
     };
-  }, [attempt, status?.status, token]);
+  }, [attempt?.paymentId, fallbackSync, status?.status, status?.deliveryStatus, token]);
 
   const awaiting = !status || status.status === 'PENDING_OTP';
   const isSettling = status?.status === 'PROCESSING';
@@ -220,6 +274,9 @@ export function PaymentPanel({
   const delivery = status ? deliveryBadge(status.deliveryStatus) : null;
 
   function resetAttempt() {
+    if (attempt) {
+      dismissedPaymentIdsRef.current.add(attempt.paymentId);
+    }
     setAttempt(null);
     setStatus(null);
     setMessage('');

@@ -34,6 +34,11 @@ export default defineConfig(({ isPreview }) => {
     preview: {
       proxy: {
         '/health': config.BANKING_BASE_URL,
+        '/api/v1/events/stream': {
+          target: config.BANKING_BASE_URL,
+          timeout: 0,
+          proxyTimeout: 0,
+        },
         '/api': config.BANKING_BASE_URL,
         ...(config.TUITION_BASE_URL
           ? {

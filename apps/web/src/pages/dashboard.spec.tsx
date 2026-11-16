@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../features/auth/sign-in';
 import { Dashboard } from './dashboard';
 
+const payerId = '22222222-2222-4222-8222-222222222222';
 const invoiceId = 'fbf6a0bf-33ad-460a-938a-f348ae5f56f5';
 const paymentId = '33333333-3333-4333-8333-333333333333';
 
@@ -22,14 +23,45 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
+function createMockSseResponse(
+  signal?: AbortSignal | null,
+  onReady?: (push: (chunk: string) => void) => void,
+) {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(
+        encoder.encode(
+          `id: 1\nevent: stream.ready\ndata: {"payerId":"${payerId}","lastEventId":"1","mode":"kafka","connectedAt":"2026-11-15T10:00:00.000Z"}\n\n`,
+        ),
+      );
+      onReady?.((chunk) => controller.enqueue(encoder.encode(chunk)));
+      signal?.addEventListener('abort', () => {
+        try {
+          controller.close();
+        } catch {
+          // Stream already closed.
+        }
+      });
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { 'content-type': 'text/event-stream' },
+  });
+}
+
 describe('<Dashboard /> component', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
   it('rejects whitespace-only student IDs before issuing HTTP requests and loads valid tuition + history', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
+      if (url === '/api/v1/events/stream') {
+        return createMockSseResponse(init?.signal);
+      }
       if (url === '/api/v1/students/DEMO001/tuition') {
         return jsonResponse({
           student: { studentId: 'DEMO001', fullName: 'Demo Student' },
@@ -83,7 +115,9 @@ describe('<Dashboard /> component', () => {
     await user.click(screen.getByRole('button', { name: 'Look up tuition' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Enter a valid student ID.');
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(
+      fetchMock.mock.calls.filter(([input]) => String(input) !== '/api/v1/events/stream'),
+    ).toHaveLength(0);
 
     await user.clear(studentInput);
     await user.type(studentInput, 'DEMO001');
@@ -102,8 +136,11 @@ describe('<Dashboard /> component', () => {
   });
 
   it('renders consolidated MongoDB history fields, rename immutability indicator, and query filters', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
+      if (url === '/api/v1/events/stream') {
+        return createMockSseResponse(init?.signal);
+      }
       if (url === '/api/v1/payments') {
         return jsonResponse({
           items: [
@@ -155,6 +192,12 @@ describe('<Dashboard /> component', () => {
   });
 
   it('triggers onLogout when Sign out is clicked', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input) === '/api/v1/events/stream') {
+        return createMockSseResponse(init?.signal);
+      }
+      throw new Error('Unexpected URL: ' + String(input));
+    });
     const onLogout = vi.fn();
     const user = userEvent.setup();
 
@@ -172,12 +215,19 @@ describe('<Dashboard /> component', () => {
       ],
     };
 
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      jsonResponse({
-        student: { studentId: 'DEMO001', fullName: 'Demo Student' },
-        invoice: { invoiceId, amountVnd: '800000', status: 'UNPAID' },
-      }),
-    );
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/v1/events/stream') {
+        return createMockSseResponse(init?.signal);
+      }
+      if (url === '/api/v1/students/DEMO001/tuition') {
+        return jsonResponse({
+          student: { studentId: 'DEMO001', fullName: 'Demo Student' },
+          invoice: { invoiceId, amountVnd: '800000', status: 'UNPAID' },
+        });
+      }
+      throw new Error('Unexpected URL: ' + url);
+    });
 
     const user = userEvent.setup();
     render(<Dashboard session={heldSession} onLogout={vi.fn()} />);
@@ -190,5 +240,31 @@ describe('<Dashboard /> component', () => {
     await user.click(screen.getByRole('button', { name: 'Look up tuition' }));
     expect(await screen.findByText(/Insufficient available balance/i)).toBeInTheDocument();
     expect(screen.getByText(/Shortfall:/)).toHaveTextContent(/600\.000/);
+  });
+
+  it('updates wallet balances live via SSE balance.updated events without polling /wallet', async () => {
+    let pushSse: ((chunk: string) => void) | undefined;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/v1/events/stream') {
+        return createMockSseResponse(init?.signal, (push) => {
+          pushSse = push;
+        });
+      }
+      throw new Error('Unexpected URL: ' + url);
+    });
+
+    render(<Dashboard session={baseSession} onLogout={vi.fn()} />);
+
+    expect(await screen.findByText('Live updates')).toBeInTheDocument();
+    expect(screen.getByText(/Available balance:/)).toHaveTextContent(/1\.000\.000/);
+
+    pushSse?.(
+      'id: 9\nevent: balance.updated\ndata: {"postedBalanceVnd":"5000000","availableBalanceVnd":"4200000","payerSeq":"9","updatedAt":"2026-11-15T10:05:00.000Z"}\n\n',
+    );
+
+    expect(await screen.findByText(/Posted balance:/)).toHaveTextContent(/5\.000\.000/);
+    expect(screen.getByText(/Available balance:/)).toHaveTextContent(/4\.200\.000/);
+    expect(fetchMock.mock.calls.some(([u]) => String(u) === '/api/v1/wallet')).toBe(false);
   });
 });
