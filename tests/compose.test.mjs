@@ -1204,3 +1204,77 @@ test('Kafka poison pills route to projector and email DLQs without blocking subs
     25_000,
   );
 });
+
+test('Debezium captures heartbeat table in filtered publication and advances replication slot LSN on uncaptured WAL', async () => {
+  const pubTables = sql(
+    'banking-db',
+    "SELECT string_agg(tablename, ',' ORDER BY tablename) FROM pg_publication_tables WHERE pubname = 'debezium_outbox_pub'",
+  );
+  assert.equal(pubTables, 'debezium_heartbeat,outbox_events');
+
+  const slotActive = sql(
+    'banking-db',
+    "SELECT active::text || '|' || plugin FROM pg_replication_slots WHERE slot_name = 'debezium_outbox_slot'",
+  );
+  assert.equal(slotActive, 'true|pgoutput');
+
+  const outboxCountBefore = Number(sql('banking-db', 'SELECT COUNT(*) FROM outbox_events'));
+  const heartbeatBefore = sql(
+    'banking-db',
+    'SELECT extract(epoch from last_heartbeat)::text FROM public.debezium_heartbeat WHERE id = 1',
+  );
+
+  // Generate WAL activity exclusively in an uncaptured table (customers), without touching outbox_events.
+  const targetWalLsn = sql(
+    'banking-db',
+    "WITH touched AS (UPDATE customers SET phone = phone WHERE username = 'demo') SELECT pg_current_wal_lsn()::text;",
+  );
+
+  // Wait across Kafka Connect's offset flush window for Debezium's 10s heartbeat WAL event to advance confirmed_flush_lsn past targetWalLsn.
+  await eventually(
+    async () => {
+      const check = sql(
+        'banking-db',
+        `SELECT (pg_wal_lsn_diff(confirmed_flush_lsn, '${targetWalLsn}') >= 0)::text || '|' || extract(epoch from h.last_heartbeat)::text
+         FROM pg_replication_slots s
+         CROSS JOIN public.debezium_heartbeat h
+         WHERE s.slot_name = 'debezium_outbox_slot' AND h.id = 1`,
+      );
+      const [advanced, heartbeatAfter] = check.split('|');
+      return advanced === 'true' && Number(heartbeatAfter) > Number(heartbeatBefore);
+    },
+    `Expected debezium_outbox_slot.confirmed_flush_lsn to advance past ${targetWalLsn} via heartbeat`,
+    80_000,
+  );
+
+  const outboxCountAfter = Number(sql('banking-db', 'SELECT COUNT(*) FROM outbox_events'));
+  assert.equal(
+    outboxCountAfter,
+    outboxCountBefore,
+    'LSN advancement test must not rely on outbox_events writes',
+  );
+
+  const statusRes = await request(
+    'debezium-connect',
+    '/connectors/banking-outbox-connector/status',
+  );
+  assert.equal(statusRes.status, 200);
+  const status = await statusRes.json();
+  assert.equal(status.connector.state, 'RUNNING');
+  assert.equal(status.tasks[0]?.state, 'RUNNING');
+
+  const rawTopicCheck = compose(
+    'exec',
+    '-T',
+    'kafka',
+    '/opt/kafka/bin/kafka-topics.sh',
+    '--bootstrap-server',
+    'kafka:9092',
+    '--list',
+  ).split(/\r?\n/);
+  assert.ok(rawTopicCheck.includes('__debezium-heartbeat.ibanking'));
+  assert.ok(
+    !rawTopicCheck.includes('ibanking.public.debezium_heartbeat'),
+    'Raw heartbeat table records must be dropped by Filter SMT rather than creating an extra topic',
+  );
+});

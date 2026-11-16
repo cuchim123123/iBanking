@@ -297,20 +297,20 @@ f:/Desktop/iBanking/
 
 All static, unit, integration, fault-injection, and browser E2E suites:
 
-| Command                  | Scope                                                                                                            | Latest Verified Result                                       |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `pnpm format:check`      | Prettier style check across `*.{ts,tsx,json,md}`                                                                 | Passed                                                       |
-| `pnpm lint`              | ESLint across all workspaces                                                                                     | Passed (`0` errors)                                          |
-| `pnpm diagrams:validate` | SQL migration parity, MongoDB model parity & ERD SVG port geometry across all **13** previews                    | Passed                                                       |
-| `pnpm typecheck`         | TypeScript strict typecheck across services & web                                                                | Passed (`0` errors)                                          |
-| `pnpm build`             | Prisma client generation + isolated `tsc -b` builds + Vite bundle                                                | Passed                                                       |
-| `pnpm test:unit`         | Vitest unit, architecture fitness, SSE & RTL UI specs                                                            | **88** files / **282** tests passed                          |
-| `pnpm test:legacy`       | Node test runner domain & config specs                                                                           | **15/15** passed                                             |
-| `pnpm test:integration`  | Live 18-container Compose stack (gateway split, Banking CDC, MongoDB `rs0`, Kafbat UI, `write-fallback`, DLQs)   | **14/14** passed                                             |
-| `pnpm test:sse`          | Live Nginx + Kafka SSE push, isolation, concurrent multi-tab, multi-instance, catchup, fault & latency benchmark | **7/7** passed (`28.09ms` min, `33.81ms` avg, `46.05ms` p95) |
-| `pnpm test:settlement`   | Disposable fault harness concurrency & race tests (`ibanking-phase7`)                                            | **18/18** passed                                             |
-| `pnpm test:operations`   | Disposable fault harness crash/callback recovery tests                                                           | **4/4** passed                                               |
-| `pnpm test:e2e`          | Headless Playwright full payment, timeline, zero-polling & live cross-tab SSE flow                               | **1/1** passed                                               |
+| Command                  | Scope                                                                                                              | Latest Verified Result                                       |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
+| `pnpm format:check`      | Prettier style check across `*.{ts,tsx,json,md}`                                                                   | Passed                                                       |
+| `pnpm lint`              | ESLint across all workspaces                                                                                       | Passed (`0` errors)                                          |
+| `pnpm diagrams:validate` | SQL migration parity, MongoDB model parity & ERD SVG port geometry across all **13** previews                      | Passed                                                       |
+| `pnpm typecheck`         | TypeScript strict typecheck across services & web                                                                  | Passed (`0` errors)                                          |
+| `pnpm build`             | Prisma client generation + isolated `tsc -b` builds + Vite bundle                                                  | Passed                                                       |
+| `pnpm test:unit`         | Vitest unit, architecture fitness, SSE & RTL UI specs                                                              | **89** files / **284** tests passed                          |
+| `pnpm test:legacy`       | Node test runner domain & config specs                                                                             | **15/15** passed                                             |
+| `pnpm test:integration`  | Live 18-container Compose stack (gateway split, Banking CDC & heartbeat LSN, MongoDB `rs0`, `write-fallback`, DLQ) | **15/15** passed                                             |
+| `pnpm test:sse`          | Live Nginx + Kafka SSE push, isolation, concurrent multi-tab, multi-instance, catchup, fault & latency benchmark   | **7/7** passed (`28.09ms` min, `33.81ms` avg, `46.05ms` p95) |
+| `pnpm test:settlement`   | Disposable fault harness concurrency & race tests (`ibanking-phase7`)                                              | **18/18** passed                                             |
+| `pnpm test:operations`   | Disposable fault harness crash/callback recovery tests                                                             | **4/4** passed                                               |
+| `pnpm test:e2e`          | Headless Playwright full payment, timeline, zero-polling & live cross-tab SSE flow                                 | **1/1** passed                                               |
 
 > Live Compose suites (`test:integration`, `test:settlement`, `test:operations`, `test:e2e`) require a running Docker Engine and `pnpm seed:local` (note: `test:settlement` and `test:operations` manage their own disposable `ibanking-phase7` Compose project).
 

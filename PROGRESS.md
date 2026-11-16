@@ -728,4 +728,19 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
   - Updated [`tools/diagrams/generate.mjs`](tools/diagrams/generate.mjs) to prune removed entries from `manifest.json` on full builds and [`tools/diagrams/validate.mjs`](tools/diagrams/validate.mjs) to validate all `*use-case*.puml` files.
 - **Verification**:
   - `pnpm diagrams:build`, `pnpm diagrams:validate`, `pnpm format:check`, `pnpm lint`, and `pnpm test:unit` executed after final changes.
-- **Next Action**: Ready for review and commit.
+- **Next Action**: Completed Debezium heartbeat & replication slot LSN fix below.
+
+### 2026-11-17 — Debezium Heartbeat Publication Capture & Replication Slot LSN Fix
+
+- **Root Cause Identified**:
+  - Live inspection of `banking-db` (`pg_replication_slots`, `pg_publication_tables`, `public.debezium_heartbeat`) and `debezium-connect` showed `confirmed_flush_lsn` and `restart_lsn` stayed frozen (`~797–814 KB` WAL lag) even while `heartbeat.action.query` ran every 10s (`public.debezium_heartbeat` updated) and synthetic records were written to `__debezium-heartbeat.ibanking`.
+  - Because `publication.autocreate.mode` is `"filtered"` and `table.include.list` omitted `public.debezium_heartbeat`, `debezium_outbox_pub` excluded `public.debezium_heartbeat`, so `pgoutput` discarded `heartbeat.action.query` WAL changes instead of streaming them to advance Debezium's LSN.
+- **Fix Implemented ([`debezium/banking-outbox-connector.json`](debezium/banking-outbox-connector.json))**:
+  - Updated `"table.include.list"` to `"public.outbox_events,public.debezium_heartbeat"`, causing Debezium to register both tables in `debezium_outbox_pub`.
+  - Scoped `"transforms.outbox"` (`EventRouter`) via `TopicNameMatches` predicate `isOutbox` (`^ibanking\.public\.outbox_events$`) so outbox routing runs strictly on `outbox_events`.
+  - Added `"transforms.dropHeartbeat"` (`org.apache.kafka.connect.transforms.Filter`) with `TopicNameMatches` predicate `isHeartbeat` (`^ibanking\.public\.debezium_heartbeat$`) to drop raw heartbeat table records before Kafka topic creation (`KAFKA_AUTO_CREATE_TOPICS_ENABLE=false`), preserving clean `__debezium-heartbeat.ibanking` emission and slot LSN progression.
+- **Tests & Verification**:
+  - Added [`tests/debezium-connector.spec.ts`](tests/debezium-connector.spec.ts) verifying filtered publication capture and SMT predicate scoping.
+  - Added live LSN-advancement test in [`tests/compose.test.mjs`](tests/compose.test.mjs) proving `debezium_outbox_pub` includes `debezium_heartbeat,outbox_events`, `debezium_outbox_slot` advances `confirmed_flush_lsn` past WAL writes on uncaptured `customers` without `outbox_events` inserts, and no raw `ibanking.public.debezium_heartbeat` topic is created.
+  - Verified `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test:unit` (**89** files / **284** tests), `pnpm test:integration` (**15/15**), `pnpm test:sse` (**7/7**), and `pnpm test:e2e` (**1/1**).
+- **Next Action**: Committed and pushed cleanly.
