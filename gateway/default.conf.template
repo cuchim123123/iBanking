@@ -1,5 +1,5 @@
 # Nginx Edge API Gateway Configuration for iBanking
-# Routes North-South client traffic, handles request correlation, and isolates B2B University partner network.
+# Routes North-South client traffic, handles request correlation, and isolates internal bounded contexts.
 
 log_format tracing '$remote_addr - $remote_user [$time_local] '
                    '"$request" $status $body_bytes_sent '
@@ -35,7 +35,33 @@ server {
         proxy_read_timeout 60s;
     }
 
-    # 2. Banking Health Probes
+    # 1b. Tuition Admin API -> Tuition Management Service
+    location /tuition-admin/ {
+        proxy_pass http://tuition:${TUITION_PORT}/v1/admin/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-ID $request_id;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 60s;
+    }
+
+    # 1c. Student Admin API -> Student Management Service
+    location /student-admin/ {
+        proxy_pass http://student:${STUDENT_PORT}/v1/admin/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-ID $request_id;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 60s;
+    }
+
+    # 2. Banking Health Probes (includes /health/live, /health/ready, /health/tuition)
     location = /health {
         return 301 /health/;
     }
