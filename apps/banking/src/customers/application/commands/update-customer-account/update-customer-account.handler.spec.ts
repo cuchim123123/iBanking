@@ -22,6 +22,8 @@ describe('UpdateCustomerAccountHandler', () => {
         mutate(aggregate);
         return aggregate.toSummary();
       },
+      deleteCustomerAccount: vi.fn(),
+      clearAllCustomerAccounts: vi.fn(),
     });
 
     const result = await handler.execute(
@@ -57,6 +59,8 @@ describe('UpdateCustomerAccountHandler', () => {
         mutate(aggregate);
         return aggregate.toSummary();
       },
+      deleteCustomerAccount: vi.fn(),
+      clearAllCustomerAccounts: vi.fn(),
     });
 
     await expect(
@@ -73,6 +77,8 @@ describe('UpdateCustomerAccountHandler', () => {
     const handler = new UpdateCustomerAccountHandler({
       createCustomerAccount: vi.fn(),
       updateCustomerAccount: vi.fn().mockResolvedValue(null),
+      deleteCustomerAccount: vi.fn(),
+      clearAllCustomerAccounts: vi.fn(),
     });
 
     const result = await handler.execute(

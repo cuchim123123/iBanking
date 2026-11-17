@@ -206,12 +206,52 @@ export class PrismaObligationAdminUnitOfWork implements ObligationAdminUnitOfWor
         }
 
         const currentRow = lockedObligations[0]!;
+        if (currentRow.status === 'PAID') {
+          // If previous obligation was settled, remove the old settlement record and issue a fresh OPEN obligation.
+          await tx.$executeRaw`
+            DELETE FROM settlements WHERE obligation_id = ${currentRow.id}::uuid
+          `;
+          const nextObligation = TuitionObligation.create({
+            id: params.newObligationId,
+            studentId: studentRow.mssv,
+            amount: params.amount,
+            version: '1',
+            status: 'OPEN',
+          });
+          await tx.$executeRaw`
+            UPDATE obligations
+            SET
+              id = ${nextObligation.id}::uuid,
+              amount_vnd = ${nextObligation.amount.amount},
+              version = ${nextObligation.version},
+              status = ${nextObligation.status},
+              tuition_version = tuition_version + 1,
+              updated_at = clock_timestamp()
+            WHERE mssv = ${studentRow.mssv}
+          `;
+          return {
+            kind: 'created',
+            student: {
+              mssv: StudentId.from(studentRow.mssv).value,
+              fullName: studentRow.fullName,
+              faculty: studentRow.faculty,
+              enrollmentStatus: studentRow.enrollmentStatus,
+              obligation: {
+                obligationId: nextObligation.id,
+                amountVnd: nextObligation.amountVnd,
+                version: nextObligation.version,
+                status: nextObligation.status,
+              },
+            },
+          };
+        }
+
         const obligation = TuitionObligation.reconstitute({
           id: currentRow.id,
           studentId: currentRow.mssv,
           amount: currentRow.amount_vnd.toString(),
           version: currentRow.version,
-          status: currentRow.status === 'PAID' ? 'PAID' : 'OPEN',
+          status: 'OPEN',
         });
 
         const changed = obligation.reviseFee(params.amount);
@@ -242,6 +282,102 @@ export class PrismaObligationAdminUnitOfWork implements ObligationAdminUnitOfWor
             },
           },
         };
+      }),
+    );
+  }
+
+  async deleteStudent(studentId: StudentId): Promise<boolean> {
+    return runWithDeadlockRetry(() =>
+      this.prisma.$transaction(async (tx) => {
+        const obligations = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id::text FROM obligations WHERE mssv = ${studentId.value}
+        `;
+        if (obligations.length > 0) {
+          const obligationId = obligations[0]!.id;
+          const settlements = await tx.$queryRaw<{ bankId: string; paymentId: string }[]>`
+            SELECT bank_id AS "bankId", payment_id::text AS "paymentId"
+            FROM settlements
+            WHERE obligation_id = ${obligationId}::uuid
+          `;
+          if (settlements.length > 0) {
+            for (const s of settlements) {
+              await tx.$executeRaw`
+                DELETE FROM work_redrives WHERE work_id IN (
+                  SELECT id FROM work WHERE bank_id = ${s.bankId} AND payment_id = ${s.paymentId}::uuid
+                )
+              `;
+              await tx.$executeRaw`
+                DELETE FROM work WHERE bank_id = ${s.bankId} AND payment_id = ${s.paymentId}::uuid
+              `;
+              await tx.$executeRaw`
+                DELETE FROM settlements WHERE obligation_id = ${obligationId}::uuid
+              `;
+              await tx.$executeRaw`
+                DELETE FROM confirmation_operations WHERE bank_id = ${s.bankId} AND payment_id = ${s.paymentId}::uuid
+              `;
+            }
+          }
+          await tx.$executeRaw`DELETE FROM obligations WHERE mssv = ${studentId.value}`;
+        }
+
+        const snapshotDeleted = await tx.$executeRaw`
+          DELETE FROM student_snapshots WHERE mssv = ${studentId.value}
+        `;
+
+        return snapshotDeleted > 0 || obligations.length > 0;
+      }),
+    );
+  }
+
+  async clearAllStudents(): Promise<number> {
+    return runWithDeadlockRetry(() =>
+      this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`DELETE FROM work_redrives`;
+        await tx.$executeRaw`DELETE FROM work`;
+        await tx.$executeRaw`DELETE FROM settlements`;
+        await tx.$executeRaw`DELETE FROM confirmation_operations`;
+        await tx.$executeRaw`DELETE FROM obligations`;
+        const deleted = await tx.$executeRaw`DELETE FROM student_snapshots`;
+        return deleted;
+      }),
+    );
+  }
+
+  async deleteObligation(studentId: StudentId): Promise<boolean> {
+    return runWithDeadlockRetry(() =>
+      this.prisma.$transaction(async (tx) => {
+        const obligations = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id::text FROM obligations WHERE mssv = ${studentId.value}
+        `;
+        if (obligations.length === 0) return false;
+        const obligationId = obligations[0]!.id;
+
+        const settlements = await tx.$queryRaw<{ bankId: string; paymentId: string }[]>`
+          SELECT bank_id AS "bankId", payment_id::text AS "paymentId"
+          FROM settlements
+          WHERE obligation_id = ${obligationId}::uuid
+        `;
+        if (settlements.length > 0) {
+          for (const s of settlements) {
+            await tx.$executeRaw`
+              DELETE FROM work_redrives WHERE work_id IN (
+                SELECT id FROM work WHERE bank_id = ${s.bankId} AND payment_id = ${s.paymentId}::uuid
+              )
+            `;
+            await tx.$executeRaw`
+              DELETE FROM work WHERE bank_id = ${s.bankId} AND payment_id = ${s.paymentId}::uuid
+            `;
+            await tx.$executeRaw`
+              DELETE FROM settlements WHERE obligation_id = ${obligationId}::uuid
+            `;
+            await tx.$executeRaw`
+              DELETE FROM confirmation_operations WHERE bank_id = ${s.bankId} AND payment_id = ${s.paymentId}::uuid
+            `;
+          }
+        }
+
+        await tx.$executeRaw`DELETE FROM obligations WHERE mssv = ${studentId.value}`;
+        return true;
       }),
     );
   }

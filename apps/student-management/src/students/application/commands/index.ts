@@ -4,3 +4,7 @@ export * from './create-student/create-student.command';
 export * from './create-student/create-student.handler';
 export * from './update-student/update-student.command';
 export * from './update-student/update-student.handler';
+export * from './delete-student/delete-student.command';
+export * from './delete-student/delete-student.handler';
+export * from './clear-students/clear-students.command';
+export * from './clear-students/clear-students.handler';

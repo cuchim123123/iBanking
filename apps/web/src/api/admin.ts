@@ -131,6 +131,29 @@ export async function updateAdminAccount(
   );
 }
 
+export async function deleteAdminAccount(
+  token: string,
+  customerId: string,
+): Promise<{ success: boolean; customerId: string }> {
+  return adminRequest(
+    `/api/admin/v1/accounts/${encodeURIComponent(customerId)}`,
+    token,
+    z.object({ success: z.boolean(), customerId: z.string() }),
+    { method: 'DELETE' },
+  );
+}
+
+export async function clearAllAdminAccounts(
+  token: string,
+): Promise<{ success: boolean; deletedCount: number }> {
+  return adminRequest(
+    '/api/admin/v1/accounts',
+    token,
+    z.object({ success: z.boolean(), deletedCount: z.number() }),
+    { method: 'DELETE' },
+  );
+}
+
 export function describeAdminError(error: unknown): string {
   return error instanceof Error ? error.message : 'Admin request failed.';
 }

@@ -152,10 +152,11 @@ describe('<UniversityAdminApp />', () => {
     expect(screen.queryByRole('region', { name: 'Banking accounts' })).not.toBeInTheDocument();
     expect(within(studentsSection).getByText('Nguyen Van A')).toBeInTheDocument();
 
+    const studentSelect = screen.getByLabelText('Select student');
+    await user.selectOptions(studentSelect, '522H0002');
+
     const paidCard = within(studentsSection).getByRole('article', { name: 'Student 522H0002' });
-    expect(within(paidCard).getByLabelText('Open tuition amount (VND)')).toBeDisabled();
-    expect(within(paidCard).getByRole('button', { name: 'Set open tuition' })).toBeDisabled();
-    expect(within(paidCard).getByText(/INV-002 protected/i)).toBeInTheDocument();
+    expect(within(paidCard).getByRole('button', { name: 'Add new obligation' })).toBeEnabled();
 
     const createStudentForm = within(studentsSection)
       .getByRole('button', { name: 'Create student' })
@@ -169,10 +170,11 @@ describe('<UniversityAdminApp />', () => {
     await user.click(within(createStudentForm).getByRole('button', { name: 'Create student' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Registered student 522H0099');
 
+    await user.selectOptions(studentSelect, '522H0001');
     const openStudentCard = within(studentsSection).getByRole('article', {
       name: 'Student 522H0001',
     });
-    const openTuitionInput = within(openStudentCard).getByLabelText('Open tuition amount (VND)');
+    const openTuitionInput = within(openStudentCard).getByLabelText('Tuition amount (VND)');
     await user.clear(openTuitionInput);
     await user.type(openTuitionInput, '5500000');
     await user.click(within(openStudentCard).getByRole('button', { name: 'Set open tuition' }));

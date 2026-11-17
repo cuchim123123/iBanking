@@ -4,9 +4,12 @@ import { SERVICE_CONFIG, type TuitionConfig } from '@ibanking/runtime/config';
 import { Postgres } from '@ibanking/runtime/postgres';
 import { WorkRunner } from '@ibanking/runtime/work-runner';
 import {
+  ClearStudentSnapshotsHandler,
   CloseConfirmationHandler,
   DecideConfirmationCommand,
   DecideConfirmationHandler,
+  DeleteStudentObligationHandler,
+  DeleteStudentSnapshotHandler,
   DeliverConfirmationCallbackCommand,
   DeliverConfirmationCallbackHandler,
   ReconcileStudentSnapshotsHandler,
@@ -130,6 +133,21 @@ export const TUITION_WORK_RUNNERS = {
       useFactory: (uow: ObligationAdminUnitOfWork, directory: StudentDirectoryPort) =>
         new SetStudentObligationHandler(uow, directory),
       inject: [OBLIGATION_ADMIN_UOW_PORT, STUDENT_DIRECTORY_PORT],
+    },
+    {
+      provide: DeleteStudentSnapshotHandler,
+      useFactory: (uow: ObligationAdminUnitOfWork) => new DeleteStudentSnapshotHandler(uow),
+      inject: [OBLIGATION_ADMIN_UOW_PORT],
+    },
+    {
+      provide: ClearStudentSnapshotsHandler,
+      useFactory: (uow: ObligationAdminUnitOfWork) => new ClearStudentSnapshotsHandler(uow),
+      inject: [OBLIGATION_ADMIN_UOW_PORT],
+    },
+    {
+      provide: DeleteStudentObligationHandler,
+      useFactory: (uow: ObligationAdminUnitOfWork) => new DeleteStudentObligationHandler(uow),
+      inject: [OBLIGATION_ADMIN_UOW_PORT],
     },
     {
       provide: SyncStudentSnapshotsHandler,

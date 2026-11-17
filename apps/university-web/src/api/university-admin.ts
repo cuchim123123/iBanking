@@ -261,6 +261,57 @@ export async function reconcileStudentSnapshots(
   );
 }
 
+export async function deleteUniversityStudent(
+  token: string,
+  mssv: string,
+): Promise<{ success: boolean; mssv: string }> {
+  await Promise.allSettled([
+    universityAdminRequest(
+      `/tuition-admin/students/${encodeURIComponent(mssv)}`,
+      token,
+      z.object({ success: z.boolean(), mssv: z.string() }).passthrough(),
+      { method: 'DELETE' },
+    ),
+    universityAdminRequest(
+      `/student-admin/students/${encodeURIComponent(mssv)}`,
+      token,
+      z.object({ success: z.boolean(), mssv: z.string() }).passthrough(),
+      { method: 'DELETE' },
+    ),
+  ]);
+  return { success: true, mssv };
+}
+
+export async function clearAllUniversityStudents(token: string): Promise<{ success: boolean }> {
+  await Promise.allSettled([
+    universityAdminRequest(
+      '/tuition-admin/students',
+      token,
+      z.object({ success: z.boolean() }).passthrough(),
+      { method: 'DELETE' },
+    ),
+    universityAdminRequest(
+      '/student-admin/students',
+      token,
+      z.object({ success: z.boolean() }).passthrough(),
+      { method: 'DELETE' },
+    ),
+  ]);
+  return { success: true };
+}
+
+export async function deleteStudentObligation(
+  token: string,
+  mssv: string,
+): Promise<{ success: boolean; mssv: string }> {
+  return universityAdminRequest(
+    `/tuition-admin/students/${encodeURIComponent(mssv)}/obligation`,
+    token,
+    z.object({ success: z.boolean(), mssv: z.string() }).passthrough(),
+    { method: 'DELETE' },
+  );
+}
+
 export function describeUniversityAdminError(error: unknown): string {
   return error instanceof Error ? error.message : 'University admin request failed.';
 }

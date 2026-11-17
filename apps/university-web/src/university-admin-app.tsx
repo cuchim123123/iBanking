@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
+  clearAllUniversityStudents,
   createUniversityStudent,
+  deleteStudentObligation,
+  deleteUniversityStudent,
   describeUniversityAdminError,
   isUniversityAdminAuthError,
   listUniversityStudents,
@@ -10,6 +13,8 @@ import {
   type EnrollmentStatus,
   type UniversityStudent,
 } from './api/university-admin';
+
+const STORAGE_KEY = 'ibanking_univ_admin_token';
 
 const vndFormatter = new Intl.NumberFormat('vi-VN', {
   style: 'currency',
@@ -32,9 +37,17 @@ type StudentRowProps = {
     input: { fullName: string; faculty: string; enrollmentStatus: EnrollmentStatus },
   ) => Promise<void>;
   onSaveTuition: (mssv: string, amountVnd: string) => Promise<void>;
+  onDeleteObligation: (mssv: string) => Promise<void>;
+  onDeleteStudent: (mssv: string) => Promise<void>;
 };
 
-function StudentRow({ student, onSaveProfile, onSaveTuition }: StudentRowProps) {
+function StudentRow({
+  student,
+  onSaveProfile,
+  onSaveTuition,
+  onDeleteObligation,
+  onDeleteStudent,
+}: StudentRowProps) {
   const [fullName, setFullName] = useState(student.fullName);
   const [faculty, setFaculty] = useState(student.faculty);
   const [enrollmentStatus, setEnrollmentStatus] = useState<EnrollmentStatus>(
@@ -43,6 +56,8 @@ function StudentRow({ student, onSaveProfile, onSaveTuition }: StudentRowProps) 
   const [amountVnd, setAmountVnd] = useState(student.obligation?.amountVnd ?? '');
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingTuition, setSavingTuition] = useState(false);
+  const [deletingObligation, setDeletingObligation] = useState(false);
+  const [deletingStudent, setDeletingStudent] = useState(false);
 
   useEffect(() => {
     setFullName(student.fullName);
@@ -78,6 +93,27 @@ function StudentRow({ student, onSaveProfile, onSaveTuition }: StudentRowProps) 
     }
   }
 
+  async function handleDeleteObligationClick() {
+    if (!window.confirm(`Delete tuition obligation for ${student.mssv}?`)) return;
+    setDeletingObligation(true);
+    try {
+      await onDeleteObligation(student.mssv);
+    } finally {
+      setDeletingObligation(false);
+    }
+  }
+
+  async function handleDeleteStudentClick() {
+    if (!window.confirm(`Permanently remove student ${student.mssv} (${student.fullName})?`))
+      return;
+    setDeletingStudent(true);
+    try {
+      await onDeleteStudent(student.mssv);
+    } finally {
+      setDeletingStudent(false);
+    }
+  }
+
   return (
     <article className="admin-item" aria-label={`Student ${student.mssv}`}>
       <div className="admin-item__head">
@@ -106,7 +142,7 @@ function StudentRow({ student, onSaveProfile, onSaveTuition }: StudentRowProps) 
               <span className="mono">{obligation.obligationId}</span>
             </p>
           ) : (
-            <p className="admin-item__sub">{student.faculty} · No active tuition obligation yet.</p>
+            <p className="admin-item__sub">{student.faculty}</p>
           )}
         </div>
         <div className="admin-metric">
@@ -162,34 +198,52 @@ function StudentRow({ student, onSaveProfile, onSaveTuition }: StudentRowProps) 
           onSubmit={handleTuitionSubmit}
         >
           <label className="field">
-            <span className="field-label">Open tuition amount (VND)</span>
+            <span className="field-label">
+              {obligation ? 'Tuition amount (VND)' : 'Add tuition amount (VND)'}
+            </span>
             <input
               className="input mono tabular"
               inputMode="numeric"
               placeholder="e.g. 5500000"
               value={amountVnd}
               onChange={(e) => setAmountVnd(e.target.value)}
-              disabled={isPaid}
               required
             />
           </label>
           <div className="admin-inline-form__action">
-            <button
-              type="submit"
-              className="btn btn--primary btn--sm"
-              disabled={isPaid || savingTuition}
-            >
-              {savingTuition ? 'Updating...' : 'Set open tuition'}
+            <button type="submit" className="btn btn--primary btn--sm" disabled={savingTuition}>
+              {savingTuition
+                ? 'Updating...'
+                : isPaid
+                  ? 'Add new obligation'
+                  : obligation
+                    ? 'Set open tuition'
+                    : 'Add obligation'}
             </button>
+            {obligation && (
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                onClick={() => void handleDeleteObligationClick()}
+                disabled={deletingObligation}
+              >
+                {deletingObligation ? 'Removing...' : 'Remove obligation'}
+              </button>
+            )}
           </div>
         </form>
       </div>
 
-      {isPaid && (
-        <p className="field-hint">
-          INV-002 protected: Settled (PAID) tuition obligations cannot be modified.
-        </p>
-      )}
+      <div className="admin-item__actions">
+        <button
+          type="button"
+          className="btn btn--danger btn--sm"
+          onClick={() => void handleDeleteStudentClick()}
+          disabled={deletingStudent}
+        >
+          {deletingStudent ? 'Removing student...' : 'Remove student'}
+        </button>
+      </div>
     </article>
   );
 }
@@ -201,9 +255,11 @@ export function UniversityAdminApp() {
   const [unlocking, setUnlocking] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [reconcilingSnapshots, setReconcilingSnapshots] = useState(false);
+  const [clearingAll, setClearingAll] = useState(false);
   const [authError, setAuthError] = useState('');
   const [banner, setBanner] = useState<BannerState | null>(null);
   const [students, setStudents] = useState<UniversityStudent[]>([]);
+  const [selectedMssv, setSelectedMssv] = useState<string>('');
 
   const [newMssv, setNewMssv] = useState('');
   const [newStudentName, setNewStudentName] = useState('');
@@ -215,8 +271,14 @@ export function UniversityAdminApp() {
   const handleFailure = useCallback((error: unknown, whileUnlocked: boolean) => {
     const message = describeUniversityAdminError(error);
     if (whileUnlocked && isUniversityAdminAuthError(error)) {
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch {
+        // ignore
+      }
       setToken(null);
       setStudents([]);
+      setSelectedMssv('');
       setBanner(null);
       setAuthError(message);
       return;
@@ -232,7 +294,12 @@ export function UniversityAdminApp() {
     async (activeToken: string) => {
       setRefreshing(true);
       try {
-        setStudents(await listUniversityStudents(activeToken));
+        const nextStudents = await listUniversityStudents(activeToken);
+        setStudents(nextStudents);
+        setSelectedMssv((prev) => {
+          if (prev && nextStudents.some((s) => s.mssv === prev)) return prev;
+          return nextStudents.length > 0 ? nextStudents[0]!.mssv : '';
+        });
       } catch (error) {
         handleFailure(error, true);
       } finally {
@@ -242,11 +309,36 @@ export function UniversityAdminApp() {
     [handleFailure],
   );
 
+  useEffect(() => {
+    try {
+      const savedToken = localStorage.getItem(STORAGE_KEY);
+      if (savedToken) {
+        setUnlocking(true);
+        listUniversityStudents(savedToken)
+          .then((nextStudents) => {
+            setToken(savedToken);
+            setStudents(nextStudents);
+            if (nextStudents.length > 0) {
+              setSelectedMssv(nextStudents[0]!.mssv);
+            }
+          })
+          .catch(() => {
+            localStorage.removeItem(STORAGE_KEY);
+          })
+          .finally(() => {
+            setUnlocking(false);
+          });
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
   async function handleUnlock(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const candidate = tokenInput.trim();
     if (!candidate) {
-      setAuthError('Enter the ADMIN_API_TOKEN to unlock the University admin portal.');
+      setAuthError('Enter ADMIN_API_TOKEN.');
       return;
     }
     setUnlocking(true);
@@ -257,6 +349,14 @@ export function UniversityAdminApp() {
       setToken(candidate);
       setTokenInput('');
       setStudents(nextStudents);
+      if (nextStudents.length > 0) {
+        setSelectedMssv(nextStudents[0]!.mssv);
+      }
+      try {
+        localStorage.setItem(STORAGE_KEY, candidate);
+      } catch {
+        // ignore
+      }
     } catch (error) {
       handleFailure(error, false);
     } finally {
@@ -265,10 +365,16 @@ export function UniversityAdminApp() {
   }
 
   function handleLock() {
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // ignore
+    }
     setToken(null);
     setStudents([]);
+    setSelectedMssv('');
     setBanner(null);
-    setAuthError('University admin session locked.');
+    setAuthError('Session locked.');
   }
 
   async function handleCreateStudent(event: FormEvent<HTMLFormElement>) {
@@ -287,6 +393,7 @@ export function UniversityAdminApp() {
         ...(amount ? { amountVnd: amount } : {}),
       });
       setStudents((prev) => [...prev, created]);
+      setSelectedMssv(created.mssv);
       setNewMssv('');
       setNewStudentName('');
       setNewStudentFaculty('Software Engineering');
@@ -327,7 +434,7 @@ export function UniversityAdminApp() {
       );
       setBanner({
         tone: 'success',
-        message: `Updated student ${updated.mssv} profile (${updated.fullName}, ${updated.faculty}, ${updated.enrollmentStatus}).`,
+        message: `Updated student ${updated.mssv} profile.`,
       });
     } catch (error) {
       handleFailure(error, true);
@@ -352,13 +459,67 @@ export function UniversityAdminApp() {
     }
   }
 
+  async function handleDeleteStudentObligation(mssv: string) {
+    if (!token) return;
+    setBanner(null);
+    try {
+      await deleteStudentObligation(token, mssv);
+      setStudents((prev) =>
+        prev.map((item) => (item.mssv === mssv ? { ...item, obligation: null } : item)),
+      );
+      setBanner({
+        tone: 'success',
+        message: `Removed tuition obligation for student ${mssv}.`,
+      });
+    } catch (error) {
+      handleFailure(error, true);
+    }
+  }
+
+  async function handleDeleteStudent(mssv: string) {
+    if (!token) return;
+    setBanner(null);
+    try {
+      await deleteUniversityStudent(token, mssv);
+      const remaining = students.filter((item) => item.mssv !== mssv);
+      setStudents(remaining);
+      setSelectedMssv(remaining.length > 0 ? remaining[0]!.mssv : '');
+      setBanner({
+        tone: 'success',
+        message: `Removed student ${mssv}.`,
+      });
+    } catch (error) {
+      handleFailure(error, true);
+    }
+  }
+
+  async function handleClearAllStudents() {
+    if (!token) return;
+    if (!window.confirm('Are you sure you want to remove ALL students and obligations?')) return;
+    setClearingAll(true);
+    setBanner(null);
+    try {
+      await clearAllUniversityStudents(token);
+      setStudents([]);
+      setSelectedMssv('');
+      setBanner({
+        tone: 'success',
+        message: 'All university students and obligations have been cleared.',
+      });
+    } catch (error) {
+      handleFailure(error, true);
+    } finally {
+      setClearingAll(false);
+    }
+  }
+
   async function handleReconcileSnapshots() {
     if (!token) return;
     setBanner(null);
     setReconcilingSnapshots(true);
     try {
       const summary = await reconcileStudentSnapshots(token);
-      setStudents(await listUniversityStudents(token));
+      await refreshStudents(token);
       setBanner({
         tone: 'success',
         message: `Reconciled student snapshots: fetched ${summary.fetched}, applied ${summary.applied}, stale skipped ${summary.staleSkipped}.`,
@@ -370,6 +531,8 @@ export function UniversityAdminApp() {
     }
   }
 
+  const selectedStudent = students.find((s) => s.mssv === selectedMssv);
+
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -380,14 +543,11 @@ export function UniversityAdminApp() {
             </span>
             <div>
               <h1 className="app-brand__title">University Admin Portal</h1>
-              <p className="app-brand__subtitle">
-                Separated External University System · Student Directory &amp; Tuition Obligations
-              </p>
+              <p className="app-brand__subtitle">Student &amp; Tuition Management</p>
             </div>
           </div>
 
           <div className="header-actions">
-            <span className="app-trust-chip">Standalone University Context</span>
             {token && (
               <>
                 <button
@@ -404,7 +564,7 @@ export function UniversityAdminApp() {
                   onClick={() => void refreshStudents(token)}
                   disabled={refreshing}
                 >
-                  {refreshing ? 'Refreshing...' : 'Refresh data'}
+                  {refreshing ? 'Refreshing...' : 'Refresh'}
                 </button>
                 <button type="button" className="btn btn--ghost btn--sm" onClick={handleLock}>
                   Lock console
@@ -422,13 +582,7 @@ export function UniversityAdminApp() {
               <div className="card-header">
                 <div>
                   <h2 className="card-title">Unlock University Admin Portal</h2>
-                  <p className="card-subtitle">
-                    Enter the configured <span className="mono">ADMIN_API_TOKEN</span>. This portal
-                    connects exclusively to University services (
-                    <span className="mono">/student-admin</span> and{' '}
-                    <span className="mono">/tuition-admin</span>), completely independent from
-                    iBanking.
-                  </p>
+                  <p className="card-subtitle">Enter ADMIN_API_TOKEN to proceed.</p>
                 </div>
               </div>
 
@@ -481,18 +635,16 @@ export function UniversityAdminApp() {
             <section className="card" aria-label="University students">
               <div className="card-header">
                 <div>
-                  <h2 className="card-title">Student Directory &amp; Tuition Obligations</h2>
+                  <h2 className="card-title">Students &amp; Tuition Obligations</h2>
                   <p className="card-subtitle">
-                    Manage university student profiles (<span className="mono">/student-admin</span>
-                    ) and tuition fees (<span className="mono">/tuition-admin</span>). Banking
-                    queries obligations strictly via RESTful APIs and receives settlement webhooks.
+                    Manage student enrollment and tuition obligations.
                   </p>
                 </div>
                 <span className="status-badge status-badge--info">{students.length} students</span>
               </div>
 
               <form className="admin-create-form" onSubmit={handleCreateStudent}>
-                <h3 className="admin-subhead">Add student</h3>
+                <h3 className="admin-subhead">Register student</h3>
                 <div className="admin-create-grid">
                   <label className="field">
                     <span className="field-label">Student ID (MSSV)</span>
@@ -559,18 +711,54 @@ export function UniversityAdminApp() {
                 </div>
               </form>
 
+              <div className="admin-selector-wrap">
+                <label className="field-label" htmlFor="student-selector">
+                  Select student to view / edit
+                </label>
+                <div className="admin-selector-row">
+                  <select
+                    id="student-selector"
+                    aria-label="Select student"
+                    className="input"
+                    value={selectedMssv}
+                    onChange={(e) => setSelectedMssv(e.target.value)}
+                  >
+                    <option value="">-- Choose a student ({students.length}) --</option>
+                    {students.map((s) => (
+                      <option key={s.mssv} value={s.mssv}>
+                        {s.mssv} — {s.fullName} ({s.obligation ? s.obligation.status : 'No fee'})
+                      </option>
+                    ))}
+                  </select>
+                  {students.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn--danger btn--sm"
+                      onClick={() => void handleClearAllStudents()}
+                      disabled={clearingAll}
+                    >
+                      {clearingAll ? 'Clearing...' : 'Clear all students'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <div className="admin-list">
-                {students.length === 0 ? (
-                  <p className="empty-state">No university students found.</p>
+                {selectedStudent ? (
+                  <StudentRow
+                    key={selectedStudent.mssv}
+                    student={selectedStudent}
+                    onSaveProfile={handleSaveStudentProfile}
+                    onSaveTuition={handleSaveStudentTuition}
+                    onDeleteObligation={handleDeleteStudentObligation}
+                    onDeleteStudent={handleDeleteStudent}
+                  />
                 ) : (
-                  students.map((student) => (
-                    <StudentRow
-                      key={student.mssv}
-                      student={student}
-                      onSaveProfile={handleSaveStudentProfile}
-                      onSaveTuition={handleSaveStudentTuition}
-                    />
-                  ))
+                  <p className="empty-state">
+                    {students.length === 0
+                      ? 'No university students registered.'
+                      : 'Select a student from the dropdown to view and manage details.'}
+                  </p>
                 )}
               </div>
             </section>
@@ -581,7 +769,7 @@ export function UniversityAdminApp() {
       <footer className="app-footer">
         <div className="app-footer__inner">
           <span>University Admin Portal</span>
-          <span>External Tuition &amp; Student Management System</span>
+          <span>External Tuition &amp; Student Management</span>
         </div>
       </footer>
     </div>

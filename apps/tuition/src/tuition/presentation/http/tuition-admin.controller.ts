@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -13,6 +14,12 @@ import { AdminAuthGuard } from '@ibanking/runtime/admin-auth.guard';
 import { apiError } from '@ibanking/runtime/http-errors';
 import { ZodValidationPipe } from '@ibanking/runtime/zod-validation.pipe';
 import {
+  ClearStudentSnapshotsCommand,
+  ClearStudentSnapshotsHandler,
+  DeleteStudentObligationCommand,
+  DeleteStudentObligationHandler,
+  DeleteStudentSnapshotCommand,
+  DeleteStudentSnapshotHandler,
   ReconcileStudentSnapshotsCommand,
   ReconcileStudentSnapshotsHandler,
   SetStudentObligationCommand,
@@ -34,6 +41,9 @@ export class TuitionAdminController {
     private readonly reader: ObligationAdminHandler,
     private readonly setObligationHandler: SetStudentObligationHandler,
     private readonly reconcileHandler: ReconcileStudentSnapshotsHandler,
+    private readonly deleteSnapshotHandler: DeleteStudentSnapshotHandler,
+    private readonly clearSnapshotsHandler: ClearStudentSnapshotsHandler,
+    private readonly deleteObligationHandler: DeleteStudentObligationHandler,
   ) {}
 
   @Get('obligations')
@@ -80,5 +90,40 @@ export class TuitionAdminController {
       applied: result.applied,
       staleSkipped: result.staleSkipped,
     };
+  }
+
+  @Delete('students/:mssv')
+  @HttpCode(200)
+  async deleteStudent(
+    @Param('mssv', new ZodValidationPipe(adminStudentIdParamSchema, 'Enter a valid student ID'))
+    mssv: string,
+  ): Promise<{ success: boolean; mssv: string }> {
+    const result = await this.deleteSnapshotHandler.execute(new DeleteStudentSnapshotCommand(mssv));
+    if (result.kind === 'not_found') {
+      throw apiError(404, 'STUDENT_NOT_FOUND', 'Student not found in tuition directory');
+    }
+    return { success: true, mssv };
+  }
+
+  @Delete('students')
+  @HttpCode(200)
+  async clearAllStudents(): Promise<{ success: boolean; deletedCount: number }> {
+    const result = await this.clearSnapshotsHandler.execute(new ClearStudentSnapshotsCommand());
+    return { success: true, deletedCount: result.deletedCount };
+  }
+
+  @Delete('students/:mssv/obligation')
+  @HttpCode(200)
+  async deleteObligation(
+    @Param('mssv', new ZodValidationPipe(adminStudentIdParamSchema, 'Enter a valid student ID'))
+    mssv: string,
+  ): Promise<{ success: boolean; mssv: string }> {
+    const result = await this.deleteObligationHandler.execute(
+      new DeleteStudentObligationCommand(mssv),
+    );
+    if (result.kind === 'not_found') {
+      throw apiError(404, 'OBLIGATION_NOT_FOUND', 'No obligation found for student');
+    }
+    return { success: true, mssv };
   }
 }

@@ -196,4 +196,172 @@ export class PrismaCustomerAdminAdapter implements CustomerAdminReadPort, Custom
       }),
     );
   }
+
+  async deleteCustomerAccount(customerId: string): Promise<boolean> {
+    return runWithDeadlockRetry(() =>
+      this.prisma.$transaction(async (tx) => {
+        const accounts = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id::text FROM accounts WHERE customer_id = ${customerId}::uuid AND role = 'PAYER'
+        `;
+        if (accounts.length === 0) {
+          const cust = await tx.$queryRaw<{ id: string }[]>`
+            SELECT id::text FROM customers WHERE id = ${customerId}::uuid
+          `;
+          if (cust.length === 0) return false;
+          await tx.$executeRaw`DELETE FROM operations WHERE payer_id = ${customerId}::uuid`;
+          await tx.$executeRaw`DELETE FROM payer_watermarks WHERE payer_id = ${customerId}::uuid`;
+          await tx.$executeRaw`DELETE FROM outbox_events WHERE payer_id = ${customerId}::uuid`;
+          await tx.$executeRaw`DELETE FROM customers WHERE id = ${customerId}::uuid`;
+          return true;
+        }
+
+        const accountId = accounts[0]!.id;
+        const payments = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id::text FROM payments WHERE account_id = ${accountId}::uuid
+        `;
+        const paymentIds = payments.map((p) => p.id);
+
+        if (paymentIds.length > 0) {
+          await tx.$executeRaw`
+            DELETE FROM email_deliveries WHERE payment_id = ANY(${paymentIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM settlement_quarantine WHERE payment_id = ANY(${paymentIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM university_inbox WHERE payment_id = ANY(${paymentIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM otp_outbox WHERE payment_id = ANY(${paymentIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM otp_challenges WHERE payment_id = ANY(${paymentIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM obligation_guards WHERE payment_id = ANY(${paymentIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM holds WHERE payment_id = ANY(${paymentIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM work_redrives WHERE work_id IN (
+              SELECT id FROM outbox WHERE payment_id = ANY(${paymentIds}::uuid[])
+            )
+          `;
+          await tx.$executeRaw`
+            DELETE FROM outbox WHERE payment_id = ANY(${paymentIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM journal_entries WHERE journal_id IN (
+              SELECT id FROM journals WHERE payment_id = ANY(${paymentIds}::uuid[])
+            ) OR account_id = ${accountId}::uuid
+          `;
+          await tx.$executeRaw`
+            DELETE FROM journals WHERE payment_id = ANY(${paymentIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM payments WHERE id = ANY(${paymentIds}::uuid[])
+          `;
+        } else {
+          await tx.$executeRaw`
+            DELETE FROM journal_entries WHERE account_id = ${accountId}::uuid
+          `;
+        }
+
+        await tx.$executeRaw`DELETE FROM operations WHERE payer_id = ${customerId}::uuid`;
+        await tx.$executeRaw`DELETE FROM payer_watermarks WHERE payer_id = ${customerId}::uuid`;
+        await tx.$executeRaw`DELETE FROM outbox_events WHERE payer_id = ${customerId}::uuid`;
+        await tx.$executeRaw`DELETE FROM accounts WHERE id = ${accountId}::uuid`;
+        await tx.$executeRaw`DELETE FROM customers WHERE id = ${customerId}::uuid`;
+
+        return true;
+      }),
+    );
+  }
+
+  async clearAllCustomerAccounts(): Promise<number> {
+    return runWithDeadlockRetry(() =>
+      this.prisma.$transaction(async (tx) => {
+        const payerAccounts = await tx.$queryRaw<{ id: string; customerId: string | null }[]>`
+          SELECT id::text, customer_id::text AS "customerId" FROM accounts WHERE role = 'PAYER'
+        `;
+        if (payerAccounts.length === 0) {
+          await tx.$executeRaw`DELETE FROM operations`;
+          await tx.$executeRaw`DELETE FROM payer_watermarks`;
+          await tx.$executeRaw`DELETE FROM outbox_events`;
+          const deleted = await tx.$executeRaw`DELETE FROM customers`;
+          return deleted;
+        }
+
+        const accountIds = payerAccounts.map((a) => a.id);
+        const customerIds = payerAccounts
+          .map((a) => a.customerId)
+          .filter((id): id is string => Boolean(id));
+
+        const payments = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id::text FROM payments WHERE account_id = ANY(${accountIds}::uuid[])
+        `;
+        const paymentIds = payments.map((p) => p.id);
+
+        if (paymentIds.length > 0) {
+          await tx.$executeRaw`
+            DELETE FROM email_deliveries WHERE payment_id = ANY(${paymentIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM settlement_quarantine WHERE payment_id = ANY(${paymentIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM university_inbox WHERE payment_id = ANY(${paymentIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM otp_outbox WHERE payment_id = ANY(${paymentIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM otp_challenges WHERE payment_id = ANY(${paymentIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM obligation_guards WHERE payment_id = ANY(${paymentIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM holds WHERE payment_id = ANY(${paymentIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM work_redrives WHERE work_id IN (
+              SELECT id FROM outbox WHERE payment_id = ANY(${paymentIds}::uuid[])
+            )
+          `;
+          await tx.$executeRaw`
+            DELETE FROM outbox WHERE payment_id = ANY(${paymentIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM journal_entries WHERE journal_id IN (
+              SELECT id FROM journals WHERE payment_id = ANY(${paymentIds}::uuid[])
+            ) OR account_id = ANY(${accountIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM journals WHERE payment_id = ANY(${paymentIds}::uuid[])
+          `;
+          await tx.$executeRaw`
+            DELETE FROM payments WHERE id = ANY(${paymentIds}::uuid[])
+          `;
+        } else {
+          await tx.$executeRaw`
+            DELETE FROM journal_entries WHERE account_id = ANY(${accountIds}::uuid[])
+          `;
+        }
+
+        if (customerIds.length > 0) {
+          await tx.$executeRaw`DELETE FROM operations WHERE payer_id = ANY(${customerIds}::uuid[])`;
+          await tx.$executeRaw`DELETE FROM payer_watermarks WHERE payer_id = ANY(${customerIds}::uuid[])`;
+          await tx.$executeRaw`DELETE FROM outbox_events WHERE payer_id = ANY(${customerIds}::uuid[])`;
+        }
+        await tx.$executeRaw`DELETE FROM accounts WHERE id = ANY(${accountIds}::uuid[])`;
+        const deleted = await tx.$executeRaw`
+          DELETE FROM customers WHERE id = ANY(${customerIds}::uuid[])
+        `;
+
+        return deleted;
+      }),
+    );
+  }
 }

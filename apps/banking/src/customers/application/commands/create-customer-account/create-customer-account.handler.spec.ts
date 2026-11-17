@@ -11,6 +11,8 @@ describe('CreateCustomerAccountHandler', () => {
       {
         createCustomerAccount,
         updateCustomerAccount: vi.fn(),
+        deleteCustomerAccount: vi.fn(),
+        clearAllCustomerAccounts: vi.fn(),
       },
       { hashPassword },
     );
@@ -41,6 +43,8 @@ describe('CreateCustomerAccountHandler', () => {
       {
         createCustomerAccount: vi.fn().mockResolvedValue('username_taken'),
         updateCustomerAccount: vi.fn(),
+        deleteCustomerAccount: vi.fn(),
+        clearAllCustomerAccounts: vi.fn(),
       },
       { hashPassword: vi.fn().mockResolvedValue('scrypt$salt$hash') },
     );
@@ -60,7 +64,12 @@ describe('CreateCustomerAccountHandler', () => {
   it('rejects invalid domain fields before hashing or persisting', async () => {
     const hashPassword = vi.fn();
     const handler = new CreateCustomerAccountHandler(
-      { createCustomerAccount: vi.fn(), updateCustomerAccount: vi.fn() },
+      {
+        createCustomerAccount: vi.fn(),
+        updateCustomerAccount: vi.fn(),
+        deleteCustomerAccount: vi.fn(),
+        clearAllCustomerAccounts: vi.fn(),
+      },
       { hashPassword },
     );
 

@@ -110,6 +110,9 @@ describe('<AdminApp /> (iBanking Admin Console)', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Created account "payer2"');
     expect(within(accountsSection).getByText('Payer Two')).toBeInTheDocument();
 
+    const accountSelect = screen.getByLabelText('Select account');
+    await user.selectOptions(accountSelect, initialAccounts[0].customerId);
+
     const demoAccountCard = within(accountsSection).getByRole('article', { name: 'Account demo' });
     const demoPostedInput = within(demoAccountCard).getByLabelText('Posted balance (VND)');
     await user.clear(demoPostedInput);

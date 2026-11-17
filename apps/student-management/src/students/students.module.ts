@@ -13,7 +13,9 @@ import {
 } from './application/ports/transactions/student.unit-of-work.port';
 import {
   BulkImportStudentsHandler,
+  ClearStudentsHandler,
   CreateStudentHandler,
+  DeleteStudentHandler,
   UpdateStudentHandler,
 } from './application/commands';
 import { StudentQueryHandler } from './application/queries/student-queries.handler';
@@ -56,6 +58,16 @@ import { StudentController } from './presentation/http/student.controller';
       inject: [STUDENT_UOW_PORT, TUITION_SNAPSHOT_SYNC_PORT],
       useFactory: (uow: StudentUnitOfWork, tuitionSync: TuitionSnapshotSyncPort) =>
         new BulkImportStudentsHandler(uow, tuitionSync),
+    },
+    {
+      provide: DeleteStudentHandler,
+      inject: [STUDENT_UOW_PORT],
+      useFactory: (uow: StudentUnitOfWork) => new DeleteStudentHandler(uow),
+    },
+    {
+      provide: ClearStudentsHandler,
+      inject: [STUDENT_UOW_PORT],
+      useFactory: (uow: StudentUnitOfWork) => new ClearStudentsHandler(uow),
     },
   ],
 })

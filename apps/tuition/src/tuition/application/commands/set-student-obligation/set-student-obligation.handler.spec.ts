@@ -20,7 +20,14 @@ describe('SetStudentObligationHandler', () => {
       },
     });
     const handler = new SetStudentObligationHandler(
-      { syncStudentSnapshot, syncStudentSnapshots: vi.fn(), upsertOpenObligation },
+      {
+        syncStudentSnapshot,
+        syncStudentSnapshots: vi.fn(),
+        upsertOpenObligation,
+        deleteStudent: vi.fn(),
+        clearAllStudents: vi.fn(),
+        deleteObligation: vi.fn(),
+      },
       {
         findByMssv: vi.fn().mockResolvedValue({
           kind: 'found',
@@ -49,7 +56,14 @@ describe('SetStudentObligationHandler', () => {
     const findByMssv = vi.fn();
     const upsertOpenObligation = vi.fn();
     const handler = new SetStudentObligationHandler(
-      { syncStudentSnapshot: vi.fn(), syncStudentSnapshots: vi.fn(), upsertOpenObligation },
+      {
+        syncStudentSnapshot: vi.fn(),
+        syncStudentSnapshots: vi.fn(),
+        upsertOpenObligation,
+        deleteStudent: vi.fn(),
+        clearAllStudents: vi.fn(),
+        deleteObligation: vi.fn(),
+      },
       { findByMssv, listAll: vi.fn() },
     );
 
@@ -66,6 +80,9 @@ describe('SetStudentObligationHandler', () => {
         syncStudentSnapshot: vi.fn(),
         syncStudentSnapshots: vi.fn(),
         upsertOpenObligation: vi.fn().mockResolvedValue({ kind: 'student_not_found' }),
+        deleteStudent: vi.fn(),
+        clearAllStudents: vi.fn(),
+        deleteObligation: vi.fn(),
       },
       { findByMssv: vi.fn().mockResolvedValue({ kind: 'unavailable' }), listAll: vi.fn() },
     );

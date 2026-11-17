@@ -1,9 +1,23 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { AdminAuthGuard } from '@ibanking/runtime/admin-auth.guard';
 import { apiError } from '@ibanking/runtime/http-errors';
 import { ZodValidationPipe } from '@ibanking/runtime/zod-validation.pipe';
+import { ClearCustomerAccountsCommand } from '../../application/commands/clear-customer-accounts/clear-customer-accounts.command';
+import { ClearCustomerAccountsHandler } from '../../application/commands/clear-customer-accounts/clear-customer-accounts.handler';
 import { CreateCustomerAccountCommand } from '../../application/commands/create-customer-account/create-customer-account.command';
 import { CreateCustomerAccountHandler } from '../../application/commands/create-customer-account/create-customer-account.handler';
+import { DeleteCustomerAccountCommand } from '../../application/commands/delete-customer-account/delete-customer-account.command';
+import { DeleteCustomerAccountHandler } from '../../application/commands/delete-customer-account/delete-customer-account.handler';
 import { UpdateCustomerAccountCommand } from '../../application/commands/update-customer-account/update-customer-account.command';
 import { UpdateCustomerAccountHandler } from '../../application/commands/update-customer-account/update-customer-account.handler';
 import { CustomerAdminQueries } from '../../application/queries/customer-admin.queries';
@@ -22,6 +36,8 @@ export class CustomerAdminController {
     private readonly queries: CustomerAdminQueries,
     private readonly createHandler: CreateCustomerAccountHandler,
     private readonly updateHandler: UpdateCustomerAccountHandler,
+    private readonly deleteHandler: DeleteCustomerAccountHandler,
+    private readonly clearHandler: ClearCustomerAccountsHandler,
   ) {}
 
   @Get('accounts')
@@ -56,5 +72,25 @@ export class CustomerAdminController {
       throw apiError(404, 'ACCOUNT_NOT_FOUND', 'Customer account not found');
     }
     return result.account;
+  }
+
+  @Delete('accounts/:customerId')
+  @HttpCode(200)
+  async deleteAccount(
+    @Param('customerId', new ZodValidationPipe(customerIdParamSchema, 'Invalid customer ID'))
+    customerId: string,
+  ): Promise<{ success: boolean; customerId: string }> {
+    const result = await this.deleteHandler.execute(new DeleteCustomerAccountCommand(customerId));
+    if (result.kind === 'not_found') {
+      throw apiError(404, 'ACCOUNT_NOT_FOUND', 'Customer account not found');
+    }
+    return { success: true, customerId };
+  }
+
+  @Delete('accounts')
+  @HttpCode(200)
+  async clearAllAccounts(): Promise<{ success: boolean; deletedCount: number }> {
+    const result = await this.clearHandler.execute(new ClearCustomerAccountsCommand());
+    return { success: true, deletedCount: result.deletedCount };
   }
 }

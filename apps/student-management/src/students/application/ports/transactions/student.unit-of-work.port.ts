@@ -25,4 +25,8 @@ export interface StudentUnitOfWork {
   ): Promise<{ kind: 'updated'; profile: StudentProfile } | { kind: 'not_found' }>;
 
   bulkImport(items: Student[]): Promise<StudentBulkImportSummary>;
+
+  deleteStudent(studentId: StudentId): Promise<boolean>;
+
+  clearAllStudents(): Promise<number>;
 }

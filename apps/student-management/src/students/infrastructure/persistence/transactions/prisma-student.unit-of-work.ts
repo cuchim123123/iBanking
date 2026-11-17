@@ -348,4 +348,19 @@ export class PrismaStudentUnitOfWork implements StudentUnitOfWork {
       FOR NO KEY UPDATE
     `;
   }
+
+  async deleteStudent(studentId: StudentId): Promise<boolean> {
+    const affected = await this.prisma.$executeRaw`
+      DELETE FROM students
+      WHERE mssv = ${studentId.value}
+    `;
+    return affected > 0;
+  }
+
+  async clearAllStudents(): Promise<number> {
+    const affected = await this.prisma.$executeRaw`
+      DELETE FROM students
+    `;
+    return affected;
+  }
 }

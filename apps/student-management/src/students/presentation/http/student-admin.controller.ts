@@ -1,4 +1,14 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import {
   bulkImportStudentsRequestSchema,
   createStudentRequestSchema,
@@ -16,8 +26,12 @@ import { ZodValidationPipe } from '@ibanking/runtime/zod-validation.pipe';
 import {
   BulkImportStudentsCommand,
   BulkImportStudentsHandler,
+  ClearStudentsCommand,
+  ClearStudentsHandler,
   CreateStudentCommand,
   CreateStudentHandler,
+  DeleteStudentCommand,
+  DeleteStudentHandler,
   UpdateStudentCommand,
   UpdateStudentHandler,
 } from '../../application/commands';
@@ -32,6 +46,8 @@ export class StudentAdminController {
     private readonly createStudentHandler: CreateStudentHandler,
     private readonly updateStudentHandler: UpdateStudentHandler,
     private readonly bulkImportHandler: BulkImportStudentsHandler,
+    private readonly deleteStudentHandler: DeleteStudentHandler,
+    private readonly clearStudentsHandler: ClearStudentsHandler,
   ) {}
 
   @Get()
@@ -75,5 +91,25 @@ export class StudentAdminController {
       throw apiError(404, 'STUDENT_NOT_FOUND', 'Student does not exist');
     }
     return result.student;
+  }
+
+  @Delete(':mssv')
+  @HttpCode(200)
+  async delete(
+    @Param('mssv', new ZodValidationPipe(studentIdSchema, 'Invalid student identifier'))
+    mssv: string,
+  ): Promise<{ success: boolean; mssv: string }> {
+    const result = await this.deleteStudentHandler.execute(new DeleteStudentCommand(mssv));
+    if (result.kind === 'not_found') {
+      throw apiError(404, 'STUDENT_NOT_FOUND', 'Student does not exist');
+    }
+    return { success: true, mssv };
+  }
+
+  @Delete()
+  @HttpCode(200)
+  async clearAll(): Promise<{ success: boolean; deletedCount: number }> {
+    const result = await this.clearStudentsHandler.execute(new ClearStudentsCommand());
+    return { success: true, deletedCount: result.deletedCount };
   }
 }

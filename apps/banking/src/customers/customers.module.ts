@@ -20,6 +20,8 @@ import {
   type PasswordHasherPort,
 } from './application/ports/password-hasher.port';
 import { CreateCustomerAccountHandler } from './application/commands/create-customer-account/create-customer-account.handler';
+import { DeleteCustomerAccountHandler } from './application/commands/delete-customer-account/delete-customer-account.handler';
+import { ClearCustomerAccountsHandler } from './application/commands/clear-customer-accounts/clear-customer-accounts.handler';
 import { LoginHandler } from './application/commands/login/login.handler';
 import { UpdateCustomerAccountHandler } from './application/commands/update-customer-account/update-customer-account.handler';
 import { CustomerAdminQueries } from './application/queries/customer-admin.queries';
@@ -70,6 +72,16 @@ import { JwtAuthGuard } from './presentation/http/jwt-auth.guard';
     {
       provide: UpdateCustomerAccountHandler,
       useFactory: (uow: CustomerAdminUnitOfWork) => new UpdateCustomerAccountHandler(uow),
+      inject: [CUSTOMER_ADMIN_UOW_PORT],
+    },
+    {
+      provide: DeleteCustomerAccountHandler,
+      useFactory: (uow: CustomerAdminUnitOfWork) => new DeleteCustomerAccountHandler(uow),
+      inject: [CUSTOMER_ADMIN_UOW_PORT],
+    },
+    {
+      provide: ClearCustomerAccountsHandler,
+      useFactory: (uow: CustomerAdminUnitOfWork) => new ClearCustomerAccountsHandler(uow),
       inject: [CUSTOMER_ADMIN_UOW_PORT],
     },
   ],

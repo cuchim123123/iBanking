@@ -17,4 +17,8 @@ export interface CustomerAdminUnitOfWork {
     customerId: string,
     mutate: (account: CustomerAccount) => void,
   ): Promise<CustomerAccountSummary | null>;
+
+  deleteCustomerAccount(customerId: string): Promise<boolean>;
+
+  clearAllCustomerAccounts(): Promise<number>;
 }

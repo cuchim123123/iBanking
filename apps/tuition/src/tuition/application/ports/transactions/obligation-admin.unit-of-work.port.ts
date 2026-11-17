@@ -23,4 +23,10 @@ export interface ObligationAdminUnitOfWork {
   }): Promise<
     { kind: 'created' | 'updated'; student: ObligationAdminView } | { kind: 'student_not_found' }
   >;
+
+  deleteStudent(studentId: StudentId): Promise<boolean>;
+
+  clearAllStudents(): Promise<number>;
+
+  deleteObligation(studentId: StudentId): Promise<boolean>;
 }
