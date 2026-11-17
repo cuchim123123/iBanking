@@ -50,12 +50,11 @@ function streamStatusBadge(mode: RealtimeStreamMode): {
   tone: BadgeTone;
   pulse: boolean;
   label: string;
-} {
+} | null {
   switch (mode) {
     case 'live':
-      return { tone: 'success', pulse: true, label: 'Live updates' };
     case 'connecting':
-      return { tone: 'info', pulse: false, label: 'Connecting stream' };
+      return null;
     case 'fallback':
       return { tone: 'warning', pulse: false, label: 'Fallback sync' };
   }
@@ -379,7 +378,7 @@ export function Dashboard({
 
   return (
     <div className="dashboard">
-      <section aria-label="Account" className="account-section">
+      <section aria-label="Account" className="account-section" data-stream-mode={streamMode}>
         <div className="account-banner">
           <div className="account-identity">
             <span className="account-avatar" aria-hidden="true">
@@ -394,10 +393,11 @@ export function Dashboard({
           </div>
 
           <div className="account-actions">
-            <StatusBadge tone="success">Authenticated</StatusBadge>
-            <StatusBadge tone={streamBadge.tone} pulse={streamBadge.pulse}>
-              {streamBadge.label}
-            </StatusBadge>
+            {streamBadge && (
+              <StatusBadge tone={streamBadge.tone} pulse={streamBadge.pulse}>
+                {streamBadge.label}
+              </StatusBadge>
+            )}
             <button type="button" className="btn btn--ghost" onClick={() => onLogout()}>
               <LogOutIcon size={15} />
               <span>Sign out</span>
@@ -535,7 +535,7 @@ export function Dashboard({
                   void openAllPaymentsPageHandler();
                 }}
               >
-                View all payments (history)
+                View transaction history
               </button>
               <button
                 type="button"
@@ -834,14 +834,7 @@ export function Dashboard({
                   className="btn btn--secondary btn--sm"
                   onClick={() => void openRecentModalHandler()}
                 >
-                  Recent payments (5 nearest)
-                </button>
-                <button
-                  type="button"
-                  className="btn btn--primary btn--sm"
-                  onClick={() => void openAllPaymentsPageHandler()}
-                >
-                  View transaction history
+                  View
                 </button>
               </div>
             </section>

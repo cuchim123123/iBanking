@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../features/auth/sign-in';
@@ -130,6 +130,7 @@ describe('<Dashboard /> component', () => {
     expect(screen.getByText('Status: Unpaid')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Email verification code' })).toBeInTheDocument();
 
+    await user.click(screen.getByRole('button', { name: 'View' }));
     await user.click(screen.getByRole('button', { name: 'View transaction history' }));
     expect(await screen.findByText(new RegExp(paymentId))).toBeInTheDocument();
 
@@ -175,6 +176,7 @@ describe('<Dashboard /> component', () => {
     const user = userEvent.setup();
     render(<Dashboard session={baseSession} onLogout={vi.fn()} />);
 
+    await user.click(screen.getByRole('button', { name: 'View' }));
     await user.click(screen.getByRole('button', { name: 'View transaction history' }));
     expect(await screen.findByText('Historic Frozen Name')).toBeInTheDocument();
     expect(screen.getByText(/Current profile: Current Updated Name/)).toBeInTheDocument();
@@ -262,7 +264,14 @@ describe('<Dashboard /> component', () => {
     const user = userEvent.setup();
     render(<Dashboard session={baseSession} onLogout={vi.fn()} />);
 
-    expect(await screen.findByText('Live updates')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole('region', { name: 'Account' })).toHaveAttribute(
+        'data-stream-mode',
+        'live',
+      ),
+    );
+    expect(screen.queryByText('Authenticated')).not.toBeInTheDocument();
+    expect(screen.queryByText('Live updates')).not.toBeInTheDocument();
     expect(screen.getByText(/Available balance:/)).toHaveTextContent(/1\.000\.000/);
 
     pushSse?.(

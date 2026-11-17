@@ -76,7 +76,9 @@ test('full browser UI end-to-end flow through Nginx gateway from login to PAID t
     const accountSection = page.locator('section[aria-label="Account"]');
     await accountSection.getByRole('heading', { name: 'Demo Payer' }).waitFor();
     await accountSection.getByText('payer@example.test · 0000000000').waitFor();
-    await accountSection.getByText('Live updates').waitFor({ timeout: 10_000 });
+    await page
+      .locator('section[aria-label="Account"][data-stream-mode="live"]')
+      .waitFor({ timeout: 10_000 });
     await accountSection.getByRole('button', { name: 'Details' }).click();
     await page
       .getByRole('dialog', { name: 'Account details' })
@@ -91,7 +93,9 @@ test('full browser UI end-to-end flow through Nginx gateway from login to PAID t
     // Verify session persistence across page reload without requiring re-login
     await page.reload({ waitUntil: 'domcontentloaded' });
     await accountSection.getByRole('heading', { name: 'Demo Payer' }).waitFor({ timeout: 10_000 });
-    await accountSection.getByText('Live updates').waitFor({ timeout: 10_000 });
+    await page
+      .locator('section[aria-label="Account"][data-stream-mode="live"]')
+      .waitFor({ timeout: 10_000 });
 
     // Open a second browser tab logged into the same customer account to verify cross-tab SSE push.
     const secondTab = await context.newPage();
@@ -109,7 +113,9 @@ test('full browser UI end-to-end flow through Nginx gateway from login to PAID t
       await secondTab.getByRole('button', { name: 'Sign in' }).click();
     }
     await tab2Account.getByRole('heading', { name: 'Demo Payer' }).waitFor({ timeout: 10_000 });
-    await tab2Account.getByText('Live updates').waitFor({ timeout: 10_000 });
+    await secondTab
+      .locator('section[aria-label="Account"][data-stream-mode="live"]')
+      .waitFor({ timeout: 10_000 });
     await tab2Account.getByRole('button', { name: 'Details' }).click();
     await secondTab
       .getByRole('dialog', { name: 'Account details' })
@@ -123,7 +129,11 @@ test('full browser UI end-to-end flow through Nginx gateway from login to PAID t
 
     // 3. History initially has no completed payments
     const historySection = page.locator('section[aria-label="Transaction history"]');
-    await historySection.getByRole('button', { name: 'View transaction history' }).click();
+    await historySection.getByRole('button', { name: 'View' }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'View transaction history' })
+      .click();
     await historySection.getByText('No completed tuition payments.').waitFor();
     await historySection.getByRole('button', { name: '← Back to Dashboard' }).click();
 
