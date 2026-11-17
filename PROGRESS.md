@@ -840,6 +840,20 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
   - `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm diagrams:validate`, `pnpm build`, `pnpm test:unit` (**99** test files / **308** tests), `pnpm test:legacy` (**15/15**), `pnpm test:integration` (**21/21**), `pnpm test:sse` (**7/7**), and `pnpm test:e2e` (**1/1**) all pass with 0 failures.
 - **Next Action**: Ready for review / commit if requested.
 
+### 2026-11-18 — Durability Testing Dashboard Session Persistence
+
+- **Durability Dashboard Token Persistence (`apps/web/src/durability-app.tsx`)**:
+  - Persisted the `ADMIN_API_TOKEN` session in `localStorage` under `ibanking_admin_token` (aligned with Admin Console).
+  - Added auto-restore on initial mount (`useEffect`) querying the `payments` dataset to re-authenticate immediately on page refresh without re-prompting.
+  - Handled token removal on explicit user `Lock` and on HTTP 401/403 authorization failures.
+- **Verification (`apps/web/src/durability-app.spec.tsx`)**:
+  - Added unit test verifying session restoration on reload and token deletion on Lock.
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors.
+  - `pnpm test:unit`: 100% passing (100 test files / 310 tests).
+  - Docker container `ibanking-web-1` rebuilt with fresh Vite production bundle.
+- **Next Action**: Ready for review.
+
 ### 2026-11-17 — Minimal Admin Panels, Customer Accounting Details Segregation, & Auth Session Persistence
 
 - **Minimal Admin Panels (`apps/web/src/admin-app.tsx`, `apps/university-web/src/university-admin-app.tsx`)**:
