@@ -22,6 +22,11 @@ export function SignIn({ onLogin }: { onLogin(session: Session): void }) {
         String(form.get('username')),
         String(form.get('password')),
       );
+      try {
+        localStorage.setItem('ibanking_customer_token', accessToken);
+      } catch {
+        // ignore
+      }
       onLogin({ token: accessToken, account: await getAccount(accessToken) });
     } catch (failure) {
       setError(describeError(failure));

@@ -77,24 +77,55 @@ test('full browser UI end-to-end flow through Nginx gateway from login to PAID t
     await accountSection.getByRole('heading', { name: 'Demo Payer' }).waitFor();
     await accountSection.getByText('payer@example.test · 0000000000').waitFor();
     await accountSection.getByText('Live updates').waitFor({ timeout: 10_000 });
-    await accountSection.getByText(/Posted balance:.*1\.000\.000/).waitFor();
+    await accountSection.getByRole('button', { name: 'Details' }).click();
+    await page
+      .getByRole('dialog', { name: 'Account details' })
+      .getByText(/Posted balance:.*1\.000\.000/)
+      .waitFor();
+    await page
+      .getByRole('dialog', { name: 'Account details' })
+      .getByRole('button', { name: 'Close' })
+      .click();
     await accountSection.getByText(/Available balance:.*1\.000\.000/).waitFor();
+
+    // Verify session persistence across page reload without requiring re-login
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await accountSection.getByRole('heading', { name: 'Demo Payer' }).waitFor({ timeout: 10_000 });
+    await accountSection.getByText('Live updates').waitFor({ timeout: 10_000 });
 
     // Open a second browser tab logged into the same customer account to verify cross-tab SSE push.
     const secondTab = await context.newPage();
     secondTab.on('pageerror', (error) => pageErrors.push(error.message));
     await secondTab.goto(gatewayRoot.href, { waitUntil: 'domcontentloaded' });
-    await secondTab.getByLabel('Username').fill('demo');
-    await secondTab.getByLabel('Password').fill('local-tuition-demo');
-    await secondTab.getByRole('button', { name: 'Sign in' }).click();
     const tab2Account = secondTab.locator('section[aria-label="Account"]');
+    if (
+      await secondTab
+        .getByLabel('Username')
+        .isVisible({ timeout: 1000 })
+        .catch(() => false)
+    ) {
+      await secondTab.getByLabel('Username').fill('demo');
+      await secondTab.getByLabel('Password').fill('local-tuition-demo');
+      await secondTab.getByRole('button', { name: 'Sign in' }).click();
+    }
+    await tab2Account.getByRole('heading', { name: 'Demo Payer' }).waitFor({ timeout: 10_000 });
     await tab2Account.getByText('Live updates').waitFor({ timeout: 10_000 });
+    await tab2Account.getByRole('button', { name: 'Details' }).click();
+    await secondTab
+      .getByRole('dialog', { name: 'Account details' })
+      .getByText(/Posted balance:.*1\.000\.000/)
+      .waitFor({ timeout: 10_000 });
+    await secondTab
+      .getByRole('dialog', { name: 'Account details' })
+      .getByRole('button', { name: 'Close' })
+      .click();
     await tab2Account.getByText(/Available balance:.*1\.000\.000/).waitFor();
 
     // 3. History initially has no completed payments
     const historySection = page.locator('section[aria-label="Transaction history"]');
     await historySection.getByRole('button', { name: 'View transaction history' }).click();
     await historySection.getByText('No completed tuition payments.').waitFor();
+    await historySection.getByRole('button', { name: '← Back to Dashboard' }).click();
 
     // 4. Unknown student lookup shows error alert cleanly
     await page.getByLabel('Student ID (MSSV)').fill('MISSING99');
@@ -162,7 +193,15 @@ test('full browser UI end-to-end flow through Nginx gateway from login to PAID t
     await tuitionSection.getByRole('status').getByText('Payment succeeded.').waitFor();
     assert.equal(await authSection.count(), 0, 'Payment form must hide once tuition is PAID');
 
-    await accountSection.getByText(/Posted balance:.*200\.000/).waitFor();
+    await accountSection.getByRole('button', { name: 'Details' }).click();
+    await page
+      .getByRole('dialog', { name: 'Account details' })
+      .getByText(/Posted balance:.*200\.000/)
+      .waitFor();
+    await page
+      .getByRole('dialog', { name: 'Account details' })
+      .getByRole('button', { name: 'Close' })
+      .click();
     await accountSection.getByText(/Available balance:.*200\.000/).waitFor();
 
     // Verify SSE drove completion without polling loops (only the single immediate post-verify fetch)
@@ -173,11 +212,20 @@ test('full browser UI end-to-end flow through Nginx gateway from login to PAID t
     );
 
     // Verify second browser tab synced live via SSE without reload or clicks
-    await tab2Account.getByText(/Posted balance:.*200\.000/).waitFor({ timeout: 10_000 });
+    await tab2Account.getByRole('button', { name: 'Details' }).click();
+    await secondTab
+      .getByRole('dialog', { name: 'Account details' })
+      .getByText(/Posted balance:.*200\.000/)
+      .waitFor({ timeout: 10_000 });
+    await secondTab
+      .getByRole('dialog', { name: 'Account details' })
+      .getByRole('button', { name: 'Close' })
+      .click();
     await tab2Account.getByText(/Available balance:.*200\.000/).waitFor({ timeout: 10_000 });
     await secondTab.close();
 
     // 10. History row automatically populates after completion
+    await historySection.getByRole('button', { name: 'View transaction history' }).click();
     const historyItem = historySection.locator('li').first();
     await historyItem.waitFor();
     const historyText = await historyItem.textContent();
@@ -203,7 +251,7 @@ test('full browser UI end-to-end flow through Nginx gateway from login to PAID t
     // 11b. Refresh history until consolidated MongoDB projection catches up and verify consolidated UI + timeline
     await eventually(
       async () => {
-        await historySection.getByRole('button', { name: 'View transaction history' }).click();
+        await historySection.getByRole('button', { name: 'Refresh' }).click();
         return (await historySection.getByText('Consolidated view').count()) >= 1;
       },
       'Expected consolidated MongoDB view badge in browser history UI',

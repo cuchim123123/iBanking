@@ -108,7 +108,10 @@ describe('<Dashboard /> component', () => {
     render(<Dashboard session={baseSession} onLogout={onLogout} />);
 
     expect(screen.getByText('Demo Payer')).toBeInTheDocument();
+    expect(screen.getByText(/Available balance:/)).toHaveTextContent(/1\.000\.000/);
+    await user.click(screen.getByRole('button', { name: 'Details' }));
     expect(screen.getByText(/Posted balance:/)).toHaveTextContent(/1\.000\.000/);
+    await user.click(screen.getByRole('button', { name: 'Close' }));
 
     const studentInput = screen.getByLabelText(/Student ID/i);
     await user.type(studentInput, '   ');
@@ -232,7 +235,9 @@ describe('<Dashboard /> component', () => {
     const user = userEvent.setup();
     render(<Dashboard session={heldSession} onLogout={vi.fn()} />);
 
+    await user.click(screen.getByRole('button', { name: 'Details' }));
     expect(screen.getByText(/Held funds:/)).toHaveTextContent(/800\.000/);
+    await user.click(screen.getByRole('button', { name: 'Close' }));
 
     await user.click(screen.getByRole('button', { name: 'DEMO001' }));
     expect(screen.getByLabelText(/Student ID/i)).toHaveValue('DEMO001');
@@ -254,6 +259,7 @@ describe('<Dashboard /> component', () => {
       throw new Error('Unexpected URL: ' + url);
     });
 
+    const user = userEvent.setup();
     render(<Dashboard session={baseSession} onLogout={vi.fn()} />);
 
     expect(await screen.findByText('Live updates')).toBeInTheDocument();
@@ -263,8 +269,10 @@ describe('<Dashboard /> component', () => {
       'id: 9\nevent: balance.updated\ndata: {"postedBalanceVnd":"5000000","availableBalanceVnd":"4200000","payerSeq":"9","updatedAt":"2026-11-15T10:05:00.000Z"}\n\n',
     );
 
+    expect(await screen.findByText(/4\.200\.000/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Details' }));
     expect(await screen.findByText(/Posted balance:/)).toHaveTextContent(/5\.000\.000/);
-    expect(screen.getByText(/Available balance:/)).toHaveTextContent(/4\.200\.000/);
+    expect(screen.getAllByText(/Available balance:/)[0]).toHaveTextContent(/4\.200\.000/);
     expect(fetchMock.mock.calls.some(([u]) => String(u) === '/api/v1/wallet')).toBe(false);
   });
 });

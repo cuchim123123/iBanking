@@ -1,11 +1,47 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { getAccount } from './api/banking';
 import { BankIcon, ShieldCheckIcon } from './components/icons';
 import { SignIn, type Session } from './features/auth/sign-in';
 import { Dashboard } from './pages/dashboard';
 
+const CUSTOMER_STORAGE_KEY = 'ibanking_customer_token';
+
 export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [notice, setNotice] = useState('');
+  const [isRestoring, setIsRestoring] = useState(() => {
+    try {
+      return Boolean(localStorage.getItem(CUSTOMER_STORAGE_KEY));
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const savedToken = localStorage.getItem(CUSTOMER_STORAGE_KEY);
+      if (savedToken) {
+        getAccount(savedToken)
+          .then((account) => {
+            setSession({ token: savedToken, account });
+          })
+          .catch(() => {
+            try {
+              localStorage.removeItem(CUSTOMER_STORAGE_KEY);
+            } catch {
+              // ignore
+            }
+          })
+          .finally(() => {
+            setIsRestoring(false);
+          });
+        return;
+      }
+    } catch {
+      // ignore
+    }
+    setIsRestoring(false);
+  }, []);
 
   return (
     <div className="app-shell">
@@ -30,10 +66,22 @@ export function App() {
       </header>
 
       <main className="app-main">
-        {session ? (
+        {isRestoring ? (
+          <div
+            className="auth-stage"
+            style={{ display: 'flex', justifyContent: 'center', padding: '60px 0' }}
+          >
+            <span className="spinner" aria-hidden="true" />
+          </div>
+        ) : session ? (
           <Dashboard
             session={session}
             onLogout={(reason) => {
+              try {
+                localStorage.removeItem(CUSTOMER_STORAGE_KEY);
+              } catch {
+                // ignore
+              }
               setNotice(reason ?? '');
               setSession(null);
             }}

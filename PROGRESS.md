@@ -839,3 +839,32 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
 - **Verification**:
   - `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm diagrams:validate`, `pnpm build`, `pnpm test:unit` (**99** test files / **308** tests), `pnpm test:legacy` (**15/15**), `pnpm test:integration` (**21/21**), `pnpm test:sse` (**7/7**), and `pnpm test:e2e` (**1/1**) all pass with 0 failures.
 - **Next Action**: Ready for review / commit if requested.
+
+### 2026-11-17 — Minimal Admin Panels, Customer Accounting Details Segregation, & Auth Session Persistence
+
+- **Minimal Admin Panels (`apps/web/src/admin-app.tsx`, `apps/university-web/src/university-admin-app.tsx`)**:
+  - Replaced scattered list of all accounts and students with dropdown selection (`Username — Full Name` and `MSSV — Full Name`).
+  - Selecting an entry renders a single focused card with all properties and action buttons for that item only.
+  - Added individual deletion (`DELETE /api/admin/v1/accounts/:customerId`, `DELETE /v1/admin/students/:mssv`) and bulk deletion / clear all (`DELETE /api/admin/v1/accounts`, `DELETE /v1/admin/students`).
+  - Added capability to issue new obligations on students with existing paid settlements (`DELETE /v1/admin/students/:mssv/obligation` and clean settlement replacement in `upsertOpenObligation`).
+  - Removed all unnecessary filler text, explanations, and descriptive clutter while preserving a clean, polished UI.
+  - Kept `/durability.html` and its dashboard completely intact.
+- **Customer Accounting View & Transaction History Segregation (`apps/web/src/components/wallet-cards.tsx`, `apps/web/src/pages/dashboard.tsx`)**:
+  - Removed confusing posted balance and held funds from the main customer banking view; main view displays ONLY available funds.
+  - Moved posted balance, held funds, active reservation status, and account owner information into an "Account Details" modal opened by the "Details" button.
+  - Removed pointless filler text (e.g. `"Ready for immediate tuition holds and settlement"`).
+  - Transaction history on the main page is reduced to two concise action buttons:
+    - "Recent payments (5 nearest)" opens a clean, compact modal showing the 5 most recent transactions with live status badges.
+    - "View transaction history" navigates to a dedicated paginated view with search, MSSV filter, status filter, and pagination.
+- **Authorization Session Persistence across Page Reloads**:
+  - Stored access tokens in `localStorage` under namespaced keys: `ibanking_customer_token`, `ibanking_admin_token`, and `ibanking_univ_admin_token`.
+  - Added auto-restore on initial mount (`useEffect`) fetching account details before rendering, preventing sign-in flash with `isRestoring` indicator.
+  - Handled 401 eviction gracefully and clean token removal on user logout.
+- **Verification**:
+  - `pnpm format`: clean.
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors across all packages and apps.
+  - `pnpm test:unit`: 100% passing (**99** test files / **308** tests).
+  - `pnpm test:sse`: 100% passing (**7/7** tests).
+  - `pnpm test:e2e`: 100% passing (full end-to-end browser test including session persistence, reload, cross-tab, details modal, 5-nearest history modal, pagination history, payment flow, and durability UI).
+- **Next Action**: Commit and push changes to remote repository.
