@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DomainInvariantViolation } from './domain-error';
-import { Money } from './money';
+import { DomainInvariantViolation } from '../errors/domain-error';
+import { Money } from './money.vo';
 
 describe('Money Value Object (Banking Domain)', () => {
   it('creates Money instances from bigint, integer number, and string', () => {

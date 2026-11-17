@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DomainInvariantViolation } from './domain-error';
-import { PaymentInitiation } from './payment-initiation';
+import { DomainInvariantViolation } from '../errors/domain-error';
+import { PaymentInitiation } from './payment-initiation.policy';
 
 describe('PaymentInitiation Domain Policy', () => {
   it('accepts matching terms version', () => {

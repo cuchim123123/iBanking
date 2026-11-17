@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DomainInvariantViolation } from './domain-error';
-import { TuitionFee } from './tuition-fee';
-import { TuitionObligation } from './tuition-obligation';
+import { DomainInvariantViolation } from '../errors/domain-error';
+import { TuitionFee } from '../value-objects/tuition-fee.vo';
+import { TuitionObligation } from './tuition-obligation.entity';
 
 describe('TuitionObligation Aggregate Root', () => {
   const validProps = {

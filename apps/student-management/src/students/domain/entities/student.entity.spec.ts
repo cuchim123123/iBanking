@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DomainInvariantViolation } from './domain-error';
-import { Student } from './student';
+import { DomainInvariantViolation } from '../errors/domain-error';
+import { Student } from './student.entity';
 
 describe('Student domain aggregate', () => {
   it('normalizes MSSV and enforces invariant bounds on creation', () => {

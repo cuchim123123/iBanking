@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DomainInvariantViolation } from './domain-error';
-import { StudentId } from './student-id';
+import { DomainInvariantViolation } from '../errors/domain-error';
+import { StudentId } from './student-id.vo';
 
 describe('StudentId Value Object (University Domain)', () => {
   it('creates and normalizes a valid student MSSV to uppercase without outer whitespace', () => {

@@ -4,7 +4,7 @@ import {
   CustomerDomainViolation,
   CustomerIdentity,
   CustomerWallet,
-} from './customer-wallet';
+} from './customer-wallet.entity';
 
 describe('CustomerWallet & CustomerIdentity domain models', () => {
   it('computes exact bigint available balance while preserving PostgreSQL int64 limits', () => {

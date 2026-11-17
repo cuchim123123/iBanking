@@ -1,3 +1,3 @@
-export * from './domain-error';
-export * from './student-id';
-export * from './student';
+export * from './errors/domain-error';
+export * from './value-objects/student-id.vo';
+export * from './entities/student.entity';

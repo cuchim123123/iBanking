@@ -3,7 +3,7 @@ import {
   StudentLookupId,
   TuitionLookupDomainViolation,
   TuitionObligationSummary,
-} from './tuition-obligation-summary';
+} from './tuition-obligation-summary.vo';
 
 describe('TuitionLookup domain value objects', () => {
   it('validates student IDs, normalizes uppercase, and rejects blanks or embedded whitespace', () => {

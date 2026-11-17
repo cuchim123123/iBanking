@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DomainInvariantViolation } from './domain-error';
-import { TuitionFee } from './tuition-fee';
+import { DomainInvariantViolation } from '../errors/domain-error';
+import { TuitionFee } from './tuition-fee.vo';
 
 describe('TuitionFee Value Object (University Domain)', () => {
   it('creates TuitionFee instances from bigint, number, and string', () => {

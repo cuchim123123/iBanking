@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DomainInvariantViolation } from './domain-error';
-import { ConfirmationOperation } from './confirmation-operation';
-import { TuitionObligation } from './tuition-obligation';
+import { DomainInvariantViolation } from '../errors/domain-error';
+import { ConfirmationOperation } from './confirmation-operation.entity';
+import { TuitionObligation } from './tuition-obligation.entity';
 
 describe('ConfirmationOperation Aggregate Root', () => {
   const obligationId = 'f81d4fae-7dec-11d0-a765-00a0c91e6bf6';

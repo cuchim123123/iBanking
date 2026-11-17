@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DomainInvariantViolation } from './domain-error';
-import { Money } from './money';
-import { Payment, type PaymentStatus, type UniversityEvidence } from './payment';
+import { DomainInvariantViolation } from '../errors/domain-error';
+import { Money } from '../value-objects/money.vo';
+import { Payment, type PaymentStatus, type UniversityEvidence } from './payment.entity';
 
 describe('Payment Aggregate Root (Rich DDD)', () => {
   const tuitionFixture = {

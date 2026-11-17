@@ -1,6 +1,1 @@
-export class DomainInvariantViolation extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'DomainInvariantViolation';
-  }
-}
+export * from './errors/domain-error';
