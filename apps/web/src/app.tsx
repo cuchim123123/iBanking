@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getAccount } from './api/banking';
-import { BankIcon, ShieldCheckIcon } from './components/icons';
+import { BankIcon } from './components/icons';
 import { SignIn, type Session } from './features/auth/sign-in';
 import { Dashboard } from './pages/dashboard';
 
@@ -53,14 +53,7 @@ export function App() {
             </span>
             <div>
               <h1 className="app-brand__title">iBanking Tuition Payment</h1>
-              <p className="app-brand__subtitle">
-                Hold-First Wallet &amp; Authoritative University Settlement Portal
-              </p>
             </div>
-          </div>
-          <div className="app-trust-chip">
-            <ShieldCheckIcon size={15} />
-            <span>Double-Entry VND Ledger · Single-Use OTP</span>
           </div>
         </div>
       </header>
@@ -107,7 +100,6 @@ export function App() {
         <div className="app-footer__inner">
           <span>iBanking Tuition Settlement Service</span>
           <span>
-            Exact VND Precision · Authoritative PostgreSQL State ·{' '}
             <a href="/admin.html" className="footer-link">
               Admin Console
             </a>

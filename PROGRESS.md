@@ -854,6 +854,20 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
   - Docker container `ibanking-web-1` rebuilt with fresh Vite production bundle.
 - **Next Action**: Ready for review.
 
+### 2026-11-18 — Minimal Centered Login UI & Elimination of Informational Clutter
+
+- **Payer Login UI Streamlining (`apps/web/src/features/auth/sign-in.tsx`, `apps/web/src/app.tsx`, `apps/web/src/styles/app.css`)**:
+  - Removed the `Protected Settlement Workflow` side aside panel completely, leaving only the focused login form at screen center (`max-width: 440px; margin: 3rem auto 0;`).
+  - Removed header subtitle (`Hold-First Wallet & Authoritative University Settlement Portal`) and trust chip (`Double-Entry VND Ledger · Single-Use OTP`).
+  - Removed informational filler from the footer (`Exact VND Precision · Authoritative PostgreSQL State · `).
+- **Verification**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors.
+  - `pnpm test:unit apps/web`: 12/12 test files passed (35/35 tests).
+  - `pnpm test:e2e`: 1/1 passed (Playwright browser e2e test passing end-to-end through Nginx gateway).
+  - Docker container `ibanking-web-1` rebuilt and active.
+- **Next Action**: Commit and push to remote repository.
+
 ### 2026-11-17 — Minimal Admin Panels, Customer Accounting Details Segregation, & Auth Session Persistence
 
 - **Minimal Admin Panels (`apps/web/src/admin-app.tsx`, `apps/university-web/src/university-admin-app.tsx`)**:

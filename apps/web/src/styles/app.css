@@ -508,16 +508,15 @@ body {
 
 /* Sign-In Stage */
 .auth-stage {
-  max-width: 920px;
-  margin: 1rem auto 0;
+  max-width: 440px;
+  margin: 3rem auto 0;
   display: flex;
   flex-direction: column;
   gap: 1rem;
 }
 
 .auth-layout {
-  display: grid;
-  grid-template-columns: 1.05fr 0.95fr;
+  display: block;
   background: var(--color-surface-card);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
@@ -526,10 +525,10 @@ body {
 }
 
 .auth-card {
-  padding: 2rem;
+  padding: 2.25rem;
   display: flex;
   flex-direction: column;
-  gap: 1.125rem;
+  gap: 1.25rem;
 }
 
 .auth-card__title {
@@ -537,88 +536,6 @@ body {
   font-size: 1.5rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-}
-
-.auth-card__lead {
-  margin: 0.25rem 0 0;
-  font-size: 0.9rem;
-  color: var(--color-text-muted);
-}
-
-.auth-aside {
-  background: linear-gradient(160deg, var(--color-navy-900) 0%, var(--color-navy-800) 100%);
-  color: var(--color-text-inverse);
-  padding: 2rem;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 1.5rem;
-}
-
-.auth-aside__eyebrow {
-  margin: 0;
-  font-size: 0.75rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: #93c5fd;
-}
-
-.auth-aside__title {
-  margin: 0.4rem 0 0;
-  font-size: 1.125rem;
-  font-weight: 700;
-  line-height: 1.35;
-}
-
-.auth-features {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
-.auth-feature {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.75rem;
-}
-
-.auth-feature__icon {
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-sm);
-  background: rgba(255, 255, 255, 0.1);
-  color: #93c5fd;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  margin-top: 0.1rem;
-}
-
-.auth-feature__name {
-  margin: 0;
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: #f8fafc;
-}
-
-.auth-feature__desc {
-  margin: 0.15rem 0 0;
-  font-size: 0.8rem;
-  color: #cbd5e1;
-  line-height: 1.45;
-}
-
-.auth-aside__footnote {
-  margin: 0;
-  padding-top: 1rem;
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
-  font-size: 0.78rem;
-  color: #cbd5e1;
 }
 
 /* Dashboard Layout */
@@ -1320,10 +1237,6 @@ body {
 
 /* Responsive Breakpoints */
 @media (max-width: 900px) {
-  .auth-layout {
-    grid-template-columns: 1fr;
-  }
-
   .wallet-grid {
     grid-template-columns: 1fr;
   }

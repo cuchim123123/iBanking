@@ -235,7 +235,11 @@ test('full browser UI end-to-end flow through Nginx gateway from login to PAID t
     await secondTab.close();
 
     // 10. History row automatically populates after completion
-    await historySection.getByRole('button', { name: 'View transaction history' }).click();
+    await historySection.getByRole('button', { name: 'View' }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'View transaction history' })
+      .click();
     const historyItem = historySection.locator('li').first();
     await historyItem.waitFor();
     const historyText = await historyItem.textContent();
