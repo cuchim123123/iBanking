@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   getDatabaseErrorCode,
   isDatabaseTimeoutError,
   isDeadlockError,
   isTransientDatabaseError,
   isUniqueConstraintError,
+  runWithDeadlockRetry,
 } from './db-errors';
 
 describe('db-errors classification across pg and Prisma', () => {
@@ -73,5 +74,53 @@ describe('db-errors classification across pg and Prisma', () => {
     expect(isTransientDatabaseError(aggregateConnRefused)).toBe(true);
     expect(isTransientDatabaseError(prismaInit)).toBe(true);
     expect(isTransientDatabaseError(businessError)).toBe(false);
+  });
+
+  it('classifies MongoDB server selection, network, write-conflict, and replica-set failover errors as transient', () => {
+    const mongoSelectionTimeout = Object.assign(
+      new Error('Server selection timed out after 2000 ms'),
+      { name: 'MongoServerSelectionError' },
+    );
+    const mongoWriteConflict = Object.assign(new Error('WriteConflict'), {
+      name: 'MongoServerError',
+      code: 112,
+      errorLabels: ['TransientTransactionError'],
+    });
+    const mongoPrimarySteppedDown = Object.assign(new Error('PrimarySteppedDown'), {
+      name: 'MongoServerError',
+      code: 189,
+    });
+    const mongoNetworkErr = Object.assign(new Error('socket reset'), {
+      name: 'MongoNetworkError',
+    });
+
+    expect(isTransientDatabaseError(mongoSelectionTimeout)).toBe(true);
+    expect(isTransientDatabaseError(mongoWriteConflict)).toBe(true);
+    expect(isTransientDatabaseError(mongoPrimarySteppedDown)).toBe(true);
+    expect(isTransientDatabaseError(mongoNetworkErr)).toBe(true);
+  });
+
+  it('retries only deadlock/serialization errors up to maxAttempts and propagates non-deadlock errors immediately', async () => {
+    let attempts = 0;
+    const result = await runWithDeadlockRetry(
+      async () => {
+        attempts += 1;
+        if (attempts < 3) {
+          throw Object.assign(new Error('deadlock detected'), { code: '40P01' });
+        }
+        return 'ok';
+      },
+      { maxAttempts: 3, baseDelayMs: 1 },
+    );
+    expect(result).toBe('ok');
+    expect(attempts).toBe(3);
+
+    const nonDeadlockFn = vi.fn(async () => {
+      throw Object.assign(new Error('duplicate key'), { code: '23505' });
+    });
+    await expect(
+      runWithDeadlockRetry(nonDeadlockFn, { maxAttempts: 3, baseDelayMs: 1 }),
+    ).rejects.toThrow('duplicate key');
+    expect(nonDeadlockFn).toHaveBeenCalledTimes(1);
   });
 });

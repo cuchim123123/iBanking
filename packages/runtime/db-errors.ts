@@ -17,6 +17,36 @@ const TRANSIENT_NETWORK_AND_PG_CODES = new Set([
 
 const TRANSIENT_PRISMA_CODES = new Set(['P1001', 'P1002', 'P1008', 'P1017', 'P2024']);
 
+const TRANSIENT_MONGO_ERROR_NAMES = new Set([
+  'MongoServerSelectionError',
+  'MongoNetworkError',
+  'MongoNetworkTimeoutError',
+  'MongoPoolClearedError',
+  'MongoWaitQueueTimeoutError',
+  'MongoNotConnectedError',
+  'MongoExpiredSessionError',
+  'MongoTopologyClosedError',
+]);
+
+const TRANSIENT_MONGO_NUMERIC_CODES = new Set([
+  91, // ShutdownInProgress
+  112, // WriteConflict
+  189, // PrimarySteppedDown
+  262, // ExceededTimeLimit
+  10107, // NotWritablePrimary
+  11600, // InterruptedAtShutdown
+  11602, // InterruptedDueToReplStateChange
+  13435, // NotPrimaryNoSecondaryOk
+  13436, // NotPrimaryOrSecondary
+]);
+
+const TRANSIENT_MONGO_ERROR_LABELS = new Set([
+  'TransientTransactionError',
+  'UnknownTransactionCommitResult',
+  'ResetPool',
+  'RetryableWriteError',
+]);
+
 const DEADLOCK_AND_SERIALIZATION_CODES = new Set(['40P01', '40001', 'P2034']);
 
 const TIMEOUT_CODES = new Set(['57014', 'P1008', 'P2024', 'P2028']);
@@ -28,6 +58,12 @@ const TRANSIENT_MESSAGE_SNIPPETS = [
   'the database system is starting up',
   'Query read timeout',
   'canceling statement due to statement timeout',
+  'Server selection timed out',
+  'Topology is closed',
+  'Client must be connected',
+  'NotWritablePrimary',
+  'PrimarySteppedDown',
+  'WriteConflict',
 ] as const;
 
 type ErrorLike = {
@@ -37,6 +73,8 @@ type ErrorLike = {
   meta?: unknown;
   cause?: unknown;
   errors?: unknown[];
+  errorLabels?: unknown;
+  errorLabelSet?: unknown;
 };
 
 function asErrorLike(error: unknown): ErrorLike | null {
@@ -142,7 +180,27 @@ export function isTransientDatabaseError(error: unknown): boolean {
     if (
       typeof node.name === 'string' &&
       (node.name === 'PrismaClientInitializationError' ||
-        node.name === 'PrismaClientRustPanicError')
+        node.name === 'PrismaClientRustPanicError' ||
+        TRANSIENT_MONGO_ERROR_NAMES.has(node.name))
+    ) {
+      return true;
+    }
+    if (typeof node.code === 'number' && TRANSIENT_MONGO_NUMERIC_CODES.has(node.code)) {
+      return true;
+    }
+    if (
+      Array.isArray(node.errorLabels) &&
+      node.errorLabels.some(
+        (label) => typeof label === 'string' && TRANSIENT_MONGO_ERROR_LABELS.has(label),
+      )
+    ) {
+      return true;
+    }
+    if (
+      node.errorLabelSet instanceof Set &&
+      [...node.errorLabelSet].some(
+        (label) => typeof label === 'string' && TRANSIENT_MONGO_ERROR_LABELS.has(label),
+      )
     ) {
       return true;
     }
@@ -159,4 +217,34 @@ export function isTransientDatabaseError(error: unknown): boolean {
     }
     return false;
   });
+}
+
+export interface DeadlockRetryOptions {
+  readonly maxAttempts?: number;
+  readonly baseDelayMs?: number;
+}
+
+/**
+ * Executes a side-effect-free database transaction callback with bounded jittered retries
+ * strictly on PostgreSQL deadlock / serialization errors (`40P01`, `40001`, Prisma `P2034`).
+ */
+export async function runWithDeadlockRetry<T>(
+  work: () => Promise<T>,
+  options: DeadlockRetryOptions = {},
+): Promise<T> {
+  const maxAttempts = Math.max(1, options.maxAttempts ?? 3);
+  const baseDelayMs = Math.max(1, options.baseDelayMs ?? 15);
+
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await work();
+    } catch (error) {
+      if (attempt >= maxAttempts || !isDeadlockError(error)) {
+        throw error;
+      }
+      const jitterMs = Math.floor(Math.random() * baseDelayMs);
+      const delayMs = baseDelayMs * attempt + jitterMs;
+      await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
 }

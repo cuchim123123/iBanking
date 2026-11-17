@@ -22,38 +22,51 @@ export class PostgresOtpDeliveryUnitOfWork implements OtpDeliveryUnitOfWork {
 
   async claimDeliveryTarget(paymentId: string): Promise<OtpDeliveryTarget> {
     return this.db.transaction(async (client) => {
+      // Lock payments BEFORE otp_outbox so OTP delivery never inverts lock order against VerifyOtp.
       const {
-        rows: [row],
+        rows: [paymentRow],
       } = await client.query<{
         recipient_email: string;
         payment_status: string;
-        challenge_status: string;
-        expires_at: Date;
-        encrypted_otp: Buffer | null;
-        db_now: Date;
       }>(
-        `SELECT p.recipient_email, p.status AS payment_status, c.status AS challenge_status,
-         c.expires_at, o.encrypted_otp, clock_timestamp() AS db_now
-         FROM otp_outbox o
-         JOIN payments p ON p.id = o.payment_id
-         JOIN otp_challenges c ON c.payment_id = o.payment_id
-         WHERE o.payment_id = $1
-         ORDER BY c.created_at DESC
-         LIMIT 1
-         FOR UPDATE OF o`,
+        `SELECT p.recipient_email, p.status AS payment_status
+         FROM payments p
+         WHERE p.id = $1
+         FOR NO KEY UPDATE`,
         [paymentId],
       );
 
+      const {
+        rows: [row],
+      } = paymentRow
+        ? await client.query<{
+            challenge_status: string;
+            expires_at: Date;
+            encrypted_otp: Buffer | null;
+            db_now: Date;
+          }>(
+            `SELECT c.status AS challenge_status,
+                    c.expires_at,
+                    o.encrypted_otp,
+                    clock_timestamp() AS db_now
+             FROM otp_outbox o
+             JOIN otp_challenges c ON c.payment_id = o.payment_id
+             WHERE o.payment_id = $1
+             ORDER BY c.created_at DESC
+             LIMIT 1
+             FOR NO KEY UPDATE OF o`,
+            [paymentId],
+          )
+        : { rows: [] };
+
       if (
+        !paymentRow ||
         !row ||
         !row.encrypted_otp ||
-        row.payment_status !== 'PENDING_OTP' ||
+        paymentRow.payment_status !== 'PENDING_OTP' ||
         row.challenge_status !== 'ACTIVE' ||
         row.expires_at <= row.db_now
       ) {
-        await client.query('UPDATE otp_outbox SET encrypted_otp = NULL WHERE payment_id = $1', [
-          paymentId,
-        ]);
         const {
           rows: [skipped],
         } = await client.query<{ payerId: string | null }>(
@@ -66,6 +79,9 @@ export class PostgresOtpDeliveryUnitOfWork implements OtpDeliveryUnitOfWork {
            RETURNING a.customer_id::text AS "payerId"`,
           [paymentId],
         );
+        await client.query('UPDATE otp_outbox SET encrypted_otp = NULL WHERE payment_id = $1', [
+          paymentId,
+        ]);
         const payerId = skipped?.payerId;
         if (payerId) {
           const runner = pgOutboxRunner(client);
@@ -97,7 +113,7 @@ export class PostgresOtpDeliveryUnitOfWork implements OtpDeliveryUnitOfWork {
 
       return {
         kind: 'ready',
-        recipientEmail: row.recipient_email,
+        recipientEmail: paymentRow.recipient_email,
         otp: openOtpEnvelope(this.config.OTP_HMAC_KEY, paymentId, row.encrypted_otp),
       };
     });
@@ -121,6 +137,18 @@ export class PostgresOtpDeliveryUnitOfWork implements OtpDeliveryUnitOfWork {
         await client.query('UPDATE otp_outbox SET encrypted_otp = NULL WHERE payment_id = $1', [
           paymentId,
         ]);
+        await client.query(
+          `INSERT INTO email_deliveries (
+             dedupe_key, kind, payment_id, status, attempts, last_error, updated_at
+           )
+           VALUES ($1, 'OTP_EMAIL', $2::uuid, 'ACCEPTED_BY_SMTP', 1, NULL, clock_timestamp())
+           ON CONFLICT (dedupe_key) DO UPDATE
+           SET status = 'ACCEPTED_BY_SMTP',
+               last_error = NULL,
+               updated_at = clock_timestamp()
+           WHERE email_deliveries.status NOT IN ('ACCEPTED_BY_SMTP', 'SKIPPED_EXPIRED', 'DLQ')`,
+          [`OTP_EMAIL:${paymentId}`, paymentId],
+        );
       }
       const payerId = updated?.payerId;
       if (payerId && status !== 'REQUESTED') {

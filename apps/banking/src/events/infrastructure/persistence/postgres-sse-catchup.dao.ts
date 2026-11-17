@@ -37,7 +37,34 @@ export class PostgresSseCatchupDao implements SseCatchupReadPort {
     afterSeq: string | null,
     limit: number,
   ): Promise<SseCatchupResult> {
-    const [watermarkRow] = await this.db.read<{ lastSeq: string }>(
+    if (typeof this.db.transaction === 'function') {
+      return this.db.transaction(
+        (client) =>
+          this.loadCatchupWithReader(
+            async <Row extends object>(sql: string, values: unknown[]) =>
+              (await client.query<Row>(sql, values)).rows,
+            payerId,
+            afterSeq,
+            limit,
+          ),
+        'REPEATABLE READ',
+      );
+    }
+    return this.loadCatchupWithReader(
+      (sql, values) => this.db.read(sql, values),
+      payerId,
+      afterSeq,
+      limit,
+    );
+  }
+
+  private async loadCatchupWithReader(
+    readRows: <Row extends object>(sql: string, values: unknown[]) => Promise<Row[]>,
+    payerId: string,
+    afterSeq: string | null,
+    limit: number,
+  ): Promise<SseCatchupResult> {
+    const [watermarkRow] = await readRows<{ lastSeq: string }>(
       `SELECT COALESCE(
          (SELECT last_seq::text FROM payer_watermarks WHERE payer_id = $1::uuid),
          '0'
@@ -48,7 +75,7 @@ export class PostgresSseCatchupDao implements SseCatchupReadPort {
     const events: SseServerEvent[] = [];
 
     if (afterSeq !== null && BigInt(lastSeq) > BigInt(afterSeq)) {
-      const affected = await this.db.read<{ paymentId: string; maxSeq: string }>(
+      const affected = await readRows<{ paymentId: string; maxSeq: string }>(
         `SELECT aggregate_id::text AS "paymentId", MAX(payer_seq)::text AS "maxSeq"
          FROM outbox_events
          WHERE payer_id = $1::uuid
@@ -66,6 +93,7 @@ export class PostgresSseCatchupDao implements SseCatchupReadPort {
           payerId,
           item.paymentId,
           item.maxSeq,
+          readRows,
         );
         if (paymentEvent) {
           events.push(paymentEvent);
@@ -74,7 +102,7 @@ export class PostgresSseCatchupDao implements SseCatchupReadPort {
     } else if (afterSeq === null) {
       // Fresh stream connects load any active/in-progress payments so newly opened tabs
       // or post-refresh sessions reconcile live attempts without waiting for an HTTP poll.
-      const active = await this.db.read<{ paymentId: string }>(
+      const active = await readRows<{ paymentId: string }>(
         `SELECT p.id::text AS "paymentId"
          FROM payments p
          JOIN accounts a ON a.id = p.account_id
@@ -85,14 +113,19 @@ export class PostgresSseCatchupDao implements SseCatchupReadPort {
         [payerId, Math.min(limit, 20)],
       );
       for (const item of active) {
-        const paymentEvent = await this.loadPaymentUpdatedEvent(payerId, item.paymentId, lastSeq);
+        const paymentEvent = await this.loadPaymentUpdatedEvent(
+          payerId,
+          item.paymentId,
+          lastSeq,
+          readRows,
+        );
         if (paymentEvent) {
           events.push(paymentEvent);
         }
       }
     }
 
-    const balanceEvent = await this.loadBalanceUpdatedEvent(payerId, lastSeq);
+    const balanceEvent = await this.loadBalanceUpdatedEvent(payerId, lastSeq, readRows);
     if (balanceEvent) {
       events.push(balanceEvent);
     }
@@ -171,8 +204,12 @@ export class PostgresSseCatchupDao implements SseCatchupReadPort {
     payerId: string,
     paymentId: string,
     payerSeq: string,
+    readRows: <Row extends object>(sql: string, values: unknown[]) => Promise<Row[]> = (
+      sql,
+      values,
+    ) => this.db.read(sql, values),
   ): Promise<SseServerEvent | null> {
-    const [row] = await this.db.read<PaymentSnapshotRow>(
+    const [row] = await readRows<PaymentSnapshotRow>(
       `SELECT p.id::text AS "paymentId",
               p.obligation_id::text AS "invoiceId",
               p.amount_vnd::text AS "amountVnd",
@@ -222,8 +259,12 @@ export class PostgresSseCatchupDao implements SseCatchupReadPort {
   private async loadBalanceUpdatedEvent(
     payerId: string,
     payerSeq: string,
+    readRows: <Row extends object>(sql: string, values: unknown[]) => Promise<Row[]> = (
+      sql,
+      values,
+    ) => this.db.read(sql, values),
   ): Promise<SseServerEvent | null> {
-    const [wallet] = await this.db.read<WalletRow>(
+    const [wallet] = await readRows<WalletRow>(
       `SELECT posted_balance_vnd::text AS "postedBalanceVnd",
               reserved_vnd::text AS "reservedVnd"
        FROM accounts

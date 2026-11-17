@@ -112,4 +112,36 @@ describe('PostgresSseCatchupDao', () => {
       SSE_EVENT_NAMES.BALANCE_UPDATED,
     ]);
   });
+
+  it('executes loadCatchup inside a single REPEATABLE READ snapshot when db.transaction is available', async () => {
+    const seenIsolations: Array<string | undefined> = [];
+    const clientQuery = vi.fn(async (sql: string) => {
+      if (sql.includes('payer_watermarks')) {
+        return { rows: [{ lastSeq: '5' }] };
+      }
+      if (sql.includes('FROM accounts')) {
+        return { rows: [{ postedBalanceVnd: '5000000', reservedVnd: '1000000' }] };
+      }
+      return { rows: [] };
+    });
+    const db = {
+      read: vi.fn(),
+      transaction: vi.fn(
+        async <T>(
+          work: (client: { query: typeof clientQuery }) => Promise<T>,
+          isolation?: string,
+        ) => {
+          seenIsolations.push(isolation);
+          return work({ query: clientQuery });
+        },
+      ),
+    } as unknown as Postgres;
+
+    const dao = new PostgresSseCatchupDao(db);
+    const catchup = await dao.loadCatchup(PAYER_ID, '5', 50);
+    expect(seenIsolations).toEqual(['REPEATABLE READ']);
+    expect(catchup.lastSeq).toBe('5');
+    expect(catchup.events).toHaveLength(1);
+    expect(db.read).not.toHaveBeenCalled();
+  });
 });

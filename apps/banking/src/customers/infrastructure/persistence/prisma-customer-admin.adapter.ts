@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { isUniqueConstraintError } from '@ibanking/runtime/db-errors';
+import { isUniqueConstraintError, runWithDeadlockRetry } from '@ibanking/runtime/db-errors';
 import {
   appendOutboxEvent,
   nextAggregateVersion,
@@ -11,6 +11,14 @@ import type {
   CustomerAdminUnitOfWork,
 } from '../../application/ports/customer-admin.port';
 import { CustomerAccount, type CustomerAccountSummary } from '../../domain/customer-wallet';
+
+type LockedCustomerRow = {
+  id: string;
+  username: string;
+  fullName: string;
+  phone: string;
+  email: string;
+};
 
 type LockedAccountRow = {
   id: string;
@@ -104,73 +112,88 @@ export class PrismaCustomerAdminAdapter implements CustomerAdminReadPort, Custom
     customerId: string,
     mutate: (account: CustomerAccount) => void,
   ): Promise<CustomerAccountSummary | null> {
-    return this.prisma.$transaction(async (tx) => {
-      // Lock the payer wallet row first so admin balance edits serialize against live hold reservations.
-      const locked = await tx.$queryRaw<LockedAccountRow[]>`
-        SELECT id::text, posted_balance_vnd, reserved_vnd
-        FROM accounts
-        WHERE customer_id = ${customerId}::uuid AND role = 'PAYER'
-        FOR UPDATE
-      `;
-      if (locked.length === 0) return null;
+    return runWithDeadlockRetry(() =>
+      this.prisma.$transaction(async (tx) => {
+        // Canonical Banking lock order: customers (FOR NO KEY UPDATE) -> accounts (FOR NO KEY UPDATE) -> payer_watermarks.
+        // Using FOR NO KEY UPDATE serializes profile & balance edits against payment initiation and live hold/capture
+        // reservations without blocking child FOREIGN KEY (FOR KEY SHARE) checks on payments or journal_entries.
+        const lockedCustomers = await tx.$queryRaw<LockedCustomerRow[]>`
+          SELECT
+            id::text,
+            username,
+            full_name AS "fullName",
+            phone,
+            email
+          FROM customers
+          WHERE id = ${customerId}::uuid
+          FOR NO KEY UPDATE
+        `;
+        if (lockedCustomers.length === 0) return null;
 
-      const customer = await tx.customer.findUnique({ where: { id: customerId } });
-      if (!customer) return null;
+        const locked = await tx.$queryRaw<LockedAccountRow[]>`
+          SELECT id::text, posted_balance_vnd, reserved_vnd
+          FROM accounts
+          WHERE customer_id = ${customerId}::uuid AND role = 'PAYER'
+          FOR NO KEY UPDATE
+        `;
+        if (locked.length === 0) return null;
 
-      const accountRow = locked[0];
-      const aggregate = CustomerAccount.reconstitute({
-        customerId: customer.id,
-        accountId: accountRow.id,
-        username: customer.username,
-        fullName: customer.fullName,
-        phone: customer.phone,
-        email: customer.email,
-        postedBalanceVnd: accountRow.posted_balance_vnd,
-        reservedVnd: accountRow.reserved_vnd,
-      });
+        const customer = lockedCustomers[0]!;
+        const accountRow = locked[0]!;
+        const aggregate = CustomerAccount.reconstitute({
+          customerId: customer.id,
+          accountId: accountRow.id,
+          username: customer.username,
+          fullName: customer.fullName,
+          phone: customer.phone,
+          email: customer.email,
+          postedBalanceVnd: accountRow.posted_balance_vnd,
+          reservedVnd: accountRow.reserved_vnd,
+        });
 
-      mutate(aggregate);
-      const next = aggregate.toSummary();
+        mutate(aggregate);
+        const next = aggregate.toSummary();
 
-      await tx.customer.update({
-        where: { id: next.customerId },
-        data: {
-          fullName: next.fullName,
-          phone: next.phone,
-          email: next.email,
-        },
-      });
-      await tx.account.update({
-        where: { id: next.accountId },
-        data: {
-          postedBalanceVnd: BigInt(next.postedBalanceVnd),
-        },
-      });
-      const runner = prismaOutboxRunner(tx);
-      const aggregateVersion = await nextAggregateVersion(
-        runner,
-        'CustomerAccount',
-        next.customerId,
-      );
-      await appendOutboxEvent(runner, {
-        eventType: 'banking.customer.updated.v1',
-        aggregateType: 'CustomerAccount',
-        aggregateId: next.customerId,
-        aggregateVersion,
-        payerId: next.customerId,
-        buildPayload: (occurredAtUs) => ({
-          customerId: next.customerId,
-          accountId: next.accountId,
-          username: next.username,
-          fullName: next.fullName,
-          email: next.email,
-          phone: next.phone,
-          postedBalanceVnd: next.postedBalanceVnd,
-          updatedAt: occurredAtUs,
-        }),
-      });
+        await tx.customer.update({
+          where: { id: next.customerId },
+          data: {
+            fullName: next.fullName,
+            phone: next.phone,
+            email: next.email,
+          },
+        });
+        await tx.account.update({
+          where: { id: next.accountId },
+          data: {
+            postedBalanceVnd: BigInt(next.postedBalanceVnd),
+          },
+        });
+        const runner = prismaOutboxRunner(tx);
+        const aggregateVersion = await nextAggregateVersion(
+          runner,
+          'CustomerAccount',
+          next.customerId,
+        );
+        await appendOutboxEvent(runner, {
+          eventType: 'banking.customer.updated.v1',
+          aggregateType: 'CustomerAccount',
+          aggregateId: next.customerId,
+          aggregateVersion,
+          payerId: next.customerId,
+          buildPayload: (occurredAtUs) => ({
+            customerId: next.customerId,
+            accountId: next.accountId,
+            username: next.username,
+            fullName: next.fullName,
+            email: next.email,
+            phone: next.phone,
+            postedBalanceVnd: next.postedBalanceVnd,
+            updatedAt: occurredAtUs,
+          }),
+        });
 
-      return next;
-    });
+        return next;
+      }),
+    );
   }
 }

@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
 import { ArgumentsHost, Catch, HttpException, Logger, type ExceptionFilter } from '@nestjs/common';
+import { uuidv7 } from '@ibanking/contracts';
 import {
   getDatabaseErrorCode,
   isDatabaseTimeoutError,
@@ -26,7 +26,7 @@ function resolveCorrelationId(request: HttpErrorRequest | undefined): string {
   if (trimmed && trimmed.length <= 128 && /^[\x21-\x7e]+$/.test(trimmed)) {
     return trimmed;
   }
-  return randomUUID();
+  return uuidv7();
 }
 
 const DOMAIN_ERROR_NAMES = new Set([
