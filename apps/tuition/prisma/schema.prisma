@@ -89,25 +89,3 @@ model WorkRedrive {
 
   @@map("work_redrives")
 }
-
-model TuitionOutboxEvent {
-  id               String   @id @db.Uuid
-  aggregateType    String   @map("aggregate_type")
-  aggregateId      String   @map("aggregate_id") @db.Uuid
-  aggregateVersion BigInt   @map("aggregate_version")
-  eventType        String   @map("event_type")
-  topic            String
-  partitionKey     String   @map("partition_key")
-  payload          Json
-  occurredAt       DateTime @default(now()) @map("occurred_at") @db.Timestamptz
-
-  @@unique([aggregateType, aggregateId, aggregateVersion, eventType])
-  @@map("outbox_events")
-}
-
-model DebeziumHeartbeat {
-  id Int      @id
-  ts DateTime @default(now()) @db.Timestamptz
-
-  @@map("debezium_heartbeat")
-}

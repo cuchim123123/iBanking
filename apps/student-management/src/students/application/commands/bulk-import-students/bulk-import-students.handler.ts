@@ -1,4 +1,5 @@
 import { Student } from '../../../domain/student';
+import type { TuitionSnapshotSyncPort } from '../../ports/external/tuition-snapshot-sync.port';
 import type {
   StudentBulkImportSummary,
   StudentUnitOfWork,
@@ -6,9 +7,12 @@ import type {
 import type { BulkImportStudentsCommand } from './bulk-import-students.command';
 
 export class BulkImportStudentsHandler {
-  constructor(private readonly uow: StudentUnitOfWork) {}
+  constructor(
+    private readonly uow: StudentUnitOfWork,
+    private readonly tuitionSync?: TuitionSnapshotSyncPort,
+  ) {}
 
-  execute(command: BulkImportStudentsCommand): Promise<StudentBulkImportSummary> {
+  async execute(command: BulkImportStudentsCommand): Promise<StudentBulkImportSummary> {
     const students = command.students.map((entry) =>
       Student.create({
         mssv: entry.mssv,
@@ -17,6 +21,10 @@ export class BulkImportStudentsHandler {
         enrollmentStatus: entry.enrollmentStatus,
       }),
     );
-    return this.uow.bulkImport(students);
+    const summary = await this.uow.bulkImport(students);
+    if (summary.items.length > 0 && (summary.createdCount > 0 || summary.updatedCount > 0)) {
+      await this.tuitionSync?.pushSnapshots(summary.items);
+    }
+    return summary;
   }
 }

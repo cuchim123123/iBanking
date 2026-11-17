@@ -20,7 +20,7 @@ describe('SetStudentObligationHandler', () => {
       },
     });
     const handler = new SetStudentObligationHandler(
-      { syncStudentSnapshot, upsertOpenObligation },
+      { syncStudentSnapshot, syncStudentSnapshots: vi.fn(), upsertOpenObligation },
       {
         findByMssv: vi.fn().mockResolvedValue({
           kind: 'found',
@@ -33,6 +33,7 @@ describe('SetStudentObligationHandler', () => {
             updatedAt: '2026-11-16T01:00:00.000000Z',
           },
         }),
+        listAll: vi.fn(),
       },
     );
 
@@ -48,8 +49,8 @@ describe('SetStudentObligationHandler', () => {
     const findByMssv = vi.fn();
     const upsertOpenObligation = vi.fn();
     const handler = new SetStudentObligationHandler(
-      { syncStudentSnapshot: vi.fn(), upsertOpenObligation },
-      { findByMssv },
+      { syncStudentSnapshot: vi.fn(), syncStudentSnapshots: vi.fn(), upsertOpenObligation },
+      { findByMssv, listAll: vi.fn() },
     );
 
     await expect(
@@ -63,9 +64,10 @@ describe('SetStudentObligationHandler', () => {
     const handler = new SetStudentObligationHandler(
       {
         syncStudentSnapshot: vi.fn(),
+        syncStudentSnapshots: vi.fn(),
         upsertOpenObligation: vi.fn().mockResolvedValue({ kind: 'student_not_found' }),
       },
-      { findByMssv: vi.fn().mockResolvedValue({ kind: 'unavailable' }) },
+      { findByMssv: vi.fn().mockResolvedValue({ kind: 'unavailable' }), listAll: vi.fn() },
     );
 
     const result = await handler.execute(

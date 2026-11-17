@@ -51,6 +51,27 @@ export const studentListResponseSchema = z.strictObject({
 });
 export type StudentListResponse = z.infer<typeof studentListResponseSchema>;
 
+export const syncStudentSnapshotsRequestSchema = z.strictObject({
+  students: z.array(studentProfileSchema).min(1).max(500),
+});
+export type SyncStudentSnapshotsRequest = z.infer<typeof syncStudentSnapshotsRequestSchema>;
+
+export const studentSnapshotSyncSummarySchema = z.strictObject({
+  received: z.number().int().min(0),
+  applied: z.number().int().min(0),
+  staleSkipped: z.number().int().min(0),
+});
+export type StudentSnapshotSyncSummary = z.infer<typeof studentSnapshotSyncSummarySchema>;
+
+export const reconcileStudentSnapshotsResponseSchema = z.strictObject({
+  fetched: z.number().int().min(0),
+  applied: z.number().int().min(0),
+  staleSkipped: z.number().int().min(0),
+});
+export type ReconcileStudentSnapshotsResponse = z.infer<
+  typeof reconcileStudentSnapshotsResponseSchema
+>;
+
 export const studentEventPayloadSchema = z.strictObject({
   mssv: studentIdSchema,
   fullName: studentFullNameSchema,

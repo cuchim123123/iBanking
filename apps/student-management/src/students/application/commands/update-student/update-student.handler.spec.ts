@@ -17,7 +17,8 @@ describe('UpdateStudentHandler', () => {
     expect(result).toEqual({ kind: 'not_found' });
   });
 
-  it('invokes domain aggregate mutation inside UoW and returns updated profile', async () => {
+  it('invokes domain aggregate mutation inside UoW, pushes snapshot to Tuition, and skips push on no-op', async () => {
+    const pushSnapshots = vi.fn().mockResolvedValue(undefined);
     const uow = {
       updateStudent: vi.fn(async (_id, mutate) => {
         const student = Student.create({
@@ -41,7 +42,7 @@ describe('UpdateStudentHandler', () => {
         };
       }),
     } as unknown as StudentUnitOfWork;
-    const handler = new UpdateStudentHandler(uow);
+    const handler = new UpdateStudentHandler(uow, { pushSnapshots });
 
     const result = await handler.execute(
       new UpdateStudentCommand({
@@ -60,5 +61,32 @@ describe('UpdateStudentHandler', () => {
         studentVersion: 2,
       },
     });
+    expect(pushSnapshots).toHaveBeenCalledTimes(1);
+
+    const noopUow = {
+      updateStudent: vi.fn(async (_id, mutate) => {
+        const student = Student.create({
+          mssv: 'DEMO001',
+          fullName: 'Old Name',
+          faculty: 'IT',
+        });
+        const delta = mutate(student);
+        expect(delta.changed).toBe(false);
+        return {
+          kind: 'updated' as const,
+          profile: {
+            mssv: student.mssv,
+            fullName: student.fullName,
+            faculty: student.faculty,
+            enrollmentStatus: student.enrollmentStatus,
+            studentVersion: student.studentVersion,
+            updatedAt: '2026-11-16T01:05:00.000000Z',
+          },
+        };
+      }),
+    } as unknown as StudentUnitOfWork;
+    const noopHandler = new UpdateStudentHandler(noopUow, { pushSnapshots });
+    await noopHandler.execute(new UpdateStudentCommand({ mssv: 'DEMO001', fullName: 'Old Name' }));
+    expect(pushSnapshots).toHaveBeenCalledTimes(1);
   });
 });

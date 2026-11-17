@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { uuidv7 } from '@ibanking/contracts';
 import { CustomerAccount, type CustomerAccountSummary } from '../../../domain/customer-wallet';
 import type { CustomerAdminUnitOfWork } from '../../ports/customer-admin.port';
 import type { PasswordHasherPort } from '../../ports/password-hasher.port';
@@ -15,8 +15,8 @@ export class CreateCustomerAccountHandler {
 
   async execute({ data }: CreateCustomerAccountCommand): Promise<CreateCustomerAccountResult> {
     const account = CustomerAccount.create({
-      customerId: randomUUID(),
-      accountId: randomUUID(),
+      customerId: uuidv7(),
+      accountId: uuidv7(),
       username: data.username,
       fullName: data.fullName,
       phone: data.phone,

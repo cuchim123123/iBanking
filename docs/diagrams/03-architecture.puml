@@ -114,6 +114,6 @@ NotificationWorker --> Mailpit
 BankingAPI <--> TuitionAPI
 SettlementWorker <--> TuitionAPI
 TuitionAPI <--> TuitionDB
-TuitionAPI --> StudentAPI
+TuitionAPI <--> StudentAPI
 StudentAPI <--> StudentDB
 @enduml

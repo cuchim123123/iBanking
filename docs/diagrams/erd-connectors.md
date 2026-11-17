@@ -36,7 +36,7 @@ Preview: [02-student-erd.svg](previews/02-student-erd.svg)
 
 No relationships: this database declares no foreign keys.
 
-## Physical Database Schema Appendix — All 30 PostgreSQL Tables
+## Physical Database Schema Appendix — All 26 PostgreSQL Tables
 
 Preview: [02-physical-erd.svg](previews/02-physical-erd.svg)
 
@@ -78,5 +78,5 @@ Preview: [02-cross-context-erd.svg](previews/02-cross-context-erd.svg)
 | Logical (cross-context) | `bank.obligation_guards.obligation_id`       | `tuition.obligations.id`         | n/a                          | Application only: Banking guard row keyed by the Tuition invoice id (INV-002: one active payment per invoice) without a database link.                        |
 | Logical (cross-context) | `bank.payments.mssv`                         | `tuition.obligations.mssv`       | n/a                          | Application only: MSSV supplied with the payment request and matched in application code against the Tuition obligation lookup.                               |
 | Logical (same-database) | `tuition.obligations.mssv`                   | `tuition.student_snapshots.mssv` | n/a                          | Application only: Setting an obligation requires an existing student snapshot; the handler syncs it from Student Management first. No FOREIGN KEY.            |
-| Logical (cross-context) | `tuition.student_snapshots.mssv`             | `student.students.mssv`          | n/a                          | Application only: Eventually consistent copy built by the Tuition StudentSnapshotConsumer from Debezium outbox events of Student Management.                  |
+| Logical (cross-context) | `tuition.student_snapshots.mssv`             | `student.students.mssv`          | n/a                          | Application only: Version-fenced local copy updated via best-effort REST push from Student Management and periodic/admin REST reconciliation.                 |
 | Logical (cross-context) | `tuition.confirmation_operations.payment_id` | `bank.payments.id`               | n/a                          | Application only: Banking payment id used as the idempotency key of `PUT /v1/banks/:bankId/tuition-confirmations/:paymentId`; bank_id names the partner bank. |

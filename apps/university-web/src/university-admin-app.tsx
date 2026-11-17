@@ -4,6 +4,7 @@ import {
   describeUniversityAdminError,
   isUniversityAdminAuthError,
   listUniversityStudents,
+  reconcileStudentSnapshots,
   setStudentObligation,
   updateUniversityStudent,
   type EnrollmentStatus,
@@ -199,6 +200,7 @@ export function UniversityAdminApp() {
   const [token, setToken] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [reconcilingSnapshots, setReconcilingSnapshots] = useState(false);
   const [authError, setAuthError] = useState('');
   const [banner, setBanner] = useState<BannerState | null>(null);
   const [students, setStudents] = useState<UniversityStudent[]>([]);
@@ -350,6 +352,24 @@ export function UniversityAdminApp() {
     }
   }
 
+  async function handleReconcileSnapshots() {
+    if (!token) return;
+    setBanner(null);
+    setReconcilingSnapshots(true);
+    try {
+      const summary = await reconcileStudentSnapshots(token);
+      setStudents(await listUniversityStudents(token));
+      setBanner({
+        tone: 'success',
+        message: `Reconciled student snapshots: fetched ${summary.fetched}, applied ${summary.applied}, stale skipped ${summary.staleSkipped}.`,
+      });
+    } catch (error) {
+      handleFailure(error, true);
+    } finally {
+      setReconcilingSnapshots(false);
+    }
+  }
+
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -370,6 +390,14 @@ export function UniversityAdminApp() {
             <span className="app-trust-chip">Standalone University Context</span>
             {token && (
               <>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={() => void handleReconcileSnapshots()}
+                  disabled={reconcilingSnapshots}
+                >
+                  {reconcilingSnapshots ? 'Reconciling...' : 'Reconcile snapshots'}
+                </button>
                 <button
                   type="button"
                   className="btn btn--secondary btn--sm"

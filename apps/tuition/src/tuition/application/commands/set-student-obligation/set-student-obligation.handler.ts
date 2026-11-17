@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { uuidv7 } from '@ibanking/contracts';
 import { StudentId } from '../../../domain/student-id';
 import { TuitionFee } from '../../../domain/tuition-fee';
 import type { ObligationAdminView } from '../../ports/dao/obligation-admin-read.dao.port';
@@ -31,7 +31,7 @@ export class SetStudentObligationHandler {
 
     const result = await this.uow.upsertOpenObligation({
       studentId,
-      newObligationId: randomUUID(),
+      newObligationId: uuidv7(),
       amount,
     });
     if (result.kind === 'student_not_found' && lookup.kind === 'unavailable') {

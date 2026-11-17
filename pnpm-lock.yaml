@@ -209,9 +209,6 @@ importers:
 
   apps/tuition:
     dependencies:
-      '@confluentinc/kafka-javascript':
-        specifier: ^1.11.0
-        version: 1.11.0
       '@ibanking/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts

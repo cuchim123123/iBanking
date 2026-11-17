@@ -9,8 +9,10 @@ import {
   DecideConfirmationHandler,
   DeliverConfirmationCallbackCommand,
   DeliverConfirmationCallbackHandler,
+  ReconcileStudentSnapshotsHandler,
   SetStudentObligationHandler,
   SubmitConfirmationHandler,
+  SyncStudentSnapshotsHandler,
 } from './application/commands';
 import {
   CALLBACK_SOURCE_PORT,
@@ -57,7 +59,9 @@ import { PrismaObligationDao } from './infrastructure/persistence/dao/prisma-obl
 import { PrismaTerminalExportDao } from './infrastructure/persistence/dao/prisma-terminal-export.dao';
 import { PostgresConfirmationUnitOfWork } from './infrastructure/persistence/transactions/postgres-confirmation.unit-of-work';
 import { PrismaObligationAdminUnitOfWork } from './infrastructure/persistence/transactions/prisma-obligation-admin.unit-of-work';
+import { StudentSnapshotReconcilerRunner } from './infrastructure/scheduling/student-snapshot-reconciler.runner';
 import { ConfirmationController } from './presentation/http/confirmation.controller';
+import { InternalStudentSyncController } from './presentation/http/internal-student-sync.controller';
 import { PartnerAuthGuard } from './presentation/http/partner-auth.guard';
 import { TuitionAdminController } from './presentation/http/tuition-admin.controller';
 import { TuitionController } from './presentation/http/tuition.controller';
@@ -68,7 +72,12 @@ export const TUITION_WORK_RUNNERS = {
 } as const;
 
 @Module({
-  controllers: [ConfirmationController, TuitionController, TuitionAdminController],
+  controllers: [
+    ConfirmationController,
+    InternalStudentSyncController,
+    TuitionController,
+    TuitionAdminController,
+  ],
   providers: [
     PartnerAuthGuard,
     AdminAuthGuard,
@@ -80,6 +89,7 @@ export const TUITION_WORK_RUNNERS = {
     PostgresConfirmationUnitOfWork,
     BankingCallbackClient,
     StudentDirectoryClient,
+    StudentSnapshotReconcilerRunner,
     { provide: OBLIGATION_READ_PORT, useExisting: PrismaObligationDao },
     { provide: OBLIGATION_ADMIN_READ_PORT, useExisting: PrismaObligationAdminDao },
     { provide: OBLIGATION_ADMIN_UOW_PORT, useExisting: PrismaObligationAdminUnitOfWork },
@@ -120,6 +130,17 @@ export const TUITION_WORK_RUNNERS = {
       useFactory: (uow: ObligationAdminUnitOfWork, directory: StudentDirectoryPort) =>
         new SetStudentObligationHandler(uow, directory),
       inject: [OBLIGATION_ADMIN_UOW_PORT, STUDENT_DIRECTORY_PORT],
+    },
+    {
+      provide: SyncStudentSnapshotsHandler,
+      useFactory: (uow: ObligationAdminUnitOfWork) => new SyncStudentSnapshotsHandler(uow),
+      inject: [OBLIGATION_ADMIN_UOW_PORT],
+    },
+    {
+      provide: ReconcileStudentSnapshotsHandler,
+      useFactory: (directory: StudentDirectoryPort, uow: ObligationAdminUnitOfWork) =>
+        new ReconcileStudentSnapshotsHandler(directory, uow),
+      inject: [STUDENT_DIRECTORY_PORT, OBLIGATION_ADMIN_UOW_PORT],
     },
     {
       provide: TUITION_WORK_RUNNERS.DECIDE,

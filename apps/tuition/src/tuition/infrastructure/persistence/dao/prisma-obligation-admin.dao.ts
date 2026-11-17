@@ -34,7 +34,7 @@ export class PrismaObligationAdminDao implements ObligationAdminReadPort {
         o.version AS version,
         o.status AS status
       FROM student_snapshots s
-      FULL OUTER JOIN obligations o ON upper(o.mssv) = upper(s.mssv)
+      FULL OUTER JOIN obligations o ON o.mssv = s.mssv
       ORDER BY COALESCE(s.mssv, o.mssv) ASC
     `;
 

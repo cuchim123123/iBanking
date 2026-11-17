@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
+import { uuidv7 } from '@ibanking/contracts';
 import { PrismaService } from '../../../../database/prisma.service';
 import type {
   ReconciliationAuditPort,
@@ -50,7 +50,7 @@ export class PrismaReconciliationAuditRepository implements ReconciliationAuditP
   async record(actor: string, inputCursor: string | null, summary: ReconciliationSummary) {
     await this.prisma.reconciliationPage.create({
       data: {
-        id: randomUUID(),
+        id: uuidv7(),
         actor,
         inputCursor,
         nextCursor: summary.nextCursor,

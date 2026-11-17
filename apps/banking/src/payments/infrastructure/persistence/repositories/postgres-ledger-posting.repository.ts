@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
+import { uuidv7 } from '@ibanking/contracts';
 
 export interface CaptureLedgerParams {
   readonly paymentId: string;
@@ -32,7 +32,7 @@ export class PostgresLedgerPostingRepository {
     );
     if (updated.rowCount !== 1) throw new Error('Capture has no covered hold');
 
-    const targetJournal = randomUUID();
+    const targetJournal = uuidv7();
     await client.query(
       "INSERT INTO journals (id, payment_id, operation) VALUES ($1, $2, 'CAPTURE')",
       [targetJournal, params.paymentId],

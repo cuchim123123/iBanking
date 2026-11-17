@@ -5,6 +5,7 @@ import {
   describeUniversityAdminError,
   isUniversityAdminAuthError,
   listUniversityStudents,
+  reconcileStudentSnapshots,
   setStudentObligation,
   updateUniversityStudent,
 } from './university-admin';
@@ -84,6 +85,9 @@ describe('University web admin API client', () => {
           200,
         );
       }
+      if (url === '/tuition-admin/student-snapshots/reconcile' && init?.method === 'POST') {
+        return jsonResponse({ fetched: 2, applied: 1, staleSkipped: 1 }, 200);
+      }
       throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${url}`);
     });
 
@@ -105,7 +109,12 @@ describe('University web admin API client', () => {
     expect((await setStudentObligation(token, '522H0001', '7000000')).obligation?.version).toBe(
       '2',
     );
-    expect(fetchMock).toHaveBeenCalledTimes(6);
+    expect(await reconcileStudentSnapshots(token)).toEqual({
+      fetched: 2,
+      applied: 1,
+      staleSkipped: 1,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(7);
   });
 
   it('parses University error envelopes and classifies auth errors', async () => {

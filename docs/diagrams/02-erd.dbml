@@ -216,32 +216,12 @@ Table student.students {
   updated_at timestamptz [not null]
 }
 
-Table student.outbox_events {
-  id uuid [pk]
-  aggregate_type text [not null]
-  aggregate_id text [not null]
-  aggregate_version bigint [not null]
-  event_type text [not null]
-  topic text [not null, note: 'student.profile.events.v1']
-  partition_key text [not null, note: 'mssv']
-  payload jsonb [not null]
-  occurred_at timestamptz [not null]
-  indexes {
-    (aggregate_type, aggregate_id, aggregate_version, event_type) [unique]
-  }
-}
-
-Table student.debezium_heartbeat {
-  id integer [pk]
-  ts timestamptz [not null]
-}
-
 // =======================
 // Tuition Database (tuition-db)
 // =======================
 
 Table tuition.student_snapshots {
-  mssv text [pk, note: 'Eventually consistent local projection from student.profile.events.v1']
+  mssv text [pk, note: 'Version-fenced local copy synchronized via REST from Student Management']
   full_name text [not null]
   faculty text [not null, default: 'General Studies']
   enrollment_status text [not null, note: 'ACTIVE | SUSPENDED | GRADUATED | WITHDRAWN']
@@ -309,26 +289,6 @@ Table tuition.work_redrives {
   reason text [not null]
   previous_attempts integer [not null]
   recorded_at timestamptz [not null]
-}
-
-Table tuition.outbox_events {
-  id uuid [pk]
-  aggregate_type text [not null]
-  aggregate_id uuid [not null]
-  aggregate_version bigint [not null]
-  event_type text [not null]
-  topic text [not null, note: 'tuition.obligation.events.v1']
-  partition_key text [not null, note: 'obligationId']
-  payload jsonb [not null]
-  occurred_at timestamptz [not null]
-  indexes {
-    (aggregate_type, aggregate_id, aggregate_version, event_type) [unique]
-  }
-}
-
-Table tuition.debezium_heartbeat {
-  id integer [pk]
-  ts timestamptz [not null]
 }
 
 Note mongo_read_projection {

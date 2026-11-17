@@ -81,16 +81,6 @@ services:
 
   tuition-db:
     image: ${POSTGRES_IMAGE:?Set POSTGRES_IMAGE}
-    command:
-      - postgres
-      - -c
-      - wal_level=logical
-      - -c
-      - max_wal_senders=4
-      - -c
-      - max_replication_slots=4
-      - -c
-      - max_slot_wal_keep_size=512MB
     environment:
       POSTGRES_DB: ${TUITION_DB_NAME:?Set TUITION_DB_NAME}
       POSTGRES_USER: ${TUITION_DB_USER:?Set TUITION_DB_USER}
@@ -102,16 +92,6 @@ services:
 
   student-db:
     image: ${POSTGRES_IMAGE:?Set POSTGRES_IMAGE}
-    command:
-      - postgres
-      - -c
-      - wal_level=logical
-      - -c
-      - max_wal_senders=4
-      - -c
-      - max_replication_slots=4
-      - -c
-      - max_slot_wal_keep_size=512MB
     environment:
       POSTGRES_DB: ${STUDENT_DB_NAME:?Set STUDENT_DB_NAME}
       POSTGRES_USER: ${STUDENT_DB_USER:?Set STUDENT_DB_USER}
@@ -143,8 +123,12 @@ services:
         condition: service_healthy
     networks: [banking-data, messaging]
     healthcheck:
-      test: [CMD-SHELL, 'curl -sf http://127.0.0.1:8083/connectors >/dev/null']
-      interval: 10s
+      test:
+        [
+          CMD-SHELL,
+          'curl -sf http://127.0.0.1:8083/connectors >/dev/null && (curl -sf -X POST "http://127.0.0.1:8083/connectors/banking-outbox-connector/restart?includeTasks=true&onlyFailed=true" >/dev/null 2>&1 || true)',
+        ]
+      interval: 5s
       timeout: 5s
       retries: 20
       start_period: 15s
@@ -334,6 +318,8 @@ services:
       BANKING_BASE_URL: http://banking:${BANKING_PORT}
       STUDENT_BASE_URL: http://student:${STUDENT_PORT}
       STUDENT_TIMEOUT_MS: ${STUDENT_TIMEOUT_MS:-2000}
+      STUDENT_SYNC_ENABLED: ${STUDENT_SYNC_ENABLED:-true}
+      STUDENT_SYNC_INTERVAL_MS: ${STUDENT_SYNC_INTERVAL_MS:-300000}
       DATABASE_URL: postgresql://${TUITION_DB_USER}:${TUITION_DB_PASSWORD}@tuition-db/${TUITION_DB_NAME}
       PARTNER_BANK_ID: ${PARTNER_BANK_ID:?Set PARTNER_BANK_ID}
       TUITION_CALLBACK_TOKEN: ${TUITION_CALLBACK_TOKEN:?Set TUITION_CALLBACK_TOKEN}
@@ -366,6 +352,8 @@ services:
       PARTNER_BANK_ID: ${PARTNER_BANK_ID:?Set PARTNER_BANK_ID}
       BANK_PARTNER_TOKEN: ${BANK_PARTNER_TOKEN:?Set BANK_PARTNER_TOKEN}
       ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-}
+      TUITION_BASE_URL: http://tuition:${TUITION_PORT}
+      TUITION_TIMEOUT_MS: ${TUITION_TIMEOUT_MS:-2000}
       DATABASE_TIMEOUT_MS: ${DATABASE_TIMEOUT_MS:?Set DATABASE_TIMEOUT_MS}
       DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-10}
       DATABASE_POOL_IDLE_TIMEOUT_MS: ${DATABASE_POOL_IDLE_TIMEOUT_MS:-30000}

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { uuidv7 } from '@ibanking/contracts';
 import type { ConfirmationUnitOfWork } from '../../ports/transactions/confirmation.unit-of-work.port';
 import type { DecideConfirmationCommand } from './decide-confirmation.command';
 
@@ -15,7 +15,7 @@ export class DecideConfirmationHandler {
 
       const obligation = await context.lockObligation(operation.requestEnvelope.obligationId);
       const now = await context.now();
-      const outcome = operation.decide(obligation, now, () => randomUUID());
+      const outcome = operation.decide(obligation, now, () => uuidv7());
       if (outcome.kind === 'ALREADY_TERMINAL') return;
 
       if (outcome.result.outcome === 'ACCEPTED') {

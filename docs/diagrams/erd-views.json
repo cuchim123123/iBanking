@@ -20,7 +20,7 @@
     {
       "id": "02-university-erd",
       "title": "Tuition Management (tuition-db) — Logical Business ERD",
-      "subtitle": "Core billing entities and confirmation settlements. Purple arrows mark the composite FK (bank_id, payment_id); dashed amber marks logical link L4. Worker/outbox tables appear in 02-physical-erd.",
+      "subtitle": "Core billing entities and confirmation settlements. Purple arrows mark the composite FK (bank_id, payment_id); dashed amber marks logical link L4. Worker tables appear in 02-physical-erd.",
       "tables": [
         "tuition.student_snapshots",
         "tuition.obligations",
@@ -35,15 +35,15 @@
     {
       "id": "02-student-erd",
       "title": "Student Management (student-db) — Logical Business ERD",
-      "subtitle": "Authoritative academic identity aggregate (no physical FKs). Changes publish via student.outbox_events to Kafka topic student.profile.events.v1 (see 02-physical-erd & 02-cross-context-erd).",
+      "subtitle": "Authoritative academic identity aggregate synchronized to Tuition via version-fenced REST push & reconciliation.",
       "tables": ["student.students"],
       "nodesep": 0.4,
       "ranksep": 0.8
     },
     {
       "id": "02-physical-erd",
-      "title": "Physical Database Schema Appendix — All 30 PostgreSQL Tables",
-      "subtitle": "Complete physical schema across banking-db (19), tuition-db (8), and student-db (3): business core, transactional outboxes, jobs/redrives, idempotency, watermarks, quarantine, and heartbeats.",
+      "title": "Physical Database Schema Appendix — All 26 PostgreSQL Tables",
+      "subtitle": "Complete physical schema across banking-db (19), tuition-db (6), and student-db (1): business core, Banking outbox, jobs/redrives, idempotency, watermarks, quarantine, and heartbeat.",
       "tables": [
         "bank.customers",
         "bank.accounts",
@@ -70,11 +70,7 @@
         "tuition.settlements",
         "tuition.work",
         "tuition.work_redrives",
-        "tuition.outbox_events",
-        "tuition.debezium_heartbeat",
-        "student.students",
-        "student.outbox_events",
-        "student.debezium_heartbeat"
+        "student.students"
       ],
       "clusters": [
         {
@@ -105,7 +101,7 @@
         },
         {
           "id": "tuition_db",
-          "label": "tuition-db (PostgreSQL 16 + WAL)",
+          "label": "tuition-db (PostgreSQL 16)",
           "fill": "#f8fafc",
           "tables": [
             "tuition.student_snapshots",
@@ -113,16 +109,14 @@
             "tuition.confirmation_operations",
             "tuition.settlements",
             "tuition.work",
-            "tuition.work_redrives",
-            "tuition.outbox_events",
-            "tuition.debezium_heartbeat"
+            "tuition.work_redrives"
           ]
         },
         {
           "id": "student_db",
-          "label": "student-db (PostgreSQL 16 + WAL)",
+          "label": "student-db (PostgreSQL 16)",
           "fill": "#f8fafc",
-          "tables": ["student.students", "student.outbox_events", "student.debezium_heartbeat"]
+          "tables": ["student.students"]
         }
       ],
       "logical": ["L4", "L7", "L8"],
@@ -218,8 +212,8 @@
       "from": "tuition.student_snapshots.mssv",
       "to": "student.students.mssv",
       "scope": "cross-context",
-      "label": "Kafka: student.profile.events.v1",
-      "mechanism": "Eventually consistent copy built by the Tuition StudentSnapshotConsumer from Debezium outbox events of Student Management."
+      "label": "REST push & reconciliation",
+      "mechanism": "Version-fenced local copy updated via best-effort REST push from Student Management and periodic/admin REST reconciliation."
     },
     {
       "id": "L6",

@@ -32,7 +32,7 @@
 
 ## 1. System Overview & Financial Invariants
 
-iBanking Tuition Payment is an enterprise-grade simulated tuition payment platform modeled on TDTU's iBanking specification and SOA engineering standards. Every financial state transition is owned strictly by its bounded context, enforced inside pure TypeScript domain aggregates, and synchronized across services via transactional outboxes, PostgreSQL logical WAL CDC (Debezium), and Apache Kafka.
+iBanking Tuition Payment is an enterprise-grade simulated tuition payment platform modeled on TDTU's iBanking specification and SOA engineering standards. Every financial state transition is owned strictly by its bounded context, enforced inside pure TypeScript domain aggregates: internal iBanking workflows synchronize asynchronously via transactional outboxes, PostgreSQL logical WAL CDC (Debezium), and Apache Kafka, while the external University system integrates purely over REST (`student` <-> `tuition` snapshot synchronization and `banking` <-> `tuition` settlement & callbacks).
 
 ### Bounded Contexts & Ownership
 
@@ -82,7 +82,7 @@ Generated from [`docs/diagrams/02-erd.dbml`](docs/diagrams/02-erd.dbml) and [`do
 
 - **Three Logical Business ERDs** focused on core business entities and physical foreign keys (`banking-db`, `tuition-db`, `student-db`).
 - **Cross-Context Logical References** proving zero cross-database foreign keys across service boundaries.
-- **Physical Database Schema Appendix** covering all **30** PostgreSQL tables (business core, transactional outboxes, worker queues/redrives, idempotency, watermarks, quarantine, heartbeats).
+- **Physical Database Schema Appendix** covering all **26** PostgreSQL tables (business core, Banking transactional outbox, worker queues/redrives, idempotency, watermarks, quarantine, heartbeat).
 - **MongoDB Consolidated Document Model** documenting all **6** collections in `banking_read` (`rs0`).
 
 #### Banking Logical ERD (`banking-db`)
@@ -101,7 +101,7 @@ Generated from [`docs/diagrams/02-erd.dbml`](docs/diagrams/02-erd.dbml) and [`do
 
 ![Cross-Context Logical References](docs/diagrams/previews/02-cross-context-erd.svg)
 
-#### Physical Database Schema Appendix (All 30 Tables)
+#### Physical Database Schema Appendix (All 26 Tables)
 
 ![Physical Database Schema Appendix](docs/diagrams/previews/02-physical-erd.svg)
 

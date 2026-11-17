@@ -1,8 +1,10 @@
 import {
   enrollmentStatusSchema,
+  reconcileStudentSnapshotsResponseSchema,
   studentListResponseSchema,
   studentProfileSchema,
   type EnrollmentStatus,
+  type ReconcileStudentSnapshotsResponse,
   type StudentProfile,
 } from '@ibanking/contracts/student';
 import { normalizedUuidSchema, studentIdSchema } from '@ibanking/contracts/tuition';
@@ -246,6 +248,17 @@ export async function setStudentObligation(
     enrollmentStatus: view.enrollmentStatus ?? 'ACTIVE',
     obligation: view.obligation,
   };
+}
+
+export async function reconcileStudentSnapshots(
+  token: string,
+): Promise<ReconcileStudentSnapshotsResponse> {
+  return universityAdminRequest(
+    '/tuition-admin/student-snapshots/reconcile',
+    token,
+    reconcileStudentSnapshotsResponseSchema,
+    { method: 'POST' },
+  );
 }
 
 export function describeUniversityAdminError(error: unknown): string {

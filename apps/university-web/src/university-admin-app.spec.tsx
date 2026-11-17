@@ -133,6 +133,9 @@ describe('<UniversityAdminApp />', () => {
           200,
         );
       }
+      if (url === '/tuition-admin/student-snapshots/reconcile' && method === 'POST') {
+        return jsonResponse({ fetched: 2, applied: 1, staleSkipped: 1 }, 200);
+      }
       throw new Error(`Unexpected fetch: ${method} ${url}`);
     });
 
@@ -176,6 +179,11 @@ describe('<UniversityAdminApp />', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Updated open tuition for 522H0001',
     );
-    expect(fetchMock).toHaveBeenCalledTimes(5);
+
+    await user.click(screen.getByRole('button', { name: 'Reconcile snapshots' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Reconciled student snapshots: fetched 2, applied 1, stale skipped 1.',
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(8);
   });
 });

@@ -5,4 +5,5 @@ export * from './sse';
 export * from './student';
 export * from './timestamps';
 export * from './tuition';
+export * from './uuid';
 export * from './vnd-amount';

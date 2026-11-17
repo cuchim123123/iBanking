@@ -4,6 +4,10 @@ import {
   type StudentReadPort,
 } from './application/ports/dao/student-read.dao.port';
 import {
+  TUITION_SNAPSHOT_SYNC_PORT,
+  type TuitionSnapshotSyncPort,
+} from './application/ports/external/tuition-snapshot-sync.port';
+import {
   STUDENT_UOW_PORT,
   type StudentUnitOfWork,
 } from './application/ports/transactions/student.unit-of-work.port';
@@ -13,6 +17,7 @@ import {
   UpdateStudentHandler,
 } from './application/commands';
 import { StudentQueryHandler } from './application/queries/student-queries.handler';
+import { TuitionSnapshotSyncClient } from './infrastructure/clients/tuition-snapshot-sync.client';
 import { PrismaStudentDao } from './infrastructure/persistence/dao/prisma-student.dao';
 import { PrismaStudentUnitOfWork } from './infrastructure/persistence/transactions/prisma-student.unit-of-work';
 import { PartnerAuthGuard } from './presentation/http/partner-auth.guard';
@@ -25,8 +30,10 @@ import { StudentController } from './presentation/http/student.controller';
     PartnerAuthGuard,
     PrismaStudentDao,
     PrismaStudentUnitOfWork,
+    TuitionSnapshotSyncClient,
     { provide: STUDENT_READ_PORT, useExisting: PrismaStudentDao },
     { provide: STUDENT_UOW_PORT, useExisting: PrismaStudentUnitOfWork },
+    { provide: TUITION_SNAPSHOT_SYNC_PORT, useExisting: TuitionSnapshotSyncClient },
     {
       provide: StudentQueryHandler,
       inject: [STUDENT_READ_PORT],
@@ -34,18 +41,21 @@ import { StudentController } from './presentation/http/student.controller';
     },
     {
       provide: CreateStudentHandler,
-      inject: [STUDENT_UOW_PORT],
-      useFactory: (uow: StudentUnitOfWork) => new CreateStudentHandler(uow),
+      inject: [STUDENT_UOW_PORT, TUITION_SNAPSHOT_SYNC_PORT],
+      useFactory: (uow: StudentUnitOfWork, tuitionSync: TuitionSnapshotSyncPort) =>
+        new CreateStudentHandler(uow, tuitionSync),
     },
     {
       provide: UpdateStudentHandler,
-      inject: [STUDENT_UOW_PORT],
-      useFactory: (uow: StudentUnitOfWork) => new UpdateStudentHandler(uow),
+      inject: [STUDENT_UOW_PORT, TUITION_SNAPSHOT_SYNC_PORT],
+      useFactory: (uow: StudentUnitOfWork, tuitionSync: TuitionSnapshotSyncPort) =>
+        new UpdateStudentHandler(uow, tuitionSync),
     },
     {
       provide: BulkImportStudentsHandler,
-      inject: [STUDENT_UOW_PORT],
-      useFactory: (uow: StudentUnitOfWork) => new BulkImportStudentsHandler(uow),
+      inject: [STUDENT_UOW_PORT, TUITION_SNAPSHOT_SYNC_PORT],
+      useFactory: (uow: StudentUnitOfWork, tuitionSync: TuitionSnapshotSyncPort) =>
+        new BulkImportStudentsHandler(uow, tuitionSync),
     },
   ],
 })

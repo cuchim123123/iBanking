@@ -23,7 +23,6 @@ const hash =
   salt.toString('hex') +
   '$' +
   scryptSync('local-tuition-demo', salt, 64).toString('hex');
-const nowUs = new Date().toISOString().replace('Z', '000Z');
 
 seed(
   'banking-db',
@@ -48,62 +47,6 @@ VALUES
   ('DEMO001', 'Demo Student', 'Software Engineering', 'ACTIVE', 1),
   ('DEMO002', 'Student Without Tuition', 'Information Systems', 'ACTIVE', 1)
 ON CONFLICT (mssv) DO NOTHING;
-
-INSERT INTO outbox_events (id, aggregate_type, aggregate_id, aggregate_version, event_type, topic, partition_key, payload)
-VALUES
-  (
-    '10000000-0000-4000-8000-000000000001',
-    'Student',
-    'DEMO001',
-    1,
-    'student.registered.v1',
-    'student.profile.events.v1',
-    'DEMO001',
-    jsonb_build_object(
-      'eventId', '10000000-0000-4000-8000-000000000001',
-      'schemaVersion', 1,
-      'eventType', 'student.registered.v1',
-      'aggregateType', 'Student',
-      'aggregateId', 'DEMO001',
-      'aggregateVersion', 1,
-      'occurredAtUs', '${nowUs}',
-      'payload', jsonb_build_object(
-        'mssv', 'DEMO001',
-        'fullName', 'Demo Student',
-        'faculty', 'Software Engineering',
-        'enrollmentStatus', 'ACTIVE',
-        'studentVersion', 1,
-        'updatedAt', '${nowUs}'
-      )
-    )
-  ),
-  (
-    '10000000-0000-4000-8000-000000000002',
-    'Student',
-    'DEMO002',
-    1,
-    'student.registered.v1',
-    'student.profile.events.v1',
-    'DEMO002',
-    jsonb_build_object(
-      'eventId', '10000000-0000-4000-8000-000000000002',
-      'schemaVersion', 1,
-      'eventType', 'student.registered.v1',
-      'aggregateType', 'Student',
-      'aggregateId', 'DEMO002',
-      'aggregateVersion', 1,
-      'occurredAtUs', '${nowUs}',
-      'payload', jsonb_build_object(
-        'mssv', 'DEMO002',
-        'fullName', 'Student Without Tuition',
-        'faculty', 'Information Systems',
-        'enrollmentStatus', 'ACTIVE',
-        'studentVersion', 1,
-        'updatedAt', '${nowUs}'
-      )
-    )
-  )
-ON CONFLICT (aggregate_type, aggregate_id, aggregate_version, event_type) DO NOTHING;
 COMMIT;
 `,
 );
@@ -121,36 +64,6 @@ ON CONFLICT (mssv) DO NOTHING;
 INSERT INTO obligations (id, mssv, amount_vnd, version, status, tuition_version)
 VALUES ('fbf6a0bf-33ad-460a-938a-f348ae5f56f5', 'DEMO001', 800000, '1', 'OPEN', 1)
 ON CONFLICT (mssv) DO NOTHING;
-
-INSERT INTO outbox_events (id, aggregate_type, aggregate_id, aggregate_version, event_type, topic, partition_key, payload)
-VALUES (
-  '20000000-0000-4000-8000-000000000001',
-  'TuitionObligation',
-  'fbf6a0bf-33ad-460a-938a-f348ae5f56f5',
-  1,
-  'tuition.obligation.issued.v1',
-  'tuition.obligation.events.v1',
-  'DEMO001',
-  jsonb_build_object(
-    'eventId', '20000000-0000-4000-8000-000000000001',
-    'schemaVersion', 1,
-    'eventType', 'tuition.obligation.issued.v1',
-    'aggregateType', 'TuitionObligation',
-    'aggregateId', 'fbf6a0bf-33ad-460a-938a-f348ae5f56f5',
-    'aggregateVersion', 1,
-    'occurredAtUs', '${nowUs}',
-    'payload', jsonb_build_object(
-      'obligationId', 'fbf6a0bf-33ad-460a-938a-f348ae5f56f5',
-      'mssv', 'DEMO001',
-      'amountVnd', '800000',
-      'version', '1',
-      'status', 'OPEN',
-      'tuitionVersion', 1,
-      'updatedAt', '${nowUs}'
-    )
-  )
-)
-ON CONFLICT (aggregate_type, aggregate_id, aggregate_version, event_type) DO NOTHING;
 COMMIT;
 `,
 );

@@ -128,14 +128,27 @@ const tuitionSchema = workerServiceSchema.extend({
   TUITION_MAX_WINDOW_SECONDS: z.coerce.number().int().positive(),
   STUDENT_BASE_URL: z.url({ protocol: /^https?$/ }),
   STUDENT_TIMEOUT_MS: z.coerce.number().int().positive().default(2_000),
-  KAFKA_BROKERS: z.preprocess(
-    (value) => (value === '' ? undefined : value),
-    z.string().min(1).optional(),
-  ),
-  KAFKA_CLIENT_ID: z.string().min(1).default('ibanking-tuition'),
+  STUDENT_SYNC_ENABLED: z
+    .preprocess((value) => {
+      if (typeof value === 'boolean') return value;
+      if (typeof value === 'string') {
+        const normalized = value.trim().toLowerCase();
+        if (normalized === 'true' || normalized === '1') return true;
+        if (normalized === 'false' || normalized === '0') return false;
+      }
+      return value;
+    }, z.boolean())
+    .default(true),
+  STUDENT_SYNC_INTERVAL_MS: z.coerce.number().int().min(1_000).max(86_400_000).default(300_000),
 });
 
-const studentSchema = baseServiceSchema;
+const studentSchema = baseServiceSchema.extend({
+  TUITION_BASE_URL: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.url({ protocol: /^https?$/ }).optional(),
+  ),
+  TUITION_TIMEOUT_MS: z.coerce.number().int().positive().default(2_000),
+});
 
 export type TuitionConfig = z.infer<typeof tuitionSchema>;
 export type StudentConfig = z.infer<typeof studentSchema>;

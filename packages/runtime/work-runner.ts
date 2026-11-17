@@ -1,9 +1,9 @@
-import { randomUUID } from 'node:crypto';
 import {
   Logger,
   type BeforeApplicationShutdown,
   type OnApplicationBootstrap,
 } from '@nestjs/common';
+import { uuidv7 } from '@ibanking/contracts';
 import type { WorkerServiceConfig } from './config';
 import { Postgres } from './postgres';
 import { RetryLater } from './retry-after';
@@ -139,7 +139,7 @@ export class WorkRunner implements OnApplicationBootstrap, BeforeApplicationShut
   }
 
   async processNext(): Promise<boolean> {
-    const token = randomUUID();
+    const token = uuidv7();
     const [item] = await this.db.read<WorkItem>(this.queries.claim, [
       this.operations,
       token,

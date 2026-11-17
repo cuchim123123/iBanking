@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { uuidv7 } from '@ibanking/contracts';
 import type { TuitionReadPort } from '../../../../tuition-lookup/application/ports/tuition-read.port';
 import {
   StudentLookupId,
@@ -66,7 +66,7 @@ export class InitiatePaymentHandler {
         return { error: 'RATE_LIMITED' } satisfies Failure;
       }
 
-      const payment = Payment.start(randomUUID(), {
+      const payment = Payment.start(uuidv7(), {
         obligationId: normalizedInput.invoiceId,
         studentId: normalizedInput.studentId,
         amountVnd: obligation.amountVnd,

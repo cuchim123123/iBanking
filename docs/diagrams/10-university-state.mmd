@@ -11,7 +11,7 @@ stateDiagram-v2
   CLOSED --> CLOSED: Delayed matching submit replays closure
   note right of ACCEPTED
     Tuition settlements row & obligation PAID commit atomically
-    with tuition.outbox_events & CALLBACK work.
+    with CALLBACK work scheduling.
   end note
   note left of QUEUED
     Changed request_fingerprint conflicts (409) in any state.

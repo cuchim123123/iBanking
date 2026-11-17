@@ -29,7 +29,7 @@ export class PrismaObligationDao implements ObligationReadPort {
         o.version AS version,
         o.status AS status
       FROM obligations o
-      LEFT JOIN student_snapshots s ON upper(s.mssv) = upper(o.mssv)
+      LEFT JOIN student_snapshots s ON s.mssv = o.mssv
       WHERE o.id = ${obligationId}::uuid
       LIMIT 1
     `;
@@ -70,14 +70,14 @@ export class PrismaObligationDao implements ObligationReadPort {
         o.version AS version,
         o.status AS status
       FROM obligations o
-      LEFT JOIN student_snapshots s ON upper(s.mssv) = upper(o.mssv)
-      WHERE upper(o.mssv) = ${normalizedId}
+      LEFT JOIN student_snapshots s ON s.mssv = o.mssv
+      WHERE o.mssv = ${normalizedId}
       LIMIT 1
     `;
     const row = rows[0];
     if (!row) {
       const snapshot = await this.prisma.$queryRaw<Array<{ mssv: string }>>`
-        SELECT mssv FROM student_snapshots WHERE upper(mssv) = ${normalizedId} LIMIT 1
+        SELECT mssv FROM student_snapshots WHERE mssv = ${normalizedId} LIMIT 1
       `;
       return {
         kind: 'missing',

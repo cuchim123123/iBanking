@@ -4,21 +4,21 @@
  -->
 <!-- Title: ERD Pages: 1 -->
 <svg
- viewBox="0 0 1731.7 565.2" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1732" height="565"><rect data-diagram-background="true" x="0" y="0" width="1731.7" height="565.2" fill="#ffffff"/>
+ viewBox="0 0 1713.7 565.2" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1714" height="565"><rect data-diagram-background="true" x="0" y="0" width="1713.7" height="565.2" fill="#ffffff"/>
 <g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(21.6 467.6)">
 <title>ERD</title>
-<polygon fill="white" stroke="none" points="-21.6,21.6 -21.6,-467.6 1710.1,-467.6 1710.1,21.6 -21.6,21.6"/>
+<polygon fill="white" stroke="none" points="-21.6,21.6 -21.6,-467.6 1692.1,-467.6 1692.1,21.6 -21.6,21.6"/>
 <text text-anchor="start" x="8" y="-424" font-family="Arial" font-weight="bold" font-size="20.00">Cross&#45;Context Logical References (Zero Cross&#45;Database FKs)</text>
 <text text-anchor="start" x="8" y="-411.6" font-family="Arial" font-size="12.00" fill="#475569">Databases share no foreign keys. Identifiers cross boundaries via S2S HTTP calls and Kafka events (only referenced columns shown).</text>
 <g id="clust1" class="cluster">
 <title>cluster_bank</title>
-<path fill="#eff6ff" stroke="#cbd5e1" d="M1037.5,-26C1037.5,-26 1605.38,-26 1605.38,-26 1611.38,-26 1617.38,-32 1617.38,-38 1617.38,-38 1617.38,-181 1617.38,-181 1617.38,-187 1611.38,-193 1605.38,-193 1605.38,-193 1037.5,-193 1037.5,-193 1031.5,-193 1025.5,-187 1025.5,-181 1025.5,-181 1025.5,-38 1025.5,-38 1025.5,-32 1031.5,-26 1037.5,-26"/>
-<text text-anchor="start" x="1033.5" y="-177.65" font-family="Arial" font-weight="bold" font-size="13.00">banking&#45;db (Banking)</text>
+<path fill="#eff6ff" stroke="#cbd5e1" d="M1019.5,-26C1019.5,-26 1587.38,-26 1587.38,-26 1593.38,-26 1599.38,-32 1599.38,-38 1599.38,-38 1599.38,-181 1599.38,-181 1599.38,-187 1593.38,-193 1587.38,-193 1587.38,-193 1019.5,-193 1019.5,-193 1013.5,-193 1007.5,-187 1007.5,-181 1007.5,-181 1007.5,-38 1007.5,-38 1007.5,-32 1013.5,-26 1019.5,-26"/>
+<text text-anchor="start" x="1015.5" y="-177.65" font-family="Arial" font-weight="bold" font-size="13.00">banking&#45;db (Banking)</text>
 </g>
 <g id="clust2" class="cluster">
 <title>cluster_tuition</title>
-<path fill="#f0fdfa" stroke="#cbd5e1" d="M404.25,-201C404.25,-201 1668.5,-201 1668.5,-201 1674.5,-201 1680.5,-207 1680.5,-213 1680.5,-213 1680.5,-366 1680.5,-366 1680.5,-372 1674.5,-378 1668.5,-378 1668.5,-378 404.25,-378 404.25,-378 398.25,-378 392.25,-372 392.25,-366 392.25,-366 392.25,-213 392.25,-213 392.25,-207 398.25,-201 404.25,-201"/>
-<text text-anchor="start" x="400.25" y="-362.65" font-family="Arial" font-weight="bold" font-size="13.00">tuition&#45;db (Tuition Management)</text>
+<path fill="#f0fdfa" stroke="#cbd5e1" d="M386.25,-201C386.25,-201 1650.5,-201 1650.5,-201 1656.5,-201 1662.5,-207 1662.5,-213 1662.5,-213 1662.5,-366 1662.5,-366 1662.5,-372 1656.5,-378 1650.5,-378 1650.5,-378 386.25,-378 386.25,-378 380.25,-378 374.25,-372 374.25,-366 374.25,-366 374.25,-213 374.25,-213 374.25,-207 380.25,-201 386.25,-201"/>
+<text text-anchor="start" x="382.25" y="-362.65" font-family="Arial" font-weight="bold" font-size="13.00">tuition&#45;db (Tuition Management)</text>
 </g>
 <g id="clust3" class="cluster">
 <title>cluster_student</title>
@@ -28,204 +28,204 @@
 <!-- bank__payments -->
 <g id="node1" class="node">
 <title>bank__payments</title>
-<polygon fill="#1d4ed8" stroke="none" points="1040.5,-127.62 1040.5,-154.62 1221.75,-154.62 1221.75,-127.62 1040.5,-127.62"/>
-<text text-anchor="start" x="1100" y="-137.27" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">payments</text>
-<polygon fill="#ffffff" stroke="none" points="1040.5,-103.87 1040.5,-127.62 1084.5,-127.62 1084.5,-103.87 1040.5,-103.87"/>
-<text text-anchor="start" x="1044.5" y="-113.45" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
-<polygon fill="#ffffff" stroke="none" points="1084.5,-103.87 1084.5,-127.62 1161.5,-127.62 1161.5,-103.87 1084.5,-103.87"/>
-<text text-anchor="start" x="1088.5" y="-111.47" font-family="Arial" font-size="12.00">id</text>
-<polygon fill="#ffffff" stroke="none" points="1161.5,-103.87 1161.5,-127.62 1189.75,-127.62 1189.75,-103.87 1161.5,-103.87"/>
-<text text-anchor="start" x="1165.5" y="-112.05" font-family="Arial" font-size="11.00" fill="#64748b">uuid</text>
-<polygon fill="#ffffff" stroke="none" points="1189.75,-103.87 1189.75,-127.62 1221.75,-127.62 1221.75,-103.87 1189.75,-103.87"/>
-<text text-anchor="start" x="1214" y="-110.32" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#eff6ff" stroke="none" points="1040.5,-80.12 1040.5,-103.87 1084.5,-103.87 1084.5,-80.12 1040.5,-80.12"/>
-<text text-anchor="start" x="1044.5" y="-89.7" font-family="Arial" font-weight="bold" font-size="9.00" fill="#c2410c">LR</text>
-<polygon fill="#eff6ff" stroke="none" points="1084.5,-80.12 1084.5,-103.87 1161.5,-103.87 1161.5,-80.12 1084.5,-80.12"/>
-<text text-anchor="start" x="1088.5" y="-87.72" font-family="Arial" font-size="12.00">obligation_id</text>
-<polygon fill="#eff6ff" stroke="none" points="1161.5,-80.12 1161.5,-103.87 1189.75,-103.87 1189.75,-80.12 1161.5,-80.12"/>
-<text text-anchor="start" x="1165.5" y="-88.3" font-family="Arial" font-size="11.00" fill="#64748b">uuid</text>
-<polygon fill="#eff6ff" stroke="none" points="1189.75,-80.12 1189.75,-103.87 1221.75,-103.87 1221.75,-80.12 1189.75,-80.12"/>
-<text text-anchor="start" x="1214" y="-86.57" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="1040.5,-57.87 1040.5,-80.12 1084.5,-80.12 1084.5,-57.87 1040.5,-57.87"/>
-<text text-anchor="start" x="1044.5" y="-66.7" font-family="Arial" font-weight="bold" font-size="9.00" fill="#c2410c">LR</text>
-<polygon fill="#ffffff" stroke="none" points="1084.5,-57.87 1084.5,-80.12 1161.5,-80.12 1161.5,-57.87 1084.5,-57.87"/>
-<text text-anchor="start" x="1088.5" y="-64.72" font-family="Arial" font-size="12.00">mssv</text>
-<polygon fill="#ffffff" stroke="none" points="1161.5,-57.87 1161.5,-80.12 1189.75,-80.12 1189.75,-57.87 1161.5,-57.87"/>
-<text text-anchor="start" x="1165.5" y="-65.3" font-family="Arial" font-size="11.00" fill="#64748b">text</text>
-<polygon fill="#ffffff" stroke="none" points="1189.75,-57.87 1189.75,-80.12 1221.75,-80.12 1221.75,-57.87 1189.75,-57.87"/>
-<text text-anchor="start" x="1193.75" y="-65.7" font-family="Arial" font-size="9.00" fill="#94a3b8">NULL</text>
-<polygon fill="#f1f5f9" stroke="none" points="1040.5,-41.37 1040.5,-57.87 1221.75,-57.87 1221.75,-41.37 1040.5,-41.37"/>
-<text text-anchor="start" x="1043.5" y="-46.32" font-family="Arial" font-size="9.00" fill="#475569">+ 16 more columns (see canonical ERD)</text>
-<polygon fill="none" stroke="#94a3b8" points="1039.5,-40.37 1039.5,-155.62 1222.75,-155.62 1222.75,-40.37 1039.5,-40.37"/>
+<polygon fill="#1d4ed8" stroke="none" points="1022.5,-127.62 1022.5,-154.62 1203.75,-154.62 1203.75,-127.62 1022.5,-127.62"/>
+<text text-anchor="start" x="1082" y="-137.27" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">payments</text>
+<polygon fill="#ffffff" stroke="none" points="1022.5,-103.87 1022.5,-127.62 1066.5,-127.62 1066.5,-103.87 1022.5,-103.87"/>
+<text text-anchor="start" x="1026.5" y="-113.45" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
+<polygon fill="#ffffff" stroke="none" points="1066.5,-103.87 1066.5,-127.62 1143.5,-127.62 1143.5,-103.87 1066.5,-103.87"/>
+<text text-anchor="start" x="1070.5" y="-111.47" font-family="Arial" font-size="12.00">id</text>
+<polygon fill="#ffffff" stroke="none" points="1143.5,-103.87 1143.5,-127.62 1171.75,-127.62 1171.75,-103.87 1143.5,-103.87"/>
+<text text-anchor="start" x="1147.5" y="-112.05" font-family="Arial" font-size="11.00" fill="#64748b">uuid</text>
+<polygon fill="#ffffff" stroke="none" points="1171.75,-103.87 1171.75,-127.62 1203.75,-127.62 1203.75,-103.87 1171.75,-103.87"/>
+<text text-anchor="start" x="1196" y="-110.32" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#eff6ff" stroke="none" points="1022.5,-80.12 1022.5,-103.87 1066.5,-103.87 1066.5,-80.12 1022.5,-80.12"/>
+<text text-anchor="start" x="1026.5" y="-89.7" font-family="Arial" font-weight="bold" font-size="9.00" fill="#c2410c">LR</text>
+<polygon fill="#eff6ff" stroke="none" points="1066.5,-80.12 1066.5,-103.87 1143.5,-103.87 1143.5,-80.12 1066.5,-80.12"/>
+<text text-anchor="start" x="1070.5" y="-87.72" font-family="Arial" font-size="12.00">obligation_id</text>
+<polygon fill="#eff6ff" stroke="none" points="1143.5,-80.12 1143.5,-103.87 1171.75,-103.87 1171.75,-80.12 1143.5,-80.12"/>
+<text text-anchor="start" x="1147.5" y="-88.3" font-family="Arial" font-size="11.00" fill="#64748b">uuid</text>
+<polygon fill="#eff6ff" stroke="none" points="1171.75,-80.12 1171.75,-103.87 1203.75,-103.87 1203.75,-80.12 1171.75,-80.12"/>
+<text text-anchor="start" x="1196" y="-86.57" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#ffffff" stroke="none" points="1022.5,-57.87 1022.5,-80.12 1066.5,-80.12 1066.5,-57.87 1022.5,-57.87"/>
+<text text-anchor="start" x="1026.5" y="-66.7" font-family="Arial" font-weight="bold" font-size="9.00" fill="#c2410c">LR</text>
+<polygon fill="#ffffff" stroke="none" points="1066.5,-57.87 1066.5,-80.12 1143.5,-80.12 1143.5,-57.87 1066.5,-57.87"/>
+<text text-anchor="start" x="1070.5" y="-64.72" font-family="Arial" font-size="12.00">mssv</text>
+<polygon fill="#ffffff" stroke="none" points="1143.5,-57.87 1143.5,-80.12 1171.75,-80.12 1171.75,-57.87 1143.5,-57.87"/>
+<text text-anchor="start" x="1147.5" y="-65.3" font-family="Arial" font-size="11.00" fill="#64748b">text</text>
+<polygon fill="#ffffff" stroke="none" points="1171.75,-57.87 1171.75,-80.12 1203.75,-80.12 1203.75,-57.87 1171.75,-57.87"/>
+<text text-anchor="start" x="1175.75" y="-65.7" font-family="Arial" font-size="9.00" fill="#94a3b8">NULL</text>
+<polygon fill="#f1f5f9" stroke="none" points="1022.5,-41.37 1022.5,-57.87 1203.75,-57.87 1203.75,-41.37 1022.5,-41.37"/>
+<text text-anchor="start" x="1025.5" y="-46.32" font-family="Arial" font-size="9.00" fill="#475569">+ 16 more columns (see canonical ERD)</text>
+<polygon fill="none" stroke="#94a3b8" points="1021.5,-40.37 1021.5,-155.62 1204.75,-155.62 1204.75,-40.37 1021.5,-40.37"/>
 </g>
 <!-- bank__obligation_guards -->
 <g id="node2" class="node">
 <title>bank__obligation_guards</title>
-<polygon fill="#1d4ed8" stroke="none" points="1441.38,-105.25 1441.38,-132.25 1602.38,-132.25 1602.38,-105.25 1441.38,-105.25"/>
-<text text-anchor="start" x="1463.38" y="-114.9" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">obligation_guards</text>
-<polygon fill="#ffffff" stroke="none" points="1441.38,-81.5 1441.38,-105.25 1485.38,-105.25 1485.38,-81.5 1441.38,-81.5"/>
-<text text-anchor="start" x="1445.38" y="-88.95" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
-<text text-anchor="start" x="1458.12" y="-88.95" font-family="Arial" font-size="14.00"> </text>
-<text text-anchor="start" x="1461.88" y="-88.95" font-family="Arial" font-weight="bold" font-size="9.00" fill="#c2410c">LR</text>
-<polygon fill="#ffffff" stroke="none" points="1485.38,-81.5 1485.38,-105.25 1562.38,-105.25 1562.38,-81.5 1485.38,-81.5"/>
-<text text-anchor="start" x="1489.38" y="-89.1" font-family="Arial" font-size="12.00">obligation_id</text>
-<polygon fill="#ffffff" stroke="none" points="1562.38,-81.5 1562.38,-105.25 1590.62,-105.25 1590.62,-81.5 1562.38,-81.5"/>
-<text text-anchor="start" x="1566.38" y="-89.67" font-family="Arial" font-size="11.00" fill="#64748b">uuid</text>
-<polygon fill="#ffffff" stroke="none" points="1590.62,-81.5 1590.62,-105.25 1602.38,-105.25 1602.38,-81.5 1590.62,-81.5"/>
-<text text-anchor="start" x="1594.62" y="-87.95" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#eff6ff" stroke="none" points="1441.38,-57.75 1441.38,-81.5 1485.38,-81.5 1485.38,-57.75 1441.38,-57.75"/>
-<text text-anchor="start" x="1445.38" y="-65.2" font-family="Arial" font-weight="bold" font-size="9.00" fill="#1d4ed8">FK</text>
-<text text-anchor="start" x="1457.38" y="-65.2" font-family="Arial" font-size="14.00"> </text>
-<text text-anchor="start" x="1461.12" y="-65.2" font-family="Arial" font-weight="bold" font-size="9.00" fill="#047857">UQ</text>
-<polygon fill="#eff6ff" stroke="none" points="1485.38,-57.75 1485.38,-81.5 1562.38,-81.5 1562.38,-57.75 1485.38,-57.75"/>
-<text text-anchor="start" x="1489.38" y="-65.35" font-family="Arial" font-size="12.00">payment_id</text>
-<polygon fill="#eff6ff" stroke="none" points="1562.38,-57.75 1562.38,-81.5 1590.62,-81.5 1590.62,-57.75 1562.38,-57.75"/>
-<text text-anchor="start" x="1566.38" y="-65.92" font-family="Arial" font-size="11.00" fill="#64748b">uuid</text>
-<polygon fill="#eff6ff" stroke="none" points="1590.62,-57.75 1590.62,-81.5 1602.38,-81.5 1602.38,-57.75 1590.62,-57.75"/>
-<text text-anchor="start" x="1594.62" y="-64.2" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="none" stroke="#94a3b8" points="1440.38,-56.75 1440.38,-133.25 1603.38,-133.25 1603.38,-56.75 1440.38,-56.75"/>
+<polygon fill="#1d4ed8" stroke="none" points="1423.38,-105.25 1423.38,-132.25 1584.38,-132.25 1584.38,-105.25 1423.38,-105.25"/>
+<text text-anchor="start" x="1445.38" y="-114.9" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">obligation_guards</text>
+<polygon fill="#ffffff" stroke="none" points="1423.38,-81.5 1423.38,-105.25 1467.38,-105.25 1467.38,-81.5 1423.38,-81.5"/>
+<text text-anchor="start" x="1427.38" y="-88.95" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
+<text text-anchor="start" x="1440.12" y="-88.95" font-family="Arial" font-size="14.00"> </text>
+<text text-anchor="start" x="1443.88" y="-88.95" font-family="Arial" font-weight="bold" font-size="9.00" fill="#c2410c">LR</text>
+<polygon fill="#ffffff" stroke="none" points="1467.38,-81.5 1467.38,-105.25 1544.38,-105.25 1544.38,-81.5 1467.38,-81.5"/>
+<text text-anchor="start" x="1471.38" y="-89.1" font-family="Arial" font-size="12.00">obligation_id</text>
+<polygon fill="#ffffff" stroke="none" points="1544.38,-81.5 1544.38,-105.25 1572.62,-105.25 1572.62,-81.5 1544.38,-81.5"/>
+<text text-anchor="start" x="1548.38" y="-89.67" font-family="Arial" font-size="11.00" fill="#64748b">uuid</text>
+<polygon fill="#ffffff" stroke="none" points="1572.62,-81.5 1572.62,-105.25 1584.38,-105.25 1584.38,-81.5 1572.62,-81.5"/>
+<text text-anchor="start" x="1576.62" y="-87.95" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#eff6ff" stroke="none" points="1423.38,-57.75 1423.38,-81.5 1467.38,-81.5 1467.38,-57.75 1423.38,-57.75"/>
+<text text-anchor="start" x="1427.38" y="-65.2" font-family="Arial" font-weight="bold" font-size="9.00" fill="#1d4ed8">FK</text>
+<text text-anchor="start" x="1439.38" y="-65.2" font-family="Arial" font-size="14.00"> </text>
+<text text-anchor="start" x="1443.12" y="-65.2" font-family="Arial" font-weight="bold" font-size="9.00" fill="#047857">UQ</text>
+<polygon fill="#eff6ff" stroke="none" points="1467.38,-57.75 1467.38,-81.5 1544.38,-81.5 1544.38,-57.75 1467.38,-57.75"/>
+<text text-anchor="start" x="1471.38" y="-65.35" font-family="Arial" font-size="12.00">payment_id</text>
+<polygon fill="#eff6ff" stroke="none" points="1544.38,-57.75 1544.38,-81.5 1572.62,-81.5 1572.62,-57.75 1544.38,-57.75"/>
+<text text-anchor="start" x="1548.38" y="-65.92" font-family="Arial" font-size="11.00" fill="#64748b">uuid</text>
+<polygon fill="#eff6ff" stroke="none" points="1572.62,-57.75 1572.62,-81.5 1584.38,-81.5 1584.38,-57.75 1572.62,-57.75"/>
+<text text-anchor="start" x="1576.62" y="-64.2" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="none" stroke="#94a3b8" points="1422.38,-56.75 1422.38,-133.25 1585.38,-133.25 1585.38,-56.75 1422.38,-56.75"/>
 </g>
 <!-- bank__payments&#45;&gt;bank__obligation_guards -->
 <g id="fk&#45;01" class="edge">
 <title>bank__payments:e&#45;&gt;bank__obligation_guards:w</title>
 <g id="a_fk&#45;01"><a xlink:title="bank.obligation_guards.payment_id &#45;&gt; bank.payments.id">
-<path fill="none" stroke="#334155" stroke-width="1.3" d="M1233.71,-115.55C1318.18,-112.48 1342.56,-74.33 1424.89,-70.02"/>
-<polygon fill="#334155" stroke="#334155" stroke-width="1.3" points="1223.95,-121.23 1223.75,-110.23 1225.95,-110.19 1226.15,-121.19 1223.95,-121.23"/>
-<polyline fill="none" stroke="#334155" stroke-width="1.3" points="1222.75,-115.75 1228.25,-115.65"/>
-<polygon fill="#334155" stroke="#334155" stroke-width="1.3" points="1229.45,-121.13 1229.25,-110.13 1231.45,-110.09 1231.65,-121.09 1229.45,-121.13"/>
-<polyline fill="none" stroke="#334155" stroke-width="1.3" points="1228.25,-115.65 1233.75,-115.55"/>
-<polygon fill="#334155" stroke="#334155" stroke-width="1.3" points="1439.13,-64.15 1439.42,-75.15 1437.22,-75.2 1436.94,-64.21 1439.13,-64.15"/>
-<polyline fill="none" stroke="#334155" stroke-width="1.3" points="1440.38,-69.62 1434.88,-69.76"/>
-<ellipse fill="none" stroke="#334155" stroke-width="1.3" cx="1429.83" cy="-69.89" rx="4.4" ry="4.4"/>
+<path fill="none" stroke="#334155" stroke-width="1.3" d="M1215.71,-115.55C1300.18,-112.48 1324.56,-74.33 1406.89,-70.02"/>
+<polygon fill="#334155" stroke="#334155" stroke-width="1.3" points="1205.95,-121.23 1205.75,-110.23 1207.95,-110.19 1208.15,-121.19 1205.95,-121.23"/>
+<polyline fill="none" stroke="#334155" stroke-width="1.3" points="1204.75,-115.75 1210.25,-115.65"/>
+<polygon fill="#334155" stroke="#334155" stroke-width="1.3" points="1211.45,-121.13 1211.25,-110.13 1213.45,-110.09 1213.65,-121.09 1211.45,-121.13"/>
+<polyline fill="none" stroke="#334155" stroke-width="1.3" points="1210.25,-115.65 1215.75,-115.55"/>
+<polygon fill="#334155" stroke="#334155" stroke-width="1.3" points="1421.13,-64.15 1421.42,-75.15 1419.22,-75.2 1418.94,-64.21 1421.13,-64.15"/>
+<polyline fill="none" stroke="#334155" stroke-width="1.3" points="1422.38,-69.62 1416.88,-69.76"/>
+<ellipse fill="none" stroke="#334155" stroke-width="1.3" cx="1411.83" cy="-69.89" rx="4.4" ry="4.4"/>
 </a>
 </g>
 </g>
 <!-- tuition__confirmation_operations -->
 <g id="node5" class="node">
 <title>tuition__confirmation_operations</title>
-<polygon fill="#0f766e" stroke="none" points="1378.25,-313 1378.25,-340 1665.5,-340 1665.5,-313 1378.25,-313"/>
-<text text-anchor="start" x="1443.12" y="-322.65" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">confirmation_operations</text>
-<polygon fill="#ffffff" stroke="none" points="1378.25,-289.25 1378.25,-313 1455.5,-313 1455.5,-289.25 1378.25,-289.25"/>
-<text text-anchor="start" x="1382.25" y="-298.82" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
-<polygon fill="#ffffff" stroke="none" points="1455.5,-289.25 1455.5,-313 1559,-313 1559,-289.25 1455.5,-289.25"/>
-<text text-anchor="start" x="1459.5" y="-296.85" font-family="Arial" font-size="12.00">bank_id</text>
-<polygon fill="#ffffff" stroke="none" points="1559,-289.25 1559,-313 1620.5,-313 1620.5,-289.25 1559,-289.25"/>
-<text text-anchor="start" x="1563" y="-297.42" font-family="Arial" font-size="11.00" fill="#64748b">text</text>
-<polygon fill="#ffffff" stroke="none" points="1620.5,-289.25 1620.5,-313 1665.5,-313 1665.5,-289.25 1620.5,-289.25"/>
-<text text-anchor="start" x="1657.75" y="-295.7" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f0fdfa" stroke="none" points="1378.25,-265.5 1378.25,-289.25 1455.5,-289.25 1455.5,-265.5 1378.25,-265.5"/>
-<text text-anchor="start" x="1382.25" y="-272.95" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
-<text text-anchor="start" x="1395" y="-272.95" font-family="Arial" font-size="14.00"> </text>
-<text text-anchor="start" x="1398.75" y="-272.95" font-family="Arial" font-weight="bold" font-size="9.00" fill="#c2410c">LR</text>
-<polygon fill="#f0fdfa" stroke="none" points="1455.5,-265.5 1455.5,-289.25 1559,-289.25 1559,-265.5 1455.5,-265.5"/>
-<text text-anchor="start" x="1459.5" y="-273.1" font-family="Arial" font-size="12.00">payment_id</text>
-<polygon fill="#f0fdfa" stroke="none" points="1559,-265.5 1559,-289.25 1620.5,-289.25 1620.5,-265.5 1559,-265.5"/>
-<text text-anchor="start" x="1563" y="-273.67" font-family="Arial" font-size="11.00" fill="#64748b">uuid</text>
-<polygon fill="#f0fdfa" stroke="none" points="1620.5,-265.5 1620.5,-289.25 1665.5,-289.25 1665.5,-265.5 1620.5,-265.5"/>
-<text text-anchor="start" x="1657.75" y="-271.95" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f1f5f9" stroke="none" points="1378.25,-249 1378.25,-265.5 1665.5,-265.5 1665.5,-249 1378.25,-249"/>
-<text text-anchor="start" x="1381.25" y="-253.95" font-family="Arial" font-size="9.00" fill="#475569">PK (bank_id, payment_id)</text>
-<polygon fill="#f1f5f9" stroke="none" points="1378.25,-232.5 1378.25,-249 1665.5,-249 1665.5,-232.5 1378.25,-232.5"/>
-<text text-anchor="start" x="1381.25" y="-237.45" font-family="Arial" font-size="9.00" fill="#475569">UQ (bank_id, export_position) WHERE export_position IS NOT NULL</text>
-<polygon fill="#f1f5f9" stroke="none" points="1378.25,-216 1378.25,-232.5 1665.5,-232.5 1665.5,-216 1378.25,-216"/>
-<text text-anchor="start" x="1381.25" y="-220.95" font-family="Arial" font-size="9.00" fill="#475569">+ 6 more columns (see canonical ERD)</text>
-<polygon fill="none" stroke="#94a3b8" points="1377.25,-215 1377.25,-341 1666.5,-341 1666.5,-215 1377.25,-215"/>
+<polygon fill="#0f766e" stroke="none" points="1360.25,-313 1360.25,-340 1647.5,-340 1647.5,-313 1360.25,-313"/>
+<text text-anchor="start" x="1425.12" y="-322.65" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">confirmation_operations</text>
+<polygon fill="#ffffff" stroke="none" points="1360.25,-289.25 1360.25,-313 1437.5,-313 1437.5,-289.25 1360.25,-289.25"/>
+<text text-anchor="start" x="1364.25" y="-298.82" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
+<polygon fill="#ffffff" stroke="none" points="1437.5,-289.25 1437.5,-313 1541,-313 1541,-289.25 1437.5,-289.25"/>
+<text text-anchor="start" x="1441.5" y="-296.85" font-family="Arial" font-size="12.00">bank_id</text>
+<polygon fill="#ffffff" stroke="none" points="1541,-289.25 1541,-313 1602.5,-313 1602.5,-289.25 1541,-289.25"/>
+<text text-anchor="start" x="1545" y="-297.42" font-family="Arial" font-size="11.00" fill="#64748b">text</text>
+<polygon fill="#ffffff" stroke="none" points="1602.5,-289.25 1602.5,-313 1647.5,-313 1647.5,-289.25 1602.5,-289.25"/>
+<text text-anchor="start" x="1639.75" y="-295.7" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f0fdfa" stroke="none" points="1360.25,-265.5 1360.25,-289.25 1437.5,-289.25 1437.5,-265.5 1360.25,-265.5"/>
+<text text-anchor="start" x="1364.25" y="-272.95" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
+<text text-anchor="start" x="1377" y="-272.95" font-family="Arial" font-size="14.00"> </text>
+<text text-anchor="start" x="1380.75" y="-272.95" font-family="Arial" font-weight="bold" font-size="9.00" fill="#c2410c">LR</text>
+<polygon fill="#f0fdfa" stroke="none" points="1437.5,-265.5 1437.5,-289.25 1541,-289.25 1541,-265.5 1437.5,-265.5"/>
+<text text-anchor="start" x="1441.5" y="-273.1" font-family="Arial" font-size="12.00">payment_id</text>
+<polygon fill="#f0fdfa" stroke="none" points="1541,-265.5 1541,-289.25 1602.5,-289.25 1602.5,-265.5 1541,-265.5"/>
+<text text-anchor="start" x="1545" y="-273.67" font-family="Arial" font-size="11.00" fill="#64748b">uuid</text>
+<polygon fill="#f0fdfa" stroke="none" points="1602.5,-265.5 1602.5,-289.25 1647.5,-289.25 1647.5,-265.5 1602.5,-265.5"/>
+<text text-anchor="start" x="1639.75" y="-271.95" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f1f5f9" stroke="none" points="1360.25,-249 1360.25,-265.5 1647.5,-265.5 1647.5,-249 1360.25,-249"/>
+<text text-anchor="start" x="1363.25" y="-253.95" font-family="Arial" font-size="9.00" fill="#475569">PK (bank_id, payment_id)</text>
+<polygon fill="#f1f5f9" stroke="none" points="1360.25,-232.5 1360.25,-249 1647.5,-249 1647.5,-232.5 1360.25,-232.5"/>
+<text text-anchor="start" x="1363.25" y="-237.45" font-family="Arial" font-size="9.00" fill="#475569">UQ (bank_id, export_position) WHERE export_position IS NOT NULL</text>
+<polygon fill="#f1f5f9" stroke="none" points="1360.25,-216 1360.25,-232.5 1647.5,-232.5 1647.5,-216 1360.25,-216"/>
+<text text-anchor="start" x="1363.25" y="-220.95" font-family="Arial" font-size="9.00" fill="#475569">+ 6 more columns (see canonical ERD)</text>
+<polygon fill="none" stroke="#94a3b8" points="1359.25,-215 1359.25,-341 1648.5,-341 1648.5,-215 1359.25,-215"/>
 </g>
 <!-- bank__payments&#45;&gt;tuition__confirmation_operations -->
 <g id="lr&#45;07" class="edge">
 <title>bank__payments:e&#45;&gt;tuition__confirmation_operations:w</title>
 <g id="a_lr&#45;07"><a xlink:title="tuition.confirmation_operations.payment_id ~&gt; bank.payments.id (logical, no FK)">
-<path fill="none" stroke="#c2410c" stroke-width="1.4" stroke-dasharray="5,2" d="M1235.3,-116.7C1318.44,-129.94 1282.34,-277.37 1377.25,-277.37"/>
-<polygon fill="#c2410c" stroke="#c2410c" stroke-width="1.4" points="1224.45,-115.88 1235.79,-111.77 1228.25,-115.96 1235.43,-116.51 1235.42,-116.71 1235.4,-116.9 1228.22,-116.36 1235.05,-121.64 1224.45,-115.88"/>
+<path fill="none" stroke="#c2410c" stroke-width="1.4" stroke-dasharray="5,2" d="M1217.3,-116.7C1300.44,-129.94 1264.34,-277.37 1359.25,-277.37"/>
+<polygon fill="#c2410c" stroke="#c2410c" stroke-width="1.4" points="1206.45,-115.88 1217.79,-111.77 1210.25,-115.96 1217.43,-116.51 1217.42,-116.71 1217.4,-116.9 1210.22,-116.36 1217.05,-121.64 1206.45,-115.88"/>
 </a>
 </g>
-<text text-anchor="middle" x="1300" y="-275.35" font-family="Arial" font-size="10.00" fill="#9a3412">payment id (HTTP PUT)</text>
+<text text-anchor="middle" x="1282" y="-275.35" font-family="Arial" font-size="10.00" fill="#9a3412">payment id (HTTP PUT)</text>
 </g>
 <!-- tuition__obligations -->
 <g id="node3" class="node">
 <title>tuition__obligations</title>
-<polygon fill="#0f766e" stroke="none" points="737.75,-280.5 737.75,-307.5 903.5,-307.5 903.5,-280.5 737.75,-280.5"/>
-<text text-anchor="start" x="784.62" y="-290.15" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">obligations</text>
-<polygon fill="#ffffff" stroke="none" points="737.75,-256.75 737.75,-280.5 793.25,-280.5 793.25,-256.75 737.75,-256.75"/>
-<text text-anchor="start" x="741.75" y="-266.32" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
-<polygon fill="#ffffff" stroke="none" points="793.25,-256.75 793.25,-280.5 840.5,-280.5 840.5,-256.75 793.25,-256.75"/>
-<text text-anchor="start" x="797.25" y="-264.35" font-family="Arial" font-size="12.00">id</text>
-<polygon fill="#ffffff" stroke="none" points="840.5,-256.75 840.5,-280.5 880.25,-280.5 880.25,-256.75 840.5,-256.75"/>
-<text text-anchor="start" x="844.5" y="-264.92" font-family="Arial" font-size="11.00" fill="#64748b">uuid</text>
-<polygon fill="#ffffff" stroke="none" points="880.25,-256.75 880.25,-280.5 903.5,-280.5 903.5,-256.75 880.25,-256.75"/>
-<text text-anchor="start" x="895.75" y="-263.2" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f0fdfa" stroke="none" points="737.75,-233 737.75,-256.75 793.25,-256.75 793.25,-233 737.75,-233"/>
-<text text-anchor="start" x="741.75" y="-240.45" font-family="Arial" font-weight="bold" font-size="9.00" fill="#047857">UQ</text>
-<text text-anchor="start" x="755.25" y="-240.45" font-family="Arial" font-size="14.00"> </text>
-<text text-anchor="start" x="759" y="-240.45" font-family="Arial" font-weight="bold" font-size="9.00" fill="#c2410c">LR</text>
-<polygon fill="#f0fdfa" stroke="none" points="793.25,-233 793.25,-256.75 840.5,-256.75 840.5,-233 793.25,-233"/>
-<text text-anchor="start" x="797.25" y="-240.6" font-family="Arial" font-size="12.00">mssv</text>
-<polygon fill="#f0fdfa" stroke="none" points="840.5,-233 840.5,-256.75 880.25,-256.75 880.25,-233 840.5,-233"/>
-<text text-anchor="start" x="844.5" y="-241.17" font-family="Arial" font-size="11.00" fill="#64748b">text</text>
-<polygon fill="#f0fdfa" stroke="none" points="880.25,-233 880.25,-256.75 903.5,-256.75 903.5,-233 880.25,-233"/>
-<text text-anchor="start" x="895.75" y="-239.45" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f1f5f9" stroke="none" points="737.75,-216.5 737.75,-233 903.5,-233 903.5,-216.5 737.75,-216.5"/>
-<text text-anchor="start" x="740.75" y="-221.45" font-family="Arial" font-size="9.00" fill="#475569">+ 5 more columns (see canonical ERD)</text>
-<polygon fill="none" stroke="#94a3b8" points="736.75,-215.5 736.75,-308.5 904.5,-308.5 904.5,-215.5 736.75,-215.5"/>
+<polygon fill="#0f766e" stroke="none" points="719.75,-280.5 719.75,-307.5 885.5,-307.5 885.5,-280.5 719.75,-280.5"/>
+<text text-anchor="start" x="766.62" y="-290.15" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">obligations</text>
+<polygon fill="#ffffff" stroke="none" points="719.75,-256.75 719.75,-280.5 775.25,-280.5 775.25,-256.75 719.75,-256.75"/>
+<text text-anchor="start" x="723.75" y="-266.32" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
+<polygon fill="#ffffff" stroke="none" points="775.25,-256.75 775.25,-280.5 822.5,-280.5 822.5,-256.75 775.25,-256.75"/>
+<text text-anchor="start" x="779.25" y="-264.35" font-family="Arial" font-size="12.00">id</text>
+<polygon fill="#ffffff" stroke="none" points="822.5,-256.75 822.5,-280.5 862.25,-280.5 862.25,-256.75 822.5,-256.75"/>
+<text text-anchor="start" x="826.5" y="-264.92" font-family="Arial" font-size="11.00" fill="#64748b">uuid</text>
+<polygon fill="#ffffff" stroke="none" points="862.25,-256.75 862.25,-280.5 885.5,-280.5 885.5,-256.75 862.25,-256.75"/>
+<text text-anchor="start" x="877.75" y="-263.2" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f0fdfa" stroke="none" points="719.75,-233 719.75,-256.75 775.25,-256.75 775.25,-233 719.75,-233"/>
+<text text-anchor="start" x="723.75" y="-240.45" font-family="Arial" font-weight="bold" font-size="9.00" fill="#047857">UQ</text>
+<text text-anchor="start" x="737.25" y="-240.45" font-family="Arial" font-size="14.00"> </text>
+<text text-anchor="start" x="741" y="-240.45" font-family="Arial" font-weight="bold" font-size="9.00" fill="#c2410c">LR</text>
+<polygon fill="#f0fdfa" stroke="none" points="775.25,-233 775.25,-256.75 822.5,-256.75 822.5,-233 775.25,-233"/>
+<text text-anchor="start" x="779.25" y="-240.6" font-family="Arial" font-size="12.00">mssv</text>
+<polygon fill="#f0fdfa" stroke="none" points="822.5,-233 822.5,-256.75 862.25,-256.75 862.25,-233 822.5,-233"/>
+<text text-anchor="start" x="826.5" y="-241.17" font-family="Arial" font-size="11.00" fill="#64748b">text</text>
+<polygon fill="#f0fdfa" stroke="none" points="862.25,-233 862.25,-256.75 885.5,-256.75 885.5,-233 862.25,-233"/>
+<text text-anchor="start" x="877.75" y="-239.45" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f1f5f9" stroke="none" points="719.75,-216.5 719.75,-233 885.5,-233 885.5,-216.5 719.75,-216.5"/>
+<text text-anchor="start" x="722.75" y="-221.45" font-family="Arial" font-size="9.00" fill="#475569">+ 5 more columns (see canonical ERD)</text>
+<polygon fill="none" stroke="#94a3b8" points="718.75,-215.5 718.75,-308.5 886.5,-308.5 886.5,-215.5 718.75,-215.5"/>
 </g>
 <!-- tuition__obligations&#45;&gt;bank__payments -->
 <g id="lr&#45;02" class="edge">
 <title>tuition__obligations:e&#45;&gt;bank__payments:w</title>
 <g id="a_lr&#45;02"><a xlink:title="bank.payments.obligation_id ~&gt; tuition.obligations.id (logical, no FK)">
-<path fill="none" stroke="#c2410c" stroke-width="1.4" stroke-dasharray="5,2" d="M916.87,-267.58C998,-253.11 945.13,-92 1039.5,-92"/>
-<polygon fill="#c2410c" stroke="#c2410c" stroke-width="1.4" points="906.2,-268.48 916.75,-262.63 909.96,-267.96 917.14,-267.36 917.16,-267.56 917.18,-267.76 910,-268.36 917.58,-272.49 906.2,-268.48"/>
+<path fill="none" stroke="#c2410c" stroke-width="1.4" stroke-dasharray="5,2" d="M898.87,-267.58C980,-253.11 927.13,-92 1021.5,-92"/>
+<polygon fill="#c2410c" stroke="#c2410c" stroke-width="1.4" points="888.2,-268.48 898.75,-262.63 891.96,-267.96 899.14,-267.36 899.16,-267.56 899.18,-267.76 892,-268.36 899.58,-272.49 888.2,-268.48"/>
 </a>
 </g>
-<text text-anchor="middle" x="972" y="-266.18" font-family="Arial" font-size="10.00" fill="#9a3412">obligation id (HTTP)</text>
+<text text-anchor="middle" x="954" y="-266.18" font-family="Arial" font-size="10.00" fill="#9a3412">obligation id (HTTP)</text>
 </g>
 <!-- tuition__obligations&#45;&gt;bank__payments -->
 <g id="lr&#45;04" class="edge">
 <title>tuition__obligations:e&#45;&gt;bank__payments:w</title>
 <g id="a_lr&#45;04"><a xlink:title="bank.payments.mssv ~&gt; tuition.obligations.mssv (logical, no FK)">
-<path fill="none" stroke="#c2410c" stroke-width="1.4" stroke-dasharray="5,2" d="M915.3,-238.47C932.37,-210.85 905.18,-102.27 928.5,-80 964.35,-45.75 989.93,-69 1039.5,-69"/>
-<polygon fill="#c2410c" stroke="#c2410c" stroke-width="1.4" points="905.97,-244 912.9,-234.13 909.13,-241.89 915.33,-238.22 915.43,-238.39 915.53,-238.56 909.33,-242.24 917.95,-242.65 905.97,-244"/>
+<path fill="none" stroke="#c2410c" stroke-width="1.4" stroke-dasharray="5,2" d="M897.3,-238.47C914.37,-210.85 887.18,-102.27 910.5,-80 946.35,-45.75 971.93,-69 1021.5,-69"/>
+<polygon fill="#c2410c" stroke="#c2410c" stroke-width="1.4" points="887.97,-244 894.9,-234.13 891.13,-241.89 897.33,-238.22 897.43,-238.39 897.53,-238.56 891.33,-242.24 899.95,-242.65 887.97,-244"/>
 </a>
 </g>
-<text text-anchor="middle" x="972" y="-82.5" font-family="Arial" font-size="10.00" fill="#9a3412">MSSV (HTTP)</text>
+<text text-anchor="middle" x="954" y="-82.5" font-family="Arial" font-size="10.00" fill="#9a3412">MSSV (HTTP)</text>
 </g>
 <!-- tuition__obligations&#45;&gt;bank__obligation_guards -->
 <g id="lr&#45;03" class="edge">
 <title>tuition__obligations:e&#45;&gt;bank__obligation_guards:w</title>
 <g id="a_lr&#45;03"><a xlink:title="bank.obligation_guards.obligation_id ~&gt; tuition.obligations.id (logical, no FK)">
-<path fill="none" stroke="#c2410c" stroke-width="1.4" stroke-dasharray="5,2" d="M915.54,-263.16C936.57,-236.75 911.01,-122.28 928.5,-92 955.76,-44.81 973.93,-34.61 1025.5,-17 1108.46,11.34 1136.33,-2.27 1222.75,-17 1323.8,-34.21 1337.87,-93.37 1440.38,-93.37"/>
-<polygon fill="#c2410c" stroke="#c2410c" stroke-width="1.4" points="906.03,-267.87 913.7,-258.55 909.34,-266 915.8,-262.81 915.89,-262.99 915.98,-263.17 909.52,-266.36 918.08,-267.43 906.03,-267.87"/>
+<path fill="none" stroke="#c2410c" stroke-width="1.4" stroke-dasharray="5,2" d="M897.54,-263.16C918.57,-236.75 893.01,-122.28 910.5,-92 937.76,-44.81 955.93,-34.61 1007.5,-17 1090.46,11.34 1118.33,-2.27 1204.75,-17 1305.8,-34.21 1319.87,-93.37 1422.38,-93.37"/>
+<polygon fill="#c2410c" stroke="#c2410c" stroke-width="1.4" points="888.03,-267.87 895.7,-258.55 891.34,-266 897.8,-262.81 897.89,-262.99 897.98,-263.17 891.52,-266.36 900.08,-267.43 888.03,-267.87"/>
 </a>
 </g>
-<text text-anchor="middle" x="1131.12" y="-19.5" font-family="Arial" font-size="10.00" fill="#9a3412">same obligation id</text>
+<text text-anchor="middle" x="1113.12" y="-19.5" font-family="Arial" font-size="10.00" fill="#9a3412">same obligation id</text>
 </g>
 <!-- tuition__student_snapshots -->
 <g id="node4" class="node">
 <title>tuition__student_snapshots</title>
-<polygon fill="#0f766e" stroke="none" points="407.25,-256.62 407.25,-283.62 573,-283.62 573,-256.62 407.25,-256.62"/>
-<text text-anchor="start" x="428.25" y="-266.27" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">student_snapshots</text>
-<polygon fill="#ffffff" stroke="none" points="407.25,-232.87 407.25,-256.62 463.5,-256.62 463.5,-232.87 407.25,-232.87"/>
-<text text-anchor="start" x="411.25" y="-240.32" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
-<text text-anchor="start" x="424" y="-240.32" font-family="Arial" font-size="14.00"> </text>
-<text text-anchor="start" x="427.75" y="-240.32" font-family="Arial" font-weight="bold" font-size="9.00" fill="#c2410c">LR</text>
-<polygon fill="#ffffff" stroke="none" points="463.5,-232.87 463.5,-256.62 511.5,-256.62 511.5,-232.87 463.5,-232.87"/>
-<text text-anchor="start" x="467.5" y="-240.47" font-family="Arial" font-size="12.00">mssv</text>
-<polygon fill="#ffffff" stroke="none" points="511.5,-232.87 511.5,-256.62 549,-256.62 549,-232.87 511.5,-232.87"/>
-<text text-anchor="start" x="515.5" y="-241.05" font-family="Arial" font-size="11.00" fill="#64748b">text</text>
-<polygon fill="#ffffff" stroke="none" points="549,-232.87 549,-256.62 573,-256.62 573,-232.87 549,-232.87"/>
-<text text-anchor="start" x="565.25" y="-239.32" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f1f5f9" stroke="none" points="407.25,-216.37 407.25,-232.87 573,-232.87 573,-216.37 407.25,-216.37"/>
-<text text-anchor="start" x="410.25" y="-221.32" font-family="Arial" font-size="9.00" fill="#475569">+ 5 more columns (see canonical ERD)</text>
-<polygon fill="none" stroke="#94a3b8" points="406.25,-215.37 406.25,-284.62 574,-284.62 574,-215.37 406.25,-215.37"/>
+<polygon fill="#0f766e" stroke="none" points="389.25,-256.62 389.25,-283.62 555,-283.62 555,-256.62 389.25,-256.62"/>
+<text text-anchor="start" x="410.25" y="-266.27" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">student_snapshots</text>
+<polygon fill="#ffffff" stroke="none" points="389.25,-232.87 389.25,-256.62 445.5,-256.62 445.5,-232.87 389.25,-232.87"/>
+<text text-anchor="start" x="393.25" y="-240.32" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
+<text text-anchor="start" x="406" y="-240.32" font-family="Arial" font-size="14.00"> </text>
+<text text-anchor="start" x="409.75" y="-240.32" font-family="Arial" font-weight="bold" font-size="9.00" fill="#c2410c">LR</text>
+<polygon fill="#ffffff" stroke="none" points="445.5,-232.87 445.5,-256.62 493.5,-256.62 493.5,-232.87 445.5,-232.87"/>
+<text text-anchor="start" x="449.5" y="-240.47" font-family="Arial" font-size="12.00">mssv</text>
+<polygon fill="#ffffff" stroke="none" points="493.5,-232.87 493.5,-256.62 531,-256.62 531,-232.87 493.5,-232.87"/>
+<text text-anchor="start" x="497.5" y="-241.05" font-family="Arial" font-size="11.00" fill="#64748b">text</text>
+<polygon fill="#ffffff" stroke="none" points="531,-232.87 531,-256.62 555,-256.62 555,-232.87 531,-232.87"/>
+<text text-anchor="start" x="547.25" y="-239.32" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f1f5f9" stroke="none" points="389.25,-216.37 389.25,-232.87 555,-232.87 555,-216.37 389.25,-216.37"/>
+<text text-anchor="start" x="392.25" y="-221.32" font-family="Arial" font-size="9.00" fill="#475569">+ 5 more columns (see canonical ERD)</text>
+<polygon fill="none" stroke="#94a3b8" points="388.25,-215.37 388.25,-284.62 556,-284.62 556,-215.37 388.25,-215.37"/>
 </g>
 <!-- tuition__student_snapshots&#45;&gt;tuition__obligations -->
 <g id="lr&#45;05" class="edge">
 <title>tuition__student_snapshots:e&#45;&gt;tuition__obligations:w</title>
 <g id="a_lr&#45;05"><a xlink:title="tuition.obligations.mssv ~&gt; tuition.student_snapshots.mssv (logical, no FK)">
-<path fill="none" stroke="#c2410c" stroke-width="1.4" stroke-dasharray="5,2" d="M586.57,-244.75C648.72,-244.76 668.8,-244.87 736.75,-244.87"/>
-<polygon fill="#c2410c" stroke="#c2410c" stroke-width="1.4" points="575.71,-244.75 586.71,-239.8 579.5,-244.55 586.71,-244.55 586.71,-244.75 586.71,-244.95 579.5,-244.95 586.71,-249.7 575.71,-244.75"/>
+<path fill="none" stroke="#c2410c" stroke-width="1.4" stroke-dasharray="5,2" d="M568.57,-244.75C630.72,-244.76 650.8,-244.87 718.75,-244.87"/>
+<polygon fill="#c2410c" stroke="#c2410c" stroke-width="1.4" points="557.71,-244.75 568.71,-239.8 561.5,-244.55 568.71,-244.55 568.71,-244.75 568.71,-244.95 561.5,-244.95 568.71,-249.7 557.71,-244.75"/>
 </a>
 </g>
-<text text-anchor="middle" x="655.38" y="-247.37" font-family="Arial" font-size="10.00" fill="#9a3412">MSSV (app check, no FK)</text>
+<text text-anchor="middle" x="637.38" y="-247.37" font-family="Arial" font-size="10.00" fill="#9a3412">MSSV (app check, no FK)</text>
 </g>
 <!-- student__students -->
 <g id="node6" class="node">
@@ -248,11 +248,11 @@
 <g id="lr&#45;06" class="edge">
 <title>student__students:e&#45;&gt;tuition__student_snapshots:w</title>
 <g id="a_lr&#45;06"><a xlink:title="tuition.student_snapshots.mssv ~&gt; student.students.mssv (logical, no FK)">
-<path fill="none" stroke="#c2410c" stroke-width="1.4" stroke-dasharray="5,2" d="M212.57,-244.75C294.03,-244.75 318.93,-244.75 406.25,-244.75"/>
+<path fill="none" stroke="#c2410c" stroke-width="1.4" stroke-dasharray="5,2" d="M212.39,-244.75C286.02,-244.75 308.88,-244.75 388.25,-244.75"/>
 <polygon fill="#c2410c" stroke="#c2410c" stroke-width="1.4" points="201.83,-244.75 212.83,-239.8 205.63,-244.55 212.83,-244.55 212.83,-244.75 212.83,-244.95 205.62,-244.95 212.83,-249.7 201.83,-244.75"/>
 </a>
 </g>
-<text text-anchor="middle" x="312.88" y="-247.25" font-family="Arial" font-size="10.00" fill="#9a3412">Kafka: student.profile.events.v1</text>
+<text text-anchor="middle" x="303.88" y="-247.25" font-family="Arial" font-size="10.00" fill="#9a3412">REST push &amp; reconciliation</text>
 </g>
 </g>
-<g transform="translate(18 493.2)"><g class="legend" data-legend="true"><line x1="0" y1="0" x2="1695.7" y2="0" stroke="#cbd5e1" stroke-width="1"/><text x="0" y="22" font-size="11" font-weight="bold" font-family="Arial, Helvetica, sans-serif" fill="#334155">Columns</text><text x="70" y="22" font-size="10" font-weight="bold" font-family="Arial, Helvetica, sans-serif" fill="#b45309">PK</text><text x="90" y="22" font-size="11" font-family="Arial, Helvetica, sans-serif" fill="#334155">primary key</text><text x="173.6" y="22" font-size="10" font-weight="bold" font-family="Arial, Helvetica, sans-serif" fill="#1d4ed8">FK</text><text x="193.6" y="22" font-size="11" font-family="Arial, Helvetica, sans-serif" fill="#334155">foreign key (enforced)</text><text x="338.79999999999995" y="22" font-size="10" font-weight="bold" font-family="Arial, Helvetica, sans-serif" fill="#047857">UQ</text><text x="358.79999999999995" y="22" font-size="11" font-family="Arial, Helvetica, sans-serif" fill="#334155">unique</text><text x="414.4" y="22" font-size="10" font-weight="bold" font-family="Arial, Helvetica, sans-serif" fill="#c2410c">LR</text><text x="434.4" y="22" font-size="11" font-family="Arial, Helvetica, sans-serif" fill="#334155">logical reference, no FK</text><text x="590.8" y="22" font-size="10" font-weight="bold" font-family="Arial, Helvetica, sans-serif" fill="#94a3b8">NULL</text><text x="624.8" y="22" font-size="11" font-family="Arial, Helvetica, sans-serif" fill="#334155">nullable</text><text x="0" y="56" font-size="11" font-weight="bold" font-family="Arial, Helvetica, sans-serif" fill="#334155">Relationships</text><line x1="96" y1="52" x2="160" y2="52" stroke="#334155" stroke-width="1.4" fill="none"/><line x1="101" y1="46" x2="101" y2="58" stroke="#334155" stroke-width="1.4" fill="none"/><line x1="105" y1="46" x2="105" y2="58" stroke="#334155" stroke-width="1.4" fill="none"/><path d="M149,52 L160,46 M149,52 L160,52 M149,52 L160,58" stroke="#334155" stroke-width="1.4" fill="none"/><circle cx="143" cy="52" r="4" fill="#fff" stroke="#334155" stroke-width="1.4"/><text x="170" y="56" font-size="11" font-family="Arial, Helvetica, sans-serif" fill="#334155">one parent : zero or many children</text><line x1="366" y1="52" x2="430" y2="52" stroke="#334155" stroke-width="1.4" fill="none"/><line x1="371" y1="46" x2="371" y2="58" stroke="#334155" stroke-width="1.4" fill="none"/><circle cx="379" cy="52" r="4" fill="#fff" stroke="#334155" stroke-width="1.4"/><line x1="425" y1="46" x2="425" y2="58" stroke="#334155" stroke-width="1.4" fill="none"/><circle cx="417" cy="52" r="4" fill="#fff" stroke="#334155" stroke-width="1.4"/><text x="440" y="56" font-size="11" font-family="Arial, Helvetica, sans-serif" fill="#334155">optional one-to-one (unique FK)</text><line x1="628" y1="52" x2="692" y2="52" stroke="#c2410c" stroke-width="1.4" stroke-dasharray="6 4"/><path d="M639,47 L628,52 L639,57" stroke="#c2410c" stroke-width="1.4" fill="none"/><text x="702" y="56" font-size="11" font-family="Arial, Helvetica, sans-serif" fill="#334155">logical reference (not enforced)</text></g></g></svg>
+<g transform="translate(18 493.2)"><g class="legend" data-legend="true"><line x1="0" y1="0" x2="1677.7" y2="0" stroke="#cbd5e1" stroke-width="1"/><text x="0" y="22" font-size="11" font-weight="bold" font-family="Arial, Helvetica, sans-serif" fill="#334155">Columns</text><text x="70" y="22" font-size="10" font-weight="bold" font-family="Arial, Helvetica, sans-serif" fill="#b45309">PK</text><text x="90" y="22" font-size="11" font-family="Arial, Helvetica, sans-serif" fill="#334155">primary key</text><text x="173.6" y="22" font-size="10" font-weight="bold" font-family="Arial, Helvetica, sans-serif" fill="#1d4ed8">FK</text><text x="193.6" y="22" font-size="11" font-family="Arial, Helvetica, sans-serif" fill="#334155">foreign key (enforced)</text><text x="338.79999999999995" y="22" font-size="10" font-weight="bold" font-family="Arial, Helvetica, sans-serif" fill="#047857">UQ</text><text x="358.79999999999995" y="22" font-size="11" font-family="Arial, Helvetica, sans-serif" fill="#334155">unique</text><text x="414.4" y="22" font-size="10" font-weight="bold" font-family="Arial, Helvetica, sans-serif" fill="#c2410c">LR</text><text x="434.4" y="22" font-size="11" font-family="Arial, Helvetica, sans-serif" fill="#334155">logical reference, no FK</text><text x="590.8" y="22" font-size="10" font-weight="bold" font-family="Arial, Helvetica, sans-serif" fill="#94a3b8">NULL</text><text x="624.8" y="22" font-size="11" font-family="Arial, Helvetica, sans-serif" fill="#334155">nullable</text><text x="0" y="56" font-size="11" font-weight="bold" font-family="Arial, Helvetica, sans-serif" fill="#334155">Relationships</text><line x1="96" y1="52" x2="160" y2="52" stroke="#334155" stroke-width="1.4" fill="none"/><line x1="101" y1="46" x2="101" y2="58" stroke="#334155" stroke-width="1.4" fill="none"/><line x1="105" y1="46" x2="105" y2="58" stroke="#334155" stroke-width="1.4" fill="none"/><path d="M149,52 L160,46 M149,52 L160,52 M149,52 L160,58" stroke="#334155" stroke-width="1.4" fill="none"/><circle cx="143" cy="52" r="4" fill="#fff" stroke="#334155" stroke-width="1.4"/><text x="170" y="56" font-size="11" font-family="Arial, Helvetica, sans-serif" fill="#334155">one parent : zero or many children</text><line x1="366" y1="52" x2="430" y2="52" stroke="#334155" stroke-width="1.4" fill="none"/><line x1="371" y1="46" x2="371" y2="58" stroke="#334155" stroke-width="1.4" fill="none"/><circle cx="379" cy="52" r="4" fill="#fff" stroke="#334155" stroke-width="1.4"/><line x1="425" y1="46" x2="425" y2="58" stroke="#334155" stroke-width="1.4" fill="none"/><circle cx="417" cy="52" r="4" fill="#fff" stroke="#334155" stroke-width="1.4"/><text x="440" y="56" font-size="11" font-family="Arial, Helvetica, sans-serif" fill="#334155">optional one-to-one (unique FK)</text><line x1="628" y1="52" x2="692" y2="52" stroke="#c2410c" stroke-width="1.4" stroke-dasharray="6 4"/><path d="M639,47 L628,52 L639,57" stroke="#c2410c" stroke-width="1.4" fill="none"/><text x="702" y="56" font-size="11" font-family="Arial, Helvetica, sans-serif" fill="#334155">logical reference (not enforced)</text></g></g></svg>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { SsePaymentUpdatedPayload } from '@ibanking/contracts/sse';
 import { PAYMENT_TERMS } from '@ibanking/contracts/payment-terms';
+import { uuidv7 } from '@ibanking/contracts/uuid';
 import {
   describeError,
   initiatePayment,
@@ -116,7 +117,7 @@ export function PaymentPanel({
 
   function start(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const key = (issueKey.current ??= crypto.randomUUID());
+    const key = (issueKey.current ??= uuidv7());
     void run(async () => {
       const pendingAttempt = await initiatePayment(token, invoiceId, studentId, key);
       lastReportedStatusRef.current = 'PENDING_OTP';
@@ -147,7 +148,7 @@ export function PaymentPanel({
     event.preventDefault();
     if (!attempt) return;
     const otp = String(new FormData(event.currentTarget).get('otp'));
-    if (verifyKey.current?.otp !== otp) verifyKey.current = { otp, key: crypto.randomUUID() };
+    if (verifyKey.current?.otp !== otp) verifyKey.current = { otp, key: uuidv7() };
     const key = verifyKey.current.key;
     void run(async () => {
       try {

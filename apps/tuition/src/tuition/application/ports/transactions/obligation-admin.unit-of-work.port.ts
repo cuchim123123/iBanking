@@ -5,8 +5,16 @@ import type { ObligationAdminView } from '../dao/obligation-admin-read.dao.port'
 
 export const OBLIGATION_ADMIN_UOW_PORT = Symbol('OBLIGATION_ADMIN_UOW_PORT');
 
+export interface StudentSnapshotSyncSummary {
+  readonly received: number;
+  readonly applied: number;
+  readonly staleSkipped: number;
+}
+
 export interface ObligationAdminUnitOfWork {
-  syncStudentSnapshot(profile: StudentProfile): Promise<void>;
+  syncStudentSnapshot(profile: StudentProfile): Promise<boolean>;
+
+  syncStudentSnapshots(profiles: StudentProfile[]): Promise<StudentSnapshotSyncSummary>;
 
   upsertOpenObligation(params: {
     studentId: StudentId;

@@ -48,7 +48,8 @@ function makeConfig(): TuitionConfig {
     TUITION_MAX_WINDOW_SECONDS: 930,
     STUDENT_BASE_URL: 'http://localhost:3103',
     STUDENT_TIMEOUT_MS: 2000,
-    KAFKA_CLIENT_ID: 'ibanking-tuition',
+    STUDENT_SYNC_ENABLED: true,
+    STUDENT_SYNC_INTERVAL_MS: 300_000,
   };
 }
 

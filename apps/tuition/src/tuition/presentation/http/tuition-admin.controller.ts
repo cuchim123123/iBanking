@@ -1,8 +1,10 @@
-import { Body, Controller, Get, Param, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Put, UseGuards } from '@nestjs/common';
 import { AdminAuthGuard } from '@ibanking/runtime/admin-auth.guard';
 import { apiError } from '@ibanking/runtime/http-errors';
 import { ZodValidationPipe } from '@ibanking/runtime/zod-validation.pipe';
 import {
+  ReconcileStudentSnapshotsCommand,
+  ReconcileStudentSnapshotsHandler,
   SetStudentObligationCommand,
   SetStudentObligationHandler,
 } from '../../application/commands';
@@ -19,6 +21,7 @@ export class TuitionAdminController {
   constructor(
     private readonly reader: ObligationAdminHandler,
     private readonly setObligationHandler: SetStudentObligationHandler,
+    private readonly reconcileHandler: ReconcileStudentSnapshotsHandler,
   ) {}
 
   @Get('obligations')
@@ -43,5 +46,19 @@ export class TuitionAdminController {
       throw apiError(503, 'DEPENDENCY_UNAVAILABLE', 'Student directory unavailable');
     }
     return result.student;
+  }
+
+  @Post('student-snapshots/reconcile')
+  @HttpCode(200)
+  async reconcileStudentSnapshots() {
+    const result = await this.reconcileHandler.execute(new ReconcileStudentSnapshotsCommand());
+    if (result.kind === 'student_service_unavailable') {
+      throw apiError(503, 'DEPENDENCY_UNAVAILABLE', 'Student directory unavailable');
+    }
+    return {
+      fetched: result.fetched,
+      applied: result.applied,
+      staleSkipped: result.staleSkipped,
+    };
   }
 }
