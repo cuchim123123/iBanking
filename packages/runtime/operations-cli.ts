@@ -1,10 +1,11 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
+import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import type { ServiceConfig } from './config';
 import { Postgres } from './postgres';
 import { RuntimeModule } from './runtime.module';
-import { WorkOperations } from './work-operations';
+import { WorkOperations, type RedrivenWorkContext } from './work-operations';
 
 const actor = z.string().trim().min(1).max(100);
 const commands = z.union([
@@ -24,6 +25,7 @@ const commands = z.union([
 export interface BankingOperations {
   status(): Promise<object>;
   reconcile(actor: string, cursor: string | null): Promise<object>;
+  onRedrive?(client: PoolClient, context: RedrivenWorkContext): Promise<void>;
 }
 
 export async function runOperations(
@@ -54,7 +56,11 @@ export async function runOperations(
         JSON.stringify({ stalled: await work.stalled(), ...(await operations?.status()) }),
       );
     } else if (command === 'redrive') {
-      if (await work.redrive(first, second, third)) {
+      const onRedrive = operations?.onRedrive
+        ? (client: PoolClient, context: RedrivenWorkContext) =>
+            operations.onRedrive!(client, context)
+        : undefined;
+      if (await work.redrive(first, second, third, onRedrive)) {
         console.log(JSON.stringify({ workId: first, rescheduled: true }));
       } else {
         console.error('Work is absent or no longer stalled');

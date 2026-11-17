@@ -54,4 +54,41 @@ describe('WorkOperations', () => {
     await expect(ops.redrive('missing-id', 'oncall-1', 'INC-42')).resolves.toBe(false);
     expect(client.query).toHaveBeenCalledTimes(1);
   });
+
+  it('invokes optional onRedrive hook inside the same transaction when paymentId and operation are present', async () => {
+    const executed: string[] = [];
+    const client = {
+      async query(sql: string) {
+        executed.push(sql);
+        if (executed.length === 1) {
+          return {
+            rows: [
+              {
+                attempts: 4,
+                paymentId: '22222222-2222-4222-8222-222222222222',
+                operation: 'RECEIPT',
+              },
+            ],
+          };
+        }
+        return { rows: [] };
+      },
+    };
+    const db = {
+      transaction: vi.fn(async (work: (c: typeof client) => Promise<boolean>) => work(client)),
+    } as unknown as Postgres;
+
+    const hook = vi.fn(async () => {
+      executed.push('ON_REDRIVE_HOOK');
+    });
+    const ops = new WorkOperations(db, 'outbox');
+    await expect(ops.redrive('work-999', 'oncall-2', 'SMTP restored', hook)).resolves.toBe(true);
+
+    expect(hook).toHaveBeenCalledWith(client, {
+      workId: 'work-999',
+      paymentId: '22222222-2222-4222-8222-222222222222',
+      operation: 'RECEIPT',
+    });
+    expect(executed.at(-1)).toBe('ON_REDRIVE_HOOK');
+  });
 });

@@ -1,6 +1,12 @@
 import { reportStartupError } from '@ibanking/runtime/bootstrap';
 import { loadConfig } from '@ibanking/runtime/config';
 import { runOperations } from '@ibanking/runtime/operations-cli';
+import {
+  appendOutboxEvent,
+  appendSettlementSignalOutbox,
+  nextAggregateVersion,
+  pgOutboxRunner,
+} from './database/outbox-event.writer';
 import { PrismaService } from './database/prisma.service';
 import {
   FinalizePaymentHandler,
@@ -31,6 +37,97 @@ async function main() {
         status: () => store.status(),
         reconcile: (actor, cursor) =>
           reconcile.execute(new ReconcileTerminalsCommand(actor, cursor)),
+        onRedrive: async (client, item) => {
+          const runner = pgOutboxRunner(client);
+          if (item.operation === 'RECEIPT') {
+            await client.query(
+              `UPDATE email_deliveries
+               SET status = 'FAILED',
+                   last_error = NULL,
+                   updated_at = clock_timestamp()
+               WHERE dedupe_key = $1
+                 AND status = 'DLQ'`,
+              [`RECEIPT_EMAIL:${item.paymentId}`],
+            );
+            if (config.EMAIL_TRANSPORT_MODE === 'kafka') {
+              const {
+                rows: [payment],
+              } = await client.query<{
+                payerId: string;
+                recipientEmail: string;
+                amountVnd: string;
+                completedAtUs: string;
+              }>(
+                `SELECT a.customer_id::text AS "payerId",
+                        p.recipient_email AS "recipientEmail",
+                        p.amount_vnd::text AS "amountVnd",
+                        to_char(COALESCE(p.completed_at, clock_timestamp()) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "completedAtUs"
+                 FROM payments p
+                 JOIN accounts a ON a.id = p.account_id
+                 WHERE p.id = $1::uuid
+                   AND p.status = 'SUCCEEDED'`,
+                [item.paymentId],
+              );
+              if (payment) {
+                const aggregateVersion = await nextAggregateVersion(
+                  runner,
+                  'EmailJob',
+                  item.paymentId,
+                  'banking.email.receipt-requested.v1',
+                );
+                await appendOutboxEvent(runner, {
+                  eventType: 'banking.email.receipt-requested.v1',
+                  aggregateType: 'EmailJob',
+                  aggregateId: item.paymentId,
+                  aggregateVersion,
+                  payerId: payment.payerId,
+                  buildPayload: () => ({
+                    kind: 'RECEIPT_EMAIL',
+                    paymentId: item.paymentId,
+                    payerId: payment.payerId,
+                    recipientEmail: payment.recipientEmail,
+                    amountVnd: payment.amountVnd,
+                    completedAt: payment.completedAtUs,
+                  }),
+                });
+              }
+            }
+            return;
+          }
+
+          if (
+            (item.operation === 'REVALIDATE' || item.operation === 'RESOLVE') &&
+            config.SETTLEMENT_TRANSPORT_MODE === 'kafka'
+          ) {
+            const {
+              rows: [row],
+            } = await client.query<{ payerId: string }>(
+              `SELECT a.customer_id::text AS "payerId"
+               FROM payments p
+               JOIN accounts a ON a.id = p.account_id
+               WHERE p.id = $1::uuid`,
+              [item.paymentId],
+            );
+            if (row) {
+              const signalType =
+                item.operation === 'REVALIDATE'
+                  ? 'banking.settlement.revalidate-requested.v1'
+                  : 'banking.settlement.resolve-requested.v1';
+              const aggregateVersion = await nextAggregateVersion(
+                runner,
+                'SettlementSignal',
+                item.paymentId,
+                signalType,
+              );
+              await appendSettlementSignalOutbox(runner, {
+                signalType,
+                paymentId: item.paymentId,
+                payerId: row.payerId,
+                aggregateVersion,
+              });
+            }
+          }
+        },
       };
     });
   } finally {

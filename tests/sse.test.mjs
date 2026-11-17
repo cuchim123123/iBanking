@@ -11,6 +11,7 @@ import {
   paymentClient,
   paymentFixture,
 } from './support/payments.mjs';
+import { uuidv7 } from './support/uuid.mjs';
 
 function adminTokenFromCompose() {
   const token = JSON.parse(compose('config', '--format', 'json')).services.banking.environment
@@ -259,7 +260,7 @@ test('SSE enforces auth, cursor validation, unbuffered gateway headers, and paye
     const verified = await clientB.command(
       `/${issued.paymentId}/verify-otp`,
       { otp: issued.code },
-      crypto.randomUUID(),
+      uuidv7(),
     );
     assert.equal(verified.status, 202);
 
@@ -316,7 +317,7 @@ test('SSE pushes post-commit hold, settlement success, rejection hold-release, a
     const verified = await client.command(
       `/${issued.paymentId}/verify-otp`,
       { otp: issued.code },
-      crypto.randomUUID(),
+      uuidv7(),
     );
     assert.equal(verified.status, 202);
 
@@ -402,7 +403,7 @@ test('SSE pushes post-commit hold, settlement success, rejection hold-release, a
       const authRes = await rejectClient.command(
         `/${issued.paymentId}/verify-otp`,
         { otp: issued.code },
-        crypto.randomUUID(),
+        uuidv7(),
       );
       assert.equal(authRes.status, 202);
 
@@ -474,8 +475,8 @@ test('simultaneous payments across multiple SSE tabs preserve monotonic per-paye
     const p1 = await c1.issue();
     const p2 = await c2.issue();
     const [v1, v2] = await Promise.all([
-      c1.command(`/${p1.paymentId}/verify-otp`, { otp: p1.code }, crypto.randomUUID()),
-      c2.command(`/${p2.paymentId}/verify-otp`, { otp: p2.code }, crypto.randomUUID()),
+      c1.command(`/${p1.paymentId}/verify-otp`, { otp: p1.code }, uuidv7()),
+      c2.command(`/${p2.paymentId}/verify-otp`, { otp: p2.code }, uuidv7()),
     ]);
     assert.equal(v1.status, 202);
     assert.equal(v2.status, 202);
@@ -616,7 +617,7 @@ test('multi-instance Banking API delivers cross-instance SSE notifications via K
         headers: {
           authorization: `Bearer ${accessToken}`,
           'content-type': 'application/json',
-          'idempotency-key': crypto.randomUUID(),
+          'idempotency-key': uuidv7(),
           connection: 'close',
         },
         body: JSON.stringify({
@@ -667,7 +668,7 @@ test('multi-instance Banking API delivers cross-instance SSE notifications via K
         headers: {
           authorization: `Bearer ${accessToken}`,
           'content-type': 'application/json',
-          'idempotency-key': crypto.randomUUID(),
+          'idempotency-key': uuidv7(),
           connection: 'close',
         },
         body: JSON.stringify({ otp: otpCode }),
@@ -711,7 +712,7 @@ test('reconnect with Last-Event-ID recovers missed payment and balance events', 
   const verified = await client.command(
     `/${issued.paymentId}/verify-otp`,
     { otp: issued.code },
-    crypto.randomUUID(),
+    uuidv7(),
   );
   assert.equal(verified.status, 202);
   await eventually(
@@ -826,7 +827,7 @@ test('Kafka interruption and disabled SSE flag degrade cleanly while preserving 
     const issuedRes = await client.command(
       '',
       { studentId: fix.studentId, invoiceId: fix.invoiceId, acceptedTermsVersion: 'v1' },
-      crypto.randomUUID(),
+      uuidv7(),
     );
     assert.equal(issuedRes.status, 201);
     const issued = await issuedRes.json();

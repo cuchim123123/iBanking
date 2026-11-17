@@ -60,6 +60,7 @@ function createEmptyCaseDocument(
     createdAtIso: null,
     sortAtIso: '1970-01-01T00:00:00.000000Z',
     completedAt: null,
+    completedAtIso: null,
     postedAt: null,
     postedAtIso: null,
     journalId: null,
@@ -497,6 +498,7 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
     const initialObligationId =
       event.eventType === 'banking.payment.initiated.v1' ||
       event.eventType === 'banking.payment.hold-placed.v1' ||
+      event.eventType === 'banking.payment.failed.v1' ||
       event.eventType === 'banking.payment.captured.v1'
         ? event.payload.obligationId
         : (existing?.obligationId ?? '');
@@ -562,6 +564,10 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
       }
 
       case 'banking.payment.failed.v1': {
+        doc.obligationId = doc.obligationId || event.payload.obligationId;
+        doc.tuition.obligationId = doc.obligationId;
+        doc.amountVnd = doc.amountVnd ?? toBsonLong(event.payload.amountVnd);
+        doc.amountVndText = doc.amountVndText ?? event.payload.amountVnd;
         if (doc.tuition.status !== 'PAID') {
           doc.tuition.status = 'REJECTED';
           doc.tuition.rejectionCode = event.payload.failureCode;
@@ -570,6 +576,7 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
           doc.status = 'FAILED';
           doc.failureCode = event.payload.failureCode;
           doc.completedAt = new Date(event.payload.completedAt);
+          doc.completedAtIso = event.payload.completedAt;
           doc._sources.lastPaymentVersion = event.aggregateVersion;
         }
         break;
@@ -579,6 +586,7 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
         if (doc._sources.lastPaymentVersion < event.aggregateVersion) {
           doc.status = 'EXPIRED';
           doc.completedAt = new Date(event.payload.completedAt);
+          doc.completedAtIso = event.payload.completedAt;
           doc._sources.lastPaymentVersion = event.aggregateVersion;
         }
         break;
@@ -601,6 +609,7 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
           doc.status = 'SUCCEEDED';
           doc.failureCode = null;
           doc.completedAt = new Date(event.payload.completedAt);
+          doc.completedAtIso = event.payload.completedAt;
           doc.postedAt = new Date(event.payload.completedAt);
           doc.postedAtIso = event.payload.completedAt;
           doc._sources.lastPaymentVersion = event.aggregateVersion;
@@ -632,14 +641,23 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
 
       case 'banking.email.delivery-recorded.v1': {
         if (event.payload.kind === 'OTP_EMAIL') {
-          if (doc._sources.lastOtpVersion < event.payload.deliveryVersion) {
+          if (
+            doc._sources.lastOtpVersion < event.payload.deliveryVersion &&
+            doc.otpDeliveryStatus !== 'ACCEPTED_BY_SMTP'
+          ) {
             doc.otpDeliveryStatus = event.payload.status;
             doc._sources.lastOtpVersion = event.payload.deliveryVersion;
           }
-        } else if (doc._sources.lastReceiptVersion < event.payload.deliveryVersion) {
+        } else if (
+          doc._sources.lastReceiptVersion < event.payload.deliveryVersion &&
+          doc.receiptDeliveryStatus !== 'ACCEPTED_BY_SMTP'
+        ) {
           doc.receiptDeliveryStatus = event.payload.status;
           doc.receipt.deliveryStatus = event.payload.status;
-          doc.receipt.lastError = event.payload.errorReason ?? null;
+          doc.receipt.lastError =
+            event.payload.status === 'ACCEPTED_BY_SMTP'
+              ? null
+              : (event.payload.errorReason ?? null);
           doc._sources.lastReceiptVersion = event.payload.deliveryVersion;
         }
         break;
@@ -647,7 +665,7 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
     }
 
     await this.enrichFromSnapshots(db, session, doc);
-    doc.sortAtIso = doc.postedAtIso ?? doc.createdAtIso ?? event.occurredAtUs;
+    doc.sortAtIso = doc.postedAtIso ?? doc.completedAtIso ?? doc.createdAtIso ?? event.occurredAtUs;
     mergeTimelineStep(doc, timelineStep);
     await casesCol.replaceOne({ _id: paymentId }, withoutMongoId(doc), { upsert: true, session });
   }

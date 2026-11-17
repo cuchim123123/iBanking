@@ -485,4 +485,43 @@ describe('NotificationWorkerRunner', () => {
     expect(harness.consumers).toHaveLength(0);
     await runner.onApplicationShutdown();
   });
+
+  it('retries transient database errors (40P01) with heartbeat before committing offset', async () => {
+    const harness = createFakeKafkaHarness();
+    let calls = 0;
+    const execute = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        throw Object.assign(new Error('deadlock detected'), { code: '40P01' });
+      }
+      return { outcome: 'SENT' as const };
+    });
+    const sleepMs = vi.fn(async () => undefined);
+    const heartbeat = vi.fn(async () => undefined);
+    const runner = new NotificationWorkerRunner(
+      makeConfig(),
+      { execute },
+      { createKafka: harness.createKafka, sleepMs },
+    );
+
+    await runner.onApplicationBootstrap();
+    const mainConsumer = harness.consumersByTopic.get(KAFKA_TOPICS.EMAIL_REQUESTS)!;
+    await mainConsumer.eachMessage!(
+      makePayload(
+        KAFKA_TOPICS.EMAIL_REQUESTS,
+        '7',
+        PAYER_ID,
+        JSON.stringify(makeOtpEvent()),
+        heartbeat,
+      ),
+    );
+
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(heartbeat).toHaveBeenCalledTimes(1);
+    expect(sleepMs).toHaveBeenCalledTimes(1);
+    expect(mainConsumer.commitOffsets).toHaveBeenCalledWith([
+      { topic: KAFKA_TOPICS.EMAIL_REQUESTS, partition: 0, offset: '8' },
+    ]);
+    await runner.onApplicationShutdown();
+  });
 });

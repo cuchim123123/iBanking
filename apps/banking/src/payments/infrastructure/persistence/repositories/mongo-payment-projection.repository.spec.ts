@@ -513,4 +513,68 @@ describe('MongoPaymentProjectionRepository', () => {
     expect(harness.cases().get(PAYMENT_ID)?.tuition.status).toBe('PAID');
     expect(harness.cases().get(PAYMENT_ID)?.status).toBe('SUCCEEDED');
   });
+
+  it('preserves obligationId, amountVndText, and microsecond completedAt sortAtIso when failed.v1 arrives before initiated.v1', async () => {
+    const harness = createInMemoryMongoRead();
+    const repo = new MongoPaymentProjectionRepository(harness.mongoRead);
+    const project = (event: BankingDomainEvent) =>
+      repo.applyEvent(event, buildProjectedTimelineStep(event));
+
+    await project({
+      eventId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2',
+      schemaVersion: 1,
+      eventType: 'banking.payment.failed.v1',
+      aggregateType: 'Payment',
+      aggregateId: PAYMENT_ID,
+      aggregateVersion: 3,
+      payerId: PAYER_ID,
+      payerSeq: '2',
+      occurredAtUs: '2026-11-16T04:00:10.654321Z',
+      payload: {
+        paymentId: PAYMENT_ID,
+        payerId: PAYER_ID,
+        obligationId: OBLIGATION_ID,
+        amountVnd: '800000',
+        status: 'FAILED',
+        failureCode: 'INSUFFICIENT_FUNDS',
+        releasedHold: false,
+        completedAt: '2026-11-16T04:00:10.654321Z',
+      },
+    });
+
+    await project({
+      eventId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
+      schemaVersion: 1,
+      eventType: 'banking.payment.initiated.v1',
+      aggregateType: 'Payment',
+      aggregateId: PAYMENT_ID,
+      aggregateVersion: 1,
+      payerId: PAYER_ID,
+      payerSeq: '1',
+      occurredAtUs: '2026-11-16T04:00:00.111111Z',
+      payload: {
+        paymentId: PAYMENT_ID,
+        payerId: PAYER_ID,
+        accountId: ACCOUNT_ID,
+        obligationId: OBLIGATION_ID,
+        obligationVersion: 'v1',
+        mssv: '522H0001',
+        amountVnd: '800000',
+        recipientEmail: 'payer@example.test',
+        termsVersion: 'v1',
+        otpDeliveryStatus: 'REQUESTED',
+        status: 'PENDING_OTP',
+        otpExpiresAt: '2026-11-16T04:05:00.111111Z',
+        createdAt: '2026-11-16T04:00:00.111111Z',
+      },
+    });
+
+    const doc = harness.cases().get(PAYMENT_ID);
+    expect(doc?.status).toBe('FAILED');
+    expect(doc?.failureCode).toBe('INSUFFICIENT_FUNDS');
+    expect(doc?.obligationId).toBe(OBLIGATION_ID);
+    expect(doc?.amountVndText).toBe('800000');
+    expect(doc?.sortAtIso).toBe('2026-11-16T04:00:10.654321Z');
+    expect(doc?.postedAtIso).toBeNull();
+  });
 });

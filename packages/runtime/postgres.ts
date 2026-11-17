@@ -11,6 +11,10 @@ export async function runPoolTransaction<T>(
 ): Promise<T> {
   const client = await pool.connect();
   let broken = false;
+  const onClientError = () => {
+    broken = true;
+  };
+  client.on?.('error', onClientError);
   try {
     await client.query(
       isolationLevel === 'REPEATABLE READ' ? 'BEGIN ISOLATION LEVEL REPEATABLE READ' : 'BEGIN',
@@ -27,6 +31,7 @@ export async function runPoolTransaction<T>(
     }
     throw error;
   } finally {
+    client.removeListener?.('error', onClientError);
     client.release(broken);
   }
 }
@@ -35,6 +40,10 @@ export async function runSqlMigrations(pool: Pool, directory: string): Promise<v
   const names = (await readdir(directory)).filter((name) => /^\d+_.+\.sql$/.test(name)).sort();
   const client = await pool.connect();
   let broken = false;
+  const onClientError = () => {
+    broken = true;
+  };
+  client.on?.('error', onClientError);
   try {
     await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtext('ibanking-schema-migrations'))");
@@ -55,6 +64,7 @@ export async function runSqlMigrations(pool: Pool, directory: string): Promise<v
     }
     throw error;
   } finally {
+    client.removeListener?.('error', onClientError);
     client.release(broken);
   }
 }

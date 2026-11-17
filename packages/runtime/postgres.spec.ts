@@ -19,7 +19,12 @@ vi.mock('pg', () => {
   return { Pool: FakePool };
 });
 
-import { Postgres, buildPrismaClientOptions, buildPrismaDatasourceUrl } from './postgres';
+import {
+  Postgres,
+  buildPrismaClientOptions,
+  buildPrismaDatasourceUrl,
+  runPoolTransaction,
+} from './postgres';
 import { RuntimeModule } from './runtime.module';
 
 function makeServiceConfig(): ServiceConfig {
@@ -104,5 +109,31 @@ describe('Postgres & Prisma pool configuration', () => {
     });
     expect(readOnlyRuntime.providers).toHaveLength(1);
     expect(readOnlyRuntime.exports).not.toContain(Postgres);
+  });
+
+  it('guards checked-out PoolClients against unhandled error events and evicts broken connections on release', async () => {
+    class FakeCheckedOutClient extends EventEmitter {
+      query = vi.fn(async (sql: string) => {
+        if (sql === 'SELECT 1') {
+          this.emit('error', new Error('terminating connection due to administrator command'));
+          throw new Error('terminating connection due to administrator command');
+        }
+        return { rows: [] };
+      });
+      release = vi.fn();
+    }
+    const client = new FakeCheckedOutClient();
+    const fakePool = {
+      connect: vi.fn(async () => client),
+    } as unknown as Parameters<typeof runPoolTransaction>[0];
+
+    await expect(
+      runPoolTransaction(fakePool, async (c) => {
+        await c.query('SELECT 1');
+      }),
+    ).rejects.toThrow('terminating connection due to administrator command');
+
+    expect(client.listenerCount('error')).toBe(0);
+    expect(client.release).toHaveBeenCalledWith(true);
   });
 });

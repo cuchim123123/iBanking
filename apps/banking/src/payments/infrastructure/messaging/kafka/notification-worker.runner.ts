@@ -9,6 +9,7 @@ import {
   type EmailRetryEnvelope,
 } from '@ibanking/contracts';
 import { parseKafkaBrokers, type BankingConfig } from '@ibanking/runtime/config';
+import { isTransientDatabaseError } from '@ibanking/runtime/db-errors';
 import {
   createKafkaClient,
   DEFAULT_CONSUMER_METADATA_MAX_AGE_MS,
@@ -23,6 +24,7 @@ import { formatUtcMicrosecondIso } from '../../../../database/outbox-event.write
 import type { ProcessEmailJobHandler } from '../../../application/commands/process-email-job/process-email-job.handler';
 
 const RETRY_HEARTBEAT_SLICE_MS = 2_000;
+const TRANSIENT_DB_RETRY_DELAY_MS = 1_000;
 
 export interface NotificationKafkaClientLike {
   producer(options?: KafkaProducerConfig): KafkaProducer;
@@ -197,17 +199,25 @@ export class NotificationWorkerRunner implements OnApplicationBootstrap, OnAppli
     consumer: KafkaConsumer,
     { topic, partition, message, heartbeat }: KafkaEachMessagePayload,
   ): Promise<void> {
-    if (this.stopping) {
-      throw new Error('Notification worker shutting down');
-    }
-
     const rawKey = message.key ? message.key.toString('utf8') : undefined;
     const rawValue = message.value ? message.value.toString('utf8') : '';
 
-    await this.handleRawMessage({ topic, rawKey, rawValue, heartbeat });
+    while (!this.stopping) {
+      try {
+        await this.handleRawMessage({ topic, rawKey, rawValue, heartbeat });
+        const nextOffset = (BigInt(message.offset) + 1n).toString();
+        await consumer.commitOffsets([{ topic, partition, offset: nextOffset }]);
+        return;
+      } catch (error) {
+        if (this.stopping || !isTransientDatabaseError(error)) {
+          throw error;
+        }
+        await heartbeat().catch(() => undefined);
+        await this.sleepMs(TRANSIENT_DB_RETRY_DELAY_MS, this.shutdownAbort.signal);
+      }
+    }
 
-    const nextOffset = (BigInt(message.offset) + 1n).toString();
-    await consumer.commitOffsets([{ topic, partition, offset: nextOffset }]);
+    throw new Error('Notification worker shutting down');
   }
 
   async handleRawMessage(input: {
@@ -331,7 +341,7 @@ export class NotificationWorkerRunner implements OnApplicationBootstrap, OnAppli
         Math.min(remainingMs, RETRY_HEARTBEAT_SLICE_MS),
         this.shutdownAbort.signal,
       );
-      await heartbeat();
+      await heartbeat().catch(() => undefined);
     }
   }
 

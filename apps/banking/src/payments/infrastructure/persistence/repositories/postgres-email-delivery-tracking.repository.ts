@@ -34,7 +34,8 @@ async function upsertEmailDelivery(
      SET status = EXCLUDED.status,
          attempts = GREATEST(email_deliveries.attempts, EXCLUDED.attempts),
          last_error = EXCLUDED.last_error,
-         updated_at = clock_timestamp()`,
+         updated_at = clock_timestamp()
+     WHERE email_deliveries.status NOT IN ('ACCEPTED_BY_SMTP', 'SKIPPED_EXPIRED', 'DLQ')`,
     [
       dedupeKeyFor(params.kind, params.paymentId),
       params.kind,
@@ -94,23 +95,7 @@ export class PostgresEmailDeliveryTrackingRepository implements EmailDeliveryTra
   }): Promise<void> {
     await this.db.transaction(async (client) => {
       const runner = pgOutboxRunner(client);
-      await upsertEmailDelivery(runner, {
-        kind: 'OTP_EMAIL',
-        paymentId: params.paymentId,
-        status: 'DLQ',
-        attempts: params.attempt,
-        lastError: params.lastError,
-      });
-      await client.query(
-        `UPDATE otp_outbox
-         SET status = 'STALLED',
-             encrypted_otp = NULL,
-             attempts = GREATEST(attempts, $2),
-             lease_until = NULL,
-             claim_token = NULL
-         WHERE payment_id = $1`,
-        [params.paymentId, params.attempt],
-      );
+      // Canonical lock order: payments -> otp_outbox -> email_deliveries -> payer_watermarks.
       const {
         rows: [updated],
       } = await client.query<{ payerId: string | null }>(
@@ -123,6 +108,24 @@ export class PostgresEmailDeliveryTrackingRepository implements EmailDeliveryTra
          RETURNING a.customer_id::text AS "payerId"`,
         [params.paymentId],
       );
+      await client.query(
+        `UPDATE otp_outbox
+         SET status = 'STALLED',
+             encrypted_otp = NULL,
+             attempts = GREATEST(attempts, $2),
+             lease_until = NULL,
+             claim_token = NULL
+         WHERE payment_id = $1
+           AND status <> 'DONE'`,
+        [params.paymentId, params.attempt],
+      );
+      await upsertEmailDelivery(runner, {
+        kind: 'OTP_EMAIL',
+        paymentId: params.paymentId,
+        status: 'DLQ',
+        attempts: params.attempt,
+        lastError: params.lastError,
+      });
       const payerId = updated?.payerId;
       if (payerId) {
         const deliveryVersion = await nextAggregateVersion(
@@ -159,13 +162,6 @@ export class PostgresEmailDeliveryTrackingRepository implements EmailDeliveryTra
   }): Promise<void> {
     await this.db.transaction(async (client) => {
       const runner = pgOutboxRunner(client);
-      await upsertEmailDelivery(runner, {
-        kind: 'OTP_EMAIL',
-        paymentId: params.paymentId,
-        status: params.status,
-        attempts: params.attempt,
-        lastError: params.lastError,
-      });
       const outboxStatus = params.status === 'ACCEPTED_BY_SMTP' ? 'DONE' : 'STALLED';
       await client.query(
         `UPDATE otp_outbox
@@ -174,9 +170,17 @@ export class PostgresEmailDeliveryTrackingRepository implements EmailDeliveryTra
              attempts = GREATEST(attempts, $3),
              lease_until = NULL,
              claim_token = NULL
-         WHERE payment_id = $1`,
+         WHERE payment_id = $1
+           AND status <> 'DONE'`,
         [params.paymentId, outboxStatus, params.attempt],
       );
+      await upsertEmailDelivery(runner, {
+        kind: 'OTP_EMAIL',
+        paymentId: params.paymentId,
+        status: params.status,
+        attempts: params.attempt,
+        lastError: params.lastError,
+      });
     });
   }
 
@@ -190,6 +194,39 @@ export class PostgresEmailDeliveryTrackingRepository implements EmailDeliveryTra
   }): Promise<void> {
     await this.db.transaction(async (client) => {
       const runner = pgOutboxRunner(client);
+      if (params.status === 'ACCEPTED_BY_SMTP') {
+        await client.query(
+          `UPDATE outbox
+           SET status = 'DONE',
+               attempts = GREATEST(attempts, $2),
+               lease_until = NULL,
+               claim_token = NULL
+           WHERE payment_id = $1
+             AND operation = 'RECEIPT'`,
+          [params.paymentId, params.attempt],
+        );
+      } else if (params.status === 'DLQ') {
+        await client.query(
+          `UPDATE outbox
+           SET status = 'STALLED',
+               attempts = GREATEST(attempts, $2),
+               lease_until = NULL,
+               claim_token = NULL
+           WHERE payment_id = $1
+             AND operation = 'RECEIPT'
+             AND status <> 'DONE'`,
+          [params.paymentId, params.attempt],
+        );
+      } else {
+        await client.query(
+          `UPDATE outbox
+           SET attempts = GREATEST(attempts, $2)
+           WHERE payment_id = $1
+             AND operation = 'RECEIPT'
+             AND status <> 'DONE'`,
+          [params.paymentId, params.attempt],
+        );
+      }
       await upsertEmailDelivery(runner, {
         kind: 'RECEIPT_EMAIL',
         paymentId: params.paymentId,

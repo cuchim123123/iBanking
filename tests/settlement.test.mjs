@@ -17,6 +17,7 @@ import {
   paymentClient,
   paymentFixture,
 } from './support/payments.mjs';
+import { uuidv7 } from './support/uuid.mjs';
 
 const callbackPath = '/internal/v1/university/tuition-outcomes';
 const worker = readFileSync(new URL('./support/settlement-worker.mjs', import.meta.url), 'utf8');
@@ -115,11 +116,7 @@ function publicGet(client, url) {
 }
 
 async function authorize(client, { paymentId, code }) {
-  const response = await client.command(
-    '/' + paymentId + '/verify-otp',
-    { otp: code },
-    crypto.randomUUID(),
-  );
+  const response = await client.command('/' + paymentId + '/verify-otp', { otp: code }, uuidv7());
   assert.equal(response.status, 202);
   assert.equal((await response.json()).status, 'PROCESSING');
 }
@@ -325,7 +322,7 @@ async function expectOutcome(response, status, outcome) {
 
 test('TC-CON-03 University independently admits two keys but accepts exactly one settlement', async () => {
   const { invoiceId } = obligationFixture();
-  const ids = [crypto.randomUUID(), crypto.randomUUID()];
+  const ids = [uuidv7(), uuidv7()];
   let submission;
   let extra;
   try {
@@ -373,8 +370,8 @@ function waitUntilCutoff(submission) {
 test('early closure leaves a queued operation intact, then closure fences its delayed decision worker', async () => {
   const blocker = obligationFixture();
   const { invoiceId } = obligationFixture();
-  const blockedId = crypto.randomUUID();
-  const id = crypto.randomUUID();
+  const blockedId = uuidv7();
+  const id = uuidv7();
   let submission;
   let closed;
   await withSqlBarrier(
@@ -413,7 +410,7 @@ test('early closure leaves a queued operation intact, then closure fences its de
 
 test('University samples the cutoff after waiting for the obligation row', async () => {
   const { invoiceId } = obligationFixture();
-  const id = crypto.randomUUID();
+  const id = uuidv7();
   await withSqlBarrier(
     tuitionDb,
     `SELECT id FROM obligations WHERE id = '${invoiceId}' FOR UPDATE;`,
@@ -440,7 +437,7 @@ for (const rollback of [false, true]) {
       : 'a pre-cutoff University decision commits after cutoff and wins against close',
     async () => {
       const { invoiceId } = obligationFixture();
-      const id = crypto.randomUUID();
+      const id = uuidv7();
       let closing;
       let submission;
       try {
@@ -630,7 +627,7 @@ test('lost 202, lost callback, and lost callback acknowledgment recover without 
 
   const message = storedCallback(id);
   assert.equal((await sendCallback(message, 'invalid-test-token')).status, 401);
-  const changed = { ...message, result: { ...message.result, settlementId: crypto.randomUUID() } };
+  const changed = { ...message, result: { ...message.result, settlementId: uuidv7() } };
   assert.equal((await sendCallback(changed)).status, 409);
   assert.equal(
     sql(bankDb, `SELECT count(*) FROM university_inbox WHERE payment_id = '${id}'`),
@@ -761,7 +758,7 @@ test('a University outage past the cutoff retains funds until authoritative clos
 
 test('a reclaimed PostgreSQL work lease fences the original worker acknowledgment', async () => {
   const payment = await prepare();
-  await runWorker('banking', 'TEST_LEASE_' + crypto.randomUUID(), payment.paymentId);
+  await runWorker('banking', 'TEST_LEASE_' + uuidv7(), payment.paymentId);
   assert.equal(state(payment.paymentId), 'PENDING_OTP');
   assert.equal(balance(payment.accountId), '1000000:0');
 });
@@ -771,7 +768,7 @@ test('a real PostgreSQL deadlock rolls back the worker transaction and retries a
   const other = payerFixture();
   await runWorker(
     'banking',
-    'TEST_DEADLOCK_' + crypto.randomUUID(),
+    'TEST_DEADLOCK_' + uuidv7(),
     payment.paymentId,
     payment.accountId,
     other.accountId,
@@ -784,21 +781,21 @@ test('OTP verification is payer-scoped and the configured attempt limit locks th
   const payment = await prepare();
   const outsider = await paymentClient(payerFixture());
   const path = '/' + payment.paymentId + '/verify-otp';
-  const wrongPayer = await outsider.command(path, { otp: payment.code }, crypto.randomUUID());
+  const wrongPayer = await outsider.command(path, { otp: payment.code }, uuidv7());
   assert.equal(wrongPayer.status, 404);
   assert.equal((await wrongPayer.json()).error.code, 'PAYMENT_NOT_FOUND');
   const bankConfig = JSON.parse(compose('config', '--format', 'json')).services.banking.environment;
   const limit = Number(bankConfig.OTP_ATTEMPT_LIMIT);
   const wrongCode = payment.code === '000000' ? '000001' : '000000';
   for (let attempt = 1; attempt <= limit; attempt++) {
-    const response = await payment.client.command(path, { otp: wrongCode }, crypto.randomUUID());
+    const response = await payment.client.command(path, { otp: wrongCode }, uuidv7());
     assert.equal(response.status, attempt < limit ? 422 : 429);
     assert.equal(
       (await response.json()).error.code,
       attempt < limit ? 'OTP_INVALID' : 'OTP_ATTEMPTS_EXCEEDED',
     );
   }
-  const blocked = await payment.client.command(path, { otp: payment.code }, crypto.randomUUID());
+  const blocked = await payment.client.command(path, { otp: payment.code }, uuidv7());
   assert.equal(blocked.status, 429);
   assert.equal(state(payment.paymentId), 'FAILED:OTP_ATTEMPTS_EXCEEDED');
   assert.equal(
@@ -836,7 +833,7 @@ test('an OTP valid at request arrival expires while verification waits for its p
         verifying = payment.client.command(
           '/' + id + '/verify-otp',
           { otp: payment.code },
-          crypto.randomUUID(),
+          uuidv7(),
         );
         verifying.catch(() => {});
         await waitOnLock(bankDb, "query LIKE 'SELECT p.status, p.failure_code%FROM payments%'");
@@ -861,7 +858,7 @@ test('an OTP valid at request arrival expires while verification waits for its p
 test('a crash before revalidation enqueue rolls back OTP consumption and the replay record', async () => {
   const payment = await prepare();
   const id = payment.paymentId;
-  const key = crypto.randomUUID();
+  const key = uuidv7();
   const route = '/' + id + '/verify-otp';
   let request;
   try {

@@ -25,6 +25,9 @@ describe('Debezium banking-outbox-connector configuration', () => {
 
     expect(Number(cfg['heartbeat.interval.ms'])).toBeGreaterThan(0);
     expect(cfg['heartbeat.action.query']).toContain('public.debezium_heartbeat');
+    expect(cfg['errors.retry.timeout']).toBe('-1');
+    expect(Number(cfg['errors.retry.delay.max.ms'])).toBeGreaterThan(0);
+    expect(Number(cfg['retriable.restart.connector.wait.ms'])).toBeGreaterThan(0);
   });
 
   it('scopes EventRouter exclusively to outbox_events and filters raw heartbeat records', () => {

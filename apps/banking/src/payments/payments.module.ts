@@ -113,6 +113,7 @@ import { UniversityCallbackController } from './presentation/http/university-cal
 import { UniversityCallbackGuard } from './presentation/http/university-callback.guard';
 
 type WorkerDependencies = {
+  db: Postgres;
   holds: PaymentHoldPort;
   dispatches: PaymentDispatchPort;
   receipts: ReceiptReadPort;
@@ -139,8 +140,20 @@ const workHandlers = {
     const handler = new ResolvePaymentHandler(dispatches, university, finalize);
     return ({ payment_id }: WorkItem) => handler.execute(new ResolvePaymentCommand(payment_id));
   },
-  RECEIPT: ({ receipts, mail }: WorkerDependencies) => {
-    const handler = new SendReceiptHandler(receipts, mail);
+  RECEIPT: ({ db, receipts, mail }: WorkerDependencies) => {
+    const handler = new SendReceiptHandler(receipts, mail, async (paymentId) => {
+      await db.read(
+        `INSERT INTO email_deliveries (
+           dedupe_key, kind, payment_id, status, attempts, last_error, updated_at
+         )
+         VALUES ($1, 'RECEIPT_EMAIL', $2::uuid, 'ACCEPTED_BY_SMTP', 1, NULL, clock_timestamp())
+         ON CONFLICT (dedupe_key) DO UPDATE
+         SET status = 'ACCEPTED_BY_SMTP',
+             last_error = NULL,
+             updated_at = clock_timestamp()`,
+        [`RECEIPT_EMAIL:${paymentId}`, paymentId],
+      );
+    });
     return ({ payment_id }: WorkItem) => handler.execute(new SendReceiptCommand(payment_id));
   },
 } satisfies Record<
@@ -338,7 +351,7 @@ const workHandlers = {
           config,
           'outbox',
           [operation],
-          workHandlers[operation]({ holds, dispatches, receipts, university, mail, finalize }),
+          workHandlers[operation]({ db, holds, dispatches, receipts, university, mail, finalize }),
           pollMs,
         );
       },

@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client-banking';
 import type { PoolClient } from 'pg';
 import {
@@ -6,6 +5,7 @@ import {
   KAFKA_TOPICS,
   settlementSignalEventSchema,
   utcMicrosecondIsoSchema,
+  uuidv7,
   type BankingDomainEvent,
   type BankingEventType,
   type SettlementSignalEvent,
@@ -116,9 +116,9 @@ export type BankingEventDraft<E extends BankingEventType = BankingEventType> = {
  */
 export async function nextAggregateVersion(
   runner: OutboxSqlRunner,
-  aggregateType: BankingDomainEvent['aggregateType'],
+  aggregateType: BankingDomainEvent['aggregateType'] | 'SettlementSignal',
   aggregateId: string,
-  eventType?: BankingEventType,
+  eventType?: BankingEventType | SettlementSignalEvent['signalType'],
 ): Promise<number> {
   const rows = eventType
     ? await runner.queryRows<{ nextVersion: number }>(
@@ -171,7 +171,7 @@ export async function appendOutboxEvent<E extends BankingEventType>(
     throw new Error(`Failed to allocate payer watermark sequence for payer ${draft.payerId}`);
   }
 
-  const eventId = (draft.eventId ?? randomUUID()).toLowerCase();
+  const eventId = (draft.eventId ?? uuidv7()).toLowerCase();
   const envelopeInput = {
     eventId,
     schemaVersion: 1 as const,
@@ -255,7 +255,7 @@ export async function appendSettlementSignalOutbox(
   );
   const occurredAtUs = clockRows[0]?.occurredAtUs ?? formatUtcMicrosecondIso(new Date());
   const validated = settlementSignalEventSchema.parse({
-    signalId: (draft.signalId ?? randomUUID()).toLowerCase(),
+    signalId: (draft.signalId ?? uuidv7()).toLowerCase(),
     schemaVersion: 1 as const,
     signalType: draft.signalType,
     paymentId: draft.paymentId,

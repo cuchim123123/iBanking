@@ -1,6 +1,5 @@
-import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, type OnApplicationShutdown } from '@nestjs/common';
-import { SSE_EVENT_NAMES, type SseServerEvent } from '@ibanking/contracts';
+import { SSE_EVENT_NAMES, uuidv7, type SseServerEvent } from '@ibanking/contracts';
 import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
 import type {
   SseEventSink,
@@ -14,6 +13,7 @@ interface ActiveSubscriber {
   readonly sink: SseEventSink;
   buffering: boolean;
   readonly buffer: SseServerEvent[];
+  catchupSeq: bigint;
   maxSeq: bigint;
   lastBalanceSeq: bigint;
   readonly lastSeqByPayment: Map<string, bigint>;
@@ -69,11 +69,12 @@ export class SseBrokerService implements SseStreamPublisherPort, OnApplicationSh
     }
 
     const subscriber: ActiveSubscriber = {
-      connectionId: randomUUID(),
+      connectionId: uuidv7(),
       payerId,
       sink,
       buffering: true,
       buffer: [],
+      catchupSeq: 0n,
       maxSeq: 0n,
       lastBalanceSeq: 0n,
       lastSeqByPayment: new Map(),
@@ -93,6 +94,9 @@ export class SseBrokerService implements SseStreamPublisherPort, OnApplicationSh
       finishCatchup: (lastCatchupSeq: string) => {
         if (subscriber.closed) return;
         const watermarkSeq = this.parseSeq(lastCatchupSeq);
+        if (watermarkSeq > subscriber.catchupSeq) {
+          subscriber.catchupSeq = watermarkSeq;
+        }
         if (watermarkSeq > subscriber.lastBalanceSeq) {
           subscriber.lastBalanceSeq = watermarkSeq;
         }
@@ -156,7 +160,7 @@ export class SseBrokerService implements SseStreamPublisherPort, OnApplicationSh
         subscriber.lastBalanceSeq = seq;
       }
     } else if (event.event === SSE_EVENT_NAMES.PAYMENT_UPDATED) {
-      const prev = subscriber.lastSeqByPayment.get(event.data.paymentId) ?? 0n;
+      const prev = subscriber.lastSeqByPayment.get(event.data.paymentId) ?? subscriber.catchupSeq;
       if (seq > 0n && seq <= prev) {
         return false;
       }

@@ -10,6 +10,7 @@ import {
   withSqlBarrier,
 } from './support/compose.mjs';
 import { obligationFixture, paymentClient, paymentFixture } from './support/payments.mjs';
+import { uuidv7 } from './support/uuid.mjs';
 
 const bankDb = 'banking-db';
 const tuitionDb = 'tuition-db';
@@ -99,7 +100,7 @@ async function close(paymentId, envelope) {
 
 test('Tuition export keeps its snapshot when a terminal transaction commits between pages', async () => {
   const envelope = expired(obligationFixture().invoiceId);
-  const [first, second, late, contender] = Array.from({ length: 4 }, () => crypto.randomUUID());
+  const [first, second, late, contender] = Array.from({ length: 4 }, () => uuidv7());
   await close(first, envelope);
   await close(second, envelope);
   assert.equal((await tuition(exportPath, { token: 'wrong-token' })).status, 401);
@@ -163,7 +164,7 @@ async function authorize(payment) {
   const result = await payment.client.command(
     '/' + payment.paymentId + '/verify-otp',
     { otp: payment.code },
-    crypto.randomUUID(),
+    uuidv7(),
   );
   assert.equal(result.status, 202);
 }
@@ -266,7 +267,7 @@ test('Banking reconciliation recovers missing delivery, and quarantine preserves
   );
   const contradiction = {
     eventId: callback.workId,
-    result: { ...evidence, settlementId: crypto.randomUUID() },
+    result: { ...evidence, settlementId: uuidv7() },
   };
   for (let replay = 0; replay < 2; replay++) {
     const response = await fetch(endpoint('banking', callbackPath), {

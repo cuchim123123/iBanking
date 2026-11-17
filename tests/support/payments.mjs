@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { endpoint, eventually, sql } from './compose.mjs';
+import { uuidv7 } from './uuid.mjs';
 
 export function payerFixture() {
-  const payerId = crypto.randomUUID();
-  const accountId = crypto.randomUUID();
+  const payerId = uuidv7();
+  const accountId = uuidv7();
   const username = 'test-' + payerId;
   const email = payerId + '@example.test';
   sql(
@@ -17,7 +18,7 @@ export function payerFixture() {
 }
 
 export function obligationFixture() {
-  const invoiceId = crypto.randomUUID();
+  const invoiceId = uuidv7();
   const studentId = 'T-' + invoiceId;
   sql(
     'student-db',
@@ -71,7 +72,7 @@ export async function paymentClient(fixture) {
   const initiation = { studentId, invoiceId, acceptedTermsVersion };
   async function issue(terms = initiation) {
     const before = new Set((await messages()).map((message) => message.ID));
-    const key = crypto.randomUUID();
+    const key = uuidv7();
     const [first, duplicate] = await Promise.all([
       command('', terms, key),
       command('', terms, key),

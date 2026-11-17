@@ -4,13 +4,15 @@
 server {
     listen 80;
     server_name localhost;
+    resolver 127.0.0.11 valid=5s ipv6=off;
 
     add_header X-Request-ID $request_id always;
     client_max_body_size 10M;
 
     # 1. Student Admin API -> Student Management Service
-    location /student-admin/ {
-        proxy_pass http://student:${STUDENT_PORT}/v1/admin/;
+    location ~ ^/student-admin/(.*)$ {
+        set $student_upstream http://student:${STUDENT_PORT};
+        proxy_pass $student_upstream/v1/admin/$1$is_args$args;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -22,8 +24,9 @@ server {
     }
 
     # 2. Tuition Admin API -> Tuition Service
-    location /tuition-admin/ {
-        proxy_pass http://tuition:${TUITION_PORT}/v1/admin/;
+    location ~ ^/tuition-admin/(.*)$ {
+        set $tuition_upstream http://tuition:${TUITION_PORT};
+        proxy_pass $tuition_upstream/v1/admin/$1$is_args$args;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -36,7 +39,8 @@ server {
 
     # 3. University Admin Web Frontend
     location / {
-        proxy_pass http://university-web:${UNIVERSITY_WEB_PORT};
+        set $university_web_upstream http://university-web:${UNIVERSITY_WEB_PORT};
+        proxy_pass $university_web_upstream;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;

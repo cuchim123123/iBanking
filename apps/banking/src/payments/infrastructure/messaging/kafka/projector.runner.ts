@@ -196,7 +196,7 @@ export class ProjectorRunner implements OnApplicationBootstrap, OnApplicationShu
             error instanceof Error ? error.message : String(error)
           }`,
         );
-        await heartbeat();
+        await heartbeat().catch(() => undefined);
         await this.sleepMs(TRANSIENT_RETRY_DELAY_MS, this.shutdownAbort.signal);
       }
     }

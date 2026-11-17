@@ -62,6 +62,18 @@ describe('PostgresEmailDeliveryTrackingRepository', () => {
     expect(queries.some((q) => q.sql.includes('INSERT INTO email_deliveries'))).toBe(true);
     expect(queries.some((q) => q.sql.includes("status = 'STALLED'"))).toBe(true);
     expect(queries.some((q) => q.sql.includes('INSERT INTO outbox_events'))).toBe(true);
+
+    const paymentUpdateIdx = queries.findIndex((q) => q.sql.includes('UPDATE payments p'));
+    const outboxUpdateIdx = queries.findIndex((q) => q.sql.includes('UPDATE otp_outbox'));
+    const deliveryUpsertIdx = queries.findIndex((q) =>
+      q.sql.includes('INSERT INTO email_deliveries'),
+    );
+    expect(paymentUpdateIdx).toBeGreaterThanOrEqual(0);
+    expect(outboxUpdateIdx).toBeGreaterThan(paymentUpdateIdx);
+    expect(deliveryUpsertIdx).toBeGreaterThan(outboxUpdateIdx);
+    expect(queries[deliveryUpsertIdx]?.sql).toContain(
+      "WHERE email_deliveries.status NOT IN ('ACCEPTED_BY_SMTP', 'SKIPPED_EXPIRED', 'DLQ')",
+    );
   });
 
   it('records receipt outcome idempotently and emits delivery-recorded outbox event when requested', async () => {
@@ -79,5 +91,28 @@ describe('PostgresEmailDeliveryTrackingRepository', () => {
     const outboxInsert = queries.find((q) => q.sql.includes('INSERT INTO outbox_events'));
     expect(outboxInsert).toBeDefined();
     expect(String(outboxInsert?.values?.[9])).toContain('RECEIPT_EMAIL');
+    expect(
+      queries.some((q) => q.sql.includes('UPDATE outbox') && q.sql.includes("SET status = 'DONE'")),
+    ).toBe(true);
+  });
+
+  it('marks receipt outbox row STALLED when receipt email exhausts retries into DLQ', async () => {
+    const { db, queries } = createMockDb({ payerId });
+    const repo = new PostgresEmailDeliveryTrackingRepository(db);
+
+    await repo.recordReceiptOutcome({
+      paymentId,
+      payerId,
+      attempt: 4,
+      status: 'DLQ',
+      lastError: 'SMTP connection refused',
+      emitDeliveryEvent: true,
+    });
+
+    expect(
+      queries.some(
+        (q) => q.sql.includes('UPDATE outbox') && q.sql.includes("SET status = 'STALLED'"),
+      ),
+    ).toBe(true);
   });
 });

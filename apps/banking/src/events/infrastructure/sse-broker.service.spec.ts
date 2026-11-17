@@ -131,6 +131,21 @@ describe('SseBrokerService', () => {
     expect(broker.publishToPayer(PAYER_A, makePaymentEvent('11', 'PROCESSING'))).toBe(0);
     expect(broker.publishToPayer(PAYER_A, makePaymentEvent('12', 'SUCCEEDED'))).toBe(0);
 
+    // Pre-catchup sequence arriving late from Kafka for a payment not yet seen post-catchup must also be dropped.
+    const latePreCatchupOtherPayment: SseServerEvent = {
+      id: '9',
+      event: SSE_EVENT_NAMES.PAYMENT_UPDATED,
+      data: {
+        paymentId: '77777777-7777-4777-8777-777777777777',
+        invoiceId: INVOICE_1,
+        status: 'PROCESSING',
+        deliveryStatus: 'ACCEPTED_BY_SMTP',
+        amountVnd: '500000',
+        payerSeq: '9',
+      },
+    };
+    expect(broker.publishToPayer(PAYER_A, latePreCatchupOtherPayment)).toBe(0);
+
     expect(broker.publishToPayer(PAYER_A, makeBalanceEvent('15', '8000000'))).toBe(1);
     expect(broker.publishToPayer(PAYER_A, makeBalanceEvent('14', '9000000'))).toBe(0);
 

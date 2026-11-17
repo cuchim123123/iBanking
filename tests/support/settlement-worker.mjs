@@ -1,7 +1,7 @@
 // Executed inside a service container against that service's own PostgreSQL database.
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
+import { uuidv7 } from './dist/packages/contracts/uuid.js';
 import { loadConfig } from './dist/packages/runtime/config.js';
 import { Postgres } from './dist/packages/runtime/postgres.js';
 import { WorkRunner } from './dist/packages/runtime/work-runner.js';
@@ -88,7 +88,7 @@ async function extraWorker() {
 
 async function leaseFence() {
   const [paymentId] = paymentIds;
-  const workId = randomUUID();
+  const workId = uuidv7();
   await db.read(
     "INSERT INTO outbox (id, payment_id, operation, status) VALUES ($1, $2, $3, 'PENDING')",
     [workId, paymentId, operation],
@@ -143,7 +143,7 @@ async function leaseFence() {
 
 async function deadlockRetry() {
   const [paymentId, firstAccount, secondAccount] = paymentIds;
-  const workId = randomUUID();
+  const workId = uuidv7();
   await db.read(
     "INSERT INTO outbox (id, payment_id, operation, status) VALUES ($1, $2, $3, 'PENDING')",
     [workId, paymentId, operation],

@@ -1,6 +1,7 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { PoolClient } from 'pg';
+import { uuidv7 } from '@ibanking/contracts';
 import { terminalSchema, type TerminalResult } from '@ibanking/contracts/settlement';
 import { SERVICE_CONFIG, type BankingConfig } from '@ibanking/runtime/config';
 import { submissionFingerprint } from '@ibanking/runtime/partner-identity';
@@ -293,9 +294,7 @@ export class PostgresPaymentSettlementUnitOfWork
       if (!journalId) {
         throw new Error(`Missing captured journalId for payment ${paymentId}`);
       }
-      if (this.config.EMAIL_TRANSPORT_MODE === 'legacy') {
-        await this.enqueue(client, paymentId, 'RECEIPT');
-      }
+      await this.enqueue(client, paymentId, 'RECEIPT');
       await appendOutboxEvent(runner, {
         eventType: 'banking.payment.captured.v1',
         aggregateType: 'Payment',
@@ -444,7 +443,7 @@ export class PostgresPaymentSettlementUnitOfWork
   private async enqueue(client: PoolClient, paymentId: string, operation: 'RESOLVE' | 'RECEIPT') {
     await client.query(
       "INSERT INTO outbox (id, payment_id, operation, status) VALUES ($1, $2, $3, 'PENDING') ON CONFLICT (payment_id, operation) DO NOTHING",
-      [randomUUID(), paymentId, operation],
+      [uuidv7(), paymentId, operation],
     );
   }
 }

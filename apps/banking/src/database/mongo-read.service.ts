@@ -101,6 +101,7 @@ export interface PaymentHistoryCaseDocument {
   createdAtIso: string | null;
   sortAtIso: string;
   completedAt: Date | null;
+  completedAtIso?: string | null;
   postedAt: Date | null;
   postedAtIso: string | null;
   journalId: string | null;
