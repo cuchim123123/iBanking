@@ -12,6 +12,7 @@ import {
   DeleteStudentSnapshotHandler,
   DeliverConfirmationCallbackCommand,
   DeliverConfirmationCallbackHandler,
+  MarkStudentObligationPaidHandler,
   ReconcileStudentSnapshotsHandler,
   SetStudentObligationHandler,
   SubmitConfirmationHandler,
@@ -147,6 +148,11 @@ export const TUITION_WORK_RUNNERS = {
     {
       provide: DeleteStudentObligationHandler,
       useFactory: (uow: ObligationAdminUnitOfWork) => new DeleteStudentObligationHandler(uow),
+      inject: [OBLIGATION_ADMIN_UOW_PORT],
+    },
+    {
+      provide: MarkStudentObligationPaidHandler,
+      useFactory: (uow: ObligationAdminUnitOfWork) => new MarkStudentObligationPaidHandler(uow),
       inject: [OBLIGATION_ADMIN_UOW_PORT],
     },
     {

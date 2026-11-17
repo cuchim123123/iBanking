@@ -27,6 +27,7 @@ describe('SetStudentObligationHandler', () => {
         deleteStudent: vi.fn(),
         clearAllStudents: vi.fn(),
         deleteObligation: vi.fn(),
+        markObligationPaid: vi.fn(),
       },
       {
         findByMssv: vi.fn().mockResolvedValue({
@@ -63,6 +64,7 @@ describe('SetStudentObligationHandler', () => {
         deleteStudent: vi.fn(),
         clearAllStudents: vi.fn(),
         deleteObligation: vi.fn(),
+        markObligationPaid: vi.fn(),
       },
       { findByMssv, listAll: vi.fn() },
     );
@@ -83,6 +85,7 @@ describe('SetStudentObligationHandler', () => {
         deleteStudent: vi.fn(),
         clearAllStudents: vi.fn(),
         deleteObligation: vi.fn(),
+        markObligationPaid: vi.fn(),
       },
       { findByMssv: vi.fn().mockResolvedValue({ kind: 'unavailable' }), listAll: vi.fn() },
     );

@@ -250,6 +250,27 @@ export async function setStudentObligation(
   };
 }
 
+export async function markStudentObligationPaid(
+  token: string,
+  mssv: string,
+): Promise<UniversityStudent> {
+  const view = await universityAdminRequest(
+    `/tuition-admin/students/${encodeURIComponent(mssv)}/obligation/mark-paid`,
+    token,
+    tuitionObligationViewSchema,
+    {
+      method: 'POST',
+    },
+  );
+  return {
+    mssv: view.mssv,
+    fullName: view.fullName,
+    faculty: view.faculty ?? 'General Studies',
+    enrollmentStatus: view.enrollmentStatus ?? 'ACTIVE',
+    obligation: view.obligation,
+  };
+}
+
 export async function reconcileStudentSnapshots(
   token: string,
 ): Promise<ReconcileStudentSnapshotsResponse> {

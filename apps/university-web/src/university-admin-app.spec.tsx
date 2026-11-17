@@ -133,6 +133,23 @@ describe('<UniversityAdminApp />', () => {
           200,
         );
       }
+      if (url === '/tuition-admin/students/522H0001/obligation/mark-paid' && method === 'POST') {
+        return jsonResponse(
+          {
+            mssv: '522H0001',
+            fullName: 'Nguyen Van A',
+            faculty: 'Software Engineering',
+            enrollmentStatus: 'ACTIVE',
+            obligation: {
+              obligationId: '33333333-3333-4333-8333-333333333333',
+              amountVnd: '5500000',
+              version: '2',
+              status: 'PAID',
+            },
+          },
+          200,
+        );
+      }
       if (url === '/tuition-admin/student-snapshots/reconcile' && method === 'POST') {
         return jsonResponse({ fetched: 2, applied: 1, staleSkipped: 1 }, 200);
       }
@@ -182,10 +199,15 @@ describe('<UniversityAdminApp />', () => {
       'Updated open tuition for 522H0001',
     );
 
+    await user.click(within(openStudentCard).getByRole('button', { name: 'Set PAID' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Marked obligation for 522H0001 as PAID.',
+    );
+
     await user.click(screen.getByRole('button', { name: 'Reconcile snapshots' }));
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Reconciled student snapshots: fetched 2, applied 1, stale skipped 1.',
     );
-    expect(fetchMock).toHaveBeenCalledTimes(8);
+    expect(fetchMock).toHaveBeenCalledTimes(9);
   });
 });

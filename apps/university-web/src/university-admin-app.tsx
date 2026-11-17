@@ -7,6 +7,7 @@ import {
   describeUniversityAdminError,
   isUniversityAdminAuthError,
   listUniversityStudents,
+  markStudentObligationPaid,
   reconcileStudentSnapshots,
   setStudentObligation,
   updateUniversityStudent,
@@ -39,6 +40,7 @@ type StudentRowProps = {
   onSaveTuition: (mssv: string, amountVnd: string) => Promise<void>;
   onDeleteObligation: (mssv: string) => Promise<void>;
   onDeleteStudent: (mssv: string) => Promise<void>;
+  onMarkObligationPaid: (mssv: string) => Promise<void>;
 };
 
 function StudentRow({
@@ -47,6 +49,7 @@ function StudentRow({
   onSaveTuition,
   onDeleteObligation,
   onDeleteStudent,
+  onMarkObligationPaid,
 }: StudentRowProps) {
   const [fullName, setFullName] = useState(student.fullName);
   const [faculty, setFaculty] = useState(student.faculty);
@@ -58,6 +61,7 @@ function StudentRow({
   const [savingTuition, setSavingTuition] = useState(false);
   const [deletingObligation, setDeletingObligation] = useState(false);
   const [deletingStudent, setDeletingStudent] = useState(false);
+  const [markingPaid, setMarkingPaid] = useState(false);
 
   useEffect(() => {
     setFullName(student.fullName);
@@ -90,6 +94,15 @@ function StudentRow({
       await onSaveTuition(student.mssv, amountVnd.trim());
     } finally {
       setSavingTuition(false);
+    }
+  }
+
+  async function handleMarkPaidClick() {
+    setMarkingPaid(true);
+    try {
+      await onMarkObligationPaid(student.mssv);
+    } finally {
+      setMarkingPaid(false);
     }
   }
 
@@ -228,6 +241,16 @@ function StudentRow({
                 disabled={deletingObligation}
               >
                 {deletingObligation ? 'Removing...' : 'Remove obligation'}
+              </button>
+            )}
+            {obligation && !isPaid && (
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                onClick={() => void handleMarkPaidClick()}
+                disabled={markingPaid}
+              >
+                {markingPaid ? 'Saving...' : 'Set PAID'}
               </button>
             )}
           </div>
@@ -470,6 +493,21 @@ export function UniversityAdminApp() {
       setBanner({
         tone: 'success',
         message: `Removed tuition obligation for student ${mssv}.`,
+      });
+    } catch (error) {
+      handleFailure(error, true);
+    }
+  }
+
+  async function handleMarkStudentObligationPaid(mssv: string) {
+    if (!token) return;
+    setBanner(null);
+    try {
+      const updated = await markStudentObligationPaid(token, mssv);
+      setStudents((prev) => prev.map((item) => (item.mssv === updated.mssv ? updated : item)));
+      setBanner({
+        tone: 'success',
+        message: `Marked obligation for ${updated.mssv} as PAID.`,
       });
     } catch (error) {
       handleFailure(error, true);
@@ -752,6 +790,7 @@ export function UniversityAdminApp() {
                     onSaveTuition={handleSaveStudentTuition}
                     onDeleteObligation={handleDeleteStudentObligation}
                     onDeleteStudent={handleDeleteStudent}
+                    onMarkObligationPaid={handleMarkStudentObligationPaid}
                   />
                 ) : (
                   <p className="empty-state">

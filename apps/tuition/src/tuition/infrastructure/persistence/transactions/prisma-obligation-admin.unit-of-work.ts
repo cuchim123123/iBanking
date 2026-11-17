@@ -381,4 +381,87 @@ export class PrismaObligationAdminUnitOfWork implements ObligationAdminUnitOfWor
       }),
     );
   }
+
+  async markObligationPaid(params: {
+    studentId: StudentId;
+  }): Promise<
+    | { kind: 'updated'; student: ObligationAdminView }
+    | { kind: 'obligation_not_found' }
+    | { kind: 'already_paid'; student: ObligationAdminView }
+  > {
+    return runWithDeadlockRetry(() =>
+      this.prisma.$transaction(async (tx) => {
+        const lockedSnapshots = await tx.$queryRaw<SnapshotRow[]>`
+          SELECT
+            mssv,
+            full_name AS "fullName",
+            faculty,
+            enrollment_status AS "enrollmentStatus"
+          FROM student_snapshots
+          WHERE mssv = ${params.studentId.value}
+          FOR NO KEY UPDATE
+        `;
+        if (lockedSnapshots.length === 0) {
+          return { kind: 'obligation_not_found' };
+        }
+
+        const studentRow = lockedSnapshots[0]!;
+        const lockedObligations = await tx.$queryRaw<LockedObligationRow[]>`
+          SELECT id::text, mssv, amount_vnd, version, status, tuition_version
+          FROM obligations
+          WHERE mssv = ${studentRow.mssv}
+          FOR NO KEY UPDATE
+        `;
+
+        if (lockedObligations.length === 0) {
+          return { kind: 'obligation_not_found' };
+        }
+
+        const currentRow = lockedObligations[0]!;
+        if (currentRow.status === 'PAID') {
+          return {
+            kind: 'already_paid',
+            student: {
+              mssv: StudentId.from(studentRow.mssv).value,
+              fullName: studentRow.fullName,
+              faculty: studentRow.faculty,
+              enrollmentStatus: studentRow.enrollmentStatus,
+              obligation: {
+                obligationId: currentRow.id,
+                amountVnd: currentRow.amount_vnd.toString(),
+                version: currentRow.version,
+                status: 'PAID',
+              },
+            },
+          };
+        }
+
+        const nextTuitionVersion = Number(currentRow.tuition_version) + 1;
+        await tx.$executeRaw`
+          UPDATE obligations
+          SET
+            status = 'PAID',
+            tuition_version = ${nextTuitionVersion},
+            updated_at = clock_timestamp()
+          WHERE id = ${currentRow.id}::uuid
+        `;
+
+        return {
+          kind: 'updated',
+          student: {
+            mssv: StudentId.from(studentRow.mssv).value,
+            fullName: studentRow.fullName,
+            faculty: studentRow.faculty,
+            enrollmentStatus: studentRow.enrollmentStatus,
+            obligation: {
+              obligationId: currentRow.id,
+              amountVnd: currentRow.amount_vnd.toString(),
+              version: currentRow.version,
+              status: 'PAID',
+            },
+          },
+        };
+      }),
+    );
+  }
 }

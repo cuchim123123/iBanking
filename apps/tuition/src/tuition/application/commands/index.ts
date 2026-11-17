@@ -18,3 +18,5 @@ export * from './clear-student-snapshots/clear-student-snapshots.command';
 export * from './clear-student-snapshots/clear-student-snapshots.handler';
 export * from './delete-student-obligation/delete-student-obligation.command';
 export * from './delete-student-obligation/delete-student-obligation.handler';
+export * from './mark-student-obligation-paid/mark-student-obligation-paid.command';
+export * from './mark-student-obligation-paid/mark-student-obligation-paid.handler';

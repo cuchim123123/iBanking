@@ -29,4 +29,12 @@ export interface ObligationAdminUnitOfWork {
   clearAllStudents(): Promise<number>;
 
   deleteObligation(studentId: StudentId): Promise<boolean>;
+
+  markObligationPaid(params: {
+    studentId: StudentId;
+  }): Promise<
+    | { kind: 'updated'; student: ObligationAdminView }
+    | { kind: 'obligation_not_found' }
+    | { kind: 'already_paid'; student: ObligationAdminView }
+  >;
 }

@@ -20,6 +20,8 @@ import {
   DeleteStudentObligationHandler,
   DeleteStudentSnapshotCommand,
   DeleteStudentSnapshotHandler,
+  MarkStudentObligationPaidCommand,
+  MarkStudentObligationPaidHandler,
   ReconcileStudentSnapshotsCommand,
   ReconcileStudentSnapshotsHandler,
   SetStudentObligationCommand,
@@ -44,6 +46,7 @@ export class TuitionAdminController {
     private readonly deleteSnapshotHandler: DeleteStudentSnapshotHandler,
     private readonly clearSnapshotsHandler: ClearStudentSnapshotsHandler,
     private readonly deleteObligationHandler: DeleteStudentObligationHandler,
+    private readonly markObligationPaidHandler: MarkStudentObligationPaidHandler,
   ) {}
 
   @Get('obligations')
@@ -57,6 +60,21 @@ export class TuitionAdminController {
     query: TuitionDurabilityQueryDto,
   ) {
     return { items: await this.reader.inspectDurability(query.paymentId) };
+  }
+
+  @Post('students/:mssv/obligation/mark-paid')
+  @HttpCode(200)
+  async markObligationPaid(
+    @Param('mssv', new ZodValidationPipe(adminStudentIdParamSchema, 'Enter a valid student ID'))
+    mssv: string,
+  ) {
+    const result = await this.markObligationPaidHandler.execute(
+      new MarkStudentObligationPaidCommand({ mssv }),
+    );
+    if (result.kind === 'obligation_not_found') {
+      throw apiError(404, 'OBLIGATION_NOT_FOUND', 'No obligation found for student');
+    }
+    return result.student;
   }
 
   @Put('students/:mssv/obligation')
