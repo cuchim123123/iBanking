@@ -16,6 +16,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -103,5 +104,40 @@ describe('<DurabilityApp />', () => {
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveTextContent(/re-driven/i);
     });
+  });
+
+  it('restores session from localStorage on reload and clears token on Lock', async () => {
+    localStorage.setItem('ibanking_admin_token', ADMIN_TOKEN);
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+
+      if (url.includes('dataset=payments')) {
+        return jsonResponse({
+          dataset: 'payments',
+          queriedAt: '2026-11-17T10:00:00.000Z',
+          columns: ['payment_id', 'status'],
+          rows: [{ payment_id: PAYMENT_ID, status: 'PROCESSING' }],
+        });
+      }
+
+      return jsonResponse({ error: { message: 'Unexpected URL: ' + url } }, 500);
+    });
+
+    render(<DurabilityApp />);
+
+    // Automatically unlocked without typing token
+    await waitFor(() => {
+      expect(screen.getByText('1. Failure Scenarios')).toBeInTheDocument();
+    });
+
+    const user = userEvent.setup();
+    // Clicking Lock clears session and returns to unlock card
+    await user.click(screen.getByRole('button', { name: /^Lock$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Unlock Durability Testing')).toBeInTheDocument();
+    });
+    expect(localStorage.getItem('ibanking_admin_token')).toBeNull();
   });
 });

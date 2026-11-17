@@ -1,4 +1,4 @@
-import { useCallback, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { describeAdminError, isAdminAuthError } from './api/admin';
 import {
   DURABILITY_DATASETS,
@@ -197,6 +197,8 @@ export const DATASET_LABELS: Record<DurabilityDataset, string> = {
   inbox_quarantine: 'Inbox & Quarantine',
 };
 
+const STORAGE_KEY = 'ibanking_admin_token';
+
 function formatCell(value: DurabilityCellValue): string {
   if (value === null || value === undefined) return 'NULL';
   if (typeof value === 'boolean') return value ? 'true' : 'false';
@@ -227,6 +229,39 @@ export function DurabilityApp() {
   });
   const [actionStatus, setActionStatus] = useState('');
 
+  useEffect(() => {
+    try {
+      const savedToken = localStorage.getItem(STORAGE_KEY);
+      if (savedToken) {
+        setUnlocking(true);
+        inspectDurabilityDataset(savedToken, 'payments')
+          .then((initial) => {
+            setToken(savedToken);
+            setActiveDataset('payments');
+            setResult(initial);
+            const ids = initial.rows
+              .map((r) => (typeof r.payment_id === 'string' ? r.payment_id : null))
+              .filter((id): id is string => Boolean(id));
+            setKnownPaymentIds(ids);
+          })
+          .catch((err) => {
+            if (isAdminAuthError(err)) {
+              try {
+                localStorage.removeItem(STORAGE_KEY);
+              } catch {
+                // ignore
+              }
+            }
+          })
+          .finally(() => {
+            setUnlocking(false);
+          });
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const selectedScenario =
     DURABILITY_SCENARIOS.find((s) => s.id === selectedScenarioId) ?? DURABILITY_SCENARIOS[0]!;
 
@@ -252,6 +287,11 @@ export function DurabilityApp() {
         }
       } catch (err) {
         if (isAdminAuthError(err)) {
+          try {
+            localStorage.removeItem(STORAGE_KEY);
+          } catch {
+            // ignore
+          }
           setToken(null);
           setResult(null);
         }
@@ -282,11 +322,27 @@ export function DurabilityApp() {
         .map((r) => (typeof r.payment_id === 'string' ? r.payment_id : null))
         .filter((id): id is string => Boolean(id));
       setKnownPaymentIds(ids);
+      try {
+        localStorage.setItem(STORAGE_KEY, candidate);
+      } catch {
+        // ignore
+      }
     } catch (err) {
       setError(describeAdminError(err));
     } finally {
       setUnlocking(false);
     }
+  }
+
+  function handleLock() {
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    setToken(null);
+    setResult(null);
+    setActionStatus('');
   }
 
   async function handleHoldBarrier(target: 'journal_entries' | 'holds') {
@@ -379,11 +435,7 @@ export function DurabilityApp() {
               <button
                 type="button"
                 className="btn btn--ghost btn--sm admin-lock-btn"
-                onClick={() => {
-                  setToken(null);
-                  setResult(null);
-                  setActionStatus('');
-                }}
+                onClick={handleLock}
               >
                 <LogOutIcon size={14} />
                 <span>Lock</span>
