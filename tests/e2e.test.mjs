@@ -256,6 +256,26 @@ test('full browser UI end-to-end flow through Nginx gateway from login to PAID t
     // 13. Sign out restores login screen cleanly
     await accountSection.getByRole('button', { name: 'Sign out' }).click();
     await page.getByRole('heading', { name: 'Sign in' }).waitFor();
+
+    // 14. Navigate to Durability Testing UI (/durability.html), unlock, open Procedure modal, and inspect raw database state
+    await page.goto(new URL('/durability.html', gatewayRoot).href, { waitUntil: 'networkidle' });
+    await page.getByRole('heading', { name: 'Unlock Durability Testing' }).waitFor();
+    await page.getByLabel('ADMIN_API_TOKEN').fill('dev_admin_token_for_local_compose_only');
+    await page.getByRole('button', { name: 'Unlock' }).click();
+    await page.getByRole('heading', { name: '1. Failure Scenarios' }).waitFor();
+
+    await page.getByRole('button', { name: 'Procedure' }).first().click();
+    const modal = page.getByRole('dialog');
+    await modal
+      .getByText(/Stop container `banking-settlement-worker` in Docker Desktop/i)
+      .waitFor();
+    await modal.getByRole('button', { name: 'Close' }).click();
+
+    await page.getByRole('textbox', { name: 'Payment ID' }).fill(paymentId);
+    await page.getByRole('button', { name: 'Journals & Ledger' }).click();
+    await page.getByText('dataset: journals').waitFor();
+    await page.getByText('rows: 2').waitFor();
+
     assert.deepEqual(pageErrors, [], 'Browser console must have zero uncaught page errors');
   } finally {
     await context.close();

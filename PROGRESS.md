@@ -810,4 +810,32 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
   - Static & build gates: `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm diagrams:validate`, and `pnpm build` all pass with 0 errors.
   - Unit & legacy suites: `pnpm test:unit` (**97** test files / **304** tests) and `pnpm test:legacy` (**15/15** tests) pass.
   - Live Docker Compose & fault-injection suites: `pnpm test:integration` (**20/20**, including new Subtests 19 & 20 testing external settlement worker `SIGKILL` recovery, Debezium+MongoDB outage fallback/recovery, Kafka receipt `DLQ` redrive, duplicate replay deduplication, and PostgreSQL restart durability), `pnpm test:sse` (**7/7**), `pnpm test:e2e` (**1/1**), `pnpm test:settlement` (**18/18**), and `pnpm test:operations` (**4/4**) all pass with 0 failures.
+- **Next Action**: Implemented standalone Durability Testing UI (`/durability.html`) below.
+
+### 2026-11-17 — Standalone Durability Testing UI (`/durability.html`) & Read-Only Inspection Endpoints
+
+- **Backend Read-Only Inspection & Recovery Endpoints**:
+  - **Tuition (`apps/tuition/`)**: Added `GET /v1/admin/durability/tuition?paymentId=...` in [`TuitionAdminController`](apps/tuition/src/tuition/presentation/http/tuition-admin.controller.ts), [`ObligationAdminQueryHandler`](apps/tuition/src/tuition/application/queries/obligation-admin.handler.ts), [`ObligationAdminReadDaoPort`](apps/tuition/src/tuition/application/ports/dao/obligation-admin-read.dao.port.ts), and [`PrismaObligationAdminDao`](apps/tuition/src/tuition/infrastructure/persistence/dao/prisma-obligation-admin.dao.ts) (`AdminAuthGuard`) returning obligation status, version, confirmation outcome, settlement ID, export position, and `DECIDE`/`CLOSE` work status.
+  - **Banking (`apps/banking/src/durability/`)**: Created [`DurabilityModule`](apps/banking/src/durability/durability.module.ts), [`DurabilityController`](apps/banking/src/durability/presentation/http/durability.controller.ts), [`DurabilityInspectorPort`](apps/banking/src/durability/application/ports/durability-inspector.port.ts), and [`PostgresDurabilityInspectorAdapter`](apps/banking/src/durability/infrastructure/postgres-durability-inspector.adapter.ts) (`AdminAuthGuard`) exposing:
+    - `GET /api/admin/v1/durability/inspect?dataset=<dataset>&paymentId=<optional>` across 10 read-only datasets (`payments`, `balances`, `holds`, `work`, `journals`, `university`, `outbox_events`, `notifications`, `mongo`, `inbox_quarantine`).
+    - `POST /api/admin/v1/durability/redrive` (`{ workId, reason }`) to re-drive `STALLED` work items (`RECEIPT`, `REVALIDATE`, `RESOLVE`).
+    - `POST /api/admin/v1/durability/replay-callback` (`{ paymentId, mode: 'duplicate' | 'tampered' }`) to demonstrate callback idempotency (`204`) and payload conflict quarantine (`409` -> `settlement_quarantine`).
+    - `GET /api/admin/v1/durability/barrier` & `POST /api/admin/v1/durability/barrier` (`LOCK TABLE journal_entries | holds IN SHARE MODE` with 5–25s auto-expiry) to reproduce mid-capture crashes (`S02`).
+- **Frontend Durability Testing UI (`apps/web/`)**:
+  - Added [`apps/web/durability.html`](apps/web/durability.html), [`apps/web/src/durability-main.tsx`](apps/web/src/durability-main.tsx), [`apps/web/src/durability-app.tsx`](apps/web/src/durability-app.tsx), [`apps/web/src/api/durability.ts`](apps/web/src/api/durability.ts), and [`apps/web/src/durability-app.spec.tsx`](apps/web/src/durability-app.spec.tsx), registered `durability` in [`apps/web/vite.config.mts`](apps/web/vite.config.mts), and added navigation links in [`apps/web/src/app.tsx`](apps/web/src/app.tsx) and [`apps/web/src/admin-app.tsx`](apps/web/src/admin-app.tsx).
+  - Covers 11 failure scenarios (`S01`–`S11`) with step-by-step `Procedure` modals and raw tabular query inspection (displaying actual column labels and values including `NULL`, with zero automatic interpretation or evaluation).
+- **Live Scenario Verification & Measured Recovery Times (`S01`–`S11`)**:
+  - `S01` (Settlement Worker Downtime): **9,146 ms**
+  - `S02` (Settlement Worker Mid-Capture Crash via `SIGKILL` + barrier): **7,279 ms**
+  - `S03` (University Service Outage): **10,559 ms**
+  - `S04` (Debezium CDC Outage & 5s PG Sweep): PG settled in **867 ms**; MongoDB caught up in **12,440 ms** after `debezium-connect` restart
+  - `S05` (Kafka Broker Outage): PG settled in **8,456 ms** while paused; projector + receipt email caught up in **1,861 ms** after unpause
+  - `S06` (MongoDB Read-Model Outage): **1,868 ms** after `banking-read-mongo` restart (`write-fallback` -> `read-db`)
+  - `S07` (Notification Worker Downtime): **11,982 ms** after `banking-notification-worker` restart
+  - `S08` (SMTP Outage, Retry & Re-Drive): **1,082 ms** after `mailpit` restart + re-drive
+  - `S09` (Banking API Restart during `PENDING_OTP`): **4,331 ms**
+  - `S10` (PostgreSQL Restart — `banking-db` & `tuition-db`): **14,503 ms**
+  - `S11` (Duplicate & Tampered Callbacks): **45 ms** (`204` duplicate no-op, `409` tampered -> `settlement_quarantine`)
+- **Verification**:
+  - `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm diagrams:validate`, `pnpm build`, `pnpm test:unit` (**99** test files / **308** tests), `pnpm test:legacy` (**15/15**), `pnpm test:integration` (**21/21**), `pnpm test:sse` (**7/7**), and `pnpm test:e2e` (**1/1**) all pass with 0 failures.
 - **Next Action**: Ready for review / commit if requested.

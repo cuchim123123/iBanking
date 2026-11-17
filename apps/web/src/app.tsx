@@ -63,6 +63,10 @@ export function App() {
             <a href="/admin.html" className="footer-link">
               Admin Console
             </a>
+            {' · '}
+            <a href="/durability.html" className="footer-link">
+              Durability Testing
+            </a>
           </span>
         </div>
       </footer>

@@ -14,8 +14,27 @@ export type ObligationAdminView = {
   } | null;
 };
 
+export type TuitionDurabilityRow = {
+  payment_id: string | null;
+  obligation_id: string;
+  mssv: string;
+  obligation_status: string;
+  amount_vnd: string;
+  version: string;
+  confirmation_outcome: string | null;
+  accept_until: string | null;
+  settlement_id: string | null;
+  export_position: string | null;
+  decide_status: string | null;
+  decide_attempts: number | null;
+  callback_status: string | null;
+  callback_attempts: number | null;
+  accepted_at: string | null;
+};
+
 export const OBLIGATION_ADMIN_READ_PORT = Symbol('OBLIGATION_ADMIN_READ_PORT');
 
 export interface ObligationAdminReadPort {
   listStudentObligations(): Promise<ObligationAdminView[]>;
+  inspectDurability?(paymentId?: string): Promise<TuitionDurabilityRow[]>;
 }

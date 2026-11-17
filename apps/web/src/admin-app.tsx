@@ -310,6 +310,9 @@ export function AdminApp() {
             <a href="/" className="btn btn--secondary btn--sm">
               Payer Portal
             </a>
+            <a href="/durability.html" className="btn btn--secondary btn--sm">
+              Durability Testing
+            </a>
             {token && (
               <>
                 <button

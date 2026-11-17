@@ -17,6 +17,7 @@ export default defineConfig(({ isPreview }) => {
         input: {
           main: path.resolve(__dirname, 'index.html'),
           admin: path.resolve(__dirname, 'admin.html'),
+          durability: path.resolve(__dirname, 'durability.html'),
         },
       },
     },

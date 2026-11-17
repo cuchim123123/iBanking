@@ -2176,3 +2176,71 @@ test('Enterprise Kafka receipt email DLQ exhaustion, operator redrive recovery, 
     30_000,
   );
 });
+
+test('durability testing UI and read-only inspection endpoints serve raw tabular evidence across all 10 datasets', async () => {
+  const gatewayUrl = endpoint('gateway', '/durability.html');
+  const htmlRes = await fetch(gatewayUrl, {
+    headers: { connection: 'close' },
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(htmlRes.status, 200);
+  assert.match(await htmlRes.text(), /iBanking Durability Testing/i);
+
+  const unauthRes = await fetch(
+    endpoint('gateway', '/api/admin/v1/durability/inspect?dataset=payments'),
+    {
+      headers: { connection: 'close' },
+      signal: AbortSignal.timeout(5000),
+    },
+  );
+  assert.equal(unauthRes.status, 401);
+
+  const adminHeaders = {
+    authorization: 'Bearer dev_admin_token_for_local_compose_only',
+    connection: 'close',
+  };
+
+  for (const dataset of [
+    'payments',
+    'balances',
+    'holds',
+    'work',
+    'journals',
+    'university',
+    'outbox_events',
+    'notifications',
+    'mongo',
+    'inbox_quarantine',
+  ]) {
+    const res = await fetch(
+      endpoint('gateway', `/api/admin/v1/durability/inspect?dataset=${dataset}`),
+      {
+        headers: adminHeaders,
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    assert.equal(res.status, 200, `dataset=${dataset}`);
+    const body = await res.json();
+    assert.equal(body.dataset, dataset);
+    assert.ok(Array.isArray(body.columns) && body.columns.length > 0, `columns for ${dataset}`);
+    assert.ok(Array.isArray(body.rows), `rows for ${dataset}`);
+  }
+
+  const barrierHoldRes = await fetch(endpoint('gateway', '/api/admin/v1/durability/barrier'), {
+    method: 'POST',
+    headers: { ...adminHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'hold', target: 'journal_entries', durationSeconds: 5 }),
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(barrierHoldRes.status, 200);
+  assert.equal((await barrierHoldRes.json()).active, true);
+
+  const barrierReleaseRes = await fetch(endpoint('gateway', '/api/admin/v1/durability/barrier'), {
+    method: 'POST',
+    headers: { ...adminHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'release' }),
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(barrierReleaseRes.status, 200);
+  assert.equal((await barrierReleaseRes.json()).active, false);
+});

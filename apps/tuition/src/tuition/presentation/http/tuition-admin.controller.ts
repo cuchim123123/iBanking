@@ -1,4 +1,14 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Put, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Put,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { AdminAuthGuard } from '@ibanking/runtime/admin-auth.guard';
 import { apiError } from '@ibanking/runtime/http-errors';
 import { ZodValidationPipe } from '@ibanking/runtime/zod-validation.pipe';
@@ -12,7 +22,9 @@ import { ObligationAdminHandler } from '../../application/queries/obligation-adm
 import {
   adminStudentIdParamSchema,
   setStudentObligationSchema,
+  tuitionDurabilityQuerySchema,
   type SetStudentObligationDto,
+  type TuitionDurabilityQueryDto,
 } from './dto/tuition-admin.dto';
 
 @Controller('v1/admin')
@@ -27,6 +39,14 @@ export class TuitionAdminController {
   @Get('obligations')
   async listObligations() {
     return { items: await this.reader.list() };
+  }
+
+  @Get('durability/tuition')
+  async inspectDurability(
+    @Query(new ZodValidationPipe(tuitionDurabilityQuerySchema, 'Invalid paymentId query filter'))
+    query: TuitionDurabilityQueryDto,
+  ) {
+    return { items: await this.reader.inspectDurability(query.paymentId) };
   }
 
   @Put('students/:mssv/obligation')
