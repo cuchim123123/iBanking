@@ -13,3 +13,5 @@ export * from './operations-cli';
 export * from './zod-validation.pipe';
 export * from './admin-auth.guard';
 export * from './kafka';
+export * from './grpc';
+export * from './otp-envelope';

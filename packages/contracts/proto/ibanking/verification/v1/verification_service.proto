@@ -1,0 +1,61 @@
+syntax = "proto3";
+
+package ibanking.verification.v1;
+
+service VerificationService {
+  rpc CreateChallenge (CreateChallengeRequest) returns (CreateChallengeResponse);
+  rpc VerifyChallenge (VerifyChallengeRequest) returns (VerifyChallengeResponse);
+  rpc ClaimOtpDelivery (ClaimOtpDeliveryRequest) returns (ClaimOtpDeliveryResponse);
+}
+
+message CreateChallengeRequest {
+  string payment_id = 1;
+  string payer_id = 2;
+  string recipient_email = 3;
+  int64 amount_vnd = 4;
+}
+
+message CreateChallengeResponse {
+  string challenge_id = 1;
+  string expires_at_iso = 2;
+  int32 ttl_seconds = 3;
+}
+
+message VerifyChallengeRequest {
+  string payment_id = 1;
+  string otp_code = 2;
+}
+
+enum VerifyChallengeResult {
+  VERIFY_CHALLENGE_RESULT_UNSPECIFIED = 0;
+  VERIFY_CHALLENGE_RESULT_SUCCESS = 1;
+  VERIFY_CHALLENGE_RESULT_ALREADY_CONSUMED = 2; // Idempotent return
+  VERIFY_CHALLENGE_RESULT_INVALID_CODE = 3;
+  VERIFY_CHALLENGE_RESULT_EXPIRED = 4;
+  VERIFY_CHALLENGE_RESULT_LOCKED = 5;
+  VERIFY_CHALLENGE_RESULT_NOT_FOUND = 6;
+}
+
+message VerifyChallengeResponse {
+  VerifyChallengeResult result = 1;
+  int32 remaining_attempts = 2;
+}
+
+message ClaimOtpDeliveryRequest {
+  string payment_id = 1;
+}
+
+enum ClaimOtpDeliveryResult {
+  CLAIM_OTP_DELIVERY_RESULT_UNSPECIFIED = 0;
+  CLAIM_OTP_DELIVERY_RESULT_SUCCESS = 1;
+  CLAIM_OTP_DELIVERY_RESULT_NOT_FOUND = 2;
+  CLAIM_OTP_DELIVERY_RESULT_EXPIRED = 3;
+  CLAIM_OTP_DELIVERY_RESULT_ALREADY_CONSUMED = 4;
+}
+
+message ClaimOtpDeliveryResponse {
+  ClaimOtpDeliveryResult result = 1;
+  string otp_code = 2;
+  string recipient_email = 3;
+  string expires_at_iso = 4;
+}

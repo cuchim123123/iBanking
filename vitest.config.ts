@@ -38,13 +38,7 @@ export default defineConfig({
           name: 'services',
           globals: true,
           environment: 'node',
-          include: [
-            'apps/banking/src/**/*.spec.ts',
-            'apps/tuition/src/**/*.spec.ts',
-            'apps/student-management/src/**/*.spec.ts',
-            'packages/**/*.spec.ts',
-            'tests/**/*.spec.ts',
-          ],
+          include: ['apps/*/src/**/*.spec.ts', 'packages/**/*.spec.ts', 'tests/**/*.spec.ts'],
         },
         plugins: [
           swc.vite({

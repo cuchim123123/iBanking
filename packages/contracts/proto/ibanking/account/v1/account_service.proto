@@ -1,0 +1,94 @@
+syntax = "proto3";
+
+package ibanking.account.v1;
+
+service AccountService {
+  rpc GetWallet (GetWalletRequest) returns (GetWalletResponse);
+  rpc ReserveFunds (ReserveFundsRequest) returns (ReserveFundsResponse);
+  rpc CaptureReservation (CaptureReservationRequest) returns (CaptureReservationResponse);
+  rpc ReleaseReservation (ReleaseReservationRequest) returns (ReleaseReservationResponse);
+  rpc GetReservation (GetReservationRequest) returns (GetReservationResponse);
+}
+
+message GetWalletRequest {
+  string payer_id = 1;
+}
+
+message GetWalletResponse {
+  string account_id = 1;
+  int64 posted_balance_vnd = 2;
+  int64 reserved_vnd = 3;
+  int64 available_balance_vnd = 4;
+  string customer_email = 5;
+  string customer_full_name = 6;
+}
+
+message ReserveFundsRequest {
+  string account_id = 1;
+  string payment_id = 2;
+  int64 amount_vnd = 3;
+  int64 ttl_seconds = 4; // Defaults to 900s (15m)
+}
+
+enum ReservationResult {
+  RESERVATION_RESULT_UNSPECIFIED = 0;
+  RESERVATION_RESULT_SUCCESS = 1;
+  RESERVATION_RESULT_INSUFFICIENT_FUNDS = 2;
+  RESERVATION_RESULT_ACCOUNT_NOT_FOUND = 3;
+  RESERVATION_RESULT_ALREADY_RESERVED = 4; // Idempotent return
+}
+
+message ReserveFundsResponse {
+  ReservationResult result = 1;
+  string reservation_id = 2;
+  int64 resulting_available_vnd = 3;
+}
+
+message CaptureReservationRequest {
+  string payment_id = 1;
+  int64 amount_vnd = 2;
+  string operation_reference = 3;
+}
+
+enum CaptureResult {
+  CAPTURE_RESULT_UNSPECIFIED = 0;
+  CAPTURE_RESULT_SUCCESS = 1;
+  CAPTURE_RESULT_ALREADY_CAPTURED = 2; // Idempotent return
+  CAPTURE_RESULT_RESERVATION_NOT_FOUND = 3;
+  CAPTURE_RESULT_RESERVATION_RELEASED = 4;
+}
+
+message CaptureReservationResponse {
+  CaptureResult result = 1;
+  int64 captured_amount_vnd = 2;
+  string captured_at_iso = 3;
+}
+
+message ReleaseReservationRequest {
+  string payment_id = 1;
+  string reason = 2;
+}
+
+enum ReleaseResult {
+  RELEASE_RESULT_UNSPECIFIED = 0;
+  RELEASE_RESULT_SUCCESS = 1;
+  RELEASE_RESULT_ALREADY_RELEASED = 2; // Idempotent return
+  RELEASE_RESULT_ALREADY_CAPTURED = 3; // Cannot release captured funds!
+  RELEASE_RESULT_RESERVATION_NOT_FOUND = 4;
+}
+
+message ReleaseReservationResponse {
+  ReleaseResult result = 1;
+  string released_at_iso = 2;
+}
+
+message GetReservationRequest {
+  string payment_id = 1;
+}
+
+message GetReservationResponse {
+  string reservation_id = 1;
+  string status = 2; // ACTIVE, CAPTURED, RELEASED
+  int64 amount_vnd = 3;
+  string created_at_iso = 4;
+}

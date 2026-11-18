@@ -47,4 +47,47 @@ describe('Runtime pool config validation', () => {
     expect(config.PORT).toBe(3103);
     expect(config.DATABASE_POOL_MAX).toBe(10);
   });
+
+  it('loads account service config with defaults', () => {
+    const config = loadConfig('account', {
+      DATABASE_URL: 'postgresql://account_user:account_password@localhost:5432/account_db',
+    });
+    expect(config.GRPC_PORT).toBe(50051);
+    expect(config.GRPC_HOST).toBe('0.0.0.0');
+    expect(config.HTTP_PORT).toBe(3101);
+  });
+
+  it('loads payment service config with defaults', () => {
+    const config = loadConfig('payment', {
+      PORT: '3101',
+      PARTNER_BANK_ID: 'ibanking',
+      TUITION_CALLBACK_TOKEN: '0'.repeat(32),
+      WORK_POLL_MS: '200',
+      WORK_LEASE_MS: '30000',
+      WORK_ATTEMPT_LIMIT: '20',
+      WORK_INQUIRY_MS: '500',
+      BANK_PARTNER_TOKEN: '0'.repeat(32),
+      DATABASE_URL: 'postgresql://payment_user:payment_password@localhost:5432/payment_db',
+      DATABASE_TIMEOUT_MS: '5000',
+    });
+    expect(config.HTTP_PORT).toBe(3101);
+    expect(config.GRPC_PORT).toBe(50053);
+    expect(config.SAGA_POLL_INTERVAL_MS).toBe(500);
+    expect(config.ACCOUNT_SERVICE_GRPC).toBe('localhost:50051');
+    expect(config.VERIFICATION_SERVICE_GRPC).toBe('localhost:50052');
+    expect(config.LEDGER_SERVICE_GRPC).toBe('localhost:50054');
+  });
+
+  it('loads reconciliation service config with defaults', () => {
+    const config = loadConfig('reconciliation', {
+      DATABASE_URL:
+        'postgresql://reconciliation_user:reconciliation_password@localhost:5432/reconciliation_db',
+    });
+    expect(config.HTTP_PORT).toBe(3107);
+    expect(config.PAYMENT_SERVICE_GRPC).toBe('localhost:50053');
+    expect(config.ACCOUNT_SERVICE_GRPC).toBe('localhost:50051');
+    expect(config.LEDGER_SERVICE_GRPC).toBe('localhost:50054');
+    expect(config.ACCOUNTING_LAG_THRESHOLD_SECONDS).toBe(60);
+    expect(config.ORPHAN_HOLD_THRESHOLD_MINUTES).toBe(20);
+  });
 });

@@ -5,9 +5,11 @@
   "main": "./index.cjs",
   "types": "./index.ts",
   "dependencies": {
+    "@confluentinc/kafka-javascript": "^1.11.0",
+    "@grpc/grpc-js": "^1.14.7",
+    "@grpc/proto-loader": "^0.8.1",
     "@nestjs/common": "^11",
     "@nestjs/core": "^11",
-    "@confluentinc/kafka-javascript": "^1.11.0",
     "pg": "^8",
     "zod": "^4"
   }

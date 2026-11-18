@@ -8,6 +8,13 @@
     "apps/banking/src/**/*.ts",
     "apps/tuition/src/**/*.ts",
     "apps/student-management/src/**/*.ts",
+    "apps/verification-service/src/**/*.ts",
+    "apps/notification-service/src/**/*.ts",
+    "apps/ledger-service/src/**/*.ts",
+    "apps/account-service/src/**/*.ts",
+    "apps/payment-service/src/**/*.ts",
+    "apps/history-projection-service/src/**/*.ts",
+    "apps/reconciliation-service/src/**/*.ts",
     "packages/runtime/**/*.ts",
     "packages/contracts/**/*.ts"
   ]

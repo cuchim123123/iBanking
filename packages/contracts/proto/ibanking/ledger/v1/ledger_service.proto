@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package ibanking.ledger.v1;
+
+service LedgerService {
+  rpc PostCaptureJournal (PostCaptureJournalRequest) returns (PostCaptureJournalResponse);
+  rpc GetJournal (GetJournalRequest) returns (GetJournalResponse);
+}
+
+message PostCaptureJournalRequest {
+  string payment_id = 1;
+  string payer_account_id = 2;
+  int64 amount_vnd = 3;
+}
+
+message PostCaptureJournalResponse {
+  string journal_id = 1;
+  bool already_posted = 2; // Idempotent return
+  string posted_at_iso = 3;
+}
+
+message GetJournalRequest {
+  string payment_id = 1;
+}
+
+message JournalEntryItem {
+  string account_id = 1;
+  int64 signed_amount_vnd = 2;
+}
+
+message GetJournalResponse {
+  string journal_id = 1;
+  string payment_id = 2;
+  string operation = 3;
+  string posted_at_iso = 4;
+  repeated JournalEntryItem entries = 5;
+}

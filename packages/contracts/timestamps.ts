@@ -8,3 +8,11 @@ import { z } from 'zod';
 export const utcMicrosecondIsoSchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/);
+
+export function formatUtcMicrosecondIso(date: Date): string {
+  if (Number.isNaN(date.getTime())) {
+    throw new Error('Cannot format invalid Date to UTC microsecond ISO string');
+  }
+  const formatted = date.toISOString().replace(/(\.\d{3})Z$/, '$1000Z');
+  return utcMicrosecondIsoSchema.parse(formatted);
+}

@@ -23,6 +23,10 @@ export const KAFKA_TOPICS = {
   EMAIL_DLQ: 'banking.email.dlq.v1',
   EMAIL_EVENTS: 'banking.email.events.v1',
   PROJECTOR_DLQ: 'banking.projector.dlq.v1',
+  ACCOUNT_COMMANDS: 'banking.account.commands.v1',
+  ACCOUNT_REPLIES: 'banking.account.replies.v1',
+  LEDGER_COMMANDS: 'banking.ledger.commands.v1',
+  LEDGER_REPLIES: 'banking.ledger.replies.v1',
 } as const;
 
 const paymentStatusEnum = z.enum([

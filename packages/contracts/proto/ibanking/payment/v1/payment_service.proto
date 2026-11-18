@@ -1,0 +1,44 @@
+syntax = "proto3";
+
+package ibanking.payment.v1;
+
+service PaymentService {
+  rpc GetPayment (GetPaymentRequest) returns (GetPaymentResponse);
+  rpc GetPaymentTimeline (GetPaymentTimelineRequest) returns (GetPaymentTimelineResponse);
+}
+
+message GetPaymentRequest {
+  string payment_id = 1;
+}
+
+message GetPaymentResponse {
+  string payment_id = 1;
+  string payer_id = 2;
+  string account_id = 3;
+  string obligation_id = 4;
+  string student_id = 5;
+  string amount_vnd = 6;
+  string status = 7;
+  string failure_code = 8;
+  int32 version = 9;
+  string created_at_iso = 10;
+  string completed_at_iso = 11;
+  string terms_version = 12;
+  string recipient_email = 13;
+}
+
+message GetPaymentTimelineRequest {
+  string payment_id = 1;
+}
+
+message TimelineStepItem {
+  string step_name = 1;
+  string status = 2;
+  string executed_at_iso = 3;
+}
+
+message GetPaymentTimelineResponse {
+  string payment_id = 1;
+  string status = 2;
+  repeated TimelineStepItem steps = 3;
+}
