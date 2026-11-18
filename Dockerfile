@@ -1,13 +1,20 @@
-ARG NODE_IMAGE
+ARG NODE_IMAGE=node:22-alpine
 FROM ${NODE_IMAGE} AS tooling
 WORKDIR /workspace
 RUN corepack enable
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY packages/contracts/package.json packages/contracts/package.json
 COPY packages/runtime/package.json packages/runtime/package.json
 COPY apps/banking/package.json apps/banking/package.json
 COPY apps/tuition/package.json apps/tuition/package.json
 COPY apps/student-management/package.json apps/student-management/package.json
+COPY apps/account-service/package.json apps/account-service/package.json
+COPY apps/verification-service/package.json apps/verification-service/package.json
+COPY apps/ledger-service/package.json apps/ledger-service/package.json
+COPY apps/payment-service/package.json apps/payment-service/package.json
+COPY apps/notification-service/package.json apps/notification-service/package.json
+COPY apps/history-projection-service/package.json apps/history-projection-service/package.json
+COPY apps/reconciliation-service/package.json apps/reconciliation-service/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY apps/university-web/package.json apps/university-web/package.json
 RUN pnpm install --frozen-lockfile
@@ -25,14 +32,31 @@ COPY apps/tuition/src apps/tuition/src
 COPY apps/student-management/prisma apps/student-management/prisma
 COPY apps/student-management/tsconfig.json apps/student-management/tsconfig.build.json apps/student-management/
 COPY apps/student-management/src apps/student-management/src
+
+COPY apps/account-service/tsconfig.json apps/account-service/tsconfig.build.json apps/account-service/
+COPY apps/account-service/src apps/account-service/src
+COPY apps/verification-service/tsconfig.json apps/verification-service/tsconfig.build.json apps/verification-service/
+COPY apps/verification-service/src apps/verification-service/src
+COPY apps/ledger-service/tsconfig.json apps/ledger-service/tsconfig.build.json apps/ledger-service/
+COPY apps/ledger-service/src apps/ledger-service/src
+COPY apps/payment-service/tsconfig.json apps/payment-service/tsconfig.build.json apps/payment-service/
+COPY apps/payment-service/src apps/payment-service/src
+COPY apps/notification-service/tsconfig.json apps/notification-service/tsconfig.build.json apps/notification-service/
+COPY apps/notification-service/src apps/notification-service/src
+COPY apps/history-projection-service/tsconfig.json apps/history-projection-service/tsconfig.build.json apps/history-projection-service/
+COPY apps/history-projection-service/src apps/history-projection-service/src
+COPY apps/reconciliation-service/tsconfig.json apps/reconciliation-service/tsconfig.build.json apps/reconciliation-service/
+COPY apps/reconciliation-service/src apps/reconciliation-service/src
+
 RUN pnpm prisma:generate
 RUN pnpm build:services
 RUN echo '{"name":"@ibanking/runtime","main":"./index.js"}' > dist/packages/runtime/package.json && \
     echo '{"name":"@ibanking/contracts","main":"./index.js"}' > dist/packages/contracts/package.json
 
 FROM tooling AS production-dependencies
-RUN CI=true pnpm install --prod --frozen-lockfile --filter ibanking
+RUN CI=true pnpm install --prod --frozen-lockfile
 
+ARG NODE_IMAGE=node:22-alpine
 FROM ${NODE_IMAGE} AS service-runtime
 WORKDIR /workspace
 ENV NODE_ENV=production
@@ -41,6 +65,7 @@ COPY --from=services-build /workspace/node_modules/@prisma/client-banking ./node
 COPY --from=services-build /workspace/node_modules/@prisma/client-tuition ./node_modules/@prisma/client-tuition
 COPY --from=services-build /workspace/node_modules/@prisma/client-student ./node_modules/@prisma/client-student
 COPY --from=services-build /workspace/dist/packages ./dist/packages
+COPY packages/contracts/proto /workspace/packages/contracts/proto
 RUN rm -rf ./node_modules/@ibanking && mkdir -p ./node_modules/@ibanking && \
     ln -s /workspace/dist/packages/runtime ./node_modules/@ibanking/runtime && \
     ln -s /workspace/dist/packages/contracts ./node_modules/@ibanking/contracts
@@ -60,6 +85,40 @@ FROM service-runtime AS student
 COPY --from=services-build /workspace/dist/apps/student-management ./dist/apps/student-management
 COPY apps/student-management/migrations apps/student-management/migrations
 CMD ["node", "dist/apps/student-management/src/main.js"]
+
+FROM service-runtime AS account-service
+COPY --from=services-build /workspace/dist/apps/account-service ./dist/apps/account-service
+COPY apps/account-service/migrations apps/account-service/migrations
+CMD ["node", "dist/apps/account-service/src/main.js"]
+
+FROM service-runtime AS verification-service
+COPY --from=services-build /workspace/dist/apps/verification-service ./dist/apps/verification-service
+COPY apps/verification-service/src/verification/infrastructure/persistence/migrations apps/verification-service/src/verification/infrastructure/persistence/migrations
+CMD ["node", "dist/apps/verification-service/src/main.js"]
+
+FROM service-runtime AS ledger-service
+COPY --from=services-build /workspace/dist/apps/ledger-service ./dist/apps/ledger-service
+COPY apps/ledger-service/src/ledger/infrastructure/persistence/migrations apps/ledger-service/src/ledger/infrastructure/persistence/migrations
+CMD ["node", "dist/apps/ledger-service/src/main.js"]
+
+FROM service-runtime AS payment-service
+COPY --from=services-build /workspace/dist/apps/payment-service ./dist/apps/payment-service
+COPY apps/payment-service/src/payment/infrastructure/persistence/migrations apps/payment-service/src/payment/infrastructure/persistence/migrations
+CMD ["node", "dist/apps/payment-service/src/main.js"]
+
+FROM service-runtime AS notification-service
+COPY --from=services-build /workspace/dist/apps/notification-service ./dist/apps/notification-service
+COPY apps/notification-service/src/notification/infrastructure/persistence/migrations apps/notification-service/src/notification/infrastructure/persistence/migrations
+CMD ["node", "dist/apps/notification-service/src/main.js"]
+
+FROM service-runtime AS history-projection-service
+COPY --from=services-build /workspace/dist/apps/history-projection-service ./dist/apps/history-projection-service
+CMD ["node", "dist/apps/history-projection-service/src/main.js"]
+
+FROM service-runtime AS reconciliation-service
+COPY --from=services-build /workspace/dist/apps/reconciliation-service ./dist/apps/reconciliation-service
+COPY apps/reconciliation-service/migrations apps/reconciliation-service/migrations
+CMD ["node", "dist/apps/reconciliation-service/src/main.js"]
 
 FROM tooling AS web
 COPY tsconfig.base.json ./

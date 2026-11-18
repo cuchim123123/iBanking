@@ -11,6 +11,12 @@ importers:
       '@confluentinc/kafka-javascript':
         specifier: ^1.11.0
         version: 1.11.0
+      '@grpc/grpc-js':
+        specifier: ^1.12.6
+        version: 1.14.7
+      '@grpc/proto-loader':
+        specifier: ^0.7.13
+        version: 0.7.15
       '@ibanking/contracts':
         specifier: workspace:*
         version: link:packages/contracts

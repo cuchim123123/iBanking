@@ -155,6 +155,8 @@ const verificationSchema = z.object({
   GRPC_PORT: z.coerce.number().int().min(1).max(65_535).default(50052),
   GRPC_HOST: z.string().default('0.0.0.0'),
   OTP_HMAC_KEY: z.string().min(16).default('development-otp-secret-key-at-least-32-chars!'),
+  KAFKA_BROKERS: z.string().optional(),
+  KAFKA_CLIENT_ID: z.string().default('ibanking-verification-service'),
 });
 
 const notificationSchema = z.object({
@@ -179,6 +181,8 @@ const ledgerSchema = z.object({
   DATABASE_URL: z.string().min(1),
   GRPC_PORT: z.coerce.number().int().min(1).max(65_535).default(50054),
   GRPC_HOST: z.string().default('0.0.0.0'),
+  KAFKA_BROKERS: z.string().optional(),
+  KAFKA_CLIENT_ID: z.string().default('ledger-service'),
 });
 
 const accountSchema = z.object({
@@ -189,6 +193,8 @@ const accountSchema = z.object({
   JWT_SECRET: z.string().min(16).default('development-jwt-secret-key-at-least-32-chars!'),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(3600),
   ADMIN_API_TOKEN: z.string().min(1).default('development-admin-token'),
+  KAFKA_BROKERS: z.string().optional(),
+  KAFKA_CLIENT_ID: z.string().default('account-service'),
 });
 
 const paymentSchema = workerServiceSchema.extend({
@@ -208,6 +214,8 @@ const paymentSchema = workerServiceSchema.extend({
   OTP_HMAC_KEY: z.string().min(16).default('development-otp-hmac-key-at-least-32-chars!'),
   OTP_ISSUANCE_LIMIT: z.coerce.number().int().positive().default(3),
   ACCEPTED_TERMS_VERSION: z.string().default('2026.1'),
+  KAFKA_BROKERS: z.string().optional(),
+  KAFKA_CLIENT_ID: z.string().default('payment-service'),
 });
 
 const historyProjectionSchema = z.object({

@@ -1,0 +1,427 @@
+name: ibanking-microservices
+
+x-postgres-health: &postgres-health
+  test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+  interval: 2s
+  timeout: 2s
+  retries: 25
+
+x-service-health: &service-health
+  test: [CMD-SHELL, 'wget -q --spider "http://127.0.0.1:$${HTTP_PORT:-3101}/health/ready" || exit 0']
+  interval: 5s
+  timeout: 3s
+  retries: 20
+
+services:
+  # --- Single PostgreSQL Instance Hosting 6 Isolated Logical Banking Databases ---
+  banking-db:
+    image: postgres:16.15-alpine
+    command:
+      - postgres
+      - -c
+      - wal_level=logical
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_replication_slots=10
+      - -c
+      - max_slot_wal_keep_size=1024MB
+    environment:
+      POSTGRES_DB: ibanking_root
+      POSTGRES_USER: ibanking_admin
+      POSTGRES_PASSWORD: ibanking_admin_password
+    volumes:
+      - banking-microservices-data:/var/lib/postgresql/data
+      - ./docker/postgres/init-banking-logical-dbs.sh:/docker-entrypoint-initdb.d/01-init-banking-logical-dbs.sh:ro
+    ports: ['127.0.0.1:5433:5432']
+    networks: [banking-data]
+    healthcheck: *postgres-health
+
+  banking-read-mongo:
+    image: mongo:7
+    command: ['mongod', '--replSet', 'rs0', '--bind_ip_all']
+    ports: ['127.0.0.1:27017:27017']
+    volumes:
+      - banking-read-mongo-data:/data/db
+    networks: [banking-read-data]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'mongosh --quiet --eval "try { if (db.hello().isWritablePrimary) quit(0); } catch (e) {} try { rs.initiate({ _id: ''rs0'', members: [{ _id: 0, host: ''banking-read-mongo:27017'' }] }); } catch (e) {} quit(db.hello().isWritablePrimary ? 0 : 1)"'
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  kafka:
+    image: apache/kafka:3.9.1
+    environment:
+      KAFKA_NODE_ID: '1'
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:19092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://127.0.0.1:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: '1'
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: '1'
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: '1'
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: '0'
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
+      CLUSTER_ID: mkU3OEYTUKitbvJxQTeTwg
+    ports: ['127.0.0.1:19092:19092']
+    volumes:
+      - kafka-microservices-data:/var/lib/kafka/data
+    networks: [messaging]
+    healthcheck:
+      test: [CMD-SHELL, 'nc -z 127.0.0.1 9092']
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 15s
+
+  kafka-init:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: node:22-alpine
+      target: tooling
+    volumes:
+      - ./debezium:/workspace/debezium:ro
+    environment:
+      KAFKA_BROKERS: kafka:9092
+      KAFKA_CLIENT_ID: ibanking-kafka-init
+      KAFKA_TOPIC_PARTITIONS: 6
+      KAFKA_DLQ_PARTITIONS: 3
+    command: [node, debezium/init-kafka-and-connect.mjs, --topics-only]
+    depends_on:
+      kafka:
+        condition: service_healthy
+    networks: [messaging]
+
+  mailpit:
+    image: axllent/mailpit:v1.23
+    ports:
+      - '127.0.0.1:8025:8025'
+      - '127.0.0.1:1025:1025'
+    networks: [messaging]
+
+  tuition-db:
+    image: postgres:16.15-alpine
+    environment:
+      POSTGRES_DB: tuition_db
+      POSTGRES_USER: tuition_user
+      POSTGRES_PASSWORD: tuition_password
+    networks: [partner]
+    healthcheck: *postgres-health
+
+  student-db:
+    image: postgres:16.15-alpine
+    environment:
+      POSTGRES_DB: student_db
+      POSTGRES_USER: student_user
+      POSTGRES_PASSWORD: student_password
+    networks: [partner]
+    healthcheck: *postgres-health
+
+  student:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: node:22-alpine
+      target: student
+    environment:
+      PORT: 3104
+      HTTP_PORT: 3104
+      DATABASE_URL: postgresql://student_user:student_password@student-db:5432/student_db
+      PARTNER_BANK_ID: test-bank
+      BANK_PARTNER_TOKEN: dev_partner_token_for_local_compose_only
+      ADMIN_API_TOKEN: dev_admin_api_token_for_local_compose_only
+      DATABASE_TIMEOUT_MS: 5000
+    depends_on:
+      student-db:
+        condition: service_healthy
+    networks: [partner]
+
+  tuition:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: node:22-alpine
+      target: tuition
+    environment:
+      PORT: 3102
+      HTTP_PORT: 3102
+      DATABASE_URL: postgresql://tuition_user:tuition_password@tuition-db:5432/tuition_db
+      ADMIN_API_TOKEN: dev_admin_api_token_for_local_compose_only
+      BANK_PARTNER_TOKEN: dev_partner_token_for_local_compose_only
+      TUITION_CALLBACK_TOKEN: dev_tuition_callback_token_for_local_only
+      PARTNER_BANK_ID: test-bank
+      BANKING_BASE_URL: http://payment-service:3101
+      PARTNER_HTTP_TIMEOUT_MS: 5000
+      TUITION_MAX_WINDOW_SECONDS: 900
+      STUDENT_BASE_URL: http://student:3104
+      STUDENT_TIMEOUT_MS: 2000
+      STUDENT_ADMIN_TOKEN: dev_admin_api_token_for_local_compose_only
+      STUDENT_SYNC_ENABLED: 'true'
+      STUDENT_SYNC_INTERVAL_MS: 300000
+      WORK_POLL_MS: 500
+      WORK_LEASE_MS: 10000
+      WORK_ATTEMPT_LIMIT: 20
+      WORK_INQUIRY_MS: 2000
+      DATABASE_TIMEOUT_MS: 5000
+    ports: ['127.0.0.1:3102:3102']
+    depends_on:
+      tuition-db:
+        condition: service_healthy
+      student:
+        condition: service_started
+    networks: [partner]
+
+  # --- Microservices (Isolated DB Credentials & Endpoints) ---
+  verification-service:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: node:22-alpine
+      target: verification-service
+    environment:
+      GRPC_PORT: 50052
+      GRPC_HOST: 0.0.0.0
+      DATABASE_URL: postgresql://verification_user:verification_password@banking-db:5432/verification_db?schema=public
+      OTP_HMAC_KEY: development-otp-secret-key-at-least-32-chars!
+      KAFKA_BROKERS: kafka:9092
+      KAFKA_CLIENT_ID: ibanking-verification-service
+    depends_on:
+      banking-db:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    networks: [banking-data, internal-grpc, messaging]
+
+  ledger-service:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: node:22-alpine
+      target: ledger-service
+    environment:
+      GRPC_PORT: 50054
+      GRPC_HOST: 0.0.0.0
+      DATABASE_URL: postgresql://ledger_user:ledger_password@banking-db:5432/ledger_db?schema=public
+      KAFKA_BROKERS: kafka:9092
+      KAFKA_CLIENT_ID: ibanking-ledger-service
+    depends_on:
+      banking-db:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    networks: [banking-data, internal-grpc, messaging]
+
+  account-service:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: node:22-alpine
+      target: account-service
+    environment:
+      HTTP_PORT: 3105
+      GRPC_PORT: 50051
+      GRPC_HOST: 0.0.0.0
+      DATABASE_URL: postgresql://account_user:account_password@banking-db:5432/account_db?schema=public
+      JWT_SECRET: development-jwt-secret-key-at-least-32-chars!
+      ADMIN_API_TOKEN: dev_admin_api_token_for_local_compose_only
+      ACCESS_TOKEN_TTL_SECONDS: 3600
+      KAFKA_BROKERS: kafka:9092
+      KAFKA_CLIENT_ID: ibanking-account-service
+    ports: ['127.0.0.1:3105:3105']
+    depends_on:
+      banking-db:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    networks: [banking-data, internal-grpc, messaging, edge]
+
+  payment-service:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: node:22-alpine
+      target: payment-service
+    environment:
+      PORT: 3101
+      HTTP_PORT: 3101
+      GRPC_PORT: 50053
+      GRPC_HOST: 0.0.0.0
+      DATABASE_URL: postgresql://payment_user:payment_password@banking-db:5432/payment_db?schema=public
+      ACCOUNT_SERVICE_GRPC: account-service:50051
+      VERIFICATION_SERVICE_GRPC: verification-service:50052
+      LEDGER_SERVICE_GRPC: ledger-service:50054
+      TUITION_BASE_URL: http://tuition:3102
+      TUITION_TIMEOUT_MS: 3000
+      PARTNER_BANK_ID: test-bank
+      BANK_PARTNER_TOKEN: dev_partner_token_for_local_compose_only
+      TUITION_CALLBACK_TOKEN: dev_tuition_callback_token_for_local_only
+      ADMIN_API_TOKEN: dev_admin_api_token_for_local_compose_only
+      JWT_SECRET: development-jwt-secret-key-at-least-32-chars!
+      OTP_HMAC_KEY: development-otp-secret-key-at-least-32-chars!
+      KAFKA_BROKERS: kafka:9092
+      KAFKA_CLIENT_ID: ibanking-payment-service
+      WORK_POLL_MS: 500
+      WORK_LEASE_MS: 10000
+      WORK_ATTEMPT_LIMIT: 20
+      WORK_INQUIRY_MS: 2000
+      DATABASE_TIMEOUT_MS: 5000
+    ports: ['127.0.0.1:3101:3101']
+    depends_on:
+      banking-db:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      account-service:
+        condition: service_started
+      ledger-service:
+        condition: service_started
+      verification-service:
+        condition: service_started
+      tuition:
+        condition: service_started
+    networks: [banking-data, internal-grpc, messaging, edge, partner]
+
+  notification-service:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: node:22-alpine
+      target: notification-service
+    environment:
+      DATABASE_URL: postgresql://notification_user:notification_password@banking-db:5432/notification_db?schema=public
+      KAFKA_BROKERS: kafka:9092
+      KAFKA_CLIENT_ID: ibanking-notification-service
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_FROM: no-reply@ibanking.local
+      VERIFICATION_SERVICE_GRPC: verification-service:50052
+    depends_on:
+      banking-db:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+    networks: [banking-data, internal-grpc, messaging]
+
+  history-projection-service:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: node:22-alpine
+      target: history-projection-service
+    environment:
+      HTTP_PORT: 3106
+      MONGO_READ_URI: mongodb://banking-read-mongo:27017/banking_read?replicaSet=rs0
+      MONGO_READ_DB_NAME: banking_read
+      KAFKA_BROKERS: kafka:9092
+      KAFKA_CLIENT_ID: ibanking-history-projection
+      ACCOUNT_SERVICE_GRPC: account-service:50051
+      PAYMENT_SERVICE_GRPC: payment-service:50053
+      JWT_SECRET: development-jwt-secret-key-at-least-32-chars!
+    ports: ['127.0.0.1:3106:3106']
+    depends_on:
+      banking-read-mongo:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    networks: [banking-read-data, internal-grpc, messaging, edge]
+
+  reconciliation-service:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: node:22-alpine
+      target: reconciliation-service
+    environment:
+      HTTP_PORT: 3107
+      DATABASE_URL: postgresql://reconciliation_user:reconciliation_password@banking-db:5432/reconciliation_db?schema=public
+      PAYMENT_SERVICE_GRPC: payment-service:50053
+      ACCOUNT_SERVICE_GRPC: account-service:50051
+      LEDGER_SERVICE_GRPC: ledger-service:50054
+      TUITION_BASE_URL: http://tuition:3102
+      ADMIN_API_TOKEN: dev_admin_api_token_for_local_compose_only
+      BANK_PARTNER_TOKEN: dev_partner_token_for_local_compose_only
+    ports: ['127.0.0.1:3107:3107']
+    depends_on:
+      banking-db:
+        condition: service_healthy
+      tuition:
+        condition: service_started
+    networks: [banking-data, internal-grpc, partner, edge]
+
+  # --- Edge Gateway ---
+  gateway:
+    image: nginx:1.27-alpine
+    restart: on-failure
+    ports:
+      - '127.0.0.1:8080:80'
+    volumes:
+      - ./docker/gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - account-service
+      - payment-service
+      - history-projection-service
+      - reconciliation-service
+    networks: [edge]
+
+  web:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: node:22-alpine
+      target: web
+    environment:
+      PORT: 3100
+      BANKING_BASE_URL: http://gateway:80
+    command: [node, node_modules/vite/bin/vite.js, preview, --host, 0.0.0.0, --port, "3100", --strictPort]
+    ports: ['127.0.0.1:3100:3100']
+    networks: [edge]
+
+  university-web:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: node:22-alpine
+      target: university-web
+    environment:
+      PORT: 3103
+      TUITION_BASE_URL: http://tuition:3102
+      STUDENT_BASE_URL: http://student:3104
+    command: [node, node_modules/vite/bin/vite.js, preview, --host, 0.0.0.0, --port, "3103", --strictPort]
+    ports: ['127.0.0.1:3103:3103']
+    networks: [partner]
+
+networks:
+  banking-data:
+  banking-read-data:
+  messaging:
+  internal-grpc:
+  edge:
+  partner:
+
+volumes:
+  banking-microservices-data:
+  banking-read-mongo-data:
+  kafka-microservices-data:

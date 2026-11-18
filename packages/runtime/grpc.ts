@@ -52,7 +52,7 @@ export function loadGrpcClientConstructor(
   const packageDefinition = protoLoader.loadSync(config.protoPath, {
     keepCase: true,
     longs: String,
-    enums: String,
+    enums: Number,
     defaults: true,
     oneofs: true,
   });

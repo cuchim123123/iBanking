@@ -15,3 +15,4 @@ export * from './admin-auth.guard';
 export * from './kafka';
 export * from './grpc';
 export * from './otp-envelope';
+export * from './outbox-relay';
