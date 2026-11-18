@@ -31,7 +31,7 @@ export class NotificationModule {
         },
         {
           provide: NOTIFICATION_UOW_PORT,
-          useClass: PostgresNotificationUnitOfWork,
+          useFactory: () => new PostgresNotificationUnitOfWork(options.pool),
         },
         {
           provide: MAIL_SENDER_PORT,

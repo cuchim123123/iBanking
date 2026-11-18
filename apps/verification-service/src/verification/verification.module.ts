@@ -28,7 +28,7 @@ export class VerificationModule {
         },
         {
           provide: VERIFICATION_UNIT_OF_WORK_PORT,
-          useClass: PostgresVerificationUnitOfWork,
+          useFactory: () => new PostgresVerificationUnitOfWork(options.pool),
         },
         CreateChallengeHandler,
         VerifyChallengeHandler,

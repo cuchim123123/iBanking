@@ -1,8 +1,25 @@
 import { Injectable, type OnApplicationShutdown } from '@nestjs/common';
 import * as grpc from '@grpc/grpc-js';
-import type { ClaimOtpDeliveryRequest, ClaimOtpDeliveryResponse } from '@ibanking/contracts';
+import {
+  ClaimOtpDeliveryResult,
+  type ClaimOtpDeliveryRequest,
+  type ClaimOtpDeliveryResponse,
+} from '@ibanking/contracts';
 import { createGrpcClient, resolveContractProtoPath } from '@ibanking/runtime';
 import type { VerificationClientPort } from '../../application/ports/verification-client.port';
+
+function normalizeClaimResult(raw: unknown): ClaimOtpDeliveryResult {
+  if (typeof raw === 'number' && raw in ClaimOtpDeliveryResult) {
+    return raw as ClaimOtpDeliveryResult;
+  }
+  if (typeof raw === 'string') {
+    if (raw.includes('SUCCESS')) return ClaimOtpDeliveryResult.SUCCESS;
+    if (raw.includes('NOT_FOUND')) return ClaimOtpDeliveryResult.NOT_FOUND;
+    if (raw.includes('EXPIRED')) return ClaimOtpDeliveryResult.EXPIRED;
+    if (raw.includes('ALREADY_CONSUMED')) return ClaimOtpDeliveryResult.ALREADY_CONSUMED;
+  }
+  return ClaimOtpDeliveryResult.UNSPECIFIED;
+}
 
 export interface VerificationServiceClientInterface extends grpc.Client {
   ClaimOtpDelivery(
@@ -32,7 +49,10 @@ export class GrpcVerificationAdapter implements VerificationClientPort, OnApplic
         if (error) {
           reject(error);
         } else {
-          resolve(response);
+          resolve({
+            ...response,
+            result: normalizeClaimResult(response.result),
+          });
         }
       });
     });

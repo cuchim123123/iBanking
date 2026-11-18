@@ -11,13 +11,29 @@ export async function bootstrapNotificationService() {
   const pool = new Pool({ connectionString: config.DATABASE_URL });
 
   // Run SQL schema migration if present
-  const migrationPath = path.resolve(
-    __dirname,
-    'notification/infrastructure/persistence/migrations/0001_init_notification.sql',
-  );
-  if (fs.existsSync(migrationPath)) {
+  const migrationCandidates = [
+    path.resolve(
+      __dirname,
+      'notification/infrastructure/persistence/migrations/0001_init_notification.sql',
+    ),
+    path.resolve(
+      process.cwd(),
+      'apps/notification-service/src/notification/infrastructure/persistence/migrations/0001_init_notification.sql',
+    ),
+    path.resolve(
+      __dirname,
+      '../../../../apps/notification-service/src/notification/infrastructure/persistence/migrations/0001_init_notification.sql',
+    ),
+  ];
+  const migrationPath = migrationCandidates.find(fs.existsSync);
+  if (migrationPath) {
     const migrationSql = fs.readFileSync(migrationPath, 'utf8');
     await pool.query(migrationSql);
+    console.log(`[NotificationService] Executed migration from ${migrationPath}`);
+  } else {
+    console.warn(
+      '[NotificationService] Warning: 0001_init_notification.sql migration file not found!',
+    );
   }
 
   const app = await NestFactory.createApplicationContext(

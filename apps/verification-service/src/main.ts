@@ -15,6 +15,10 @@ import {
   resolveContractProtoPath,
   loadGrpcClientConstructor,
   startGrpcServer,
+  TransactionalOutboxRelay,
+  createKafkaClient,
+  parseKafkaBrokers,
+  type KafkaProducer,
 } from '@ibanking/runtime';
 import { ClaimOtpDeliveryHandler } from './verification/application/commands/claim-otp-delivery.handler';
 import { CreateChallengeHandler } from './verification/application/commands/create-challenge.handler';
@@ -27,13 +31,29 @@ export async function bootstrapVerificationService() {
   const pool = new Pool({ connectionString: env.DATABASE_URL });
 
   // Run SQL schema migration
-  const migrationPath = path.resolve(
-    __dirname,
-    'verification/infrastructure/persistence/migrations/0001_init_verification.sql',
-  );
-  if (fs.existsSync(migrationPath)) {
+  const migrationCandidates = [
+    path.resolve(
+      __dirname,
+      'verification/infrastructure/persistence/migrations/0001_init_verification.sql',
+    ),
+    path.resolve(
+      process.cwd(),
+      'apps/verification-service/src/verification/infrastructure/persistence/migrations/0001_init_verification.sql',
+    ),
+    path.resolve(
+      __dirname,
+      '../../../../apps/verification-service/src/verification/infrastructure/persistence/migrations/0001_init_verification.sql',
+    ),
+  ];
+  const migrationPath = migrationCandidates.find(fs.existsSync);
+  if (migrationPath) {
     const migrationSql = fs.readFileSync(migrationPath, 'utf8');
     await pool.query(migrationSql);
+    console.log(`[VerificationService] Executed migration from ${migrationPath}`);
+  } else {
+    console.warn(
+      '[VerificationService] Warning: 0001_init_verification.sql migration file not found!',
+    );
   }
 
   const uow = new PostgresVerificationUnitOfWork(pool);
@@ -73,8 +93,36 @@ export async function bootstrapVerificationService() {
   const { boundPort, stop } = await startGrpcServer(server, env.GRPC_PORT, env.GRPC_HOST);
   console.log(`[VerificationService] gRPC server listening on ${env.GRPC_HOST}:${boundPort}`);
 
+  let outboxRelay: TransactionalOutboxRelay | null = null;
+  let producer: KafkaProducer | null = null;
+  if (env.KAFKA_BROKERS) {
+    const brokers = parseKafkaBrokers(env.KAFKA_BROKERS);
+    if (brokers.length > 0) {
+      const kafka = createKafkaClient({
+        clientId: env.KAFKA_CLIENT_ID,
+        brokers,
+      });
+      producer = kafka.producer();
+      await producer.connect();
+      outboxRelay = new TransactionalOutboxRelay({
+        pool,
+        producer,
+        tableName: 'otp_outbox_events',
+        pollIntervalMs: 500,
+      });
+      await outboxRelay.start();
+      console.log('[VerificationService] Transactional outbox relay started.');
+    }
+  }
+
   const shutdown = async () => {
     console.log('[VerificationService] Shutting down gracefully...');
+    if (outboxRelay) {
+      await outboxRelay.stop();
+    }
+    if (producer) {
+      await producer.disconnect();
+    }
     await stop();
     await pool.end();
     process.exit(0);

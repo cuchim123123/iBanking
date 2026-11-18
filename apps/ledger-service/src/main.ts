@@ -19,19 +19,32 @@ import { GetJournalHandler } from './ledger/application/queries/get-journal/get-
 import { PostgresJournalRepository } from './ledger/infrastructure/persistence/postgres-journal.repository';
 import { PostgresLedgerUnitOfWork } from './ledger/infrastructure/persistence/postgres-ledger.unit-of-work';
 import { LedgerGrpcController } from './ledger/presentation/grpc/ledger-grpc.controller';
+import { LedgerCommandConsumer } from './ledger/presentation/messaging/ledger-command.consumer';
+import { LedgerKafkaRunner } from './ledger/infrastructure/messaging/ledger-kafka.runner';
 
 export async function bootstrapLedgerService() {
   const env = loadConfig('ledger');
   const pool = new Pool({ connectionString: env.DATABASE_URL });
 
   // Run SQL schema migration if present
-  const migrationPath = path.resolve(
-    __dirname,
-    'ledger/infrastructure/persistence/migrations/0001_init_ledger.sql',
-  );
-  if (fs.existsSync(migrationPath)) {
+  const migrationCandidates = [
+    path.resolve(__dirname, 'ledger/infrastructure/persistence/migrations/0001_init_ledger.sql'),
+    path.resolve(
+      process.cwd(),
+      'apps/ledger-service/src/ledger/infrastructure/persistence/migrations/0001_init_ledger.sql',
+    ),
+    path.resolve(
+      __dirname,
+      '../../../../apps/ledger-service/src/ledger/infrastructure/persistence/migrations/0001_init_ledger.sql',
+    ),
+  ];
+  const migrationPath = migrationCandidates.find(fs.existsSync);
+  if (migrationPath) {
     const migrationSql = fs.readFileSync(migrationPath, 'utf8');
     await pool.query(migrationSql);
+    console.log(`[LedgerService] Executed migration from ${migrationPath}`);
+  } else {
+    console.warn('[LedgerService] Warning: 0001_init_ledger.sql migration file not found!');
   }
 
   const uow = new PostgresLedgerUnitOfWork(pool);
@@ -62,8 +75,18 @@ export async function bootstrapLedgerService() {
   const { boundPort, stop } = await startGrpcServer(server, env.GRPC_PORT, env.GRPC_HOST);
   console.log(`[LedgerService] gRPC server listening on ${env.GRPC_HOST}:${boundPort}`);
 
+  const commandConsumer = new LedgerCommandConsumer(pool, postCaptureHandler);
+  const kafkaRunner = new LedgerKafkaRunner({
+    pool,
+    brokers: env.KAFKA_BROKERS,
+    clientId: env.KAFKA_CLIENT_ID,
+    consumer: commandConsumer,
+  });
+  await kafkaRunner.start();
+
   const shutdown = async () => {
     console.log('[LedgerService] Shutting down gracefully...');
+    await kafkaRunner.stop();
     await stop();
     await pool.end();
     process.exit(0);

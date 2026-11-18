@@ -27,7 +27,7 @@ export class LedgerModule {
         },
         {
           provide: LEDGER_UOW_PORT,
-          useClass: PostgresLedgerUnitOfWork,
+          useFactory: () => new PostgresLedgerUnitOfWork(options.pool),
         },
         {
           provide: JOURNAL_REPOSITORY_PORT,

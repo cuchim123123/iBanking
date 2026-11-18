@@ -17,11 +17,24 @@ export async function bootstrapReconciliationService() {
   });
 
   // Run SQL migration if exists
-  const migrationPath = path.resolve(__dirname, '../migrations/0001_init_reconciliation.sql');
-  if (fs.existsSync(migrationPath)) {
+  const migrationCandidates = [
+    path.resolve(__dirname, '../migrations/0001_init_reconciliation.sql'),
+    path.resolve(
+      process.cwd(),
+      'apps/reconciliation-service/migrations/0001_init_reconciliation.sql',
+    ),
+    path.resolve(
+      __dirname,
+      '../../../../apps/reconciliation-service/migrations/0001_init_reconciliation.sql',
+    ),
+  ];
+  const migrationPath = migrationCandidates.find(fs.existsSync);
+  if (migrationPath) {
     const migrationSql = fs.readFileSync(migrationPath, 'utf8');
     await pool.query(migrationSql);
-    logger.log('Executed migration 0001_init_reconciliation.sql');
+    logger.log(`Executed migration from ${migrationPath}`);
+  } else {
+    logger.warn('Warning: 0001_init_reconciliation.sql migration file not found!');
   }
 
   const app = await NestFactory.create(ReconciliationModule.register({ pool, config }), {
