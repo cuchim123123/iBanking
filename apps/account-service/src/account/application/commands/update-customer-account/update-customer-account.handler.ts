@@ -1,3 +1,4 @@
+import { formatUtcMicrosecondIso } from '@ibanking/contracts';
 import type { CustomerAccountSummary } from '../create-customer-account/create-customer-account.handler';
 import type {
   AccountOutboxPort,
@@ -65,9 +66,12 @@ export class UpdateCustomerAccountHandler {
           payload: {
             customerId: customer.id,
             accountId: account.id,
+            username: customer.username,
             fullName: customer.fullName,
             phone: customer.phone,
             email: customer.email,
+            postedBalanceVnd: account.postedBalanceVnd.toString(),
+            updatedAt: formatUtcMicrosecondIso(new Date()),
           },
         },
         client,

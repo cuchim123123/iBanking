@@ -1,4 +1,4 @@
-import { uuidv7 } from '@ibanking/contracts';
+import { formatUtcMicrosecondIso, uuidv7 } from '@ibanking/contracts';
 import { Account, Customer, parseNonNegativeInt64 } from '../../../domain';
 import type {
   AccountOutboxPort,
@@ -95,6 +95,7 @@ export class CreateCustomerAccountHandler {
             email: customer.email,
             phone: customer.phone,
             postedBalanceVnd: account.postedBalanceVnd.toString(),
+            updatedAt: formatUtcMicrosecondIso(new Date()),
           },
         },
         client,

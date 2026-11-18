@@ -11,8 +11,10 @@ import {
 import {
   ACCOUNT_OUTBOX_PORT,
   ACCOUNT_UNIT_OF_WORK_PORT,
+  CONSUMER_INBOX_PORT,
   type AccountOutboxPort,
   type AccountUnitOfWorkPort,
+  type ConsumerInboxPort,
 } from '../../application/ports/account.ports';
 import { ReserveFundsHandler } from '../../application/commands/reserve-funds/reserve-funds.handler';
 import { CaptureReservationHandler } from '../../application/commands/capture-reservation/capture-reservation.handler';
@@ -27,6 +29,8 @@ export class AccountCommandConsumer {
     private readonly uow: AccountUnitOfWorkPort,
     @Inject(ACCOUNT_OUTBOX_PORT)
     private readonly outbox: AccountOutboxPort,
+    @Inject(CONSUMER_INBOX_PORT)
+    private readonly inbox: ConsumerInboxPort,
     private readonly reserveHandler: ReserveFundsHandler,
     private readonly captureHandler: CaptureReservationHandler,
     private readonly releaseHandler: ReleaseReservationHandler,
@@ -37,18 +41,16 @@ export class AccountCommandConsumer {
       `Handling saga command ${envelope.commandId} (${envelope.commandType}) for correlation ${envelope.correlationId}`,
     );
 
-    return this.uow.transaction(async (client) => {
-      // 1. Transactional Inbox Deduplication
-      const inboxRes = await client.query<{ event_id: string }>(
-        `INSERT INTO consumer_inbox (consumer_name, event_id, event_type, processed_at)
-         VALUES ($1, $2, $3, clock_timestamp())
-         ON CONFLICT (consumer_name, event_id) DO NOTHING
-         RETURNING event_id`,
-        ['account-command-consumer', envelope.commandId, envelope.commandType],
+    return this.uow.transaction(async (tx) => {
+      // 1. Transactional Inbox Deduplication via dedicated port
+      const isNew = await this.inbox.recordIfNew(
+        'account-command-consumer',
+        envelope.commandId,
+        envelope.commandType,
+        tx,
       );
 
-      const alreadyProcessed = inboxRes.rows.length === 0;
-      if (alreadyProcessed) {
+      if (!isNew) {
         this.logger.log(
           `Command ${envelope.commandId} already processed in consumer_inbox, replaying current state`,
         );
@@ -179,7 +181,7 @@ export class AccountCommandConsumer {
           partitionKey: envelope.correlationId,
           payload: replyEnvelope,
         },
-        client,
+        tx,
       );
 
       return replyEnvelope;

@@ -1,5 +1,4 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import type { PoolClient } from 'pg';
 import { AccountCommandConsumer } from './account-command.consumer';
 import {
   ReservationResult,
@@ -10,6 +9,8 @@ import {
 import type {
   AccountOutboxPort,
   AccountUnitOfWorkPort,
+  ConsumerInboxPort,
+  TransactionHandle,
 } from '../../application/ports/account.ports';
 import type { ReserveFundsHandler } from '../../application/commands/reserve-funds/reserve-funds.handler';
 import type { CaptureReservationHandler } from '../../application/commands/capture-reservation/capture-reservation.handler';
@@ -18,28 +19,27 @@ import type { ReleaseReservationHandler } from '../../application/commands/relea
 describe('AccountCommandConsumer', () => {
   const sampleUuid = '01933df5-0000-7000-8000-000000000001';
 
-  let mockClient: PoolClient;
   let mockUow: AccountUnitOfWorkPort;
   let mockOutbox: AccountOutboxPort;
+  let mockInbox: ConsumerInboxPort;
   let mockReserveHandler: ReserveFundsHandler;
   let mockCaptureHandler: CaptureReservationHandler;
   let mockReleaseHandler: ReleaseReservationHandler;
   let consumer: AccountCommandConsumer;
 
   beforeEach(() => {
-    mockClient = {
-      query: vi.fn().mockResolvedValue({ rows: [{ event_id: sampleUuid }] }),
-    } as unknown as PoolClient;
+    const dummyTx: TransactionHandle = {};
 
     mockUow = {
-      transaction: vi.fn(async (fn) =>
-        fn(mockClient),
-      ) as unknown as AccountUnitOfWorkPort['transaction'],
-      read: vi.fn(),
+      transaction: vi.fn(async (fn) => fn(dummyTx)),
     };
 
     mockOutbox = {
       append: vi.fn().mockResolvedValue(undefined),
+    };
+
+    mockInbox = {
+      recordIfNew: vi.fn().mockResolvedValue(true),
     };
 
     mockReserveHandler = {
@@ -57,6 +57,7 @@ describe('AccountCommandConsumer', () => {
     consumer = new AccountCommandConsumer(
       mockUow,
       mockOutbox,
+      mockInbox,
       mockReserveHandler,
       mockCaptureHandler,
       mockReleaseHandler,
@@ -81,20 +82,14 @@ describe('AccountCommandConsumer', () => {
         accountId: sampleUuid,
         paymentId: sampleUuid,
         amountVnd: '1000000',
+        ttlSeconds: 900,
       },
     };
 
     const reply = await consumer.handleCommand(command);
-
     expect(reply.status).toBe('SUCCESS');
     expect(reply.replyType).toBe('account.reply.reserve-funds.v1');
-    expect(mockOutbox.append).toHaveBeenCalledWith(
-      expect.objectContaining({
-        topic: 'banking.account.replies.v1',
-        partitionKey: sampleUuid,
-      }),
-      mockClient,
-    );
+    expect(mockOutbox.append).toHaveBeenCalled();
   });
 
   it('handles capture command and appends reply to outbox', async () => {

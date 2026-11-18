@@ -16,6 +16,7 @@ import {
   ACCOUNT_REPOSITORY_PORT,
   ACCOUNT_UNIT_OF_WORK_PORT,
   AUTHENTICATION_PORT,
+  CONSUMER_INBOX_PORT,
   CUSTOMER_REPOSITORY_PORT,
   FUND_RESERVATION_REPOSITORY_PORT,
   PASSWORD_HASHER_PORT,
@@ -28,6 +29,7 @@ import { PostgresAccountOperationRepository } from './infrastructure/persistence
 import { PostgresAccountOutboxRepository } from './infrastructure/persistence/postgres-account-outbox.repository';
 import { PostgresAccountRepository } from './infrastructure/persistence/postgres-account.repository';
 import { PostgresAccountUnitOfWork } from './infrastructure/persistence/postgres-account.unit-of-work';
+import { PostgresConsumerInboxRepository } from './infrastructure/persistence/postgres-consumer-inbox.repository';
 import { PostgresCustomerRepository } from './infrastructure/persistence/postgres-customer.repository';
 import { PostgresFundReservationRepository } from './infrastructure/persistence/postgres-fund-reservation.repository';
 import { JwtAuthenticationAdapter } from './infrastructure/security/jwt-authentication.adapter';
@@ -60,7 +62,7 @@ export class AccountModule {
         },
         {
           provide: ACCOUNT_UNIT_OF_WORK_PORT,
-          useClass: PostgresAccountUnitOfWork,
+          useFactory: () => new PostgresAccountUnitOfWork(options.pool),
         },
         {
           provide: ACCOUNT_REPOSITORY_PORT,
@@ -81,6 +83,10 @@ export class AccountModule {
         {
           provide: ACCOUNT_OUTBOX_PORT,
           useClass: PostgresAccountOutboxRepository,
+        },
+        {
+          provide: CONSUMER_INBOX_PORT,
+          useFactory: () => new PostgresConsumerInboxRepository(options.pool),
         },
         {
           provide: PASSWORD_HASHER_PORT,

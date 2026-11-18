@@ -1,4 +1,3 @@
-import type { PoolClient } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import { Customer } from '../../../domain';
 import type {
@@ -12,8 +11,7 @@ import { CreateCustomerAccountHandler } from './create-customer-account.handler'
 
 describe('CreateCustomerAccountHandler', () => {
   const mockUow: AccountUnitOfWorkPort = {
-    transaction: vi.fn(async (work) => work({} as unknown as PoolClient)),
-    read: vi.fn(),
+    transaction: vi.fn(async (work) => work({})),
   };
 
   const existingCustomer = Customer.create({

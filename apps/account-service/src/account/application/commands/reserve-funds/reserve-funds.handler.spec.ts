@@ -1,4 +1,3 @@
-import type { PoolClient } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import { ReservationResult } from '@ibanking/contracts';
 import { Account, FundReservation } from '../../../domain';
@@ -13,8 +12,7 @@ import { ReserveFundsHandler } from './reserve-funds.handler';
 
 describe('ReserveFundsHandler', () => {
   const mockUow: AccountUnitOfWorkPort = {
-    transaction: vi.fn(async (work) => work({} as unknown as PoolClient)),
-    read: vi.fn(),
+    transaction: vi.fn(async (work) => work({})),
   };
 
   const createMockAccounts = (account: Account | null): AccountRepositoryPort => ({

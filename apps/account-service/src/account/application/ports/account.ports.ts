@@ -1,33 +1,38 @@
-import type { PoolClient, QueryResultRow } from 'pg';
 import type { Account, AccountOperation, Customer, FundReservation } from '../../domain';
 
+/**
+ * Opaque transaction handle owned by the infrastructure persistence layer.
+ * Domain and Application layers must never couple to driver-specific implementations (e.g., pg PoolClient).
+ */
+export type TransactionHandle = unknown;
+
 export interface AccountRepositoryPort {
-  findById(id: string, client?: PoolClient): Promise<Account | null>;
-  findByCustomerId(customerId: string, client?: PoolClient): Promise<Account | null>;
-  findByIdForUpdate(id: string, client: PoolClient): Promise<Account | null>;
-  save(account: Account, client: PoolClient): Promise<void>;
-  update(account: Account, client: PoolClient): Promise<void>;
+  findById(id: string, tx?: TransactionHandle): Promise<Account | null>;
+  findByCustomerId(customerId: string, tx?: TransactionHandle): Promise<Account | null>;
+  findByIdForUpdate(id: string, tx: TransactionHandle): Promise<Account | null>;
+  save(account: Account, tx: TransactionHandle): Promise<void>;
+  update(account: Account, tx: TransactionHandle): Promise<void>;
 }
 
 export interface CustomerRepositoryPort {
-  findById(id: string, client?: PoolClient): Promise<Customer | null>;
-  findByUsername(username: string, client?: PoolClient): Promise<Customer | null>;
-  save(customer: Customer, client: PoolClient): Promise<void>;
-  update(customer: Customer, client: PoolClient): Promise<void>;
-  delete(id: string, client: PoolClient): Promise<boolean>;
-  deleteAll(client: PoolClient): Promise<number>;
+  findById(id: string, tx?: TransactionHandle): Promise<Customer | null>;
+  findByUsername(username: string, tx?: TransactionHandle): Promise<Customer | null>;
+  save(customer: Customer, tx: TransactionHandle): Promise<void>;
+  update(customer: Customer, tx: TransactionHandle): Promise<void>;
+  delete(id: string, tx: TransactionHandle): Promise<boolean>;
+  deleteAll(tx: TransactionHandle): Promise<number>;
   listAll(): Promise<Array<{ customer: Customer; account: Account }>>;
 }
 
 export interface FundReservationRepositoryPort {
-  findById(id: string, client?: PoolClient): Promise<FundReservation | null>;
-  findByIdForUpdate(id: string, client: PoolClient): Promise<FundReservation | null>;
-  save(reservation: FundReservation, client: PoolClient): Promise<void>;
-  update(reservation: FundReservation, client: PoolClient): Promise<void>;
+  findById(id: string, tx?: TransactionHandle): Promise<FundReservation | null>;
+  findByIdForUpdate(id: string, tx: TransactionHandle): Promise<FundReservation | null>;
+  save(reservation: FundReservation, tx: TransactionHandle): Promise<void>;
+  update(reservation: FundReservation, tx: TransactionHandle): Promise<void>;
 }
 
 export interface AccountOperationRepositoryPort {
-  record(operation: AccountOperation, client: PoolClient): Promise<void>;
+  record(operation: AccountOperation, tx: TransactionHandle): Promise<void>;
 }
 
 export interface AccountOutboxPort {
@@ -40,13 +45,21 @@ export interface AccountOutboxPort {
       partitionKey: string;
       payload: unknown;
     },
-    client: PoolClient,
+    tx: TransactionHandle,
   ): Promise<void>;
 }
 
+export interface ConsumerInboxPort {
+  recordIfNew(
+    consumerName: string,
+    eventId: string,
+    eventType: string,
+    tx?: TransactionHandle,
+  ): Promise<boolean>;
+}
+
 export interface AccountUnitOfWorkPort {
-  transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T>;
-  read<T extends QueryResultRow>(query: string, params?: unknown[]): Promise<T[]>;
+  transaction<T>(work: (tx?: TransactionHandle) => Promise<T>): Promise<T>;
 }
 
 export interface AccessToken {
@@ -71,5 +84,6 @@ export const FUND_RESERVATION_REPOSITORY_PORT = Symbol('FUND_RESERVATION_REPOSIT
 export const ACCOUNT_OPERATION_REPOSITORY_PORT = Symbol('ACCOUNT_OPERATION_REPOSITORY_PORT');
 export const ACCOUNT_OUTBOX_PORT = Symbol('ACCOUNT_OUTBOX_PORT');
 export const ACCOUNT_UNIT_OF_WORK_PORT = Symbol('ACCOUNT_UNIT_OF_WORK_PORT');
+export const CONSUMER_INBOX_PORT = Symbol('CONSUMER_INBOX_PORT');
 export const AUTHENTICATION_PORT = Symbol('AUTHENTICATION_PORT');
 export const PASSWORD_HASHER_PORT = Symbol('PASSWORD_HASHER_PORT');

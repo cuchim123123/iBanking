@@ -23,19 +23,30 @@ import {
 } from '@ibanking/runtime';
 import { AccountModule } from './account/account.module';
 import { AccountGrpcController } from './account/presentation/grpc/account-grpc.controller';
+import { AccountCommandConsumer } from './account/presentation/messaging/account-command.consumer';
+import { AccountKafkaRunner } from './account/infrastructure/messaging/account-kafka.runner';
 
 export async function bootstrapAccountService() {
   const env = loadConfig('account');
   const pool = new Pool({ connectionString: env.DATABASE_URL });
 
   // Run SQL schema migration if present
-  const migrationPath = path.resolve(
-    __dirname,
-    'account/infrastructure/persistence/migrations/0001_init_account.sql',
-  );
-  if (fs.existsSync(migrationPath)) {
+  const migrationCandidates = [
+    path.resolve(__dirname, 'account/infrastructure/persistence/migrations/0001_init_account.sql'),
+    path.resolve(process.cwd(), 'apps/account-service/migrations/0001_init_account.sql'),
+    path.resolve(
+      process.cwd(),
+      'apps/account-service/src/account/infrastructure/persistence/migrations/0001_init_account.sql',
+    ),
+    path.resolve(__dirname, '../../../../apps/account-service/migrations/0001_init_account.sql'),
+  ];
+  const migrationPath = migrationCandidates.find(fs.existsSync);
+  if (migrationPath) {
     const migrationSql = fs.readFileSync(migrationPath, 'utf8');
     await pool.query(migrationSql);
+    console.log(`[AccountService] Executed migration from ${migrationPath}`);
+  } else {
+    console.warn('[AccountService] Warning: 0001_init_account.sql migration file not found!');
   }
 
   // 1. Scaffolding NestJS HTTP Application
@@ -86,8 +97,18 @@ export async function bootstrapAccountService() {
   await app.listen(env.HTTP_PORT);
   console.log(`[AccountService] HTTP server listening on port ${env.HTTP_PORT}`);
 
+  const commandConsumer = app.get(AccountCommandConsumer);
+  const kafkaRunner = new AccountKafkaRunner({
+    pool,
+    brokers: env.KAFKA_BROKERS,
+    clientId: env.KAFKA_CLIENT_ID,
+    consumer: commandConsumer,
+  });
+  await kafkaRunner.start();
+
   const stop = async () => {
     console.log('[AccountService] Shutting down gracefully...');
+    await kafkaRunner.stop();
     await stopGrpc();
     await app.close();
     await pool.end();
