@@ -1,21 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { PoolClient } from 'pg';
 import { Payment, PaymentSaga } from '../../../domain';
 import type {
   PaymentRepositoryPort,
   PaymentSagaRepositoryPort,
   PaymentUnitOfWorkPort,
+  TransactionHandle,
+  UniversityInboxPort,
 } from '../../ports/payment.ports';
 import type { PaymentSagaOrchestrator } from '../../saga/payment-saga.orchestrator';
 import { ReceiveUniversityOutcomeCommand } from './receive-university-outcome.command';
 import { ReceiveUniversityOutcomeHandler } from './receive-university-outcome.handler';
 
 describe('ReceiveUniversityOutcomeHandler', () => {
-  const dummyClient = {} as unknown as PoolClient;
+  const dummyTx: TransactionHandle = {};
 
   const mockUow: PaymentUnitOfWorkPort = {
-    transaction: vi.fn(async (work) => work(dummyClient)),
-    read: vi.fn(async () => []),
+    transaction: vi.fn(async (work) => work(dummyTx)),
   };
 
   const createDummyPayment = () => {
@@ -49,6 +49,7 @@ describe('ReceiveUniversityOutcomeHandler', () => {
     findByIdForUpdate: vi.fn(async () => null),
     save: vi.fn(async () => {}),
     update: vi.fn(async () => {}),
+    countRecentIssuances: vi.fn(async () => 0),
   };
 
   const mockSagaRepo: PaymentSagaRepositoryPort = {
@@ -56,6 +57,10 @@ describe('ReceiveUniversityOutcomeHandler', () => {
     save: vi.fn(async () => {}),
     update: vi.fn(async () => {}),
     claimNextRunnable: vi.fn(async () => null),
+  };
+
+  const mockUniversityInbox: UniversityInboxPort = {
+    recordIfNew: vi.fn(async () => true),
   };
 
   const mockOrchestrator = {
@@ -67,16 +72,13 @@ describe('ReceiveUniversityOutcomeHandler', () => {
       mockPaymentRepo,
       mockSagaRepo,
       mockUow,
+      mockUniversityInbox,
       mockOrchestrator,
       'test-bank',
     );
 
   it('advances saga to CAPTURE_ACCOUNT on ACCEPTED outcome', async () => {
     const handler = makeHandler();
-    // mock university_inbox insertion
-    (dummyClient as { query?: unknown }).query = vi.fn(async () => ({
-      rows: [{ event_id: 'evt-1' }],
-    }));
 
     const success = await handler.execute(
       new ReceiveUniversityOutcomeCommand({
@@ -93,15 +95,13 @@ describe('ReceiveUniversityOutcomeHandler', () => {
     );
 
     expect(success).toBe(true);
+    expect(mockUniversityInbox.recordIfNew).toHaveBeenCalled();
     expect(mockSagaRepo.update).toHaveBeenCalled();
     expect(mockOrchestrator.executeStep).toHaveBeenCalled();
   });
 
   it('advances saga to COMPENSATING on REJECTED outcome', async () => {
     const handler = makeHandler();
-    (dummyClient as { query?: unknown }).query = vi.fn(async () => ({
-      rows: [{ event_id: 'evt-2' }],
-    }));
 
     const success = await handler.execute(
       new ReceiveUniversityOutcomeCommand({

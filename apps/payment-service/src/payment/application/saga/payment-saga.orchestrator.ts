@@ -20,7 +20,12 @@ import {
   type UniversityClientPort,
 } from '../ports/payment.ports';
 import type { PaymentSaga } from '../../domain';
-import { CaptureResult, KAFKA_TOPICS, ReservationResult } from '@ibanking/contracts';
+import {
+  CaptureResult,
+  formatUtcMicrosecondIso,
+  KAFKA_TOPICS,
+  ReservationResult,
+} from '@ibanking/contracts';
 
 @Injectable()
 export class PaymentSagaOrchestrator {
@@ -50,6 +55,9 @@ export class PaymentSagaOrchestrator {
   async executeStep(sagaId: string): Promise<boolean> {
     const saga = await this.sagaRepository.findById(sagaId);
     if (!saga || (saga.status !== 'RUNNING' && saga.status !== 'COMPENSATING')) {
+      return false;
+    }
+    if (saga.leaseUntil && saga.leaseUntil.getTime() > Date.now()) {
       return false;
     }
     return this.executeStepWithSaga(saga);
@@ -84,10 +92,12 @@ export class PaymentSagaOrchestrator {
         `Error executing saga ${saga.id} step ${saga.currentStep}: ${(err as Error).message}`,
         (err as Error).stack,
       );
-      await this.uow.transaction(async (client) => {
-        saga.scheduleRetry(3000);
-        await this.sagaRepository.update(saga, client);
-      });
+      if (!(err as Error).message.includes('Stale worker')) {
+        await this.uow.transaction(async (client) => {
+          saga.scheduleRetry(3000);
+          await this.sagaRepository.update(saga, client);
+        });
+      }
       return false;
     }
   }
@@ -124,7 +134,16 @@ export class PaymentSagaOrchestrator {
             eventType: 'banking.payment.failed.v1',
             topic: KAFKA_TOPICS.PAYMENT_EVENTS,
             partitionKey: payment.payerId,
-            payload: { paymentId: payment.id, payerId: payment.payerId, failureCode: reason },
+            payload: {
+              paymentId: payment.id,
+              payerId: payment.payerId,
+              obligationId: payment.obligationId,
+              amountVnd: payment.amountVnd.toString(),
+              status: 'FAILED',
+              failureCode: reason,
+              releasedHold: false,
+              completedAt: formatUtcMicrosecondIso(new Date()),
+            },
           },
           client,
         );
@@ -230,7 +249,16 @@ export class PaymentSagaOrchestrator {
             eventType: 'banking.payment.failed.v1',
             topic: KAFKA_TOPICS.PAYMENT_EVENTS,
             partitionKey: payment.payerId,
-            payload: { paymentId: payment.id, payerId: payment.payerId, failureCode: reason },
+            payload: {
+              paymentId: payment.id,
+              payerId: payment.payerId,
+              obligationId: payment.obligationId,
+              amountVnd: payment.amountVnd.toString(),
+              status: 'FAILED',
+              failureCode: reason,
+              releasedHold: false,
+              completedAt: formatUtcMicrosecondIso(new Date()),
+            },
           },
           client,
         );
@@ -267,7 +295,8 @@ export class PaymentSagaOrchestrator {
             payerId: payment.payerId,
             obligationId: payment.obligationId,
             amountVnd: payment.amountVnd.toString(),
-            acceptUntil: deadline.toISOString(),
+            status: 'AWAITING_UNIVERSITY',
+            acceptUntil: formatUtcMicrosecondIso(deadline),
           },
         },
         client,
@@ -467,6 +496,12 @@ export class PaymentSagaOrchestrator {
       saga.complete();
       await this.sagaRepository.update(saga, client);
 
+      const journalId =
+        (saga.payload.ledger as { journal_id?: string; journalId?: string })?.journal_id ||
+        (saga.payload.ledger as { journal_id?: string; journalId?: string })?.journalId ||
+        (saga.payload.journalId as string) ||
+        payment.id;
+
       await this.outbox.append(
         {
           aggregateType: 'Payment',
@@ -479,9 +514,13 @@ export class PaymentSagaOrchestrator {
           payload: {
             paymentId: payment.id,
             payerId: payment.payerId,
+            accountId: payment.accountId,
             obligationId: payment.obligationId,
+            ...(payment.studentId ? { mssv: payment.studentId } : {}),
             amountVnd: payment.amountVnd.toString(),
-            status: 'SUCCEEDED',
+            recipientEmail: payment.recipientEmail,
+            journalId,
+            completedAt: formatUtcMicrosecondIso(new Date()),
           },
         },
         client,
@@ -502,7 +541,7 @@ export class PaymentSagaOrchestrator {
             payerId: payment.payerId,
             recipientEmail: payment.recipientEmail,
             amountVnd: payment.amountVnd.toString(),
-            completedAt: new Date().toISOString(),
+            completedAt: formatUtcMicrosecondIso(new Date()),
           },
         },
         client,
@@ -545,7 +584,7 @@ export class PaymentSagaOrchestrator {
           aggregateVersion: payment.version,
           payerId: payment.payerId,
           eventType: 'banking.payment.failed.v1',
-          topic: 'banking.payment.failed.v1',
+          topic: KAFKA_TOPICS.PAYMENT_EVENTS,
           partitionKey: payment.payerId,
           payload: {
             paymentId: payment.id,
@@ -554,6 +593,8 @@ export class PaymentSagaOrchestrator {
             amountVnd: payment.amountVnd.toString(),
             status: 'FAILED',
             failureCode: reason,
+            releasedHold: true,
+            completedAt: formatUtcMicrosecondIso(new Date()),
           },
         },
         client,

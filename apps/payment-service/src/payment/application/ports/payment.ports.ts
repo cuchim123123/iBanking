@@ -1,4 +1,3 @@
-import type { PoolClient, QueryResultRow } from 'pg';
 import type {
   CaptureReservationRequest,
   CaptureReservationResponse,
@@ -18,27 +17,38 @@ import type {
 } from '@ibanking/contracts';
 import type { PayableTuition, Payment, PaymentSaga } from '../../domain';
 
+/**
+ * Opaque transaction handle owned by the infrastructure persistence layer.
+ * Domain and Application layers must never couple to driver-specific implementations (e.g., pg PoolClient).
+ */
+export type TransactionHandle = unknown;
+
 export interface PaymentRepositoryPort {
-  findById(id: string, client?: PoolClient): Promise<Payment | null>;
-  findByIdForUpdate(id: string, client: PoolClient): Promise<Payment | null>;
-  save(payment: Payment, client: PoolClient): Promise<void>;
-  update(payment: Payment, client: PoolClient): Promise<void>;
+  findById(id: string, tx?: TransactionHandle): Promise<Payment | null>;
+  findByIdForUpdate(id: string, tx: TransactionHandle): Promise<Payment | null>;
+  save(payment: Payment, tx: TransactionHandle): Promise<void>;
+  update(payment: Payment, tx: TransactionHandle): Promise<void>;
+  countRecentIssuances(
+    payerId: string,
+    windowSeconds: number,
+    tx?: TransactionHandle,
+  ): Promise<number>;
 }
 
 export interface ObligationGuardRepositoryPort {
-  claim(obligationId: string, paymentId: string, client: PoolClient): Promise<boolean>;
-  release(paymentId: string, client: PoolClient): Promise<void>;
-  findByObligationId(obligationId: string, client?: PoolClient): Promise<string | null>;
+  claim(obligationId: string, paymentId: string, tx: TransactionHandle): Promise<boolean>;
+  release(paymentId: string, tx: TransactionHandle): Promise<void>;
+  findByObligationId(obligationId: string, tx?: TransactionHandle): Promise<string | null>;
 }
 
 export interface PaymentSagaRepositoryPort {
-  findById(id: string, client?: PoolClient): Promise<PaymentSaga | null>;
-  save(saga: PaymentSaga, client: PoolClient): Promise<void>;
-  update(saga: PaymentSaga, client: PoolClient): Promise<void>;
+  findById(id: string, tx?: TransactionHandle): Promise<PaymentSaga | null>;
+  save(saga: PaymentSaga, tx: TransactionHandle): Promise<void>;
+  update(saga: PaymentSaga, tx: TransactionHandle): Promise<void>;
   claimNextRunnable(
     claimToken: string,
     leaseDurationMs: number,
-    client: PoolClient,
+    tx: TransactionHandle,
   ): Promise<PaymentSaga | null>;
 }
 
@@ -56,13 +66,12 @@ export interface PaymentOutboxPort {
       causationId?: string;
       payload: unknown;
     },
-    client: PoolClient,
+    tx: TransactionHandle,
   ): Promise<void>;
 }
 
 export interface PaymentUnitOfWorkPort {
-  transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T>;
-  read<T extends QueryResultRow>(query: string, params?: unknown[]): Promise<T[]>;
+  transaction<T>(work: (tx: TransactionHandle) => Promise<T>): Promise<T>;
 }
 
 export interface PaymentOperationsRepositoryPort {
@@ -70,7 +79,7 @@ export interface PaymentOperationsRepositoryPort {
     payerId: string,
     operation: string,
     key: string,
-    client?: PoolClient,
+    tx?: TransactionHandle,
   ): Promise<{ fingerprint: Buffer; response: unknown } | null>;
   saveOperation(
     payerId: string,
@@ -78,8 +87,40 @@ export interface PaymentOperationsRepositoryPort {
     key: string,
     fingerprint: Buffer,
     response: unknown,
-    client: PoolClient,
+    tx: TransactionHandle,
   ): Promise<void>;
+}
+
+export interface ConsumerInboxPort {
+  recordIfNew(
+    consumerName: string,
+    eventId: string,
+    eventType: string,
+    tx?: TransactionHandle,
+  ): Promise<boolean>;
+}
+
+export interface UniversityInboxPort {
+  recordIfNew(
+    eventId: string,
+    paymentId: string,
+    evidence: unknown,
+    tx?: TransactionHandle,
+  ): Promise<boolean>;
+}
+
+export interface PaymentStatusView {
+  paymentId: string;
+  invoiceId: string;
+  amountVnd: string;
+  status: string;
+  createdAt: string;
+  completedAt?: string | null;
+  failureCode?: string | null;
+}
+
+export interface PaymentStatusReadPort {
+  findStatus(payerId: string, paymentId: string): Promise<PaymentStatusView | null>;
 }
 
 export interface AccountClientPort {
@@ -101,6 +142,13 @@ export interface LedgerClientPort {
 }
 
 export interface UniversityClientPort {
+  lookupStudentTuition?(
+    studentId: string,
+  ): Promise<
+    | { kind: 'found'; tuition: unknown }
+    | { kind: 'missing'; code: string }
+    | { kind: 'unavailable' }
+  >;
   lookupObligation(
     obligationId: string,
   ): Promise<
@@ -128,6 +176,9 @@ export const PAYMENT_SAGA_REPOSITORY_PORT = Symbol('PAYMENT_SAGA_REPOSITORY_PORT
 export const PAYMENT_OUTBOX_PORT = Symbol('PAYMENT_OUTBOX_PORT');
 export const PAYMENT_OPERATIONS_PORT = Symbol('PAYMENT_OPERATIONS_PORT');
 export const PAYMENT_UNIT_OF_WORK_PORT = Symbol('PAYMENT_UNIT_OF_WORK_PORT');
+export const CONSUMER_INBOX_PORT = Symbol('CONSUMER_INBOX_PORT');
+export const UNIVERSITY_INBOX_PORT = Symbol('UNIVERSITY_INBOX_PORT');
+export const PAYMENT_STATUS_READ_PORT = Symbol('PAYMENT_STATUS_READ_PORT');
 export const ACCOUNT_CLIENT_PORT = Symbol('ACCOUNT_CLIENT_PORT');
 export const VERIFICATION_CLIENT_PORT = Symbol('VERIFICATION_CLIENT_PORT');
 export const LEDGER_CLIENT_PORT = Symbol('LEDGER_CLIENT_PORT');

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import type { PoolClient } from 'pg';
 import { PaymentSagaReplyConsumer } from './payment-saga-reply.consumer';
 import { Payment, PaymentSaga } from '../../domain';
 import type { SagaReplyEnvelope } from '@ibanking/contracts';
 import type {
+  ConsumerInboxPort,
   ObligationGuardRepositoryPort,
   PaymentOutboxPort,
   PaymentRepositoryPort,
@@ -15,12 +15,13 @@ import type { SagaCommandDispatcher } from '../../application/saga/saga-command.
 describe('PaymentSagaReplyConsumer', () => {
   const sampleUuid = '01933df5-0000-7000-8000-000000000001';
 
-  let mockClient: PoolClient;
+  const mockTx = { isTx: true };
   let mockUow: PaymentUnitOfWorkPort;
   let mockPaymentRepo: PaymentRepositoryPort;
   let mockSagaRepo: PaymentSagaRepositoryPort;
   let mockGuardRepo: ObligationGuardRepositoryPort;
   let mockOutbox: PaymentOutboxPort;
+  let mockInbox: ConsumerInboxPort;
   let mockDispatcher: SagaCommandDispatcher;
   let consumer: PaymentSagaReplyConsumer;
 
@@ -44,21 +45,15 @@ describe('PaymentSagaReplyConsumer', () => {
   };
 
   beforeEach(() => {
-    mockClient = {
-      query: vi.fn().mockResolvedValue({ rows: [{ event_id: sampleUuid }] }),
-    } as unknown as PoolClient;
-
     mockUow = {
-      transaction: vi.fn(async (fn) =>
-        fn(mockClient),
-      ) as unknown as PaymentUnitOfWorkPort['transaction'],
-      read: vi.fn(),
+      transaction: vi.fn(async (fn) => fn(mockTx)),
     };
     mockPaymentRepo = {
       findById: vi.fn(),
       findByIdForUpdate: vi.fn(),
       save: vi.fn(),
       update: vi.fn(),
+      countRecentIssuances: vi.fn().mockResolvedValue(0),
     };
     mockSagaRepo = {
       findById: vi.fn(),
@@ -74,6 +69,9 @@ describe('PaymentSagaReplyConsumer', () => {
     mockOutbox = {
       append: vi.fn().mockResolvedValue(undefined),
     };
+    mockInbox = {
+      recordIfNew: vi.fn().mockResolvedValue(true),
+    };
     mockDispatcher = {
       dispatchReserveFunds: vi.fn(),
       dispatchCaptureFunds: vi.fn(),
@@ -87,6 +85,7 @@ describe('PaymentSagaReplyConsumer', () => {
       mockGuardRepo,
       mockOutbox,
       mockUow,
+      mockInbox,
       mockDispatcher,
       'test-bank',
       900,
@@ -117,11 +116,11 @@ describe('PaymentSagaReplyConsumer', () => {
     expect(handled).toBe(true);
     expect(saga.currentStep).toBe('DISPATCH_UNIVERSITY');
     expect(payment.status).toBe('AWAITING_UNIVERSITY');
-    expect(mockPaymentRepo.update).toHaveBeenCalledWith(payment, mockClient);
-    expect(mockSagaRepo.update).toHaveBeenCalledWith(saga, mockClient);
+    expect(mockPaymentRepo.update).toHaveBeenCalledWith(payment, mockTx);
+    expect(mockSagaRepo.update).toHaveBeenCalledWith(saga, mockTx);
     expect(mockOutbox.append).toHaveBeenCalledWith(
       expect.objectContaining({ eventType: 'banking.payment.hold-placed.v1' }),
-      mockClient,
+      mockTx,
     );
   });
 
@@ -150,10 +149,10 @@ describe('PaymentSagaReplyConsumer', () => {
     expect(handled).toBe(true);
     expect(saga.status).toBe('FAILED');
     expect(payment.status).toBe('FAILED');
-    expect(mockGuardRepo.release).toHaveBeenCalledWith(payment.id, mockClient);
+    expect(mockGuardRepo.release).toHaveBeenCalledWith(payment.id, mockTx);
     expect(mockOutbox.append).toHaveBeenCalledWith(
       expect.objectContaining({ eventType: 'banking.payment.failed.v1' }),
-      mockClient,
+      mockTx,
     );
   });
 
@@ -184,7 +183,7 @@ describe('PaymentSagaReplyConsumer', () => {
 
     expect(handled).toBe(true);
     expect(saga.currentStep).toBe('POST_LEDGER');
-    expect(mockDispatcher.dispatchPostJournal).toHaveBeenCalledWith(payment, saga, mockClient);
+    expect(mockDispatcher.dispatchPostJournal).toHaveBeenCalledWith(payment, saga, mockTx);
   });
 
   it('handles ledger SUCCESS reply: finalizes payment to SUCCEEDED and completes saga', async () => {
@@ -211,14 +210,14 @@ describe('PaymentSagaReplyConsumer', () => {
     expect(handled).toBe(true);
     expect(payment.status).toBe('SUCCEEDED');
     expect(saga.status).toBe('COMPLETED');
-    expect(mockGuardRepo.release).toHaveBeenCalledWith(payment.id, mockClient);
+    expect(mockGuardRepo.release).toHaveBeenCalledWith(payment.id, mockTx);
     expect(mockOutbox.append).toHaveBeenCalledWith(
       expect.objectContaining({ eventType: 'banking.payment.captured.v1' }),
-      mockClient,
+      mockTx,
     );
     expect(mockOutbox.append).toHaveBeenCalledWith(
       expect.objectContaining({ eventType: 'banking.email.receipt-requested.v1' }),
-      mockClient,
+      mockTx,
     );
   });
 
@@ -251,6 +250,6 @@ describe('PaymentSagaReplyConsumer', () => {
     expect(handled).toBe(true);
     expect(payment.status).toBe('FAILED');
     expect(saga.status).toBe('FAILED');
-    expect(mockGuardRepo.release).toHaveBeenCalledWith(payment.id, mockClient);
+    expect(mockGuardRepo.release).toHaveBeenCalledWith(payment.id, mockTx);
   });
 });

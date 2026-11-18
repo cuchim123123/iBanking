@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { createHmac } from 'node:crypto';
-import { KAFKA_TOPICS, VerifyChallengeResult } from '@ibanking/contracts';
+import { formatUtcMicrosecondIso, KAFKA_TOPICS, VerifyChallengeResult } from '@ibanking/contracts';
 import {
   PAYMENT_OPERATIONS_PORT,
   PAYMENT_OUTBOX_PORT,
@@ -110,7 +110,12 @@ export class VerifyOtpHandler {
             eventType: 'banking.payment.otp-verified.v1',
             topic: KAFKA_TOPICS.PAYMENT_EVENTS,
             partitionKey: payment.payerId,
-            payload: { paymentId, payerId: input.payerId, status: 'PROCESSING' },
+            payload: {
+              paymentId,
+              payerId: input.payerId,
+              status: 'PROCESSING',
+              verifiedAt: formatUtcMicrosecondIso(new Date()),
+            },
           },
           client,
         );

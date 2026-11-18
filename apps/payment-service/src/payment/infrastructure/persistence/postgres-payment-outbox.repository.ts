@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import { uuidv7 } from '@ibanking/contracts';
+import { formatUtcMicrosecondIso, uuidv7 } from '@ibanking/contracts';
 import type { PaymentOutboxPort } from '../../application/ports/payment.ports';
 
 export class PostgresPaymentOutboxRepository implements PaymentOutboxPort {
@@ -19,6 +19,32 @@ export class PostgresPaymentOutboxRepository implements PaymentOutboxPort {
     client: PoolClient,
   ): Promise<void> {
     const id = uuidv7();
+    const now = new Date();
+    let finalPayload: unknown = event.payload;
+
+    if (
+      event.eventType.startsWith('banking.') &&
+      !(
+        typeof event.payload === 'object' &&
+        event.payload !== null &&
+        'schemaVersion' in event.payload
+      )
+    ) {
+      finalPayload = {
+        eventId: id,
+        schemaVersion: 1,
+        eventType: event.eventType,
+        aggregateType: event.aggregateType,
+        aggregateId: event.aggregateId,
+        aggregateVersion: event.aggregateVersion ?? 1,
+        payerId: event.payerId,
+        payerSeq: String(event.aggregateVersion ?? 1),
+        occurredAtUs: formatUtcMicrosecondIso(now),
+        payload: event.payload,
+        ...(event.correlationId ? { correlationId: event.correlationId } : {}),
+      };
+    }
+
     await client.query(
       `INSERT INTO payment_outbox_events (
          id, aggregate_type, aggregate_id, aggregate_version,
@@ -37,7 +63,7 @@ export class PostgresPaymentOutboxRepository implements PaymentOutboxPort {
         event.partitionKey,
         event.correlationId ?? null,
         event.causationId ?? null,
-        JSON.stringify(event.payload),
+        JSON.stringify(finalPayload),
       ],
     );
   }

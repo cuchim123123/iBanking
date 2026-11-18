@@ -45,13 +45,13 @@ describe('UniversityDispatchRunner', () => {
       transaction: vi.fn(async (fn) =>
         fn(mockClient),
       ) as unknown as PaymentUnitOfWorkPort['transaction'],
-      read: vi.fn(),
     };
     mockPaymentRepo = {
       findById: vi.fn(),
       findByIdForUpdate: vi.fn(),
       save: vi.fn(),
       update: vi.fn(),
+      countRecentIssuances: vi.fn().mockResolvedValue(0),
     };
     mockSagaRepo = {
       findById: vi.fn(),

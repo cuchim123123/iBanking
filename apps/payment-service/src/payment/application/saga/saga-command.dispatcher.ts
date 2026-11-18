@@ -1,5 +1,4 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import type { PoolClient } from 'pg';
 import {
   SAGA_COMMAND_TOPICS,
   uuidv7,
@@ -9,7 +8,11 @@ import {
   type ReserveFundsCommandPayload,
   type SagaCommandEnvelope,
 } from '@ibanking/contracts';
-import { PAYMENT_OUTBOX_PORT, type PaymentOutboxPort } from '../ports/payment.ports';
+import {
+  PAYMENT_OUTBOX_PORT,
+  type PaymentOutboxPort,
+  type TransactionHandle,
+} from '../ports/payment.ports';
 import type { Payment, PaymentSaga } from '../../domain';
 
 @Injectable()
@@ -24,7 +27,7 @@ export class SagaCommandDispatcher {
   async dispatchReserveFunds(
     payment: Payment,
     saga: PaymentSaga,
-    client: PoolClient,
+    tx: TransactionHandle,
     ttlSeconds: number = 900,
   ): Promise<string> {
     const commandId = uuidv7();
@@ -53,11 +56,11 @@ export class SagaCommandDispatcher {
         payerId: payment.payerId,
         eventType: envelope.commandType,
         topic: SAGA_COMMAND_TOPICS.ACCOUNT_COMMANDS,
-        partitionKey: payment.accountId, // Kafka partition key: accountId for account total ordering
+        partitionKey: payment.accountId,
         correlationId: payment.id,
         payload: envelope,
       },
-      client,
+      tx,
     );
 
     this.logger.debug(
@@ -69,7 +72,7 @@ export class SagaCommandDispatcher {
   async dispatchCaptureFunds(
     payment: Payment,
     saga: PaymentSaga,
-    client: PoolClient,
+    tx: TransactionHandle,
   ): Promise<string> {
     const commandId = uuidv7();
     const payload: CaptureFundsCommandPayload = {
@@ -100,7 +103,7 @@ export class SagaCommandDispatcher {
         correlationId: payment.id,
         payload: envelope,
       },
-      client,
+      tx,
     );
 
     this.logger.debug(
@@ -113,7 +116,7 @@ export class SagaCommandDispatcher {
     payment: Payment,
     saga: PaymentSaga,
     reason: string,
-    client: PoolClient,
+    tx: TransactionHandle,
   ): Promise<string> {
     const commandId = uuidv7();
     const payload: ReleaseFundsCommandPayload = {
@@ -143,7 +146,7 @@ export class SagaCommandDispatcher {
         correlationId: payment.id,
         payload: envelope,
       },
-      client,
+      tx,
     );
 
     this.logger.debug(
@@ -155,7 +158,7 @@ export class SagaCommandDispatcher {
   async dispatchPostJournal(
     payment: Payment,
     saga: PaymentSaga,
-    client: PoolClient,
+    tx: TransactionHandle,
   ): Promise<string> {
     const commandId = uuidv7();
     const payload: PostJournalCommandPayload = {
@@ -182,11 +185,11 @@ export class SagaCommandDispatcher {
         payerId: payment.payerId,
         eventType: envelope.commandType,
         topic: SAGA_COMMAND_TOPICS.LEDGER_COMMANDS,
-        partitionKey: payment.id, // Kafka partition key: paymentId
+        partitionKey: payment.id,
         correlationId: payment.id,
         payload: envelope,
       },
-      client,
+      tx,
     );
 
     this.logger.debug(

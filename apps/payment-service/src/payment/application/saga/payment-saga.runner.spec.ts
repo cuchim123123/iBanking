@@ -22,7 +22,6 @@ describe('PaymentSagaRunner', () => {
       transaction: vi.fn(async (fn) =>
         fn(mockClient),
       ) as unknown as PaymentUnitOfWorkPort['transaction'],
-      read: vi.fn(),
     };
     mockSagaRepo = {
       findById: vi.fn(),

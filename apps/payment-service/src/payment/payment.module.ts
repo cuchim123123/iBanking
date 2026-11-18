@@ -3,14 +3,17 @@ import { Pool } from 'pg';
 import { SERVICE_CONFIG, type PaymentConfig } from '@ibanking/runtime/config';
 import {
   ACCOUNT_CLIENT_PORT,
+  CONSUMER_INBOX_PORT,
   LEDGER_CLIENT_PORT,
   OBLIGATION_GUARD_REPOSITORY_PORT,
   PAYMENT_OPERATIONS_PORT,
   PAYMENT_OUTBOX_PORT,
   PAYMENT_REPOSITORY_PORT,
   PAYMENT_SAGA_REPOSITORY_PORT,
+  PAYMENT_STATUS_READ_PORT,
   PAYMENT_UNIT_OF_WORK_PORT,
   UNIVERSITY_CLIENT_PORT,
+  UNIVERSITY_INBOX_PORT,
   VERIFICATION_CLIENT_PORT,
 } from './application/ports/payment.ports';
 import { InitiatePaymentHandler } from './application/commands/initiate-payment/initiate-payment.handler';
@@ -25,6 +28,9 @@ import { PostgresPaymentSagaRepository } from './infrastructure/persistence/post
 import { PostgresPaymentOperationsRepository } from './infrastructure/persistence/postgres-payment-operations.repository';
 import { PostgresPaymentOutboxRepository } from './infrastructure/persistence/postgres-payment-outbox.repository';
 import { PostgresPaymentUnitOfWork } from './infrastructure/persistence/postgres-payment.unit-of-work';
+import { PostgresPaymentStatusDao } from './infrastructure/persistence/postgres-payment-status.dao';
+import { PostgresConsumerInboxRepository } from './infrastructure/persistence/postgres-consumer-inbox.repository';
+import { PostgresUniversityInboxRepository } from './infrastructure/persistence/postgres-university-inbox.repository';
 import { GrpcAccountClientAdapter } from './infrastructure/clients/grpc-account-client.adapter';
 import { GrpcVerificationClientAdapter } from './infrastructure/clients/grpc-verification-client.adapter';
 import { GrpcLedgerClientAdapter } from './infrastructure/clients/grpc-ledger-client.adapter';
@@ -36,6 +42,7 @@ import { UniversityDispatchRunner } from './application/saga/university-dispatch
 import { PaymentSagaReplyConsumer } from './presentation/messaging/payment-saga-reply.consumer';
 import { PaymentController } from './presentation/http/payment.controller';
 import { UniversityCallbackController } from './presentation/http/university-callback.controller';
+import { TuitionLookupController } from './presentation/http/tuition-lookup.controller';
 import { PaymentGrpcController } from './presentation/grpc/payment-grpc.controller';
 import { JwtAuthGuard } from './presentation/http/jwt-auth.guard';
 import { UniversityCallbackGuard } from './presentation/http/university-callback.guard';
@@ -50,7 +57,7 @@ export class PaymentModule {
   static register(options: PaymentModuleOptions): DynamicModule {
     return {
       module: PaymentModule,
-      controllers: [PaymentController, UniversityCallbackController],
+      controllers: [PaymentController, UniversityCallbackController, TuitionLookupController],
       providers: [
         {
           provide: Pool,
@@ -62,7 +69,7 @@ export class PaymentModule {
         },
         {
           provide: PAYMENT_UNIT_OF_WORK_PORT,
-          useClass: PostgresPaymentUnitOfWork,
+          useFactory: () => new PostgresPaymentUnitOfWork(options.pool),
         },
         {
           provide: PAYMENT_REPOSITORY_PORT,
@@ -83,6 +90,18 @@ export class PaymentModule {
         {
           provide: PAYMENT_OUTBOX_PORT,
           useClass: PostgresPaymentOutboxRepository,
+        },
+        {
+          provide: PAYMENT_STATUS_READ_PORT,
+          useFactory: () => new PostgresPaymentStatusDao(options.pool),
+        },
+        {
+          provide: CONSUMER_INBOX_PORT,
+          useFactory: () => new PostgresConsumerInboxRepository(options.pool),
+        },
+        {
+          provide: UNIVERSITY_INBOX_PORT,
+          useFactory: () => new PostgresUniversityInboxRepository(options.pool),
         },
         {
           provide: ACCOUNT_CLIENT_PORT,
@@ -133,13 +152,14 @@ export class PaymentModule {
         },
         {
           provide: PaymentSagaReplyConsumer,
-          useFactory: (paymentRepo, sagaRepo, guardRepo, outbox, uow, dispatcher) =>
+          useFactory: (paymentRepo, sagaRepo, guardRepo, outbox, uow, inbox, dispatcher) =>
             new PaymentSagaReplyConsumer(
               paymentRepo,
               sagaRepo,
               guardRepo,
               outbox,
               uow,
+              inbox,
               dispatcher,
               options.config.PARTNER_BANK_ID,
               options.config.TUITION_WINDOW_SECONDS,
@@ -150,6 +170,7 @@ export class PaymentModule {
             OBLIGATION_GUARD_REPOSITORY_PORT,
             PAYMENT_OUTBOX_PORT,
             PAYMENT_UNIT_OF_WORK_PORT,
+            CONSUMER_INBOX_PORT,
             SagaCommandDispatcher,
           ],
         },
@@ -274,11 +295,12 @@ export class PaymentModule {
         },
         {
           provide: ReceiveUniversityOutcomeHandler,
-          useFactory: (paymentRepo, sagaRepo, uow, orchestrator) =>
+          useFactory: (paymentRepo, sagaRepo, uow, universityInbox, orchestrator) =>
             new ReceiveUniversityOutcomeHandler(
               paymentRepo,
               sagaRepo,
               uow,
+              universityInbox,
               orchestrator,
               options.config.PARTNER_BANK_ID,
             ),
@@ -286,6 +308,7 @@ export class PaymentModule {
             PAYMENT_REPOSITORY_PORT,
             PAYMENT_SAGA_REPOSITORY_PORT,
             PAYMENT_UNIT_OF_WORK_PORT,
+            UNIVERSITY_INBOX_PORT,
             PaymentSagaOrchestrator,
           ],
         },

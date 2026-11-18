@@ -20,6 +20,36 @@ export class HttpUniversityClientAdapter implements UniversityClientPort {
     private readonly timeoutMs: number = 3000,
   ) {}
 
+  async lookupStudentTuition(
+    studentId: string,
+  ): Promise<
+    | { kind: 'found'; tuition: unknown }
+    | { kind: 'missing'; code: string }
+    | { kind: 'unavailable' }
+  > {
+    const normalized = studentId.trim();
+    try {
+      const url = new URL(`/v1/students/${encodeURIComponent(normalized)}/tuition`, this.baseUrl);
+      const res = await fetch(url, {
+        headers: { authorization: `Bearer ${this.bankPartnerToken}` },
+        signal: AbortSignal.timeout(this.timeoutMs),
+        redirect: 'error',
+      });
+      if (res.status === 404) {
+        const body = await res.json().catch(() => null);
+        const parsed = missingSchema.safeParse(body);
+        return { kind: 'missing', code: parsed.success ? parsed.data.code : 'STUDENT_NOT_FOUND' };
+      }
+      if (res.ok) {
+        const body = await res.json();
+        return { kind: 'found', tuition: body };
+      }
+    } catch {
+      return { kind: 'unavailable' };
+    }
+    return { kind: 'unavailable' };
+  }
+
   async lookupObligation(
     obligationId: string,
   ): Promise<

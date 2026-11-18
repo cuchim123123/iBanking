@@ -21,6 +21,7 @@ export class PaymentSagaRunner implements OnModuleInit, OnModuleDestroy {
   private running = false;
   private readonly claimToken = randomUUID();
   private loopPromise: Promise<void> | null = null;
+  private wakeUpSignal: (() => void) | null = null;
 
   constructor(
     @Inject(PAYMENT_SAGA_REPOSITORY_PORT)
@@ -52,8 +53,17 @@ export class PaymentSagaRunner implements OnModuleInit, OnModuleDestroy {
     if (!this.running) return;
     this.running = false;
     this.logger.log(`Stopping PaymentSagaRunner [worker: ${this.claimToken}]`);
+    this.wakeUp();
     if (this.loopPromise) {
       await this.loopPromise;
+    }
+  }
+
+  wakeUp(): void {
+    if (this.wakeUpSignal) {
+      const signal = this.wakeUpSignal;
+      this.wakeUpSignal = null;
+      signal();
     }
   }
 
@@ -81,7 +91,11 @@ export class PaymentSagaRunner implements OnModuleInit, OnModuleDestroy {
           continue;
         }
 
-        await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
+        await new Promise<void>((resolve) => {
+          this.wakeUpSignal = resolve;
+          setTimeout(resolve, this.pollIntervalMs);
+        });
+        this.wakeUpSignal = null;
       } catch (err) {
         this.logger.error(`Error in PaymentSagaRunner loop: ${(err as Error).message}`);
         await new Promise((resolve) => setTimeout(resolve, 1000));

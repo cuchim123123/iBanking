@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { KAFKA_TOPICS, uuidv7 } from '@ibanking/contracts';
+import { formatUtcMicrosecondIso, KAFKA_TOPICS, uuidv7 } from '@ibanking/contracts';
 import { normalizeStudentId } from '@ibanking/contracts/tuition';
 import { Payment, PaymentSaga } from '../../../domain';
 import {
@@ -108,14 +108,11 @@ export class InitiatePaymentHandler {
       return { error: 'INSUFFICIENT_FUNDS' };
     }
 
-    const recentIssuances = await this.uow.read<{ count: number }>(
-      `SELECT count(*)::int AS count
-       FROM payments
-       WHERE payer_id = $1
-         AND created_at >= clock_timestamp() - interval '300 seconds'`,
-      [input.payerId],
+    const recentIssuanceCount = await this.paymentRepository.countRecentIssuances(
+      input.payerId,
+      300,
     );
-    if ((recentIssuances[0]?.count ?? 0) >= this.otpIssuanceLimit) {
+    if (recentIssuanceCount >= this.otpIssuanceLimit) {
       return { error: 'RATE_LIMITED' };
     }
 
@@ -186,7 +183,21 @@ export class InitiatePaymentHandler {
           eventType: 'banking.payment.initiated.v1',
           topic: KAFKA_TOPICS.PAYMENT_EVENTS,
           partitionKey: payment.payerId,
-          payload: pending,
+          payload: {
+            paymentId: payment.id,
+            payerId: payment.payerId,
+            accountId: payment.accountId,
+            obligationId: payment.obligationId,
+            obligationVersion: payment.obligationVersion,
+            ...(payment.studentId ? { mssv: payment.studentId } : {}),
+            amountVnd: payment.amountVnd.toString(),
+            recipientEmail: payment.recipientEmail,
+            termsVersion: payment.termsVersion,
+            otpDeliveryStatus: 'REQUESTED',
+            status: 'PENDING_OTP',
+            otpExpiresAt: formatUtcMicrosecondIso(new Date(challenge.expires_at_iso)),
+            createdAt: formatUtcMicrosecondIso(new Date()),
+          },
         },
         client,
       );

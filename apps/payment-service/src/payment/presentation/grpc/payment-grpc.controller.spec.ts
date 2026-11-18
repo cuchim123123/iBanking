@@ -6,10 +6,10 @@ import type {
   GetPaymentTimelineRequest,
   GetPaymentTimelineResponse,
 } from '@ibanking/contracts';
-import { Payment } from '../../domain';
+import { Payment, PaymentSaga } from '../../domain';
 import type {
   PaymentRepositoryPort,
-  PaymentUnitOfWorkPort,
+  PaymentSagaRepositoryPort,
 } from '../../application/ports/payment.ports';
 import { PaymentGrpcController } from './payment-grpc.controller';
 
@@ -29,6 +29,31 @@ describe('PaymentGrpcController', () => {
     version: 4,
   });
 
+  const dummySaga = PaymentSaga.reconstitute({
+    id: 'pay-11111111-1111-1111-1111-111111111111',
+    currentStep: 'FINALIZATION',
+    status: 'COMPLETED',
+    claimToken: null,
+    leaseUntil: null,
+    attempts: 1,
+    nextAttemptAt: new Date(),
+    payload: {},
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    stepHistory: [
+      {
+        stepName: 'REVALIDATE',
+        status: 'EXECUTED',
+        executedAt: new Date('2026-11-18T00:00:00Z'),
+      },
+      {
+        stepName: 'FINALIZATION',
+        status: 'EXECUTED',
+        executedAt: new Date('2026-11-18T00:00:01Z'),
+      },
+    ],
+  });
+
   const mockPaymentRepo: PaymentRepositoryPort = {
     findById: vi.fn(async (id: string) =>
       id === 'pay-11111111-1111-1111-1111-111111111111' ? dummyPayment : null,
@@ -36,28 +61,19 @@ describe('PaymentGrpcController', () => {
     findByIdForUpdate: vi.fn(async () => null),
     save: vi.fn(async () => {}),
     update: vi.fn(async () => {}),
+    countRecentIssuances: vi.fn(async () => 0),
   };
 
-  const mockUow: PaymentUnitOfWorkPort = {
-    transaction: vi.fn(),
-    read: vi.fn(
-      async () =>
-        [
-          {
-            step_name: 'REVALIDATE',
-            status: 'EXECUTED',
-            executed_at: new Date('2026-11-18T00:00:00Z'),
-          },
-          {
-            step_name: 'FINALIZATION',
-            status: 'EXECUTED',
-            executed_at: new Date('2026-11-18T00:00:01Z'),
-          },
-        ] as unknown as never[],
+  const mockSagaRepo: PaymentSagaRepositoryPort = {
+    findById: vi.fn(async (id: string) =>
+      id === 'pay-11111111-1111-1111-1111-111111111111' ? dummySaga : null,
     ),
+    save: vi.fn(async () => {}),
+    update: vi.fn(async () => {}),
+    claimNextRunnable: vi.fn(async () => null),
   };
 
-  const controller = new PaymentGrpcController(mockPaymentRepo, mockUow);
+  const controller = new PaymentGrpcController(mockPaymentRepo, mockSagaRepo);
 
   it('returns payment details on getPayment when found', async () => {
     const call = {

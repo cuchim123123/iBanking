@@ -23,7 +23,7 @@ export interface SagaStepRecord {
 }
 
 export class PaymentSaga {
-  private _heldClaimToken: string | null = null;
+  private readonly _heldClaimToken: string | null = null;
 
   private constructor(
     private readonly _id: string,
@@ -152,14 +152,12 @@ export class PaymentSaga {
       throw new DomainInvariantViolation('Cannot acquire active lease owned by another worker');
     }
     this._claimToken = claimToken;
-    this._heldClaimToken = claimToken;
     this._leaseUntil = new Date(now.getTime() + leaseDurationMs);
     this._attempts += 1;
     this._updatedAt = now;
   }
 
   releaseLease(now: Date = new Date()): void {
-    this._heldClaimToken = this._claimToken;
     this._claimToken = null;
     this._leaseUntil = null;
     this._updatedAt = now;
@@ -175,7 +173,6 @@ export class PaymentSaga {
     this._currentStep = nextStep;
     this._updatedAt = now;
     this._nextAttemptAt = now;
-    this._heldClaimToken = this._claimToken;
     this._claimToken = null;
     this._leaseUntil = null;
   }
@@ -199,7 +196,6 @@ export class PaymentSaga {
     this._payload = { ...this._payload, reason };
     this._updatedAt = now;
     this._nextAttemptAt = now;
-    this._heldClaimToken = this._claimToken;
     this._claimToken = null;
     this._leaseUntil = null;
   }
@@ -212,7 +208,6 @@ export class PaymentSaga {
     });
     this._status = 'COMPLETED';
     this._updatedAt = now;
-    this._heldClaimToken = this._claimToken;
     this._claimToken = null;
     this._leaseUntil = null;
   }
@@ -226,14 +221,12 @@ export class PaymentSaga {
     });
     this._status = 'FAILED';
     this._updatedAt = now;
-    this._heldClaimToken = this._claimToken;
     this._claimToken = null;
     this._leaseUntil = null;
   }
 
   scheduleRetry(delayMs: number, now: Date = new Date()): void {
     this._nextAttemptAt = new Date(now.getTime() + delayMs);
-    this._heldClaimToken = this._claimToken;
     this._claimToken = null;
     this._leaseUntil = null;
     this._updatedAt = now;

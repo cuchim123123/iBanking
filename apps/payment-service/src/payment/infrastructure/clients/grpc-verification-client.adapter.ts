@@ -1,12 +1,28 @@
 import { Injectable } from '@nestjs/common';
 import { createGrpcClient, grpc, resolveContractProtoPath } from '@ibanking/runtime';
-import type {
+import {
   CreateChallengeRequest,
   CreateChallengeResponse,
   VerifyChallengeRequest,
   VerifyChallengeResponse,
+  VerifyChallengeResult,
 } from '@ibanking/contracts';
 import type { VerificationClientPort } from '../../application/ports/payment.ports';
+
+function normalizeVerifyResult(raw: unknown): VerifyChallengeResult {
+  if (typeof raw === 'number' && raw in VerifyChallengeResult) {
+    return raw as VerifyChallengeResult;
+  }
+  if (typeof raw === 'string') {
+    if (raw.includes('SUCCESS')) return VerifyChallengeResult.SUCCESS;
+    if (raw.includes('ALREADY_CONSUMED')) return VerifyChallengeResult.ALREADY_CONSUMED;
+    if (raw.includes('INVALID_CODE')) return VerifyChallengeResult.INVALID_CODE;
+    if (raw.includes('EXPIRED')) return VerifyChallengeResult.EXPIRED;
+    if (raw.includes('LOCKED')) return VerifyChallengeResult.LOCKED;
+    if (raw.includes('NOT_FOUND')) return VerifyChallengeResult.NOT_FOUND;
+  }
+  return VerifyChallengeResult.UNSPECIFIED;
+}
 
 type RawVerificationGrpcClient = grpc.Client & {
   createChallenge(
@@ -45,7 +61,10 @@ export class GrpcVerificationClientAdapter implements VerificationClientPort {
     return new Promise((resolve, reject) => {
       this.client.verifyChallenge(req, (err, res) => {
         if (err) return reject(err);
-        resolve(res);
+        resolve({
+          ...res,
+          result: normalizeVerifyResult(res.result),
+        });
       });
     });
   }

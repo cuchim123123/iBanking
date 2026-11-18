@@ -1,18 +1,21 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { KAFKA_TOPICS, type SagaReplyEnvelope } from '@ibanking/contracts';
+import { formatUtcMicrosecondIso, KAFKA_TOPICS, type SagaReplyEnvelope } from '@ibanking/contracts';
 import { submissionFingerprint } from '@ibanking/runtime/partner-identity';
 import type { Submission } from '@ibanking/contracts/settlement';
 import {
+  CONSUMER_INBOX_PORT,
   OBLIGATION_GUARD_REPOSITORY_PORT,
   PAYMENT_OUTBOX_PORT,
   PAYMENT_REPOSITORY_PORT,
   PAYMENT_SAGA_REPOSITORY_PORT,
   PAYMENT_UNIT_OF_WORK_PORT,
+  type ConsumerInboxPort,
   type ObligationGuardRepositoryPort,
   type PaymentOutboxPort,
   type PaymentRepositoryPort,
   type PaymentSagaRepositoryPort,
   type PaymentUnitOfWorkPort,
+  type TransactionHandle,
 } from '../../application/ports/payment.ports';
 import { SagaCommandDispatcher } from '../../application/saga/saga-command.dispatcher';
 
@@ -31,6 +34,8 @@ export class PaymentSagaReplyConsumer {
     private readonly outbox: PaymentOutboxPort,
     @Inject(PAYMENT_UNIT_OF_WORK_PORT)
     private readonly uow: PaymentUnitOfWorkPort,
+    @Inject(CONSUMER_INBOX_PORT)
+    private readonly inbox: ConsumerInboxPort,
     private readonly commandDispatcher: SagaCommandDispatcher,
     private readonly partnerBankId: string = 'test-bank',
     private readonly tuitionWindowSeconds: number = 900,
@@ -41,28 +46,27 @@ export class PaymentSagaReplyConsumer {
       `Handling saga reply ${reply.replyId} (${reply.replyType}) for payment ${reply.correlationId} status ${reply.status}`,
     );
 
-    return this.uow.transaction(async (client) => {
-      // 1. Transactional Inbox Deduplication
-      const inboxRes = await client.query<{ event_id: string }>(
-        `INSERT INTO consumer_inbox (consumer_name, event_id, event_type, processed_at)
-         VALUES ($1, $2, $3, clock_timestamp())
-         ON CONFLICT (consumer_name, event_id) DO NOTHING
-         RETURNING event_id`,
-        ['payment-saga-reply-consumer', reply.replyId, reply.replyType],
+    return this.uow.transaction(async (tx: TransactionHandle) => {
+      // 1. Transactional Inbox Deduplication via dedicated port
+      const isNew = await this.inbox.recordIfNew(
+        'payment-saga-reply-consumer',
+        reply.replyId,
+        reply.replyType,
+        tx,
       );
 
-      if (inboxRes.rows.length === 0) {
+      if (!isNew) {
         this.logger.log(`Reply ${reply.replyId} already processed in consumer_inbox`);
         return true;
       }
 
-      const payment = await this.paymentRepository.findByIdForUpdate(reply.correlationId, client);
+      const payment = await this.paymentRepository.findByIdForUpdate(reply.correlationId, tx);
       if (!payment) {
         this.logger.warn(`Payment ${reply.correlationId} not found for reply ${reply.replyId}`);
         return false;
       }
 
-      const saga = await this.sagaRepository.findById(reply.correlationId, client);
+      const saga = await this.sagaRepository.findById(reply.correlationId, tx);
       if (!saga || saga.status === 'COMPLETED' || saga.status === 'FAILED') {
         this.logger.warn(
           `Saga ${reply.correlationId} not in runnable state for reply ${reply.replyId}`,
@@ -70,31 +74,36 @@ export class PaymentSagaReplyConsumer {
         return true;
       }
 
+      if (saga.status === 'COMPENSATING' && reply.replyType !== 'account.reply.release-funds.v1') {
+        this.logger.warn(
+          `Dropping late reply ${reply.replyId} (${reply.replyType}) as saga is already COMPENSATING`,
+        );
+        return true;
+      }
+
       switch (reply.replyType) {
         case 'account.reply.reserve-funds.v1': {
-          if (saga.currentStep !== 'REVALIDATE' && saga.currentStep !== 'AWAITING_RESERVE_REPLY') {
-            this.logger.warn(
-              `Ignoring late Reserve reply for saga ${saga.id} in step ${saga.currentStep} (status: ${saga.status})`,
-            );
-            return true;
-          }
-
           if (reply.status === 'SUCCESS') {
-            const deadline = new Date(Date.now() + this.tuitionWindowSeconds * 1000);
-            const envelopeBody: Submission = {
+            saga.transitionTo('DISPATCH_UNIVERSITY', { reservation: reply.payload });
+
+            const acceptUntil = new Date(Date.now() + this.tuitionWindowSeconds * 1000);
+            const submissionPayload: Submission = {
               obligationId: payment.obligationId,
               expectedVersion: payment.obligationVersion,
               amountVnd: payment.amountVnd.toString(),
               currency: 'VND',
-              acceptUntil: deadline.toISOString(),
+              acceptUntil: acceptUntil.toISOString(),
             };
-            const fingerprint = submissionFingerprint(this.partnerBankId, payment.id, envelopeBody);
 
-            payment.placeHold(deadline, envelopeBody, fingerprint);
-            await this.paymentRepository.update(payment, client);
+            const fingerprint = submissionFingerprint(
+              this.partnerBankId,
+              payment.id,
+              submissionPayload,
+            );
 
-            saga.transitionTo('DISPATCH_UNIVERSITY', { envelope: envelopeBody, fingerprint });
-            await this.sagaRepository.update(saga, client);
+            payment.placeHold(acceptUntil, submissionPayload, fingerprint);
+            await this.paymentRepository.update(payment, tx);
+            await this.sagaRepository.update(saga, tx);
 
             await this.outbox.append(
               {
@@ -110,19 +119,20 @@ export class PaymentSagaReplyConsumer {
                   payerId: payment.payerId,
                   obligationId: payment.obligationId,
                   amountVnd: payment.amountVnd.toString(),
-                  acceptUntil: deadline.toISOString(),
+                  status: 'AWAITING_UNIVERSITY',
+                  acceptUntil: formatUtcMicrosecondIso(acceptUntil),
                 },
               },
-              client,
+              tx,
             );
           } else {
-            const reason = reply.code ?? 'INSUFFICIENT_FUNDS';
-            payment.markFailed(reason);
-            await this.paymentRepository.update(payment, client);
-            await this.obligationGuardRepository.release(payment.id, client);
+            this.logger.warn(`Reserve funds rejected for payment ${payment.id}: ${reply.code}`);
+            payment.markFailed(`RESERVE_FAILED_${reply.code}`);
+            await this.paymentRepository.update(payment, tx);
+            await this.obligationGuardRepository.release(payment.id, tx);
 
-            saga.fail(reason);
-            await this.sagaRepository.update(saga, client);
+            saga.fail(`RESERVE_FAILED_${reply.code}`);
+            await this.sagaRepository.update(saga, tx);
 
             await this.outbox.append(
               {
@@ -133,9 +143,18 @@ export class PaymentSagaReplyConsumer {
                 eventType: 'banking.payment.failed.v1',
                 topic: KAFKA_TOPICS.PAYMENT_EVENTS,
                 partitionKey: payment.payerId,
-                payload: { paymentId: payment.id, payerId: payment.payerId, failureCode: reason },
+                payload: {
+                  paymentId: payment.id,
+                  payerId: payment.payerId,
+                  obligationId: payment.obligationId,
+                  amountVnd: payment.amountVnd.toString(),
+                  status: 'FAILED',
+                  failureCode: `RESERVE_FAILED_${reply.code}`,
+                  releasedHold: false,
+                  completedAt: formatUtcMicrosecondIso(new Date()),
+                },
               },
-              client,
+              tx,
             );
           }
           return true;
@@ -144,16 +163,16 @@ export class PaymentSagaReplyConsumer {
         case 'account.reply.capture-funds.v1': {
           if (reply.status === 'SUCCESS') {
             saga.transitionTo('POST_LEDGER', { capture: reply.payload });
-            await this.sagaRepository.update(saga, client);
+            await this.sagaRepository.update(saga, tx);
 
             // Forward recovery: Immediately dispatch post-ledger command via Outbox
-            await this.commandDispatcher.dispatchPostJournal(payment, saga, client);
+            await this.commandDispatcher.dispatchPostJournal(payment, saga, tx);
           } else {
             this.logger.error(
               `Capture reply returned non-success for payment ${payment.id}: ${reply.code}`,
             );
             saga.scheduleRetry(3000);
-            await this.sagaRepository.update(saga, client);
+            await this.sagaRepository.update(saga, tx);
           }
           return true;
         }
@@ -161,11 +180,18 @@ export class PaymentSagaReplyConsumer {
         case 'ledger.reply.post-journal.v1': {
           if (reply.status === 'SUCCESS') {
             payment.markSucceeded(saga.payload);
-            await this.paymentRepository.update(payment, client);
-            await this.obligationGuardRepository.release(payment.id, client);
+            await this.paymentRepository.update(payment, tx);
+            await this.obligationGuardRepository.release(payment.id, tx);
 
             saga.complete();
-            await this.sagaRepository.update(saga, client);
+            await this.sagaRepository.update(saga, tx);
+
+            const journalId =
+              typeof reply.payload === 'object' &&
+              reply.payload !== null &&
+              'journalId' in reply.payload
+                ? String((reply.payload as { journalId?: string }).journalId)
+                : payment.id;
 
             await this.outbox.append(
               {
@@ -179,12 +205,16 @@ export class PaymentSagaReplyConsumer {
                 payload: {
                   paymentId: payment.id,
                   payerId: payment.payerId,
+                  accountId: payment.accountId,
                   obligationId: payment.obligationId,
+                  ...(payment.studentId ? { mssv: payment.studentId } : {}),
                   amountVnd: payment.amountVnd.toString(),
-                  status: 'SUCCEEDED',
+                  recipientEmail: payment.recipientEmail,
+                  journalId,
+                  completedAt: formatUtcMicrosecondIso(new Date()),
                 },
               },
-              client,
+              tx,
             );
 
             await this.outbox.append(
@@ -202,15 +232,15 @@ export class PaymentSagaReplyConsumer {
                   payerId: payment.payerId,
                   recipientEmail: payment.recipientEmail,
                   amountVnd: payment.amountVnd.toString(),
-                  completedAt: new Date().toISOString(),
+                  completedAt: formatUtcMicrosecondIso(new Date()),
                 },
               },
-              client,
+              tx,
             );
           } else {
             this.logger.error(`Ledger reply returned non-success for payment ${payment.id}`);
             saga.scheduleRetry(3000);
-            await this.sagaRepository.update(saga, client);
+            await this.sagaRepository.update(saga, tx);
           }
           return true;
         }
@@ -218,11 +248,11 @@ export class PaymentSagaReplyConsumer {
         case 'account.reply.release-funds.v1': {
           const reason = (saga.payload.reason as string) ?? 'SETTLEMENT_REJECTED';
           payment.markFailed(reason);
-          await this.paymentRepository.update(payment, client);
-          await this.obligationGuardRepository.release(payment.id, client);
+          await this.paymentRepository.update(payment, tx);
+          await this.obligationGuardRepository.release(payment.id, tx);
 
           saga.fail(reason);
-          await this.sagaRepository.update(saga, client);
+          await this.sagaRepository.update(saga, tx);
 
           await this.outbox.append(
             {
@@ -240,9 +270,11 @@ export class PaymentSagaReplyConsumer {
                 amountVnd: payment.amountVnd.toString(),
                 status: 'FAILED',
                 failureCode: reason,
+                releasedHold: true,
+                completedAt: formatUtcMicrosecondIso(new Date()),
               },
             },
-            client,
+            tx,
           );
           return true;
         }

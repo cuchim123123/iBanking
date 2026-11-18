@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { PoolClient } from 'pg';
 import type {
   AccountClientPort,
   ObligationGuardRepositoryPort,
@@ -8,6 +7,7 @@ import type {
   PaymentRepositoryPort,
   PaymentSagaRepositoryPort,
   PaymentUnitOfWorkPort,
+  TransactionHandle,
   UniversityClientPort,
   VerificationClientPort,
 } from '../../ports/payment.ports';
@@ -15,11 +15,10 @@ import { InitiatePaymentCommand } from './initiate-payment.command';
 import { InitiatePaymentHandler } from './initiate-payment.handler';
 
 describe('InitiatePaymentHandler', () => {
-  const dummyClient = {} as unknown as PoolClient;
+  const dummyTx: TransactionHandle = {};
 
   const mockUow: PaymentUnitOfWorkPort = {
-    transaction: vi.fn(async (work) => work(dummyClient)),
-    read: vi.fn(async () => [{ count: 0 }] as unknown as never[]),
+    transaction: vi.fn(async (work) => work(dummyTx)),
   };
 
   const mockGuardRepo: ObligationGuardRepositoryPort = {
@@ -33,6 +32,7 @@ describe('InitiatePaymentHandler', () => {
     findByIdForUpdate: vi.fn(async () => null),
     save: vi.fn(async () => {}),
     update: vi.fn(async () => {}),
+    countRecentIssuances: vi.fn(async () => 0),
   };
 
   const mockSagaRepo: PaymentSagaRepositoryPort = {
@@ -166,7 +166,7 @@ describe('InitiatePaymentHandler', () => {
   });
 
   it('rejects initiation if recent issuance rate limit is reached', async () => {
-    vi.mocked(mockUow.read).mockResolvedValueOnce([{ count: 3 }] as unknown as never[]);
+    vi.mocked(mockPaymentRepo.countRecentIssuances).mockResolvedValueOnce(3);
 
     const handler = makeHandler();
     const result = await handler.execute(

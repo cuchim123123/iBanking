@@ -18,6 +18,8 @@ import {
 } from '@ibanking/runtime';
 import { PaymentModule } from './payment/payment.module';
 import { PaymentGrpcController } from './payment/presentation/grpc/payment-grpc.controller';
+import { PaymentSagaReplyConsumer } from './payment/presentation/messaging/payment-saga-reply.consumer';
+import { PaymentKafkaRunner } from './payment/infrastructure/messaging/payment-kafka.runner';
 
 export async function bootstrapPaymentService() {
   const logger = new Logger('PaymentService');
@@ -30,13 +32,24 @@ export async function bootstrapPaymentService() {
   });
 
   // Run SQL migration if exists
-  const migrationPath = path.resolve(
-    __dirname,
-    'payment/infrastructure/persistence/migrations/0001_init_payment.sql',
-  );
-  if (fs.existsSync(migrationPath)) {
+  const migrationCandidates = [
+    path.resolve(__dirname, 'payment/infrastructure/persistence/migrations/0001_init_payment.sql'),
+    path.resolve(
+      process.cwd(),
+      'apps/payment-service/src/payment/infrastructure/persistence/migrations/0001_init_payment.sql',
+    ),
+    path.resolve(
+      __dirname,
+      '../../../../apps/payment-service/src/payment/infrastructure/persistence/migrations/0001_init_payment.sql',
+    ),
+  ];
+  const migrationPath = migrationCandidates.find(fs.existsSync);
+  if (migrationPath) {
     const migrationSql = fs.readFileSync(migrationPath, 'utf8');
     await pool.query(migrationSql);
+    console.log(`[PaymentService] Executed migration from ${migrationPath}`);
+  } else {
+    console.warn('[PaymentService] Warning: 0001_init_payment.sql migration file not found!');
   }
 
   const app = await NestFactory.create(PaymentModule.register({ pool, config }), {
@@ -77,8 +90,18 @@ export async function bootstrapPaymentService() {
   await app.listen(config.PORT, '0.0.0.0');
   logger.log(`Payment Service HTTP listening on http://0.0.0.0:${config.PORT}`);
 
+  const replyConsumer = app.get(PaymentSagaReplyConsumer);
+  const kafkaRunner = new PaymentKafkaRunner({
+    pool,
+    brokers: config.KAFKA_BROKERS,
+    clientId: config.KAFKA_CLIENT_ID,
+    consumer: replyConsumer,
+  });
+  await kafkaRunner.start();
+
   const shutdown = async () => {
     logger.log('Shutting down Payment Service...');
+    await kafkaRunner.stop();
     await stopGrpc();
     await app.close();
     await pool.end();

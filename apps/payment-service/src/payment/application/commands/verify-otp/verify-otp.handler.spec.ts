@@ -19,7 +19,6 @@ describe('VerifyOtpHandler', () => {
 
   const mockUow: PaymentUnitOfWorkPort = {
     transaction: vi.fn(async (work) => work(dummyClient)),
-    read: vi.fn(async () => []),
   };
 
   const createDummyPayment = (
@@ -46,6 +45,7 @@ describe('VerifyOtpHandler', () => {
     findByIdForUpdate: vi.fn(async () => null),
     save: vi.fn(async () => {}),
     update: vi.fn(async () => {}),
+    countRecentIssuances: vi.fn(async () => 0),
   };
 
   const mockSagaRepo: PaymentSagaRepositoryPort = {

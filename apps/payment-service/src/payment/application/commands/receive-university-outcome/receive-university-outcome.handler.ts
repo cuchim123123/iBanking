@@ -3,9 +3,11 @@ import {
   PAYMENT_REPOSITORY_PORT,
   PAYMENT_SAGA_REPOSITORY_PORT,
   PAYMENT_UNIT_OF_WORK_PORT,
+  UNIVERSITY_INBOX_PORT,
   type PaymentRepositoryPort,
   type PaymentSagaRepositoryPort,
   type PaymentUnitOfWorkPort,
+  type UniversityInboxPort,
 } from '../../ports/payment.ports';
 import { PaymentSagaOrchestrator } from '../../saga/payment-saga.orchestrator';
 import type { ReceiveUniversityOutcomeCommand } from './receive-university-outcome.command';
@@ -21,6 +23,8 @@ export class ReceiveUniversityOutcomeHandler {
     private readonly sagaRepository: PaymentSagaRepositoryPort,
     @Inject(PAYMENT_UNIT_OF_WORK_PORT)
     private readonly uow: PaymentUnitOfWorkPort,
+    @Inject(UNIVERSITY_INBOX_PORT)
+    private readonly universityInbox: UniversityInboxPort,
     private readonly orchestrator: PaymentSagaOrchestrator,
     private readonly partnerBankId: string,
   ) {}
@@ -37,16 +41,9 @@ export class ReceiveUniversityOutcomeHandler {
 
     const paymentId = result.paymentId.toLowerCase();
 
-    // Deduplicate in university_inbox
-    const inserted = await this.uow.transaction(async (client) => {
-      const res = await client.query<{ event_id: string }>(
-        `INSERT INTO university_inbox (event_id, payment_id, evidence)
-         VALUES ($1, $2, $3)
-         ON CONFLICT (event_id) DO NOTHING
-         RETURNING event_id`,
-        [eventId, paymentId, JSON.stringify(result)],
-      );
-      return res.rows.length > 0;
+    // Deduplicate in university_inbox via port
+    const inserted = await this.uow.transaction(async (tx) => {
+      return this.universityInbox.recordIfNew(eventId, paymentId, result, tx);
     });
 
     if (!inserted) {

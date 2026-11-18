@@ -121,4 +121,20 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
       ],
     );
   }
+
+  async countRecentIssuances(
+    payerId: string,
+    windowSeconds: number,
+    client?: PoolClient,
+  ): Promise<number> {
+    const db = client ?? this.pool;
+    const res = await db.query<{ count: number }>(
+      `SELECT count(*)::int AS count
+       FROM payments
+       WHERE payer_id = $1
+         AND created_at >= clock_timestamp() - ($2 || ' seconds')::interval`,
+      [payerId, windowSeconds],
+    );
+    return res.rows[0]?.count ?? 0;
+  }
 }

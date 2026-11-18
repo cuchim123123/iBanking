@@ -8,7 +8,9 @@ export class PostgresObligationGuardRepository implements ObligationGuardReposit
     const res = await client.query<{ obligation_id: string }>(
       `INSERT INTO obligation_guards (obligation_id, payment_id)
        VALUES ($1, $2)
-       ON CONFLICT (obligation_id) DO NOTHING
+       ON CONFLICT (obligation_id) DO UPDATE
+         SET payment_id = EXCLUDED.payment_id
+         WHERE obligation_guards.payment_id = EXCLUDED.payment_id
        RETURNING obligation_id`,
       [obligationId, paymentId],
     );

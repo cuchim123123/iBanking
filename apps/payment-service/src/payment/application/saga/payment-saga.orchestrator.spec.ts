@@ -19,7 +19,6 @@ describe('PaymentSagaOrchestrator', () => {
 
   const mockUow: PaymentUnitOfWorkPort = {
     transaction: vi.fn(async (work) => work(dummyClient)),
-    read: vi.fn(async () => []),
   };
 
   const createPayment = (
@@ -61,6 +60,7 @@ describe('PaymentSagaOrchestrator', () => {
       update: vi.fn(async (p) => {
         currentPayment = p;
       }),
+      countRecentIssuances: vi.fn(async () => 0),
     };
 
     const guardRepo: ObligationGuardRepositoryPort = {

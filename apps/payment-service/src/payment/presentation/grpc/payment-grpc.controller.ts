@@ -8,16 +8,10 @@ import type {
 } from '@ibanking/contracts';
 import {
   PAYMENT_REPOSITORY_PORT,
-  PAYMENT_UNIT_OF_WORK_PORT,
+  PAYMENT_SAGA_REPOSITORY_PORT,
   type PaymentRepositoryPort,
-  type PaymentUnitOfWorkPort,
+  type PaymentSagaRepositoryPort,
 } from '../../application/ports/payment.ports';
-
-interface StepRow {
-  step_name: string;
-  status: string;
-  executed_at: Date;
-}
 
 @Injectable()
 export class PaymentGrpcController {
@@ -26,8 +20,8 @@ export class PaymentGrpcController {
   constructor(
     @Inject(PAYMENT_REPOSITORY_PORT)
     private readonly paymentRepo: PaymentRepositoryPort,
-    @Inject(PAYMENT_UNIT_OF_WORK_PORT)
-    private readonly uow: PaymentUnitOfWorkPort,
+    @Inject(PAYMENT_SAGA_REPOSITORY_PORT)
+    private readonly sagaRepo: PaymentSagaRepositoryPort,
   ) {}
 
   async getPayment(
@@ -84,21 +78,16 @@ export class PaymentGrpcController {
         return;
       }
 
-      const steps = await this.uow.read<StepRow>(
-        `SELECT step_name, status, executed_at
-         FROM payment_saga_steps
-         WHERE saga_id = $1
-         ORDER BY executed_at ASC`,
-        [paymentId],
-      );
+      const saga = await this.sagaRepo.findById(paymentId);
+      const steps = saga ? saga.stepHistory : [];
 
       callback(null, {
         payment_id: payment.id,
         status: payment.status,
         steps: steps.map((s) => ({
-          step_name: s.step_name,
+          step_name: s.stepName,
           status: s.status,
-          executed_at_iso: s.executed_at.toISOString(),
+          executed_at_iso: s.executedAt.toISOString(),
         })),
       });
     } catch (err) {
