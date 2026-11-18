@@ -1,10 +1,133 @@
 # Implementation Progress
 
-**Current phase:** Enterprise Scale-Out + Real-Time Kafka-Backed Server-Sent Events (SSE) Complete — Clean Architecture, Rich DDD, Hexagonal Adapters, Nginx Unbuffered Edge + API Gateway, Debezium 50ms WAL CDC + Kafka (`@confluentinc/kafka-javascript`), MongoDB `rs0` CQRS Read Model, Cross-Instance & Cross-Tab SSE Push (`GET /api/v1/events/stream`), and Full Fault/Race/E2E Verification.
-
-The owner approved the hold-first, asynchronous University workflow, bounded University acceptance with durable closure, and evidence-gated Kafka and history projection. ADR-0006 is the active workflow ADR. The Banking and University domain refactor review gates precede Phase 8.
+**Current phase:** Kafka-Based Asynchronous Saga Orchestration (ADR-0010) — Centralized Orchestrator in Payment Service, Asynchronous Command/Reply Protocol over Kafka (`banking.account.commands.v1`, `banking.account.replies.v1`, `banking.ledger.commands.v1`, `banking.ledger.replies.v1`), University Anti-Corruption Layer (ACL), Decoupled Non-Blocking University Dispatch Runner, Authoritative Inquiry Verification on `ALREADY_PAID` / HTTP 409 Conflict, Strict Hold Preservation on 404/Timeout (`INV-001`), Durable Background Saga Runner with Timeout Closure, Transactional Inbox/Outbox Deduplication, Point-of-No-Return Account-First Capture, Forward Recovery across Ledger Unavailability, 168 Passed Test Files (563/563 tests), 0 Lint Errors, 0 Typecheck Errors.
 
 ## Task log
+
+### 2026-11-18 — Verification: 404 Inquiry Safety & Durable `PENDING_ASYNC` Recovery
+
+- **Audit Findings**:
+  1. _404 on Inquiry after 409 `ALREADY_PAID`_:
+     - Per architecture specifications (`docs/proposal-external-bank-tuition-integration.md:75` and `docs/proposal-hold-first-async-tuition.md:35, 49`): _"A 404 means no result visible... A lost callback, lost submit response, 404 or timeout never implies rejection. Only matching terminal evidence governs capture or release."_
+     - A 404 on inquiry merely indicates that the record is not visible yet (e.g. read replica replication lag, asynchronous worker queue ingestion at University). It does NOT prove that the settlement failed.
+     - Treating 404 as definitive rejection caused a correctness gap where held funds could be released while a delayed/in-flight settlement committed at University.
+  2. _Durable `PENDING_ASYNC` Recovery_:
+     - Sagas transitioning to `PENDING_ASYNC` (`AWAIT_UNIVERSITY`) are periodically claimed by `PaymentSagaRunner` via PostgreSQL row lease locking (`claimNextRunnable` with `FOR UPDATE SKIP LOCKED`).
+     - Injected `UniversityDispatchRunner` into `PaymentSagaRunner`: when a runnable saga in `AWAIT_UNIVERSITY` or `DISPATCH_UNIVERSITY` is claimed, the runner delegates to `UniversityDispatchRunner.dispatchSaga(claimed)`.
+     - When `isDue` is reached (`Date.now() >= payment.acceptUntil`), `executeAwait` calls `closeTuitionSettlement` (`PUT /closure`), and upon University closure confirmation (`CLOSED` / `ACCEPTANCE_WINDOW_ELAPSED`), safely triggers compensation.
+     - The recovery lifecycle is closed-loop: reservations cannot remain stuck indefinitely.
+- **Code Fixes Implemented**:
+  1. `HttpUniversityGatewayAdapter.submitTuitionSettlement`:
+     - If verification inquiry returns 404 (`!verifyInquire`) or `QUEUED`, it returns `PENDING_ASYNC` with `code: 'UNRESOLVED_ALREADY_PAID'`.
+     - Only explicit matching business rejection evidence (`verifyInquire.outcome === 'REJECTED' || verifyInquire.outcome === 'CLOSED'`) is permitted to return `DEFINITIVELY_DECLINED`.
+  2. `PaymentSagaRunner`:
+     - Injected `UniversityDispatchRunner` to ensure recovery loops advance Sagas using the Kafka transactional outbox and University ACL.
+  3. `PaymentModule`:
+     - Registered `UniversityDispatchRunner` dependency into `PaymentSagaRunner`.
+- **Tests Added & Verified**:
+  - `apps/payment-service/src/payment/application/saga/payment-saga.runner.spec.ts`: 2 unit tests verifying delegation of `AWAIT_UNIVERSITY` to `UniversityDispatchRunner`.
+  - `apps/payment-service/src/payment/infrastructure/acl/university/university-acl.spec.ts`: verified that 404 inquiry returns `PENDING_ASYNC` (12 tests passing).
+  - `tests/distributed-kafka-saga.spec.ts`: added `Scenario 6D` proving that 404 on inquiry after `ALREADY_PAID` retains active hold as `PENDING_ASYNC` without releasing (9 tests passing).
+- **Quality Gates**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors across all 12 projects and apps.
+  - `pnpm test:unit`: 168 test files passed (563/563 tests).
+
+### 2026-11-18 — University ACL Correctness Fix: Idempotent Retry vs Conflicting Payment on `ALREADY_PAID` / HTTP 409
+
+- **Vulnerability Analysis**:
+  - If a tuition settlement request reached University and succeeded, but the network response timed out or was dropped, a subsequent retry or naive external University endpoint could return HTTP 409 `ALREADY_PAID` (or `{ outcome: 'REJECTED', code: 'ALREADY_PAID' }`).
+  - Mapping `ALREADY_PAID` unconditionally to `DEFINITIVELY_DECLINED` would trigger compensation, releasing held funds back to the user's wallet while the student's tuition remains settled as PAID at the University (severe financial loss for the Bank).
+- **Correctness Fixes Implemented**:
+  1. `HttpUniversityGatewayAdapter.submitTuitionSettlement`:
+     - Added **Pre-flight Inquiry**: checks `inquirePayment(paymentId)` before submitting `PUT`. If payment was already accepted (`ACCEPTED`), returns `CONFIRMED` immediately with `settlementId`, preventing duplicate conflicting `PUT`s and false compensation.
+     - Added **Authoritative Inquiry Verification on `ALREADY_PAID`**: if submission returns `REJECTED` with `ALREADY_PAID` (or HTTP 409), the adapter authoritatively inquires `inquirePayment(paymentId)`.
+       - If inquiry confirms `ACCEPTED`: overrides the rejection, returns `CONFIRMED`, and advances to capture.
+       - If inquiry confirms `REJECTED` or `null` (404): proves genuine conflict (another payment settled the obligation), returns `DEFINITIVELY_DECLINED`, and releases the hold.
+       - If inquiry times out or errors: treats outcome as ambiguous (`PENDING_ASYNC`), preserving the active hold under `INV-001` and scheduling retry.
+  2. `HttpUniversityClientAdapter`:
+     - Implemented graceful HTTP 409 parsing in `submitPayment`: safely parses `TerminalResult` schemas and error codes (`ALREADY_PAID`, `TOO_EARLY`).
+     - Handled HTTP 409 `TOO_EARLY` in `closePayment` to return `{ outcome: 'QUEUED', code: 'TOO_EARLY' }`.
+  3. Added comprehensive test coverage:
+     - `apps/payment-service/src/payment/infrastructure/clients/http-university-client.adapter.spec.ts`: 7 new unit tests covering 200 OK, 409 `ALREADY_PAID`, 409 `TOO_EARLY`, 404 null, and 500 error handling.
+     - `apps/payment-service/src/payment/infrastructure/acl/university/university-acl.spec.ts`: expanded to 11 tests covering pre-flight inquiry, authoritative post-submission verification, and ambiguous inquiry timeouts.
+     - `tests/distributed-kafka-saga.spec.ts`: added `TC-KAFKA-SAGA-06` (Scenarios 6A, 6B, 6C) verifying end-to-end hold preservation, capture on verified retry, and compensation on genuine conflict.
+- **Quality Gates Verified**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors across all 12 projects and apps.
+  - `pnpm test:unit`: 167 test files passed (559/559 tests).
+
+### 2026-11-18 — Kafka-Based Asynchronous Orchestrated Saga Implementation (ADR-0010)
+
+- **Contracts & Protocol Schemas (`packages/contracts`)**:
+  - Implemented `saga-commands.ts` defining topic constants (`ACCOUNT_COMMANDS`, `ACCOUNT_REPLIES`, `LEDGER_COMMANDS`, `LEDGER_REPLIES`), command types (`reserve-funds`, `capture-funds`, `release-funds`, `post-journal`), reply types, command/reply envelope schemas (`SagaCommandEnvelope`, `SagaReplyEnvelope`), and payload schemas.
+  - Updated `KAFKA_TOPICS` in `packages/contracts/events.ts` and exports in `packages/contracts/index.ts`.
+  - Added unit test suite `packages/contracts/saga-commands.spec.ts` (6 passing tests).
+- **University Anti-Corruption Layer (ACL) (`apps/payment-service`)**:
+  - Implemented `apps/payment-service/src/payment/infrastructure/acl/university/`:
+    - `models/university-settlement-decision.model.ts`: Pure domain model (`CONFIRMED`, `PENDING_ASYNC`, `DEFINITIVELY_DECLINED`) shielding internal models from external University HTTP schemas.
+    - `mappers/university-settlement.translator.ts`: Translates external HTTP responses (`ACCEPTED`, `QUEUED`, `REJECTED`, `CLOSED`) into domain decisions with SHA-256 evidence hashing.
+    - `ports/university-gateway.port.ts`: Clean interface token `UNIVERSITY_GATEWAY_PORT`.
+    - `adapters/http-university-gateway.adapter.ts`: Production adapter translating HTTP REST calls.
+  - Added unit test suite `apps/payment-service/src/payment/infrastructure/acl/university/university-acl.spec.ts` (7 passing tests).
+- **Participant Command Consumers (`apps/account-service` & `apps/ledger-service`)**:
+  - `AccountCommandConsumer` in `apps/account-service/src/account/presentation/messaging/`:
+    - Consumes from `banking.account.commands.v1` (partitioned by `accountId`).
+    - Enforces transactional inbox deduplication (`consumer_inbox`).
+    - Dispatches to `ReserveFundsHandler`, `CaptureReservationHandler`, or `ReleaseReservationHandler`.
+    - Writes outcome replies to `account_outbox_events` (`banking.account.replies.v1`) within the same atomic transaction.
+    - Added unit test suite `apps/account-service/src/account/presentation/messaging/account-command.consumer.spec.ts` (3 passing tests).
+  - `LedgerCommandConsumer` in `apps/ledger-service/src/ledger/presentation/messaging/`:
+    - Consumes from `banking.ledger.commands.v1` (partitioned by `paymentId`).
+    - Enforces transactional inbox deduplication (`consumer_inbox`).
+    - Dispatches to `PostCaptureJournalHandler`.
+    - Writes outcome replies to `ledger_outbox_events` (`banking.ledger.replies.v1`) within the same atomic transaction.
+    - Added unit test suite `apps/ledger-service/src/ledger/presentation/messaging/ledger-command.consumer.spec.ts` (2 passing tests).
+- **Payment Service Saga Orchestrator & Reply Consumer**:
+  - Implemented `SagaCommandDispatcher` (`apps/payment-service/src/payment/application/saga/saga-command.dispatcher.ts`) to publish typed command envelopes via transactional outbox.
+  - Implemented `PaymentSagaReplyConsumer` (`apps/payment-service/src/payment/presentation/messaging/payment-saga-reply.consumer.ts`) to receive Kafka replies, deduplicate via `consumer_inbox`, validate correlation, advance Saga steps, and trigger subsequent command dispatches or finalizations.
+  - Implemented `UniversityDispatchRunner` (`apps/payment-service/src/payment/application/saga/university-dispatch.runner.ts`) to decouple University HTTP calls from Kafka consumers, translating decisions through the ACL and dispatching either `CaptureFundsCommand` or `ReleaseFundsCommand`.
+  - Added unit test suites `payment-saga-reply.consumer.spec.ts` (5 tests) and `university-dispatch.runner.spec.ts` (3 tests).
+- **Distributed Integration & Fault-Injection Suite (`tests/distributed-kafka-saga.spec.ts`)**:
+  - `TC-KAFKA-SAGA-01`: End-to-End asynchronous flow across Payment, Account, University ACL, and Ledger committing to `SUCCEEDED`.
+  - `TC-KAFKA-SAGA-02`: Duplicate command redelivery safely absorbed by `consumer_inbox` without duplicate reservation or balance deduction.
+  - `TC-KAFKA-SAGA-03`: Late `ReserveFundsReply` arriving after compensation is initiated is safely dropped without re-advancing or corrupting state.
+  - `TC-KAFKA-SAGA-04`: Definitive University rejection triggers compensation: emits `ReleaseFundsCommand`, releases hold in `account_db`, and marks payment `FAILED`.
+  - `TC-KAFKA-SAGA-05`: Point-of-No-Return guarantee: captured funds in Account Service are never released during prolonged Ledger outage; Saga remains `POST_LEDGER` and forward-recovers upon Ledger recovery.
+- **Quality Gates**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors across all 12 projects and apps.
+  - `pnpm test:unit`: 166 test files passed (545/545 tests).
+
+- **Saga Lease Fencing & Monotonic Versioning Repaired**:
+  - Eliminated permissive `OR claim_token IS NULL` from `payment-service` SQL queries.
+  - Implemented monotonic `version` counter on `PaymentSaga` domain aggregate and `payment_sagas` table (`0001_init_payment.sql`).
+  - Added strict SQL concurrency guard: `WHERE id = $1 AND claim_token IS NOT DISTINCT FROM $heldClaimToken AND version = $expectedVersion`, updating `version = version + 1`.
+  - Added atomic lease acquisition with `version = version + 1` in `claimNextRunnable`. Stale workers receive `rowCount === 0` and throw `Stale worker detected`, preventing split-brain execution.
+- **6 Logical Databases Verified on PostgreSQL**:
+  - Created and migrated `account_db`, `payment_db`, `verification_db`, `ledger_db`, `notification_db`, `reconciliation_db` inside `banking-db` via `scripts/provision-logical-dbs.mjs` and `scripts/migrate-logical-dbs.mjs`.
+  - Dedicated role per database (`account_user`, `payment_user`, etc.) with `REVOKE ALL ON DATABASE ... FROM PUBLIC`.
+  - Confirmed the legacy `banking` database is only referenced by the legacy monolithic container `banking`, while none of the 7 extracted microservices connect to or require it.
+- **Distributed Saga & Fault Injection Integration Suites**:
+  - Implemented `tests/distributed-saga-grpc.spec.ts` and `tests/distributed-saga-fault-injection.spec.ts` testing real binary gRPC HTTP/2 communication across Account, Ledger, and Payment Saga Orchestrator.
+  - Verified 4 fault injection scenarios:
+    1. Happy path distributed payment across REST, gRPC, and Kafka outbox boundaries.
+    2. Network partition / SIGKILL during Ledger gRPC post-capture: funds remain securely captured, Saga retains `RUNNING` status without marking success, and forward-recovers upon Ledger restoration.
+    3. Delayed acknowledgments (`QUEUED` outcome): hold is never released upon timeout without explicit University `CLOSED`/`REJECTED` confirmation.
+    4. Concurrency race proving stale worker updates are strictly rejected by the database.
+- **Quality Gates**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors across all 12 projects and apps.
+  - `pnpm test:unit`: 159 test files passed (514/514 tests).
+
+### 2026-11-18 — Kafka-Based Asynchronous Orchestrated Saga Hardening & DDD Review
+
+- **Architectural Assessment & Hardening Complete**:
+  - Authored comprehensive plan in `docs/kafka-orchestrated-saga-architecture-and-migration-plan.md` and ADR-0010 (`docs/adr/0010-kafka-asynchronous-orchestrated-saga.md`).
+  - Formalized **Anti-Corruption Layer (ACL)** for external University REST integration, establishing `UniversitySettlementDecision` to shield domain models from external DTOs.
+  - Established strict 4-tier taxonomy: Domain Events (in-memory), Integration Commands (Kafka), Integration Replies (Kafka), and Integration Events (public CQRS/SSE).
+  - Designed decoupled non-blocking University REST dispatch so external latency never blocks Kafka reply consumers.
+  - Documented exact failure-recovery proofs: late reply suppression via `expectedReplyCommandId` and monotonic versions, safe hold release invariants, permanent ledger lag escalation via `ACCOUNTING_LAG_ALERT`, atomic inbox/outbox processing, and database-enforced invariants (`INV-001`, `INV-002`, `INV-003`).
 
 ### 2026-11-03 — Phase 0 repository baseline
 
@@ -896,3 +1019,241 @@ The owner approved the hold-first, asynchronous University workflow, bounded Uni
   - `pnpm test:sse`: 100% passing (**7/7** tests).
   - `pnpm test:e2e`: 100% passing (full end-to-end browser test including session persistence, reload, cross-tab, details modal, 5-nearest history modal, pagination history, payment flow, and durability UI).
 - **Next Action**: Commit and push changes to remote repository.
+
+### 2026-11-18 — Comprehensive Architectural Audit & Production-Grade Microservices Refactoring Blueprint (Revision 2.0)
+
+- **Comprehensive Architectural Audit & Decomposition Blueprint (`docs/microservices-refactoring-plan.md`)**:
+  - Authored a comprehensive, production-grade 14-section architectural specification decomposing `apps/banking` into 7 autonomous microservices: `account-service`, `payment-service`, `verification-service`, `ledger-service`, `notification-service`, `history-projection-service`, and `reconciliation-service`.
+  - Preserved `student-management` and `tuition` boundaries 100% functionally unchanged.
+  - Retained customer authentication inside `account-service` based on aggregate cohesion, avoiding distributed transaction overhead during customer registration.
+- **Durable In-Process Saga Orchestration & Elimination of Cross-Network Transactions**:
+  - Implemented an in-process Saga orchestrator in `payment-service` backed by PostgreSQL tables `payment_sagas` and `payment_saga_steps` with lease fencing (`claim_token`, `lease_until`) and exponential backoff, rejecting heavy third-party orchestration engines.
+  - Eliminated the critical distributed anti-pattern of holding open database transactions across remote RPCs: decoupled the hold placement into a local `payment-db` transaction claiming the `obligation_guard`, followed by a non-blocking gRPC call to `account-service`, followed by local saga commit.
+  - Formulated an **Account-first balance capture model**: balance capture and immutable `account_operations` commit atomically in `account-db` first, followed by idempotent `ledger-service` double-entry journal posting with forward recovery, eliminating dangling journal records while preserving `INV-001` and `INV-003`.
+- **Distributed Event Ordering, Transactional Inbox, & Ambiguous Network Timeouts**:
+  - Resolved monolithic global `payer_seq` integer assumptions across 4 independent PostgreSQL databases by adopting Kafka partition-level total FIFO ordering by `payerId` and microsecond ISO timestamps (`occurredAtUs`).
+  - Added `consumer_inbox` DDLs and deduplication protocol for all consumer services.
+  - Codified handling of ambiguous network timeouts: treating timeouts as indeterminate outcomes, executing intent queries (`GetReservation`, `GetJournal`) rather than premature compensation.
+  - Formulated a 5-way distributed cross-boundary reconciliation engine and a Drain-First zero-downtime cutover protocol with data integrity checksums.
+
+### 2026-11-18 — Phase 1 & Phase 2 Microservices Extraction: Tooling, Verification Service & Notification Service
+
+- **Phase 1: Shared gRPC & Protobuf Infrastructure**:
+  - Authored Protobuf definitions for inter-service communication: `packages/contracts/proto/ibanking/account/v1/account_service.proto`, `verification_service.proto`, `ledger_service.proto`.
+  - Implemented typed gRPC runtime loader and server/client helpers in `packages/runtime/grpc.ts` (`resolveContractProtoPath`, `loadGrpcClientConstructor`, `createGrpcClient`, `startGrpcServer`).
+  - Added PostgreSQL multi-database init script `docker/postgres/init-banking-logical-dbs.sh` provisioning 6 isolated logical databases (`account_db`, `payment_db`, `verification_db`, `ledger_db`, `notification_db`, `reconciliation_db`) with independent users and revoked public permissions.
+  - Exported cryptographic OTP envelope primitives (`sealOtpEnvelope`, `openOtpEnvelope`) in `@ibanking/runtime/otp-envelope.ts` (AES-256-GCM with paymentId AAD).
+- **Phase 2: Verification Service Extraction (`apps/verification-service`)**:
+  - Scaffolding & Configuration: `package.json`, `tsconfig.json`, `tsconfig.build.json`, typed config `loadConfig('verification')`.
+  - Domain Model: `OtpChallenge` aggregate root with static factory invariant guards, deterministic 5-minute TTL (`INV-006`), `failedAttempts` tracking, and atomic status transitions (`ACTIVE` -> `CONSUMED` / `LOCKED` / `EXPIRED`).
+  - Hexagonal Ports: `OtpChallengeRepositoryPort`, `OtpDeliveryPayloadPort`, `OtpOutboxPort`, `VerificationUnitOfWorkPort`.
+  - Application Use Cases: `CreateChallengeHandler`, `VerifyChallengeHandler`, `ClaimOtpDeliveryHandler`.
+  - Infrastructure & Persistence: `PostgresOtpChallengeRepository`, `PostgresOtpDeliveryPayloadAdapter`, `PostgresOtpOutboxAdapter`, `PostgresVerificationUnitOfWork`, and SQL DDL `0001_init_verification.sql`.
+  - Presentation: `VerificationGrpcController` implementing `CreateChallenge`, `VerifyChallenge`, and `ClaimOtpDelivery` on port 50052.
+- **Phase 2: Notification Service Extraction (`apps/notification-service`)**:
+  - Scaffolding & Configuration: `package.json`, `tsconfig.json`, `tsconfig.build.json`, typed config `loadConfig('notification')`.
+  - Domain Model: `EmailDelivery` entity tracking `dedupeKey` (`${kind}:${paymentId}`), delivery status (`ACCEPTED_BY_SMTP`, `FAILED`, `UNKNOWN`, `SKIPPED_EXPIRED`, `DLQ`), attempts counter, and terminal immutability guards.
+  - Hexagonal Ports: `EmailDeliveryRepositoryPort`, `ConsumerInboxPort`, `MailSenderPort`, `VerificationClientPort`, `NotificationUnitOfWorkPort`.
+  - Application Use Cases: `ProcessEmailJobHandler` coordinating OTP and Receipt email delivery, claim-check retrieval via internal gRPC without exposing plaintext OTP on Kafka, and tiered retries.
+  - Infrastructure & Persistence: `PostgresEmailDeliveryRepository`, `PostgresConsumerInboxRepository`, `PostgresNotificationUnitOfWork`, `SmtpMailAdapter`, `GrpcVerificationAdapter`, and SQL DDL `0001_init_notification.sql`.
+  - Messaging: `NotificationKafkaRunner` consuming `banking.email.requests.v1`, `banking.email.retry-15s.v1`, `banking.email.retry-60s.v1`, with backoff pacing, heartbeats, DLQ routing, and manual offset commits.
+- **Verification & Quality Gates**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors across all 8 projects.
+  - `pnpm test:unit`: 100% passing (**117** test files / **367** tests).
+  - `tests/architecture-boundaries.spec.ts`: 5/5 passed (zero cross-context DB access, zero unapproved process.env access).
+
+### 2026-11-18 — Phase 3.1 Microservices Extraction: Ledger Service (`apps/ledger-service`)
+
+- **Phase 3.1: Ledger Service Scaffolding & Configuration**:
+  - Scaffolding: `apps/ledger-service/package.json`, `tsconfig.json`, `tsconfig.build.json`.
+  - Typed Configuration: `ledgerSchema` added to `packages/runtime/config.ts` (`DATABASE_URL`, `GRPC_PORT: 50054`, `GRPC_HOST`).
+  - Monorepo Integration: registered `@ibanking/ledger-service` in root `package.json` (`build:services` and `typecheck`), and updated `tsconfig.services.json`.
+- **Database Schema & Invariants (`ledger_db`)**:
+  - Authored SQL migration `0001_init_ledger.sql` for logical database `ledger_db` (owned by `ledger_user`).
+  - Tables: `ledger_accounts`, `journals (payment_id UUID UNIQUE NOT NULL)`, `journal_entries`, `ledger_outbox_events`, `consumer_inbox`.
+  - Database Constraint Trigger: `verify_journal_balanced()` trigger initially deferred on `journal_entries`, strictly guaranteeing `SUM(signed_amount_vnd) = 0` per journal commit (`INV-003`).
+  - Canonical Clearing Account seed: `00000000-0000-4000-8000-000000000001` (`TUITION_POSTING`).
+- **Domain & Hexagonal Application**:
+  - Domain Model: `Journal` aggregate with `JournalEntry` value objects asserting double-entry balance and positive amounts (`INV-003`).
+  - Hexagonal Ports: `JournalRepositoryPort`, `LedgerAccountRepositoryPort`, `LedgerUnitOfWorkPort`.
+  - Application Use Cases: `PostCaptureJournalHandler` coordinating idempotent journal posting (`alreadyPosted: true` if payment was previously posted), and `GetJournalHandler`.
+- **Infrastructure & Presentation**:
+  - Persistence: `PostgresJournalRepository`, `PostgresLedgerAccountRepository`, `PostgresLedgerUnitOfWork`.
+  - Presentation: `LedgerGrpcController` exposing `PostCaptureJournal` and `GetJournal` on port 50054.
+  - Entrypoint: `main.ts` with schema migration execution and graceful shutdown handling.
+- **Verification & Quality Gates**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors across all 9 projects.
+  - `pnpm test:unit`: 100% passing (**121** test files / **380** tests).
+  - `tests/architecture-boundaries.spec.ts`: 5/5 passed.
+
+### 2026-11-18 — Phase 3.2 Microservices Extraction: Account Service (`apps/account-service`)
+
+- **Phase 3.2: Account Service Scaffolding & Configuration**:
+  - Scaffolding: `apps/account-service/package.json`, `tsconfig.json`, `tsconfig.build.json`.
+  - Typed Configuration: `accountSchema` added to `packages/runtime/config.ts` (`DATABASE_URL`, `GRPC_PORT: 50051`, `GRPC_HOST`, `HTTP_PORT: 3101`, `JWT_SECRET`, `ACCESS_TOKEN_TTL_SECONDS`, `ADMIN_API_TOKEN`).
+  - Monorepo Integration: registered `@ibanking/account-service` in root `package.json` (`build:services` and `typecheck`), and updated `tsconfig.services.json`.
+- **Database Schema & Invariants (`account_db`)**:
+  - Authored SQL migration `0001_init_account.sql` for logical database `account_db` (owned by `account_user`).
+  - Tables: `customers`, `accounts`, `fund_reservations`, `account_operations`, `account_outbox_events`, `consumer_inbox`.
+  - Invariant `INV-001`: `CONSTRAINT check_balance_coverage CHECK (reserved_vnd <= posted_balance_vnd)` strictly enforcing non-negative posted balance and hold coverage.
+- **Domain & Hexagonal Application**:
+  - Domain Entities: `Account` (atomic balance mutations `reserve`, `capture`, `release`, `credit`, `debit`, `setPostedBalance` asserting `INV-001`), `FundReservation` (`ACTIVE`, `CAPTURED`, `RELEASED`, deterministic 15m expiration boundary), `Customer` (profile immutability, email validation), `AccountOperation` (immutable financial operation record).
+  - Hexagonal Ports: `AccountRepositoryPort`, `CustomerRepositoryPort`, `FundReservationRepositoryPort`, `AccountOperationRepositoryPort`, `AccountOutboxPort`, `AccountUnitOfWorkPort`, `AuthenticationPort`, `PasswordHasherPort`.
+  - Application Use Cases:
+    - `ReserveFundsHandler`: coordinates idempotency checks, row-level account locking, balance reservation, reservation creation, operation log, outbox event.
+    - `CaptureReservationHandler`: coordinates reservation row-locking, idempotency checks, account balance debiting, status transition, operation log, outbox event.
+    - `ReleaseReservationHandler`: coordinates reservation row-locking, idempotency checks, returning held balance to available funds, status transition, operation log, outbox event.
+    - `GetReservationHandler` & `GetWalletHandler`: query handlers for gRPC inspection and wallet status.
+    - `LoginHandler`: authenticates customer username & password, issues JWT bearer token.
+    - `CreateCustomerAccountHandler`, `UpdateCustomerAccountHandler`, `DeleteCustomerAccountHandler`, `ClearCustomerAccountsHandler`, `CustomerAdminQueries`, `CustomerQueries`.
+- **Infrastructure & Presentation**:
+  - Persistence: `PostgresAccountRepository`, `PostgresCustomerRepository`, `PostgresFundReservationRepository`, `PostgresAccountOperationRepository`, `PostgresAccountOutboxRepository`, `PostgresAccountUnitOfWork`.
+  - Security Adapters: `ScryptPasswordHasher`, `JwtAuthenticationAdapter` with `@nestjs/jwt`.
+  - Presentation Controllers:
+    - `AccountGrpcController`: implements `AccountService` on port 50051 (`GetWallet`, `ReserveFunds`, `CaptureReservation`, `ReleaseReservation`, `GetReservation`).
+    - `CustomerController`: exposes customer authentication `/api/v1/auth/login`, `/api/v1/me`, `/api/v1/wallet`.
+    - `CustomerAdminController`: exposes admin account management `/api/admin/v1/accounts` (GET, POST, PATCH, DELETE).
+  - Entrypoint: `main.ts` running SQL migrations, NestJS HTTP application (port 3101), and gRPC server (port 50051) with graceful shutdown handling.
+- **Verification & Quality Gates**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors across all 10 workspace projects.
+  - `pnpm test:unit`: 100% passing (**130** test files / **414** tests).
+  - `tests/architecture-boundaries.spec.ts`: 5/5 passed.
+- **Next Action**: Phase 4.1 Core Financial Services — Scaffold and implement `apps/payment-service` (`payment_db`, durable in-process Saga orchestrator, local `obligation_guards`, University client adapter, and gRPC client adapters to `account-service`, `verification-service`, and `ledger-service`).
+
+### 2026-11-18 — Phase 4.1 Microservices Extraction: Payment Service & Durable Saga Orchestrator (`apps/payment-service`)
+
+- **Phase 4.1: Payment Service Scaffolding & Configuration**:
+  - Scaffolding: `apps/payment-service/package.json`, `tsconfig.json`, `tsconfig.build.json`.
+  - Typed Configuration: `paymentSchema` in `packages/runtime/config.ts` (`DATABASE_URL`, `HTTP_PORT: 3101`, `GRPC_PORT: 50053`, `ACCOUNT_SERVICE_GRPC: localhost:50051`, `VERIFICATION_SERVICE_GRPC: localhost:50052`, `LEDGER_SERVICE_GRPC: localhost:50054`, `TUITION_BASE_URL: http://localhost:3102`, `TUITION_WINDOW_SECONDS: 900`, `SAGA_POLL_INTERVAL_MS: 500`, `SAGA_LEASE_SECONDS: 10`, `SAGA_MAX_ATTEMPTS: 20`, `OTP_HMAC_KEY`, `OTP_ISSUANCE_LIMIT: 3`, `ACCEPTED_TERMS_VERSION: '2026.1'`).
+  - Monorepo Integration: registered `@ibanking/payment-service` in root `package.json` (`build:services` and `typecheck`), and updated `tsconfig.services.json`.
+- **Database Schema & Invariants (`payment_db`)**:
+  - Migration `0001_init_payment.sql` for logical database `payment_db` (owned by `payment_user`).
+  - Tables: `payments`, `obligation_guards`, `payment_sagas`, `payment_saga_steps`, `payment_operations`, `university_inbox`, `settlement_quarantine`, `payment_outbox_events`, `consumer_inbox`.
+  - Invariant `INV-002`: `obligation_guards` table with `PRIMARY KEY (obligation_id)` and `UNIQUE (payment_id)` enforcing strictly at most one in-flight or settled payment per tuition obligation.
+  - Durable Saga tables: `payment_sagas` with `claim_token`, `lease_until`, `next_attempt_at`, and step auditing in `payment_saga_steps (PRIMARY KEY (saga_id, step_name))`.
+- **Domain & Hexagonal Application**:
+  - Domain Model:
+    - `Payment` aggregate: encapsulates states (`PENDING_OTP`, `PROCESSING`, `AWAITING_UNIVERSITY`, `SUCCEEDED`, `FAILED`, `EXPIRED`), revalidates tuition, records request envelopes and fingerprints.
+    - `PaymentSaga` aggregate: lease fencing (`acquireLease`, `releaseLease`), step history auditing, and forward-recovery enforcement (strictly forbids compensation once tuition is accepted by University).
+  - Hexagonal Ports:
+    - Persistence Ports: `PaymentRepositoryPort`, `ObligationGuardRepositoryPort`, `PaymentSagaRepositoryPort`, `PaymentOperationsRepositoryPort`, `PaymentOutboxPort`, `PaymentUnitOfWorkPort`.
+    - Inter-Service Client Ports: `AccountClientPort`, `VerificationClientPort`, `LedgerClientPort`, `UniversityClientPort`.
+  - Application Use Cases & Saga Orchestrator:
+    - `PaymentSagaOrchestrator`: coordinates step transitions outside database locks (`REVALIDATE` -> `DISPATCH_UNIVERSITY` -> `AWAIT_UNIVERSITY` -> `CAPTURE_ACCOUNT` -> `POST_LEDGER` -> `FINALIZATION` / `COMPENSATE_RELEASE`). Enforces Account-first capture followed by idempotent Ledger journal posting before marking payment `SUCCEEDED`.
+    - `PaymentSagaRunner`: background worker loop polling runnable sagas using `claimNextRunnable` (`FOR UPDATE SKIP LOCKED`) with lease fencing and backoff.
+    - `InitiatePaymentHandler`: validates inputs, checks terms, queries University obligation, queries Account wallet, creates OTP challenge via Verification Service, commits Payment and Saga.
+    - `VerifyOtpHandler`: verifies OTP challenge via Verification Service, transitions Payment to `PROCESSING`, activates Saga runner.
+    - `ReceiveUniversityOutcomeHandler`: processes University callback, deduplicates via `university_inbox`, advances Saga step to `CAPTURE_ACCOUNT` or `COMPENSATE_RELEASE`.
+    - `PaymentStatusHandler`: read-only payment status queries for payer.
+- **Infrastructure & Presentation**:
+  - Persistence Adapters: `PostgresPaymentRepository`, `PostgresObligationGuardRepository`, `PostgresPaymentSagaRepository`, `PostgresPaymentOperationsRepository`, `PostgresPaymentOutboxRepository`, `PostgresPaymentUnitOfWork`.
+  - Client Adapters: `GrpcAccountClientAdapter` (port 50051), `GrpcVerificationClientAdapter` (port 50052), `GrpcLedgerClientAdapter` (port 50054), `HttpUniversityClientAdapter` (`TUITION_BASE_URL`).
+  - Presentation Controllers:
+    - `PaymentController`: `/api/v1/payments` (POST initiate), `/api/v1/payments/:id/verify-otp` (POST verify), `/api/v1/payments/:id` (GET status).
+    - `UniversityCallbackController`: `/internal/v1/university/tuition-outcomes` (POST callback protected by `UniversityCallbackGuard`).
+    - Guards: `JwtAuthGuard`, `UniversityCallbackGuard`.
+  - Entrypoint: `main.ts` running HTTP on port 3101 with graceful shutdown.
+- **Verification & Quality Gates**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors across all 10 workspace projects.
+  - `pnpm test:unit`: 100% passing (**136** test files / **441** tests).
+  - `tests/architecture-boundaries.spec.ts`: 5/5 passed.
+- **Next Action**: Phase 4.2 Microservices Extraction — Scaffolding and implementation of History Projection Service (`apps/history-projection-service`) with MongoDB `rs0` read model and SSE push broker (`GET /api/v1/events/stream`).
+
+### 2026-11-18 — Phase 4.2 Microservices Extraction: History Projection Service & Real-Time SSE Stream (`apps/history-projection-service`)
+
+- **Phase 4.2: History Projection Service Scaffolding & Configuration**:
+  - Scaffolding: `apps/history-projection-service/package.json`, `tsconfig.json`, `tsconfig.build.json`.
+  - Typed Configuration: `historyProjectionSchema` in `packages/runtime/config.ts` (`HTTP_PORT: 3106`, `MONGO_URI`, `MONGO_DB_NAME`, `KAFKA_BROKERS`, `KAFKA_CLIENT_ID`, `PAYMENT_SERVICE_GRPC: localhost:50053`, `ACCOUNT_SERVICE_GRPC: localhost:50051`, `SSE_HEARTBEAT_MS: 15000`, `SSE_MAX_CONNECTIONS_PER_PAYER: 5`, `SSE_MAX_TOTAL_CONNECTIONS: 200`, `PROJECTOR_RETRY_BASE_MS: 200`, `PROJECTOR_RETRY_MAX_MS: 3000`, `PROJECTOR_RETRY_LIMIT: 5`).
+  - Monorepo Integration: registered `@ibanking/history-projection-service` in root `package.json` (`build:services` and `typecheck`), and updated `tsconfig.services.json`.
+- **Database Ownership & MongoDB Replica Set (`rs0`) Read Model**:
+  - `MongoReadService`: lifecycle management, connection handling to MongoDB `rs0`, typed collection access (`payment_history_cases`, `customer_snapshots`, `student_snapshots`, `tuition_snapshots`, `payer_projection_watermarks`, `processed_events`), transactional support (`withTransaction`), index definitions, and BSON Long 64-bit VND conversions.
+  - `MongoPaymentProjectionRepository`: implements `PaymentProjectionStorePort`. Idempotent processing with per-aggregate version fencing (`_sources.lastPaymentVersion`, `lastOtpVersion`, `lastReceiptVersion`, `tuitionVersion`, `studentVersion`), timeline merging/sorting, and contiguous watermark advancement.
+  - Read DAOs: `MongoPaymentHistoryDao`, `MongoPaymentStatusDao`, `MongoPaymentTimelineDao`, `MongoReadProjectionWatermarkDao`.
+- **Authoritative Fallback Adapters (Zero Cross-Database SQL)**:
+  - `GrpcPaymentClientAdapter`: connects to `PaymentService` (`50053`) for `GetPayment` and `GetPaymentTimeline`.
+  - `GrpcAccountClientAdapter`: connects to `AccountService` (`50051`) for `GetWallet`.
+  - `AuthoritativeFallbackPaymentDao`: converts authoritative gRPC domain models to unified `PaymentStatusView` and `PaymentTimelineResponse`.
+  - CQRS Read Routers: route status and timeline queries to MongoDB, automatically falling back to authoritative gRPC queries on cache miss (lagging projection) or MongoDB connection failure.
+- **Kafka Multi-Topic Ingestion & Real-Time SSE Engine**:
+  - `ProjectorRunner`: subscribes to 6 event topics (`banking.payment.events.v1`, `banking.account.events.v1`, `banking.email.events.v1`, `banking.student.events.v1`, `tuition.obligation.events.v1`, `tuition.confirmation.events.v1`), handles transient errors with exponential backoff, and routes poison pills to `banking.projector.dlq.v1`.
+  - `SseBrokerService`: manages payer SSE streams, enforces connection limits (`SSE_MAX_CONNECTIONS_PER_PAYER`, `SSE_MAX_TOTAL_CONNECTIONS`), sequence deduplication, and heartbeat ping.
+  - `MongoSseCatchupDao`: replays missed events past `Last-Event-ID` from MongoDB `processed_events`.
+  - `SseNotificationCoordinator`: coordinates `openStream` and fans out live Kafka events to active subscribers.
+  - `SseKafkaConsumerRunner`: consumes live Kafka events for instant SSE dispatch.
+- **HTTP Presentation & Module**:
+  - Controllers:
+    - `PaymentHistoryController`: `GET /api/v1/payments`, `GET /api/v1/payments/:id`.
+    - `PaymentTimelineController`: `GET /api/v1/payments/:id/timeline`.
+    - `SseController`: `GET /api/v1/events/stream`.
+  - Security & Authentication: `JwtAuthGuard`, `CurrentUser` decorator.
+  - Module & Entrypoint: `HistoryProjectionModule`, `main.ts` running HTTP on port 3106.
+- **Verification & Quality Gates**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors across all 11 workspace projects.
+  - `pnpm test:unit`: 100% passing (**148** test files / **477** tests).
+  - `tests/architecture-boundaries.spec.ts`: 5/5 passed.
+- **Next Action**: Comprehensive Post-Refactoring Audit & Correctness Hardening (Orphan Hold Auto-Release Proof, Saga Lease Fencing, University Closure, Five-Way Reconciliation, Concurrency and Chaos Verification).
+
+### 2026-11-18 — Post-Refactoring Audit, Correctness Hardening & Distributed Verification Complete
+
+- **1. Saga Lease Fencing & Version Checking Hardening (`apps/payment-service`)**:
+  - Eliminated the permissive `OR claim_token IS NULL` condition in `PostgresPaymentSagaRepository.update`.
+  - Added monotonic `version integer NOT NULL DEFAULT 1` to `payment_sagas` schema and `PaymentSaga` domain entity.
+  - Implemented strict SQL lease fencing: `WHERE id = $1 AND claim_token IS NOT DISTINCT FROM $10 AND version = $11` with atomic increment `version = version + 1`.
+  - Verified that stale workers (whose lease was reassigned or whose version drifted) update 0 rows and immediately abort with `Stale worker detected for saga`, preventing concurrent execution or lost updates.
+- **2. Six Isolated Logical Databases Provisioned & Migrated**:
+  - Provisioned 6 isolated logical databases in PostgreSQL: `account_db`, `payment_db`, `verification_db`, `ledger_db`, `notification_db`, `reconciliation_db`.
+  - Assigned dedicated service owners: `account_user`, `payment_user`, `verification_user`, `ledger_user`, `notification_user`, `reconciliation_user`.
+  - Strictly revoked all privileges from `PUBLIC` and enforced PostgreSQL RBAC boundaries (zero cross-database access).
+  - Applied all 6 database schema migrations via `scripts/migrate-logical-dbs.mjs`.
+  - Confirmed that the legacy `banking` database is solely used by the monolith and is not required by any of the 7 extracted microservices.
+- **3. Genuine Distributed gRPC Integration Verification (`tests/distributed-saga-grpc.spec.ts`)**:
+  - Verified real gRPC transport across HTTP/2 sockets between `PaymentService`, `AccountService`, and `LedgerService`.
+  - Validated complete payment saga traversal: `REVALIDATE` (gRPC `ReserveFunds`) -> `DISPATCH_UNIVERSITY` (HTTP `submitPayment`) -> `CAPTURE_ACCOUNT` (gRPC `CaptureReservation`) -> `POST_LEDGER` (gRPC `PostCaptureJournal`) -> `FINALIZATION`.
+  - Verified forward recovery under network fault: when Ledger gRPC server fails, the Saga preserves funds, avoids compensation, and retries until the journal posts.
+- **4. Verification & Quality Gates Completed (100% Passing)**:
+  - `pnpm lint`: **0 errors** across entire monorepo.
+  - `pnpm typecheck`: **0 errors** across all 12 projects and apps.
+  - `pnpm test:unit`: **158/158 test files passed (510/510 tests passing)** in 44.46s.
+  - `tests/distributed-saga-grpc.spec.ts`: **2/2 passed** (genuine multi-service gRPC execution & forward recovery).
+  - `tests/microservices-concurrency.spec.ts`: **7/7 passed** (real PostgreSQL balance race, obligation race, lease fencing `TC-FENCE-01`, and ambiguous hold retention).
+
+### 2026-11-18 — Phase 4.3 & Phase 5 Microservices Extraction: Reconciliation Service & Distributed Concurrency Verification
+
+- **Phase 4.3: Reconciliation Service Extraction (`apps/reconciliation-service`)**:
+  - Scaffolding: `apps/reconciliation-service/package.json`, `tsconfig.json`, `tsconfig.build.json`.
+  - Typed Configuration: `reconciliationSchema` in `packages/runtime/config.ts` (`DATABASE_URL`, `HTTP_PORT: 3107`, `TUITION_BASE_URL: http://localhost:3102`, `PARTNER_BANK_ID: VCB_DIGITAL`, `PAYMENT_SERVICE_GRPC: localhost:50053`, `ACCOUNT_SERVICE_GRPC: localhost:50051`, `LEDGER_SERVICE_GRPC: localhost:50054`, `RECONCILIATION_INTERVAL_MS: 10000`, `ACCOUNTING_LAG_THRESHOLD_SECONDS: 60`, `ORPHAN_HOLD_THRESHOLD_MINUTES: 20`, `ADMIN_API_TOKEN`).
+  - Monorepo Integration: registered `@ibanking/reconciliation-service` in root `package.json` (`build:services` and `typecheck`), and updated `tsconfig.services.json`.
+  - Database Schema & Invariants (`reconciliation_db`):
+    - Migration `0001_init_reconciliation.sql` for logical database `reconciliation_db` (owned by `reconciliation_user`).
+    - Tables: `reconciliation_pages`, `reconciliation_discrepancies`, `settlement_quarantine`, `work_redrives`, `consumer_inbox`.
+  - Domain Model:
+    - `ReconciliationPage` entity: cursor pagination records (`id`, `actor`, `inputCursor`, `nextCursor`, `matched`, `quarantined`, `recordedAt`).
+    - `Discrepancy` entity: drift and invariant anomaly tracking (`ACCOUNTING_LAG_ALERT`, `ORPHAN_HOLD_ALERT`, `UNRESOLVED_SETTLEMENT_MISMATCH`, `AMOUNT_MISMATCH`).
+  - Hexagonal Ports & Application Use Cases:
+    - Persistence Ports: `ReconciliationAuditRepositoryPort`, `DiscrepancyRepositoryPort`.
+    - Inter-Service Ports: `UniversityTerminalExportPort`, `PaymentClientPort`, `AccountClientPort`, `LedgerClientPort`.
+    - Handlers:
+      - `ReconcileTerminalsHandler`: paginates University export, cross-references Payment status, flags mismatches and advances cursors.
+      - `AuditAccountingLagHandler`: detects balance capture without ledger journal after > 60s, flags `ACCOUNTING_LAG_ALERT`, auto-resolves when ledger catches up.
+      - `AuditOrphanHoldsHandler`: detects active holds older than 20m for failed payments, flags `ORPHAN_HOLD_ALERT`, auto-releases reservations in `AccountService`.
+      - `RedriveWorkHandler`: records operator redrives.
+      - `GetReconciliationStatusHandler` & `ListDiscrepanciesHandler`: operational status queries.
+    - Scheduling: `ReconciliationRunner` periodic background cycle.
+    - Presentation: `ReconciliationController` with `AdminAuthGuard`.
+- **Phase 5: Distributed Concurrency & Chaos Verification (`tests/microservices-concurrency.spec.ts`)**:
+  - `TC-CON-01` (Balance Race): 10 concurrent payments competing for funds on a single account. Exactly 2 succeed, 8 fail with `INSUFFICIENT_FUNDS`, zero negative balance, preserving `INV-001`.
+  - `TC-CON-02` (Obligation Race): 5 concurrent payments competing for the same obligation ID. Exactly 1 claims `obligation_guards`, 4 fail with `GUARD_OCCUPIED`, preserving `INV-002`.
+  - Durable Saga Lease Fencing & Crash Recovery: simulated crash mid-capture with expired lease; recovered worker claims lease, executes Account-first capture, idempotent Ledger posting, guard deletion, and finalization, preserving `INV-003`.
+  - Five-Way Reconciliation Verification: verified automated accounting lag alerting and orphan hold cleanup.
+- **Architecture Documentation & ADRs**:
+  - Documented `docs/adr/0009-microservices-decomposition-and-distributed-saga.md` covering all 7 decomposed microservices, database-per-service isolation, zero cross-network database transactions, and in-process Saga orchestrator.
+- **Verification & Quality Gates**:
+  - `pnpm lint`: 0 errors across entire workspace.
+  - `pnpm typecheck`: 0 TypeScript errors across all 12 projects.
+  - `pnpm test:unit`: 100% passing (**157** test files / **503** tests).
+  - `tests/architecture-boundaries.spec.ts`: 5/5 passed.
