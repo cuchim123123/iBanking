@@ -1,0 +1,287 @@
+import { describe, expect, it, vi } from 'vitest';
+import { ClaimOtpDeliveryResult, type EmailRequestEvent } from '@ibanking/contracts';
+import { EmailDelivery } from '../../../domain/entities/email-delivery.entity';
+import type { EmailDeliveryRepositoryPort } from '../../ports/email-delivery.repository.port';
+import type { MailSenderPort } from '../../ports/mail-sender.port';
+import type { NotificationUnitOfWorkPort } from '../../ports/notification-unit-of-work.port';
+import type { VerificationClientPort } from '../../ports/verification-client.port';
+import { ProcessEmailJobHandler } from './process-email-job.handler';
+
+describe('ProcessEmailJobHandler', () => {
+  const paymentId = '11111111-1111-4111-8111-111111111111';
+  const payerId = '22222222-2222-4222-8222-222222222222';
+  const recipientEmail = 'payer@example.com';
+
+  const otpEvent: EmailRequestEvent = {
+    eventId: '33333333-3333-4333-8333-333333333333',
+    schemaVersion: 1,
+    aggregateType: 'EmailJob',
+    aggregateId: paymentId,
+    aggregateVersion: 1,
+    payerId,
+    payerSeq: '1',
+    occurredAtUs: '2026-11-18T00:00:00.000000Z',
+    eventType: 'banking.email.otp-requested.v1',
+    payload: {
+      kind: 'OTP_EMAIL',
+      paymentId,
+      payerId,
+      recipientEmail,
+      expiresAt: '2026-11-18T00:05:00.000000Z',
+    },
+  };
+
+  const receiptEvent: EmailRequestEvent = {
+    eventId: '44444444-4444-4444-8444-444444444444',
+    schemaVersion: 1,
+    aggregateType: 'EmailJob',
+    aggregateId: paymentId,
+    aggregateVersion: 2,
+    payerId,
+    payerSeq: '2',
+    occurredAtUs: '2026-11-18T00:01:00.000000Z',
+    eventType: 'banking.email.receipt-requested.v1',
+    payload: {
+      kind: 'RECEIPT_EMAIL',
+      paymentId,
+      payerId,
+      recipientEmail,
+      amountVnd: '1000000',
+      completedAt: '2026-11-18T00:01:00.000000Z',
+    },
+  };
+
+  it('delivers OTP email successfully when verification challenge is active', async () => {
+    let savedDelivery: EmailDelivery | undefined;
+    const mockRepo: EmailDeliveryRepositoryPort = {
+      findByDedupeKey: vi.fn().mockResolvedValue(null),
+      save: vi.fn(async (d: EmailDelivery) => {
+        savedDelivery = d;
+      }),
+    };
+
+    const mockUow: NotificationUnitOfWorkPort = {
+      executeInTransaction: vi.fn(async (fn) =>
+        fn({
+          deliveries: mockRepo,
+          inbox: { isProcessed: vi.fn(), markProcessed: vi.fn() },
+        }),
+      ),
+    };
+
+    const mockMail: MailSenderPort = {
+      sendOtp: vi.fn().mockResolvedValue('ACCEPTED_BY_SMTP'),
+      sendReceipt: vi.fn().mockResolvedValue('ACCEPTED_BY_SMTP'),
+    };
+
+    const mockVerification: VerificationClientPort = {
+      claimOtpDelivery: vi.fn().mockResolvedValue({
+        result: ClaimOtpDeliveryResult.SUCCESS,
+        otp_code: '654321',
+        recipient_email: recipientEmail,
+        expires_at_iso: '2026-11-18T00:05:00.000000Z',
+      }),
+    };
+
+    const handler = new ProcessEmailJobHandler(mockUow, mockMail, mockVerification);
+    const outcome = await handler.execute({ event: otpEvent, attempt: 1, maxAttempts: 3 });
+
+    expect(outcome).toEqual({ outcome: 'SENT' });
+    expect(mockMail.sendOtp).toHaveBeenCalledWith(recipientEmail, '654321');
+    expect(savedDelivery?.status).toBe('ACCEPTED_BY_SMTP');
+  });
+
+  it('skips expired OTP challenge without sending email', async () => {
+    let savedDelivery: EmailDelivery | undefined;
+    const mockRepo: EmailDeliveryRepositoryPort = {
+      findByDedupeKey: vi.fn().mockResolvedValue(null),
+      save: vi.fn(async (d: EmailDelivery) => {
+        savedDelivery = d;
+      }),
+    };
+
+    const mockUow: NotificationUnitOfWorkPort = {
+      executeInTransaction: vi.fn(async (fn) =>
+        fn({
+          deliveries: mockRepo,
+          inbox: { isProcessed: vi.fn(), markProcessed: vi.fn() },
+        }),
+      ),
+    };
+
+    const mockMail: MailSenderPort = {
+      sendOtp: vi.fn(),
+      sendReceipt: vi.fn(),
+    };
+
+    const mockVerification: VerificationClientPort = {
+      claimOtpDelivery: vi.fn().mockResolvedValue({
+        result: ClaimOtpDeliveryResult.EXPIRED,
+        otp_code: '',
+        recipient_email: '',
+        expires_at_iso: '',
+      }),
+    };
+
+    const handler = new ProcessEmailJobHandler(mockUow, mockMail, mockVerification);
+    const outcome = await handler.execute({ event: otpEvent, attempt: 1, maxAttempts: 3 });
+
+    expect(outcome).toEqual({ outcome: 'SKIPPED', reason: 'INACTIVE_OR_EXPIRED' });
+    expect(mockMail.sendOtp).not.toHaveBeenCalled();
+    expect(savedDelivery?.status).toBe('SKIPPED_EXPIRED');
+  });
+
+  it('retries when SMTP returns non-accepted and attempt < maxAttempts', async () => {
+    let savedDelivery: EmailDelivery | undefined;
+    const mockRepo: EmailDeliveryRepositoryPort = {
+      findByDedupeKey: vi.fn().mockResolvedValue(null),
+      save: vi.fn(async (d: EmailDelivery) => {
+        savedDelivery = d;
+      }),
+    };
+
+    const mockUow: NotificationUnitOfWorkPort = {
+      executeInTransaction: vi.fn(async (fn) =>
+        fn({
+          deliveries: mockRepo,
+          inbox: { isProcessed: vi.fn(), markProcessed: vi.fn() },
+        }),
+      ),
+    };
+
+    const mockMail: MailSenderPort = {
+      sendOtp: vi.fn().mockResolvedValue('FAILED'),
+      sendReceipt: vi.fn(),
+    };
+
+    const mockVerification: VerificationClientPort = {
+      claimOtpDelivery: vi.fn().mockResolvedValue({
+        result: ClaimOtpDeliveryResult.SUCCESS,
+        otp_code: '123456',
+        recipient_email: recipientEmail,
+        expires_at_iso: '',
+      }),
+    };
+
+    const handler = new ProcessEmailJobHandler(mockUow, mockMail, mockVerification);
+    const outcome = await handler.execute({ event: otpEvent, attempt: 1, maxAttempts: 3 });
+
+    expect(outcome).toEqual({
+      outcome: 'RETRY',
+      delayTier: '15s',
+      reason: 'OTP SMTP delivery returned FAILED',
+    });
+    expect(savedDelivery?.status).toBe('FAILED');
+  });
+
+  it('routes to DLQ when maxAttempts is reached', async () => {
+    let savedDelivery: EmailDelivery | undefined;
+    const mockRepo: EmailDeliveryRepositoryPort = {
+      findByDedupeKey: vi.fn().mockResolvedValue(null),
+      save: vi.fn(async (d: EmailDelivery) => {
+        savedDelivery = d;
+      }),
+    };
+
+    const mockUow: NotificationUnitOfWorkPort = {
+      executeInTransaction: vi.fn(async (fn) =>
+        fn({
+          deliveries: mockRepo,
+          inbox: { isProcessed: vi.fn(), markProcessed: vi.fn() },
+        }),
+      ),
+    };
+
+    const mockMail: MailSenderPort = {
+      sendOtp: vi.fn().mockResolvedValue('UNKNOWN'),
+      sendReceipt: vi.fn(),
+    };
+
+    const mockVerification: VerificationClientPort = {
+      claimOtpDelivery: vi.fn().mockResolvedValue({
+        result: ClaimOtpDeliveryResult.SUCCESS,
+        otp_code: '123456',
+        recipient_email: recipientEmail,
+        expires_at_iso: '',
+      }),
+    };
+
+    const handler = new ProcessEmailJobHandler(mockUow, mockMail, mockVerification);
+    const outcome = await handler.execute({ event: otpEvent, attempt: 3, maxAttempts: 3 });
+
+    expect(outcome).toEqual({
+      outcome: 'DLQ',
+      reason: 'OTP SMTP delivery returned UNKNOWN',
+    });
+    expect(savedDelivery?.status).toBe('DLQ');
+  });
+
+  it('returns ALREADY_HANDLED if delivery is already terminal', async () => {
+    const existing = EmailDelivery.create('OTP_EMAIL', paymentId, recipientEmail);
+    existing.recordSuccess();
+
+    const mockRepo: EmailDeliveryRepositoryPort = {
+      findByDedupeKey: vi.fn().mockResolvedValue(existing),
+      save: vi.fn(),
+    };
+
+    const mockUow: NotificationUnitOfWorkPort = {
+      executeInTransaction: vi.fn(async (fn) =>
+        fn({
+          deliveries: mockRepo,
+          inbox: { isProcessed: vi.fn(), markProcessed: vi.fn() },
+        }),
+      ),
+    };
+
+    const mockMail: MailSenderPort = {
+      sendOtp: vi.fn(),
+      sendReceipt: vi.fn(),
+    };
+
+    const mockVerification: VerificationClientPort = {
+      claimOtpDelivery: vi.fn(),
+    };
+
+    const handler = new ProcessEmailJobHandler(mockUow, mockMail, mockVerification);
+    const outcome = await handler.execute({ event: otpEvent, attempt: 1, maxAttempts: 3 });
+
+    expect(outcome).toEqual({ outcome: 'ALREADY_HANDLED' });
+    expect(mockMail.sendOtp).not.toHaveBeenCalled();
+  });
+
+  it('delivers Receipt email successfully', async () => {
+    let savedDelivery: EmailDelivery | undefined;
+    const mockRepo: EmailDeliveryRepositoryPort = {
+      findByDedupeKey: vi.fn().mockResolvedValue(null),
+      save: vi.fn(async (d: EmailDelivery) => {
+        savedDelivery = d;
+      }),
+    };
+
+    const mockUow: NotificationUnitOfWorkPort = {
+      executeInTransaction: vi.fn(async (fn) =>
+        fn({
+          deliveries: mockRepo,
+          inbox: { isProcessed: vi.fn(), markProcessed: vi.fn() },
+        }),
+      ),
+    };
+
+    const mockMail: MailSenderPort = {
+      sendOtp: vi.fn(),
+      sendReceipt: vi.fn().mockResolvedValue('ACCEPTED_BY_SMTP'),
+    };
+
+    const mockVerification: VerificationClientPort = {
+      claimOtpDelivery: vi.fn(),
+    };
+
+    const handler = new ProcessEmailJobHandler(mockUow, mockMail, mockVerification);
+    const outcome = await handler.execute({ event: receiptEvent, attempt: 1, maxAttempts: 3 });
+
+    expect(outcome).toEqual({ outcome: 'SENT' });
+    expect(mockMail.sendReceipt).toHaveBeenCalledWith(recipientEmail, paymentId, '1000000');
+    expect(savedDelivery?.status).toBe('ACCEPTED_BY_SMTP');
+  });
+});
