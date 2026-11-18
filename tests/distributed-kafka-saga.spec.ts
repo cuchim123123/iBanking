@@ -24,9 +24,11 @@ import type {
   AccountOutboxPort,
   AccountRepositoryPort,
   AccountUnitOfWorkPort,
+  ConsumerInboxPort as AccountConsumerInboxPort,
   FundReservationRepositoryPort,
 } from '../apps/account-service/src/account/application/ports/account.ports';
 import type {
+  ConsumerInboxPort as PaymentConsumerInboxPort,
   ObligationGuardRepositoryPort,
   PaymentOutboxPort,
   PaymentRepositoryPort,
@@ -145,9 +147,14 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         accountOutbox,
       );
 
+      const accountInboxPort: AccountConsumerInboxPort = {
+        recordIfNew: vi.fn(async () => true),
+      };
+
       const accountConsumer = new AccountCommandConsumer(
         accountUow,
         accountOutbox,
+        accountInboxPort,
         reserveHandler,
         captureHandler,
         releaseHandler,
@@ -290,12 +297,17 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
 
       const dispatcher = new SagaCommandDispatcher(paymentOutbox);
 
+      const paymentInboxPort: PaymentConsumerInboxPort = {
+        recordIfNew: vi.fn(async () => true),
+      };
+
       const replyConsumer = new PaymentSagaReplyConsumer(
         paymentRepo,
         sagaRepo,
         guardRepo,
         paymentOutbox,
         paymentUow,
+        paymentInboxPort,
         dispatcher,
         'test-bank',
         900,
@@ -474,9 +486,18 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         accountOutbox,
       );
 
+      const accountInboxPort: AccountConsumerInboxPort = {
+        recordIfNew: vi.fn(async (_c, eventId) => {
+          if (accountInbox.has(eventId)) return false;
+          accountInbox.add(eventId);
+          return true;
+        }),
+      };
+
       const consumer = new AccountCommandConsumer(
         accountUow,
         accountOutbox,
+        accountInboxPort,
         reserveHandler,
         null as unknown as CaptureReservationHandler,
         null as unknown as ReleaseReservationHandler,
@@ -565,6 +586,9 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         read: vi.fn(),
       };
       const dispatcher = {} as SagaCommandDispatcher;
+      const inbox: PaymentConsumerInboxPort = {
+        recordIfNew: vi.fn(async () => true),
+      };
 
       const replyConsumer = new PaymentSagaReplyConsumer(
         paymentRepo,
@@ -572,6 +596,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         guardRepo,
         outbox,
         uow,
+        inbox,
         dispatcher,
       );
 
@@ -699,12 +724,17 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       expect(releaseCmd).toBeDefined();
 
       // 3. Reply consumer receives Release reply
+      const paymentInboxPort: PaymentConsumerInboxPort = {
+        recordIfNew: vi.fn(async () => true),
+      };
+
       const replyConsumer = new PaymentSagaReplyConsumer(
         paymentRepo,
         sagaRepo,
         guardRepo,
         outbox,
         uow,
+        paymentInboxPort,
         dispatcher,
       );
 
@@ -796,12 +826,16 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       };
 
       const dispatcher = new SagaCommandDispatcher(outbox);
+      const inbox: PaymentConsumerInboxPort = {
+        recordIfNew: vi.fn(async () => true),
+      };
       const replyConsumer = new PaymentSagaReplyConsumer(
         paymentRepo,
         sagaRepo,
         guardRepo,
         outbox,
         uow,
+        inbox,
         dispatcher,
       );
 

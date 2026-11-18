@@ -1,8 +1,69 @@
 # Implementation Progress
 
-**Current phase:** Kafka-Based Asynchronous Saga Orchestration (ADR-0010) — Centralized Orchestrator in Payment Service, Asynchronous Command/Reply Protocol over Kafka (`banking.account.commands.v1`, `banking.account.replies.v1`, `banking.ledger.commands.v1`, `banking.ledger.replies.v1`), University Anti-Corruption Layer (ACL), Decoupled Non-Blocking University Dispatch Runner, Authoritative Inquiry Verification on `ALREADY_PAID` / HTTP 409 Conflict, Strict Hold Preservation on 404/Timeout (`INV-001`), Durable Background Saga Runner with Timeout Closure, Transactional Inbox/Outbox Deduplication, Point-of-No-Return Account-First Capture, Forward Recovery across Ledger Unavailability, 168 Passed Test Files (563/563 tests), 0 Lint Errors, 0 Typecheck Errors.
+**Current phase:** Docker Compose Distributed Microservices Infrastructure & Live Chaos Drills (Option 1) — Complete Live Verification of 7 Containerized Microservices (`account-service`, `payment-service`, `ledger-service`, `verification-service`, `notification-service`, `history-projection-service`, `reconciliation-service`), Multi-Logical PostgreSQL Databases (`account_db`, `payment_db`, `ledger_db`, `verification_db`, `reconciliation_db`) with Strict RBAC Isolation, MongoDB Replica Set (`rs0`), Apache Kafka Broker (`kafka:9092`), Mailpit SMTP/HTTP (`mailpit:1025`/`8025`), Edge Reverse Proxy Gateway (`nginx:1.27-alpine`), Asynchronous Kafka Saga Orchestration, Clean Hexagonal Architecture, Zero Raw SQL in Application/Presentation Layers, 174 Passed Test Files (572/572 tests), 6/6 Live Container E2E Chaos Drills Passed, 0 Lint Errors, 0 Typecheck Errors.
 
 ## Task log
+
+### 2026-11-19 — Option 1: Docker Compose Live E2E & Distributed Chaos Drills Verification
+
+- **Microservices Deployment & Docker Compose Stack (`compose.microservices.yaml`)**:
+  - Orchestrated 18 containerized services:
+    - 7 core banking microservices with dedicated Dockerfiles and healthchecks (`/health` HTTP and gRPC ports):
+      - `account-service` (HTTP :3001, gRPC :50051)
+      - `payment-service` (HTTP :3002, gRPC :50052)
+      - `ledger-service` (HTTP :3003, gRPC :50053)
+      - `verification-service` (HTTP :3004, gRPC :50054)
+      - `notification-service` (HTTP :3005)
+      - `history-projection-service` (HTTP :3006)
+      - `reconciliation-service` (HTTP :3007)
+    - 2 university external services: `tuition` (:3000), `student-management` (:3008)
+    - 2 web applications: `web` (:4173), `university-web` (:4174)
+    - Edge reverse proxy: `gateway` (`nginx:1.27-alpine`, :8080) routing `/api/v1/payments`, `/api/v1/accounts`, `/api/v1/events/sse`, `/api/v1/admin`, `/tuition-api`
+    - Shared infrastructure: PostgreSQL (`banking-db`, `student-db`), MongoDB Replica Set `rs0` (`mongo-rs`), Apache Kafka broker (`kafka`), and Mailpit (`mailpit`)
+- **Architectural Cleansing & Hardening (Clean Architecture / Hexagonal / DDD)**:
+  - **PaymentSaga Optimistic Concurrency Control (OCC)**:
+    - Fixed `PaymentSaga` entity: made `_heldClaimToken` an immutable `private readonly` field captured upon instantiation or reconstitution (`PaymentSaga.reconstitute`).
+    - Eliminated in-place mutation of `_heldClaimToken` across domain transition methods (`acquireLease`, `releaseLease`, `transitionTo`, `complete`, `fail`, `scheduleRetry`).
+    - Resolved spurious `Stale worker detected: claim token mismatch or lease lost` race conditions between background runner workers and HTTP controllers.
+  - **Idempotent Obligation Guard (`PostgresObligationGuardRepository`)**:
+    - Replaced `ON CONFLICT DO NOTHING` with `ON CONFLICT (obligation_id) DO UPDATE SET payment_id = EXCLUDED.payment_id WHERE obligation_guards.payment_id = EXCLUDED.payment_id RETURNING obligation_id`.
+    - Guarantees that idempotent retries by the _same_ payment succeed (`true`) while conflicting claims by _different_ payments return 0 rows (`false`) to strictly prevent duplicate tuition settlements (`INV-002`).
+  - **PaymentSagaRunner Worker Coordination**:
+    - Implemented reactive `wakeUp()` signal mechanism on `PaymentSagaRunner` to immediately awaken idle loops on new events.
+    - Added lease guard to `PaymentSagaOrchestrator.executeStep`: respects active worker leases (`leaseUntil > now`), preventing ad-hoc unleased HTTP execution threads from racing with background workers.
+  - **Hexagonal Inversion of Consumer Inbox (`ConsumerInboxPort`)**:
+    - Replaced direct `pg.Pool` or `PoolClient` coupling in application and messaging handlers with clean `ConsumerInboxPort` interfaces in `account-service` and `payment-service`.
+    - Pure domain and application layers remain completely free of database driver schemas and SQL queries.
+  - **CQRS Read DAO Segregation**:
+    - In `PaymentService`, extracted query reads out of command handlers into `PostgresPaymentStatusDao` satisfying `PaymentStatusDaoPort`, eliminating generic SQL execution and `uow.read` misuse.
+- **Verification & Live Chaos Drill Suite Results (`tests/microservices-compose.test.mjs`)**:
+  - **Subtest 1 - Service Readiness & Gateway HTTP Probes**:
+    - Probed Edge Gateway and all 7 microservice health endpoints; verified 200 OK across cluster (4.14s).
+  - **Subtest 2 - Multi-Logical DB RBAC Isolation across Microservices**:
+    - Verified strict PostgreSQL role permissions: `account_user` denied access to `payment_db`, `payment_user` denied access to `ledger_db`, preserving microservice boundary isolation (4.01s).
+  - **Subtest 3 - Live Distributed Saga Payment (Gateway -> Auth -> Saga -> Invariants)**:
+    - Created customer account with 50,000,000 VND balance via Edge Gateway.
+    - Set up 12,000,000 VND tuition obligation.
+    - Initiated payment, received OTP via Mailpit (`mailpit:8025`), verified OTP via Gateway.
+    - Centralized Saga orchestrated asynchronous hold reservation in `account-service`, settlement submission via University ACL, account capture in `account-service`, and double-entry ledger posting in `ledger-service`.
+    - Verified MongoDB CQRS read projection (`payment_history_cases`) transitioned to `SUCCEEDED` (6.73s).
+  - **Subtest 4 - Chaos Drill 1: Temporary participant outage (`account-service`) & Kafka buffering**:
+    - Paused `account-service` container; initiated tuition payment.
+    - Verified commands queued reliably in Kafka topic `banking.account.commands.v1` while payment entered `PROCESSING`.
+    - Resumed `account-service`; participant caught up from Kafka inbox, processed reservation, and Saga completed successfully to `SUCCEEDED` (14.56s).
+  - **Subtest 5 - Chaos Drill 2: Point-of-No-Return Ledger Outage & Forward Recovery**:
+    - Paused `ledger-service` container after University accepted tuition settlement and account funds were captured.
+    - Verified `INV-001` invariant: captured funds were NOT rolled back or compensated. Saga entered `POST_LEDGER` retry loop.
+    - Resumed `ledger-service`; forward recovery posted journal entries and completed payment to `SUCCEEDED` (14.97s).
+  - **Subtest 6 - Chaos Drill 3: Orchestrator Crash & Saga Lease Recovery**:
+    - Killed `payment-service` orchestrator container midway through active execution.
+    - Verified saga lease expired (`lease_until < now`).
+    - Restarted `payment-service`; background worker claimed expired lease via `FOR UPDATE SKIP LOCKED` and drove payment forward to terminal `SUCCEEDED` (16.08s).
+- **Quality Gates**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 errors across all 11 workspace packages and applications.
+  - `pnpm test:unit`: 174 test files passed (572/572 tests, 100%).
+  - `node --test tests/microservices-compose.test.mjs`: 6/6 tests passed (100% in 60.68s).
 
 ### 2026-11-18 — Verification: 404 Inquiry Safety & Durable `PENDING_ASYNC` Recovery
 
