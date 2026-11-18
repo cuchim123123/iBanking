@@ -1,0 +1,310 @@
+import { Module, type DynamicModule } from '@nestjs/common';
+import { Pool } from 'pg';
+import { SERVICE_CONFIG, type PaymentConfig } from '@ibanking/runtime/config';
+import {
+  ACCOUNT_CLIENT_PORT,
+  LEDGER_CLIENT_PORT,
+  OBLIGATION_GUARD_REPOSITORY_PORT,
+  PAYMENT_OPERATIONS_PORT,
+  PAYMENT_OUTBOX_PORT,
+  PAYMENT_REPOSITORY_PORT,
+  PAYMENT_SAGA_REPOSITORY_PORT,
+  PAYMENT_UNIT_OF_WORK_PORT,
+  UNIVERSITY_CLIENT_PORT,
+  VERIFICATION_CLIENT_PORT,
+} from './application/ports/payment.ports';
+import { InitiatePaymentHandler } from './application/commands/initiate-payment/initiate-payment.handler';
+import { VerifyOtpHandler } from './application/commands/verify-otp/verify-otp.handler';
+import { ReceiveUniversityOutcomeHandler } from './application/commands/receive-university-outcome/receive-university-outcome.handler';
+import { PaymentStatusHandler } from './application/queries/payment-status.handler';
+import { PaymentSagaOrchestrator } from './application/saga/payment-saga.orchestrator';
+import { PaymentSagaRunner } from './application/saga/payment-saga.runner';
+import { PostgresPaymentRepository } from './infrastructure/persistence/postgres-payment.repository';
+import { PostgresObligationGuardRepository } from './infrastructure/persistence/postgres-obligation-guard.repository';
+import { PostgresPaymentSagaRepository } from './infrastructure/persistence/postgres-payment-saga.repository';
+import { PostgresPaymentOperationsRepository } from './infrastructure/persistence/postgres-payment-operations.repository';
+import { PostgresPaymentOutboxRepository } from './infrastructure/persistence/postgres-payment-outbox.repository';
+import { PostgresPaymentUnitOfWork } from './infrastructure/persistence/postgres-payment.unit-of-work';
+import { GrpcAccountClientAdapter } from './infrastructure/clients/grpc-account-client.adapter';
+import { GrpcVerificationClientAdapter } from './infrastructure/clients/grpc-verification-client.adapter';
+import { GrpcLedgerClientAdapter } from './infrastructure/clients/grpc-ledger-client.adapter';
+import { HttpUniversityClientAdapter } from './infrastructure/clients/http-university-client.adapter';
+import { UNIVERSITY_GATEWAY_PORT } from './infrastructure/acl/university/ports/university-gateway.port';
+import { HttpUniversityGatewayAdapter } from './infrastructure/acl/university/adapters/http-university-gateway.adapter';
+import { SagaCommandDispatcher } from './application/saga/saga-command.dispatcher';
+import { UniversityDispatchRunner } from './application/saga/university-dispatch.runner';
+import { PaymentSagaReplyConsumer } from './presentation/messaging/payment-saga-reply.consumer';
+import { PaymentController } from './presentation/http/payment.controller';
+import { UniversityCallbackController } from './presentation/http/university-callback.controller';
+import { PaymentGrpcController } from './presentation/grpc/payment-grpc.controller';
+import { JwtAuthGuard } from './presentation/http/jwt-auth.guard';
+import { UniversityCallbackGuard } from './presentation/http/university-callback.guard';
+
+export interface PaymentModuleOptions {
+  pool: Pool;
+  config: PaymentConfig;
+}
+
+@Module({})
+export class PaymentModule {
+  static register(options: PaymentModuleOptions): DynamicModule {
+    return {
+      module: PaymentModule,
+      controllers: [PaymentController, UniversityCallbackController],
+      providers: [
+        {
+          provide: Pool,
+          useValue: options.pool,
+        },
+        {
+          provide: SERVICE_CONFIG,
+          useValue: options.config,
+        },
+        {
+          provide: PAYMENT_UNIT_OF_WORK_PORT,
+          useClass: PostgresPaymentUnitOfWork,
+        },
+        {
+          provide: PAYMENT_REPOSITORY_PORT,
+          useFactory: () => new PostgresPaymentRepository(options.pool),
+        },
+        {
+          provide: OBLIGATION_GUARD_REPOSITORY_PORT,
+          useFactory: () => new PostgresObligationGuardRepository(options.pool),
+        },
+        {
+          provide: PAYMENT_SAGA_REPOSITORY_PORT,
+          useFactory: () => new PostgresPaymentSagaRepository(options.pool),
+        },
+        {
+          provide: PAYMENT_OPERATIONS_PORT,
+          useFactory: () => new PostgresPaymentOperationsRepository(options.pool),
+        },
+        {
+          provide: PAYMENT_OUTBOX_PORT,
+          useClass: PostgresPaymentOutboxRepository,
+        },
+        {
+          provide: ACCOUNT_CLIENT_PORT,
+          useFactory: () => new GrpcAccountClientAdapter(options.config.ACCOUNT_SERVICE_GRPC),
+        },
+        {
+          provide: VERIFICATION_CLIENT_PORT,
+          useFactory: () =>
+            new GrpcVerificationClientAdapter(options.config.VERIFICATION_SERVICE_GRPC),
+        },
+        {
+          provide: LEDGER_CLIENT_PORT,
+          useFactory: () => new GrpcLedgerClientAdapter(options.config.LEDGER_SERVICE_GRPC),
+        },
+        {
+          provide: UNIVERSITY_CLIENT_PORT,
+          useFactory: () =>
+            new HttpUniversityClientAdapter(
+              options.config.TUITION_BASE_URL,
+              options.config.PARTNER_BANK_ID,
+              options.config.BANK_PARTNER_TOKEN,
+              options.config.TUITION_TIMEOUT_MS,
+            ),
+        },
+        {
+          provide: UNIVERSITY_GATEWAY_PORT,
+          useClass: HttpUniversityGatewayAdapter,
+        },
+        SagaCommandDispatcher,
+        {
+          provide: UniversityDispatchRunner,
+          useFactory: (paymentRepo, sagaRepo, uow, gateway, dispatcher) =>
+            new UniversityDispatchRunner(
+              paymentRepo,
+              sagaRepo,
+              uow,
+              gateway,
+              dispatcher,
+              options.config.TUITION_WINDOW_SECONDS,
+            ),
+          inject: [
+            PAYMENT_REPOSITORY_PORT,
+            PAYMENT_SAGA_REPOSITORY_PORT,
+            PAYMENT_UNIT_OF_WORK_PORT,
+            UNIVERSITY_GATEWAY_PORT,
+            SagaCommandDispatcher,
+          ],
+        },
+        {
+          provide: PaymentSagaReplyConsumer,
+          useFactory: (paymentRepo, sagaRepo, guardRepo, outbox, uow, dispatcher) =>
+            new PaymentSagaReplyConsumer(
+              paymentRepo,
+              sagaRepo,
+              guardRepo,
+              outbox,
+              uow,
+              dispatcher,
+              options.config.PARTNER_BANK_ID,
+              options.config.TUITION_WINDOW_SECONDS,
+            ),
+          inject: [
+            PAYMENT_REPOSITORY_PORT,
+            PAYMENT_SAGA_REPOSITORY_PORT,
+            OBLIGATION_GUARD_REPOSITORY_PORT,
+            PAYMENT_OUTBOX_PORT,
+            PAYMENT_UNIT_OF_WORK_PORT,
+            SagaCommandDispatcher,
+          ],
+        },
+        JwtAuthGuard,
+        UniversityCallbackGuard,
+        // Orchestrator
+        {
+          provide: PaymentSagaOrchestrator,
+          useFactory: (
+            paymentRepo,
+            guardRepo,
+            sagaRepo,
+            outbox,
+            uow,
+            accountClient,
+            ledgerClient,
+            univClient,
+          ) =>
+            new PaymentSagaOrchestrator(
+              paymentRepo,
+              guardRepo,
+              sagaRepo,
+              outbox,
+              uow,
+              accountClient,
+              ledgerClient,
+              univClient,
+              options.config.PARTNER_BANK_ID,
+              options.config.TUITION_WINDOW_SECONDS,
+            ),
+          inject: [
+            PAYMENT_REPOSITORY_PORT,
+            OBLIGATION_GUARD_REPOSITORY_PORT,
+            PAYMENT_SAGA_REPOSITORY_PORT,
+            PAYMENT_OUTBOX_PORT,
+            PAYMENT_UNIT_OF_WORK_PORT,
+            ACCOUNT_CLIENT_PORT,
+            LEDGER_CLIENT_PORT,
+            UNIVERSITY_CLIENT_PORT,
+          ],
+        },
+        // Runner
+        {
+          provide: PaymentSagaRunner,
+          useFactory: (sagaRepo, uow, orchestrator, universityDispatchRunner) =>
+            new PaymentSagaRunner(
+              sagaRepo,
+              uow,
+              orchestrator,
+              universityDispatchRunner,
+              options.config.SAGA_POLL_INTERVAL_MS,
+              options.config.SAGA_LEASE_SECONDS * 1000,
+            ),
+          inject: [
+            PAYMENT_SAGA_REPOSITORY_PORT,
+            PAYMENT_UNIT_OF_WORK_PORT,
+            PaymentSagaOrchestrator,
+            UniversityDispatchRunner,
+          ],
+        },
+        // Handlers
+        {
+          provide: InitiatePaymentHandler,
+          useFactory: (
+            paymentRepo,
+            guardRepo,
+            sagaRepo,
+            opsRepo,
+            outbox,
+            uow,
+            accountClient,
+            verifyClient,
+            univClient,
+          ) =>
+            new InitiatePaymentHandler(
+              paymentRepo,
+              guardRepo,
+              sagaRepo,
+              opsRepo,
+              outbox,
+              uow,
+              accountClient,
+              verifyClient,
+              univClient,
+              options.config.ACCEPTED_TERMS_VERSION,
+              options.config.OTP_ISSUANCE_LIMIT,
+            ),
+          inject: [
+            PAYMENT_REPOSITORY_PORT,
+            OBLIGATION_GUARD_REPOSITORY_PORT,
+            PAYMENT_SAGA_REPOSITORY_PORT,
+            PAYMENT_OPERATIONS_PORT,
+            PAYMENT_OUTBOX_PORT,
+            PAYMENT_UNIT_OF_WORK_PORT,
+            ACCOUNT_CLIENT_PORT,
+            VERIFICATION_CLIENT_PORT,
+            UNIVERSITY_CLIENT_PORT,
+          ],
+        },
+        {
+          provide: VerifyOtpHandler,
+          useFactory: (paymentRepo, sagaRepo, opsRepo, outbox, uow, verifyClient, orchestrator) =>
+            new VerifyOtpHandler(
+              paymentRepo,
+              sagaRepo,
+              opsRepo,
+              outbox,
+              uow,
+              verifyClient,
+              orchestrator,
+              options.config.OTP_HMAC_KEY,
+            ),
+          inject: [
+            PAYMENT_REPOSITORY_PORT,
+            PAYMENT_SAGA_REPOSITORY_PORT,
+            PAYMENT_OPERATIONS_PORT,
+            PAYMENT_OUTBOX_PORT,
+            PAYMENT_UNIT_OF_WORK_PORT,
+            VERIFICATION_CLIENT_PORT,
+            PaymentSagaOrchestrator,
+          ],
+        },
+        {
+          provide: ReceiveUniversityOutcomeHandler,
+          useFactory: (paymentRepo, sagaRepo, uow, orchestrator) =>
+            new ReceiveUniversityOutcomeHandler(
+              paymentRepo,
+              sagaRepo,
+              uow,
+              orchestrator,
+              options.config.PARTNER_BANK_ID,
+            ),
+          inject: [
+            PAYMENT_REPOSITORY_PORT,
+            PAYMENT_SAGA_REPOSITORY_PORT,
+            PAYMENT_UNIT_OF_WORK_PORT,
+            PaymentSagaOrchestrator,
+          ],
+        },
+        PaymentStatusHandler,
+        PaymentGrpcController,
+      ],
+      exports: [
+        UNIVERSITY_GATEWAY_PORT,
+        SagaCommandDispatcher,
+        UniversityDispatchRunner,
+        PaymentSagaReplyConsumer,
+        PaymentSagaOrchestrator,
+        PaymentSagaRunner,
+        InitiatePaymentHandler,
+        VerifyOtpHandler,
+        ReceiveUniversityOutcomeHandler,
+        PaymentStatusHandler,
+        PaymentGrpcController,
+      ],
+    };
+  }
+}

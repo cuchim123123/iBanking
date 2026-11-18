@@ -1,0 +1,173 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  PAYMENT_REPOSITORY_PORT,
+  PAYMENT_SAGA_REPOSITORY_PORT,
+  PAYMENT_UNIT_OF_WORK_PORT,
+  type PaymentRepositoryPort,
+  type PaymentSagaRepositoryPort,
+  type PaymentUnitOfWorkPort,
+} from '../ports/payment.ports';
+import {
+  UNIVERSITY_GATEWAY_PORT,
+  type UniversityGatewayPort,
+} from '../../infrastructure/acl/university/ports/university-gateway.port';
+import { SagaCommandDispatcher } from './saga-command.dispatcher';
+import type { PaymentSaga } from '../../domain';
+
+@Injectable()
+export class UniversityDispatchRunner {
+  private readonly logger = new Logger(UniversityDispatchRunner.name);
+
+  constructor(
+    @Inject(PAYMENT_REPOSITORY_PORT)
+    private readonly paymentRepository: PaymentRepositoryPort,
+    @Inject(PAYMENT_SAGA_REPOSITORY_PORT)
+    private readonly sagaRepository: PaymentSagaRepositoryPort,
+    @Inject(PAYMENT_UNIT_OF_WORK_PORT)
+    private readonly uow: PaymentUnitOfWorkPort,
+    @Inject(UNIVERSITY_GATEWAY_PORT)
+    private readonly universityGateway: UniversityGatewayPort,
+    private readonly commandDispatcher: SagaCommandDispatcher,
+    private readonly tuitionWindowSeconds: number = 900,
+  ) {}
+
+  async dispatchSaga(saga: PaymentSaga): Promise<boolean> {
+    if (saga.currentStep === 'DISPATCH_UNIVERSITY') {
+      return this.executeDispatch(saga);
+    }
+    if (saga.currentStep === 'AWAIT_UNIVERSITY') {
+      return this.executeAwait(saga);
+    }
+    return false;
+  }
+
+  private async executeDispatch(saga: PaymentSaga): Promise<boolean> {
+    const payment = await this.paymentRepository.findById(saga.id);
+    if (!payment) return false;
+
+    const acceptUntil =
+      payment.acceptUntil ?? new Date(Date.now() + this.tuitionWindowSeconds * 1000);
+
+    let decision;
+    try {
+      decision = await this.universityGateway.submitTuitionSettlement({
+        paymentId: payment.id,
+        obligationId: payment.obligationId,
+        obligationVersion: payment.obligationVersion,
+        amountVnd: payment.amountVnd,
+        acceptUntil,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `University dispatch error for payment ${payment.id}: ${(err as Error).message}`,
+      );
+      await this.uow.transaction(async (client) => {
+        saga.transitionTo('AWAIT_UNIVERSITY', { error: (err as Error).message });
+        saga.scheduleRetry(3000);
+        await this.sagaRepository.update(saga, client);
+      });
+      return false;
+    }
+
+    if (decision.outcome === 'CONFIRMED') {
+      await this.uow.transaction(async (client) => {
+        saga.transitionTo('CAPTURE_ACCOUNT', { decision });
+        await this.sagaRepository.update(saga, client);
+        await this.commandDispatcher.dispatchCaptureFunds(payment, saga, client);
+      });
+      return true;
+    }
+
+    if (decision.outcome === 'DEFINITIVELY_DECLINED') {
+      await this.uow.transaction(async (client) => {
+        const reason = decision.code ?? decision.declineReason ?? 'UNIVERSITY_DECLINED';
+        saga.markCompensating(reason);
+        await this.sagaRepository.update(saga, client);
+        await this.commandDispatcher.dispatchReleaseFunds(payment, saga, reason, client);
+      });
+      return true;
+    }
+
+    // PENDING_ASYNC (QUEUED)
+    await this.uow.transaction(async (client) => {
+      saga.transitionTo('AWAIT_UNIVERSITY', { decision });
+      saga.scheduleRetry(2000);
+      await this.sagaRepository.update(saga, client);
+    });
+    return true;
+  }
+
+  private async executeAwait(saga: PaymentSaga): Promise<boolean> {
+    const payment = await this.paymentRepository.findById(saga.id);
+    if (!payment) return false;
+
+    let decision;
+    try {
+      decision = await this.universityGateway.inquireTuitionSettlement(payment.id);
+    } catch (err) {
+      this.logger.warn(
+        `University inquiry error for payment ${payment.id}: ${(err as Error).message}`,
+      );
+      await this.uow.transaction(async (client) => {
+        saga.scheduleRetry(3000);
+        await this.sagaRepository.update(saga, client);
+      });
+      return false;
+    }
+
+    if (!decision || decision.outcome === 'PENDING_ASYNC') {
+      const isDue = payment.acceptUntil && Date.now() >= payment.acceptUntil.getTime();
+      if (isDue) {
+        try {
+          const closureDecision = await this.universityGateway.closeTuitionSettlement({
+            paymentId: payment.id,
+            obligationId: payment.obligationId,
+            obligationVersion: payment.obligationVersion,
+            amountVnd: payment.amountVnd,
+            acceptUntil: payment.acceptUntil ?? new Date(),
+          });
+
+          if (closureDecision.outcome === 'DEFINITIVELY_DECLINED') {
+            await this.uow.transaction(async (client) => {
+              const reason =
+                closureDecision.code ?? closureDecision.declineReason ?? 'SETTLEMENT_CLOSED';
+              saga.markCompensating(reason);
+              await this.sagaRepository.update(saga, client);
+              await this.commandDispatcher.dispatchReleaseFunds(payment, saga, reason, client);
+            });
+            return true;
+          }
+        } catch (err) {
+          this.logger.warn(`University closure error: ${(err as Error).message}`);
+        }
+      }
+
+      await this.uow.transaction(async (client) => {
+        saga.scheduleRetry(2000);
+        await this.sagaRepository.update(saga, client);
+      });
+      return false;
+    }
+
+    if (decision.outcome === 'CONFIRMED') {
+      await this.uow.transaction(async (client) => {
+        saga.transitionTo('CAPTURE_ACCOUNT', { decision });
+        await this.sagaRepository.update(saga, client);
+        await this.commandDispatcher.dispatchCaptureFunds(payment, saga, client);
+      });
+      return true;
+    }
+
+    if (decision.outcome === 'DEFINITIVELY_DECLINED') {
+      await this.uow.transaction(async (client) => {
+        const reason = decision.code ?? decision.declineReason ?? 'UNIVERSITY_DECLINED';
+        saga.markCompensating(reason);
+        await this.sagaRepository.update(saga, client);
+        await this.commandDispatcher.dispatchReleaseFunds(payment, saga, reason, client);
+      });
+      return true;
+    }
+
+    return false;
+  }
+}
