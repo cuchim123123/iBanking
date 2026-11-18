@@ -1,0 +1,91 @@
+import { type DynamicModule, Module } from '@nestjs/common';
+import type { Pool } from 'pg';
+import { SERVICE_CONFIG, type ReconciliationConfig } from '@ibanking/runtime/config';
+import { RECONCILIATION_AUDIT_PORT } from './application/ports/repositories/reconciliation-audit.repository.port';
+import { DISCREPANCY_REPOSITORY_PORT } from './application/ports/repositories/discrepancy.repository.port';
+import { UNIVERSITY_TERMINAL_EXPORT_PORT } from './application/ports/clients/university-terminal-export.port';
+import { PAYMENT_CLIENT_PORT } from './application/ports/clients/payment-client.port';
+import { ACCOUNT_CLIENT_PORT } from './application/ports/clients/account-client.port';
+import { LEDGER_CLIENT_PORT } from './application/ports/clients/ledger-client.port';
+import { PostgresReconciliationAuditRepository } from './infrastructure/persistence/postgres-reconciliation-audit.repository';
+import { PostgresDiscrepancyRepository } from './infrastructure/persistence/postgres-discrepancy.repository';
+import { UniversityTerminalClient } from './infrastructure/clients/university-terminal.client';
+import { GrpcPaymentClientAdapter } from './infrastructure/clients/grpc-payment-client.adapter';
+import { GrpcAccountClientAdapter } from './infrastructure/clients/grpc-account-client.adapter';
+import { GrpcLedgerClientAdapter } from './infrastructure/clients/grpc-ledger-client.adapter';
+import { ReconcileTerminalsHandler } from './application/commands/reconcile-terminals/reconcile-terminals.handler';
+import { AuditAccountingLagHandler } from './application/commands/audit-accounting-lag/audit-accounting-lag.handler';
+import { AuditOrphanHoldsHandler } from './application/commands/audit-orphan-holds/audit-orphan-holds.handler';
+import { RedriveWorkHandler } from './application/commands/redrive-work/redrive-work.handler';
+import { ResolveDiscrepancyHandler } from './application/commands/resolve-discrepancy/resolve-discrepancy.handler';
+import { GetReconciliationStatusHandler } from './application/queries/get-reconciliation-status.handler';
+import { ListDiscrepanciesHandler } from './application/queries/list-discrepancies.handler';
+import { ReconciliationRunner } from './infrastructure/scheduling/reconciliation.runner';
+import { ReconciliationController } from './presentation/http/reconciliation.controller';
+
+export interface ReconciliationModuleOptions {
+  pool: Pool;
+  config: ReconciliationConfig;
+  enableScheduler?: boolean;
+}
+
+@Module({})
+export class ReconciliationModule {
+  static register(options: ReconciliationModuleOptions): DynamicModule {
+    const providers = [
+      {
+        provide: SERVICE_CONFIG,
+        useValue: options.config,
+      },
+      {
+        provide: RECONCILIATION_AUDIT_PORT,
+        useFactory: () => new PostgresReconciliationAuditRepository(options.pool),
+      },
+      {
+        provide: DISCREPANCY_REPOSITORY_PORT,
+        useFactory: () => new PostgresDiscrepancyRepository(options.pool),
+      },
+      {
+        provide: UNIVERSITY_TERMINAL_EXPORT_PORT,
+        useClass: UniversityTerminalClient,
+      },
+      {
+        provide: PAYMENT_CLIENT_PORT,
+        useFactory: () => new GrpcPaymentClientAdapter(options.config.PAYMENT_SERVICE_GRPC),
+      },
+      {
+        provide: ACCOUNT_CLIENT_PORT,
+        useFactory: () => new GrpcAccountClientAdapter(options.config.ACCOUNT_SERVICE_GRPC),
+      },
+      {
+        provide: LEDGER_CLIENT_PORT,
+        useFactory: () => new GrpcLedgerClientAdapter(options.config.LEDGER_SERVICE_GRPC),
+      },
+      ReconcileTerminalsHandler,
+      AuditAccountingLagHandler,
+      AuditOrphanHoldsHandler,
+      RedriveWorkHandler,
+      ResolveDiscrepancyHandler,
+      GetReconciliationStatusHandler,
+      ListDiscrepanciesHandler,
+      ...(options.enableScheduler !== false ? [ReconciliationRunner] : []),
+    ];
+
+    return {
+      module: ReconciliationModule,
+      controllers: [ReconciliationController],
+      providers,
+      exports: [
+        RECONCILIATION_AUDIT_PORT,
+        DISCREPANCY_REPOSITORY_PORT,
+        ReconcileTerminalsHandler,
+        AuditAccountingLagHandler,
+        AuditOrphanHoldsHandler,
+        RedriveWorkHandler,
+        ResolveDiscrepancyHandler,
+        GetReconciliationStatusHandler,
+        ListDiscrepanciesHandler,
+      ],
+    };
+  }
+}

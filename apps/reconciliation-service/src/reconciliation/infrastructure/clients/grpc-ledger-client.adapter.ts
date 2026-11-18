@@ -1,0 +1,39 @@
+import { Injectable } from '@nestjs/common';
+import { createGrpcClient, grpc, resolveContractProtoPath } from '@ibanking/runtime';
+import type { GetJournalRequest, GetJournalResponse } from '@ibanking/contracts';
+import type { LedgerClientPort } from '../../application/ports/clients/ledger-client.port';
+
+type RawLedgerGrpcClient = grpc.Client & {
+  getJournal(
+    req: GetJournalRequest,
+    cb: (err: grpc.ServiceError | null, res: GetJournalResponse) => void,
+  ): void;
+};
+
+@Injectable()
+export class GrpcLedgerClientAdapter implements LedgerClientPort {
+  private readonly client: RawLedgerGrpcClient;
+
+  constructor(serverAddress: string) {
+    const protoPath = resolveContractProtoPath('ledger_service.proto');
+    this.client = createGrpcClient<RawLedgerGrpcClient>(serverAddress, {
+      protoPath,
+      packageName: 'ibanking.ledger.v1',
+      serviceName: 'LedgerService',
+    });
+  }
+
+  getJournal(paymentId: string): Promise<GetJournalResponse | null> {
+    return new Promise((resolve, reject) => {
+      this.client.getJournal({ payment_id: paymentId }, (err, res) => {
+        if (err) {
+          if (err.code === grpc.status.NOT_FOUND) {
+            return resolve(null);
+          }
+          return reject(err);
+        }
+        resolve(res);
+      });
+    });
+  }
+}

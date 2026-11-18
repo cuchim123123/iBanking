@@ -1,0 +1,107 @@
+import type { Pool, PoolClient } from 'pg';
+import { Discrepancy } from '../../domain/entities/discrepancy.entity';
+import type { DiscrepancyType } from '../../domain/value-objects/discrepancy-type.vo';
+import type { DiscrepancyRepositoryPort } from '../../application/ports/repositories/discrepancy.repository.port';
+
+interface DiscrepancyRow {
+  id: string;
+  payment_id: string;
+  discrepancy_type: DiscrepancyType;
+  details: Record<string, unknown> | string;
+  resolved: boolean;
+  detected_at: Date;
+}
+
+export class PostgresDiscrepancyRepository implements DiscrepancyRepositoryPort {
+  constructor(private readonly client: Pool | PoolClient) {}
+
+  async save(discrepancy: Discrepancy): Promise<void> {
+    await this.client.query(
+      `INSERT INTO reconciliation_discrepancies (
+        id, payment_id, discrepancy_type, details, resolved, detected_at
+      ) VALUES ($1, $2, $3, $4, $5, $6)
+      ON CONFLICT (id) DO UPDATE
+      SET resolved = EXCLUDED.resolved,
+          details = EXCLUDED.details`,
+      [
+        discrepancy.id,
+        discrepancy.paymentId,
+        discrepancy.discrepancyType,
+        JSON.stringify(discrepancy.details),
+        discrepancy.resolved,
+        discrepancy.detectedAt,
+      ],
+    );
+  }
+
+  async findById(id: string): Promise<Discrepancy | null> {
+    const res = await this.client.query<DiscrepancyRow>(
+      `SELECT id, payment_id, discrepancy_type, details, resolved, detected_at
+       FROM reconciliation_discrepancies
+       WHERE id = $1`,
+      [id],
+    );
+
+    if (res.rows.length === 0) {
+      return null;
+    }
+    return this.mapRow(res.rows[0]);
+  }
+
+  async findByPaymentIdAndType(
+    paymentId: string,
+    type: DiscrepancyType,
+  ): Promise<Discrepancy | null> {
+    const res = await this.client.query<DiscrepancyRow>(
+      `SELECT id, payment_id, discrepancy_type, details, resolved, detected_at
+       FROM reconciliation_discrepancies
+       WHERE payment_id = $1 AND discrepancy_type = $2
+       ORDER BY detected_at DESC
+       LIMIT 1`,
+      [paymentId, type],
+    );
+
+    if (res.rows.length === 0) {
+      return null;
+    }
+    return this.mapRow(res.rows[0]);
+  }
+
+  async listUnresolved(limit = 50): Promise<Discrepancy[]> {
+    const res = await this.client.query<DiscrepancyRow>(
+      `SELECT id, payment_id, discrepancy_type, details, resolved, detected_at
+       FROM reconciliation_discrepancies
+       WHERE resolved = false
+       ORDER BY detected_at DESC
+       LIMIT $1`,
+      [limit],
+    );
+
+    return res.rows.map((row) => this.mapRow(row));
+  }
+
+  async countUnresolved(): Promise<number> {
+    const res = await this.client.query<{ count: string }>(
+      `SELECT count(*)::text AS count
+       FROM reconciliation_discrepancies
+       WHERE resolved = false`,
+    );
+    return parseInt(res.rows[0]?.count ?? '0', 10);
+  }
+
+  private mapRow(row: DiscrepancyRow): Discrepancy {
+    const details =
+      typeof row.details === 'string'
+        ? (JSON.parse(row.details) as Record<string, unknown>)
+        : (row.details ?? {});
+
+    return Discrepancy.reconstitute({
+      id: row.id,
+      paymentId: row.payment_id,
+      discrepancyType: row.discrepancy_type,
+      details,
+      resolved: row.resolved,
+      detectedAt: row.detected_at,
+    });
+  }
+}
