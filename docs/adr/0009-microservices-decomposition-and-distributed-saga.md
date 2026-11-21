@@ -92,3 +92,11 @@ Balance capture, reservation resolution, and an immutable financial audit operat
 
 - **Eventual Accounting Consistency**: General ledger postings lag balance capture by a few milliseconds. Mitigated by `ACCOUNTING_LAG_ALERT` drift auditing.
 - **Multi-Service Deployment**: Requires managing 7 services with independent configuration and gRPC/Kafka connections. Mitigated by standardized Zod configuration schemas and unified Docker Compose topologies.
+
+---
+
+## Amendments (`WS-1` through `WS-11`)
+
+1. **Persistence Standardization (`Decision 1`)**: All 6 stateful Banking microservices (`account-service`, `payment-service`, `verification-service`, `ledger-service`, `notification-service`, `reconciliation-service`) standardize on Prisma ORM schemas alongside explicit parameterized PostgreSQL row-locking SQL inside `UnitOfWork` boundaries.
+2. **Gateway & Internal gRPC Isolation (`Decision 4` & `Decision 5`)**: Public customer endpoints are exposed via `:8080`, internal Admin & Reconciliation control planes are isolated on `127.0.0.1:8081`, and internal gRPC calls carry `x-internal-token`, `x-service-id`, per-RPC caller allowlists (`ClaimOtpDelivery` restricted to `notification-service`), and mandatory 3s default deadlines.
+3. **Legacy Monolith Retirement (`Decision 2`)**: `apps/banking` and `compose.yaml` have been retired; the 7-microservice architecture is the sole supported Banking runtime.

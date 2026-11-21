@@ -8,6 +8,12 @@
 
 const PALETTE = {
   bank: { header: '#1d4ed8', soft: '#eff6ff' },
+  account: { header: '#1d4ed8', soft: '#eff6ff' },
+  payment: { header: '#1e40af', soft: '#eff6ff' },
+  verification: { header: '#0369a1', soft: '#f0f9ff' },
+  ledger: { header: '#0f766e', soft: '#f0fdfa' },
+  notification: { header: '#4338ca', soft: '#eef2ff' },
+  reconciliation: { header: '#334155', soft: '#f8fafc' },
   tuition: { header: '#0f766e', soft: '#f0fdfa' },
   student: { header: '#6d28d9', soft: '#f5f3ff' },
   stub: { header: '#64748b', soft: '#f8fafc' },

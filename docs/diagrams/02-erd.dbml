@@ -1,160 +1,386 @@
 Project iBanking {
   database_type: 'PostgreSQL'
-  Note: 'bank, tuition, and student prefixes designate three independently owned PostgreSQL databases (banking-db, tuition-db, student-db). Cross-system identifiers are opaque; zero cross-database foreign keys exist.'
+  Note: 'Each Banking microservice owns an independent logical PostgreSQL database (account_db, payment_db, verification_db, ledger_db, notification_db, reconciliation_db); University operates tuition-db and student-db. Cross-database identifiers are opaque; zero cross-database foreign keys exist.'
 }
 
 // =======================
-// Banking Database (banking-db)
+// Account Service (account_db)
 // =======================
 
-Table bank.customers {
+Table account.customers {
   id uuid [pk]
   username text [not null, unique]
   password_hash text [not null]
   full_name text [not null]
-  phone text [not null]
   email text [not null]
-}
-
-Table bank.accounts {
-  id uuid [pk]
-  customer_id uuid [unique, ref: > bank.customers.id]
-  role text [not null, note: 'PAYER or single TUITION_POSTING account']
-  posted_balance_vnd bigint [not null]
-  reserved_vnd bigint [not null, note: 'Payer reserved between 0 and posted_balance_vnd']
-  indexes {
-    role [unique, name: 'one_tuition_posting_account', note: "partial: WHERE role = 'TUITION_POSTING'"]
-  }
-}
-
-Table bank.payments {
-  id uuid [pk]
-  account_id uuid [not null, ref: > bank.accounts.id]
-  obligation_id uuid [not null]
-  obligation_version text [not null]
-  mssv text [note: 'Scalar student identifier for fallback filtering']
-  amount_vnd bigint [not null, note: 'Positive and immutable']
-  terms_version text [not null]
-  recipient_email text [not null]
-  otp_delivery_status text [not null, note: 'REQUESTED | ACCEPTED_BY_SMTP | FAILED | UNKNOWN']
-  status text [not null, note: 'PENDING_OTP | PROCESSING | AWAITING_UNIVERSITY | SUCCEEDED | FAILED | EXPIRED']
-  failure_code text
+  phone text [not null]
+  created_at timestamptz [not null]
   version integer [not null, default: 1]
-  dispatch_permitted_at timestamptz
-  accept_until timestamptz
-  request_envelope text [note: 'Pinned serialized Tuition confirmation payload after hold commit']
-  request_fingerprint text
-  outcome_evidence jsonb
-  created_at timestamptz [not null]
-  completed_at timestamptz
+  updated_at timestamptz [not null]
 }
 
-Table bank.obligation_guards {
-  obligation_id uuid [pk]
-  payment_id uuid [unique, not null, ref: - bank.payments.id]
-}
-
-Table bank.otp_challenges {
+Table account.accounts {
   id uuid [pk]
-  payment_id uuid [not null, ref: > bank.payments.id]
-  fingerprint bytea [not null, note: 'Partial unique when ACTIVE; one ACTIVE challenge per payment']
-  status text [not null, note: 'ACTIVE | CONSUMED | LOCKED | EXPIRED']
-  failed_attempts integer [not null]
+  customer_id uuid [not null, unique, ref: - account.customers.id]
+  account_number text [not null, unique]
+  role text [not null]
+  posted_balance_vnd bigint [not null]
+  reserved_vnd bigint [not null]
+  currency text [not null]
   created_at timestamptz [not null]
-  expires_at timestamptz [not null, note: 'At most 5 minutes after creation']
-  indexes {
-    fingerprint [unique, name: 'otp_active_code', note: "partial: WHERE status = 'ACTIVE'"]
-    payment_id [unique, name: 'otp_active_payment', note: "partial: WHERE status = 'ACTIVE'"]
-  }
+  updated_at timestamptz [not null]
+  version integer [not null, default: 1]
 }
 
-Table bank.otp_outbox {
+Table account.fund_reservations {
   id uuid [pk]
-  payment_id uuid [not null, unique, ref: - bank.payments.id]
-  operation text [not null, note: 'OTP_EMAIL']
-  status text [not null, note: 'PENDING | DONE | STALLED']
-  encrypted_otp bytea [note: 'AES-GCM encrypted at rest; cleared to NULL when status = DONE']
-  attempts integer [not null]
-  lease_until timestamptz
-  claim_token uuid
-  next_attempt_at timestamptz [not null]
-}
-
-Table bank.holds {
-  payment_id uuid [pk, ref: - bank.payments.id]
+  account_id uuid [not null, ref: > account.accounts.id]
   amount_vnd bigint [not null]
-  status text [not null, note: 'ACTIVE | CAPTURED | RELEASED']
+  status text [not null]
+  reason text
   created_at timestamptz [not null]
   resolved_at timestamptz
+  expires_at timestamptz [not null]
 }
 
-Table bank.journals {
+Table account.account_operations {
   id uuid [pk]
-  payment_id uuid [not null, unique, ref: - bank.payments.id]
-  operation text [not null, note: 'CAPTURE']
-  created_at timestamptz [not null]
-}
-
-Table bank.journal_entries {
-  journal_id uuid [not null, ref: > bank.journals.id]
-  account_id uuid [not null, ref: > bank.accounts.id]
-  signed_amount_vnd bigint [not null, note: 'Balanced zero-sum pair per journal']
+  account_id uuid [not null, ref: > account.accounts.id]
+  payment_id uuid [not null]
+  type text [not null]
+  amount_vnd bigint [not null]
+  resulting_posted_vnd bigint [not null]
+  resulting_reserved_vnd bigint [not null]
+  recorded_at timestamptz [not null]
   indexes {
-    (journal_id, account_id) [pk]
+    (account_id, payment_id, type) [unique]
   }
 }
 
-Table bank.operations {
-  payer_id uuid [not null, ref: > bank.customers.id]
+Table account.account_outbox_events {
+  id uuid [pk]
+  aggregate_type text [not null]
+  aggregate_id uuid [not null]
+  event_type text [not null]
+  topic text [not null]
+  partition_key text [not null]
+  payload jsonb [not null]
+  occurred_at timestamptz [not null]
+  published_at timestamptz
+  relay_attempts integer [not null, default: 0]
+  next_attempt_at timestamptz [not null]
+  quarantined_at timestamptz
+  last_error text
+}
+
+Table account.consumer_inbox {
+  consumer_name text [not null]
+  event_id uuid [not null]
+  event_type text [not null]
+  processed_at timestamptz [not null]
+  payload_hash bytea
+  reply_envelope jsonb
+  indexes {
+    (consumer_name, event_id) [pk]
+  }
+}
+
+// =======================
+// Payment Service (payment_db)
+// =======================
+
+Table payment.payments {
+  id uuid [pk]
+  payer_id uuid [not null]
+  account_id uuid [not null]
+  obligation_id uuid [not null]
+  obligation_version text [not null]
+  student_id text
+  amount_vnd bigint [not null]
+  terms_version text [not null]
+  recipient_email text [not null]
+  status text [not null]
+  failure_code text
+  version integer [not null, default: 1]
+  created_at timestamptz [not null]
+  completed_at timestamptz
+  dispatch_permitted_at timestamptz
+  accept_until timestamptz
+  request_envelope jsonb
+  request_fingerprint text
+  outcome_evidence jsonb
+  otp_expires_at timestamptz
+  indexes {
+    obligation_id [unique, name: 'uq_payments_succeeded_obligation', note: "partial: WHERE status = 'SUCCEEDED'"]
+  }
+}
+
+Table payment.obligation_guards {
+  obligation_id uuid [pk]
+  payment_id uuid [unique, not null, ref: - payment.payments.id]
+  claimed_at timestamptz [not null]
+}
+
+Table payment.payment_sagas {
+  id uuid [pk, ref: - payment.payments.id]
+  current_step text [not null]
+  status text [not null]
+  claim_token uuid
+  lease_until timestamptz
+  attempts integer [not null]
+  next_attempt_at timestamptz [not null]
+  payload jsonb [not null]
+  version integer [not null, default: 1]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+  active_command_id uuid
+  command_dispatched_at timestamptz
+}
+
+Table payment.payment_saga_steps {
+  saga_id uuid [not null, ref: > payment.payment_sagas.id]
+  step_name text [not null]
+  status text [not null]
+  result jsonb
+  executed_at timestamptz [not null]
+  indexes {
+    (saga_id, step_name) [pk]
+  }
+}
+
+Table payment.payment_operations {
+  payer_id uuid [not null]
   operation text [not null]
   key text [not null]
   fingerprint bytea [not null]
-  response jsonb [not null]
+  response jsonb
+  created_at timestamptz [not null]
+  status text [not null]
+  payment_id uuid
+  lease_until timestamptz
   indexes {
     (payer_id, operation, key) [pk]
   }
 }
 
-Table bank.outbox {
-  id uuid [pk]
-  payment_id uuid [not null, ref: > bank.payments.id]
-  operation text [not null, note: 'REVALIDATE | RESOLVE | RECEIPT (legacy)']
-  status text [not null, note: 'PENDING | DONE | STALLED']
-  attempts integer [not null]
-  lease_until timestamptz
-  claim_token uuid
-  next_attempt_at timestamptz [not null]
-  indexes {
-    (payment_id, operation) [unique]
-  }
-}
-
-Table bank.university_inbox {
+Table payment.university_inbox {
   event_id uuid [pk]
-  payment_id uuid [not null, ref: > bank.payments.id]
+  payment_id uuid [not null, ref: > payment.payments.id]
   evidence jsonb [not null]
+  received_at timestamptz [not null]
+  evidence_hash text
 }
 
-Table bank.settlement_quarantine {
+Table payment.settlement_quarantine {
   digest text [pk]
-  payment_id uuid [not null, note: 'May refer to evidence for an unknown payment']
-  source text [not null, note: 'CALLBACK | INQUIRY | EXPORT']
+  payment_id uuid [not null]
+  source text [not null]
   reason text [not null]
   event_id uuid
   evidence jsonb [not null]
   recorded_at timestamptz [not null]
 }
 
-Table bank.work_redrives {
+Table payment.payment_outbox_events {
   id uuid [pk]
-  work_id uuid [not null, ref: > bank.outbox.id]
-  actor text [not null]
-  reason text [not null]
-  previous_attempts integer [not null]
-  recorded_at timestamptz [not null]
+  aggregate_type text [not null]
+  aggregate_id uuid [not null]
+  aggregate_version integer [not null]
+  payer_id uuid [not null]
+  event_type text [not null]
+  topic text [not null]
+  partition_key text [not null]
+  correlation_id uuid
+  causation_id uuid
+  payload jsonb [not null]
+  occurred_at timestamptz [not null]
+  published_at timestamptz
+  relay_attempts integer [not null, default: 0]
+  next_attempt_at timestamptz [not null]
+  quarantined_at timestamptz
+  last_error text
 }
 
-Table bank.reconciliation_pages {
+Table payment.consumer_inbox {
+  consumer_name text [not null]
+  event_id uuid [not null]
+  event_type text [not null]
+  processed_at timestamptz [not null]
+  payload_hash bytea
+  reply_envelope jsonb
+  indexes {
+    (consumer_name, event_id) [pk]
+  }
+}
+
+Table payment.payer_watermarks {
+  payer_id uuid [pk]
+  last_seq bigint [not null, default: 0]
+  updated_at timestamptz [not null]
+}
+
+// =======================
+// Verification Service (verification_db)
+// =======================
+
+Table verification.otp_challenges {
+  id uuid [pk]
+  payment_id uuid [not null, unique]
+  payer_id uuid [not null]
+  fingerprint bytea [not null]
+  status text [not null]
+  failed_attempts integer [not null]
+  created_at timestamptz [not null]
+  expires_at timestamptz [not null]
+  indexes {
+    fingerprint [unique, name: 'otp_active_code', note: "partial: WHERE status = 'ACTIVE'"]
+  }
+}
+
+Table verification.otp_verifications {
+  payment_id uuid [pk]
+  code_hash bytea [not null]
+  result text [not null]
+  verified_at timestamptz [not null]
+  verify_idempotency_key text
+}
+
+Table verification.otp_outbox_events {
+  id uuid [pk]
+  event_type text [not null]
+  topic text [not null]
+  partition_key text [not null]
+  payload jsonb [not null]
+  occurred_at timestamptz [not null]
+  published_at timestamptz
+  relay_attempts integer [not null, default: 0]
+  next_attempt_at timestamptz [not null]
+  quarantined_at timestamptz
+  last_error text
+}
+
+Table verification.otp_delivery_payloads {
+  payment_id uuid [pk]
+  recipient_email text [not null]
+  encrypted_otp bytea
+  expires_at timestamptz [not null]
+  claimed_at timestamptz
+  created_at timestamptz [not null]
+}
+
+Table verification.consumer_inbox {
+  consumer_name text [not null]
+  event_id uuid [not null]
+  event_type text [not null]
+  processed_at timestamptz [not null]
+  payload_hash bytea
+  reply_envelope jsonb
+  indexes {
+    (consumer_name, event_id) [pk]
+  }
+}
+
+// =======================
+// Ledger Service (ledger_db)
+// =======================
+
+Table ledger.ledger_accounts {
+  id uuid [pk]
+  code text [not null, unique]
+  name text [not null]
+  created_at timestamptz [not null]
+}
+
+Table ledger.journals {
+  id uuid [pk]
+  payment_id uuid [not null, unique]
+  operation text [not null]
+  posted_at timestamptz [not null]
+}
+
+Table ledger.journal_entries {
+  journal_id uuid [not null, ref: > ledger.journals.id]
+  account_id uuid [not null]
+  signed_amount_vnd bigint [not null]
+  occurred_at timestamptz [not null]
+  indexes {
+    (journal_id, account_id) [pk]
+  }
+}
+
+Table ledger.ledger_outbox_events {
+  id uuid [pk]
+  aggregate_type text [not null]
+  aggregate_id uuid [not null]
+  event_type text [not null]
+  topic text [not null]
+  partition_key text [not null]
+  payload jsonb [not null]
+  occurred_at timestamptz [not null]
+  published_at timestamptz
+  relay_attempts integer [not null, default: 0]
+  next_attempt_at timestamptz [not null]
+  quarantined_at timestamptz
+  last_error text
+}
+
+Table ledger.consumer_inbox {
+  consumer_name text [not null]
+  event_id uuid [not null]
+  event_type text [not null]
+  processed_at timestamptz [not null]
+  payload_hash bytea
+  reply_envelope jsonb
+  indexes {
+    (consumer_name, event_id) [pk]
+  }
+}
+
+// =======================
+// Notification Service (notification_db)
+// =======================
+
+Table notification.email_deliveries {
+  dedupe_key text [pk]
+  kind text [not null]
+  payment_id uuid [not null]
+  recipient_email text [not null]
+  status text [not null]
+  attempts integer [not null]
+  last_error text
+  updated_at timestamptz [not null]
+  lease_until timestamptz
+}
+
+Table notification.consumer_inbox {
+  consumer_name text [not null]
+  event_id uuid [not null]
+  event_type text [not null]
+  processed_at timestamptz [not null]
+  indexes {
+    (consumer_name, event_id) [pk]
+  }
+}
+
+Table notification.notification_outbox_events {
+  id uuid [pk]
+  event_type text [not null]
+  topic text [not null]
+  partition_key text [not null]
+  payload jsonb [not null]
+  occurred_at timestamptz [not null]
+  published_at timestamptz
+  relay_attempts integer [not null, default: 0]
+  next_attempt_at timestamptz [not null]
+  quarantined_at timestamptz
+  last_error text
+}
+
+// =======================
+// Reconciliation Service (reconciliation_db)
+// =======================
+
+Table reconciliation.reconciliation_pages {
   id uuid [pk]
   actor text [not null]
   input_cursor text
@@ -164,42 +390,58 @@ Table bank.reconciliation_pages {
   recorded_at timestamptz [not null]
 }
 
-Table bank.payer_watermarks {
-  payer_id uuid [pk, ref: - bank.customers.id]
-  last_seq bigint [not null, default: 0]
-  updated_at timestamptz [not null]
-}
-
-Table bank.outbox_events {
+Table reconciliation.reconciliation_discrepancies {
   id uuid [pk]
-  aggregate_type text [not null]
-  aggregate_id uuid [not null]
-  aggregate_version integer [not null]
-  payer_id uuid [not null]
-  payer_seq bigint [note: 'Monotonic per-payer watermark sequence when payer-scoped']
-  event_type text [not null]
-  topic text [not null]
-  partition_key text [not null]
-  payload jsonb [not null]
-  occurred_at timestamptz [not null]
+  payment_id uuid [not null]
+  discrepancy_type text [not null]
+  details jsonb [not null]
+  resolved boolean [not null]
+  detected_at timestamptz [not null]
+  resolved_at timestamptz
+  resolved_by text
+  resolution_note text
   indexes {
-    (aggregate_type, aggregate_id, aggregate_version, event_type) [unique]
+    (payment_id, discrepancy_type) [unique, name: 'uq_reconciliation_open_discrepancy', note: 'partial: WHERE resolved = false']
   }
 }
 
-Table bank.email_deliveries {
-  dedupe_key text [pk]
-  kind text [not null, note: 'OTP_EMAIL | RECEIPT_EMAIL']
-  payment_id uuid [not null, ref: > bank.payments.id]
-  status text [not null, note: 'ACCEPTED_BY_SMTP | FAILED | UNKNOWN | SKIPPED_EXPIRED | DLQ']
-  attempts integer [not null]
-  last_error text
-  updated_at timestamptz [not null]
+Table reconciliation.settlement_quarantine {
+  id uuid [pk]
+  payment_id uuid [not null]
+  source text [not null]
+  reason text [not null]
+  digest text
+  payload jsonb [not null]
+  recorded_at timestamptz [not null]
+  indexes {
+    digest [unique, name: 'uq_settlement_quarantine_digest', note: 'partial: WHERE digest IS NOT NULL']
+  }
 }
 
-Table bank.debezium_heartbeat {
-  id integer [pk]
-  last_heartbeat timestamptz [not null]
+Table reconciliation.work_redrives {
+  id uuid [pk]
+  work_id uuid [not null]
+  service_name text [not null]
+  actor text [not null]
+  reason text [not null]
+  previous_attempts integer [not null]
+  recorded_at timestamptz [not null]
+}
+
+Table reconciliation.consumer_inbox {
+  consumer_name text [not null]
+  event_id uuid [not null]
+  event_type text [not null]
+  processed_at timestamptz [not null]
+  indexes {
+    (consumer_name, event_id) [pk]
+  }
+}
+
+Table reconciliation.reconciliation_cursors {
+  stream_name text [pk]
+  high_watermark text
+  updated_at timestamptz [not null]
 }
 
 // =======================
@@ -292,5 +534,5 @@ Table tuition.work_redrives {
 }
 
 Note mongo_read_projection {
-  'Consolidated CQRS Read Store (MongoDB Replica Set rs0 - banking_read): 6 collections: payment_history_cases (_id=paymentId, BSON Int64 amountVnd + amountVndText, sortAtIso/postedAtIso, embedded payer/student/tuition/receipt/timeline[]/_sources), student_snapshots (_id=mssv), tuition_snapshots (_id=obligationId), customer_snapshots (_id=customerId), payer_projection_watermarks (_id=payerId, maxContiguousSeq, bufferedSeqs, generation), processed_events (_id=topic:eventId).'
+  'Consolidated CQRS Read Store (MongoDB Replica Set rs0 - banking_read): 6 collections in history-projection-service.'
 }

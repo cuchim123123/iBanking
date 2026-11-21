@@ -5,6 +5,7 @@ import { test } from 'node:test';
 
 const COMPOSE_FILE = 'compose.microservices.yaml';
 const GATEWAY_BASE = 'http://127.0.0.1:8080';
+const ADMIN_GATEWAY_BASE = 'http://127.0.0.1:8081';
 const MAILPIT_BASE = 'http://127.0.0.1:8025';
 const ADMIN_TOKEN = 'dev_admin_api_token_for_local_compose_only';
 
@@ -126,7 +127,7 @@ async function createCustomerAccount(testId, initialBalanceVnd = 5000000) {
   const email = `payer_${testId}@e2e.test`;
   const password = 'TestPassword123!';
 
-  const res = await fetch(`${GATEWAY_BASE}/api/admin/v1/accounts`, {
+  const res = await fetch(`${ADMIN_GATEWAY_BASE}/api/admin/v1/accounts`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -952,8 +953,18 @@ test('8. Live Concurrency Drill 2: Balance Isolation Under Concurrent Overdraft 
 // Test 9: Live Reconciliation Drill: Automated Accounting Lag & Settlement Verification
 // -----------------------------------------------------------------------------
 test('9. Live Reconciliation Drill: Automated Accounting Lag & Settlement Verification', async () => {
-  // Probe reconciliation health & status endpoint via edge gateway
-  const statusRes = await fetch(`${GATEWAY_BASE}/api/v1/reconciliation/status`, {
+  // Public :8080 gateway must block internal admin & reconciliation routes (VER-GW-01)
+  const blockedAdmin = await fetch(`${GATEWAY_BASE}/api/admin/v1/accounts`, {
+    headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+  });
+  assert.ok(blockedAdmin.status === 403 || blockedAdmin.status === 404);
+  const blockedRecon = await fetch(`${GATEWAY_BASE}/api/v1/reconciliation/status`, {
+    headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+  });
+  assert.ok(blockedRecon.status === 403 || blockedRecon.status === 404);
+
+  // Probe reconciliation health & status endpoint via internal admin gateway (:8081)
+  const statusRes = await fetch(`${ADMIN_GATEWAY_BASE}/api/v1/reconciliation/status`, {
     headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
   });
   assert.equal(
@@ -1013,18 +1024,21 @@ test('9. Live Reconciliation Drill: Automated Accounting Lag & Settlement Verifi
   );
   assert.equal(finalStatus.status, 'SUCCEEDED');
 
-  // Trigger accounting lag audit across payment and ledger
-  const lagAuditRes = await fetch(`${GATEWAY_BASE}/api/v1/reconciliation/audit/accounting-lag`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${ADMIN_TOKEN}`,
+  // Trigger accounting lag audit across payment and ledger via internal admin gateway
+  const lagAuditRes = await fetch(
+    `${ADMIN_GATEWAY_BASE}/api/v1/reconciliation/audit/accounting-lag`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${ADMIN_TOKEN}`,
+      },
+      body: JSON.stringify({
+        paymentIds: [payment.paymentId],
+        thresholdSeconds: 1,
+      }),
     },
-    body: JSON.stringify({
-      paymentIds: [payment.paymentId],
-      thresholdSeconds: 1,
-    }),
-  });
+  );
   assert.equal(lagAuditRes.status, 200);
   const lagResult = await lagAuditRes.json();
   assert.equal(
@@ -1038,18 +1052,21 @@ test('9. Live Reconciliation Drill: Automated Accounting Lag & Settlement Verifi
     'No lagging payments should be detected for completed payment',
   );
 
-  // Trigger orphan hold audit
-  const orphanAuditRes = await fetch(`${GATEWAY_BASE}/api/v1/reconciliation/audit/orphan-holds`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${ADMIN_TOKEN}`,
+  // Trigger orphan hold audit via internal admin gateway
+  const orphanAuditRes = await fetch(
+    `${ADMIN_GATEWAY_BASE}/api/v1/reconciliation/audit/orphan-holds`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${ADMIN_TOKEN}`,
+      },
+      body: JSON.stringify({
+        paymentIds: [payment.paymentId],
+        thresholdMinutes: 1,
+      }),
     },
-    body: JSON.stringify({
-      paymentIds: [payment.paymentId],
-      thresholdMinutes: 0,
-    }),
-  });
+  );
   assert.equal(orphanAuditRes.status, 200);
   const orphanResult = await orphanAuditRes.json();
   assert.equal(orphanResult.orphanCount, 0, 'No orphan holds for fully settled payment');

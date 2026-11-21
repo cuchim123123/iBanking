@@ -89,13 +89,13 @@ services:
         NODE_IMAGE: node:22-alpine
       target: tooling
     volumes:
-      - ./debezium:/workspace/debezium:ro
+      - ./docker/kafka:/workspace/docker/kafka:ro
     environment:
       KAFKA_BROKERS: kafka:9092
       KAFKA_CLIENT_ID: ibanking-kafka-init
       KAFKA_TOPIC_PARTITIONS: 6
       KAFKA_DLQ_PARTITIONS: 3
-    command: [node, debezium/init-kafka-and-connect.mjs, --topics-only]
+    command: [node, docker/kafka/init-topics.mjs]
     depends_on:
       kafka:
         condition: service_healthy

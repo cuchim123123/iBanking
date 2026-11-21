@@ -73,3 +73,9 @@ Reverse the prior single-context `banking-read-db` decision and adopt a **MongoD
 
 - **Zero-Downtime Phased Cutover**: Extract `Student Management` using expand/backfill/dual-read/cutover before dropping `university.obligations -> students` SQL FK; introduce `MongoPaymentHistoryAdapter` alongside `PostgresReadHistoryAdapter` under `READ_MODEL_MODE` shadow comparison (`write | shadow | pg_fallback | mongo_with_fallback`) before retiring `banking-read-db`.
 - **Reversibility**: Application `PaymentHistoryReadPort` and `StudentDirectoryPort` decouple callers cleanly behind Hexagonal interfaces, keeping fallback or projection rebuild non-disruptive to live money movement.
+
+---
+
+## Amendment (`WS-9` / Architectural Decision 3): Banking-Only MongoDB Projection & REST-Only University
+
+Following production audit review (`Decision 3`), University (`tuition` and `student-management`) remains a lightweight external REST-only system with zero Kafka, Debezium, or MongoDB projection dependencies. Consequently, `history-projection-service` subscribes strictly to Banking-owned Kafka topics (`banking.payment.events.v1`, `banking.customer.events.v1`, `banking.account.events.v1`, `banking.email.events.v1`), persists `studentId`, `studentName`, and `amountVnd` payment-time snapshots from `banking.payment.initiated.v1`, and drives `payer_projection_watermarks.maxContiguousSeq` strictly from `banking.payment.*` events.

@@ -149,12 +149,12 @@ Copy-Item .env.example .env
 
 Key environment groups in [`.env.example`](.env.example):
 
-| Variable Group      | Default Values                                                                                                                                                                                                                                                                                           | Purpose                                                               |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| **Ports**           | `GATEWAY_PORT=8080`, `UNIVERSITY_ADMIN_PORT=8090`, `WEB_PORT=3100`, `UNIVERSITY_WEB_PORT=3104`, `BANKING_PORT=3101`, `TUITION_PORT=3102`, `STUDENT_PORT=3103`, `KAFKA_UI_PORT=8085`, `MAILPIT_UI_PORT=8125`, `DEBEZIUM_CONNECT_PORT=8083`, `KAFKA_EXTERNAL_PORT=19092`, `MONGO_READ_EXTERNAL_PORT=27017` | Host port bindings for separated gateways, services, brokers, and UIs |
-| **Databases**       | `BANKING_DB_*`, `TUITION_DB_*`, `STUDENT_DB_*`, `MONGO_READ_DB_NAME=banking_read`, `DATABASE_POOL_MAX=10`, `PRISMA_POOL_MAX=5`                                                                                                                                                                           | Isolated PostgreSQL credentials/schemas + MongoDB replica set         |
-| **Auth & Security** | `ADMIN_API_TOKEN`, `BANK_PARTNER_TOKEN`, `TUITION_CALLBACK_TOKEN`, `BANKING_JWT_SECRET`, `OTP_HMAC_KEY`                                                                                                                                                                                                  | Bearer/service/HMAC tokens (local dev placeholders)                   |
-| **Kafka & Workers** | `SETTLEMENT_TRANSPORT_MODE=kafka`, `EMAIL_TRANSPORT_MODE=kafka`, `BANKING_WORKERS_MODE=external`, `READ_MODEL_MODE=read_with_watermark_fallback`, `EMAIL_RETRY_15S_MS=15000`, `EMAIL_RETRY_60S_MS=60000`                                                                                                 | Async CDC workers, retry delays, and CQRS watermark routing           |
+| Variable Group      | Default Values                                                                                                                                                                                                                     | Purpose                                                                                   |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| **Ports**           | `GATEWAY_PORT=8080`, `ADMIN_GATEWAY_PORT=8081`, `UNIVERSITY_ADMIN_PORT=8090`, `WEB_PORT=3100`, `UNIVERSITY_WEB_PORT=3104`, `TUITION_PORT=3102`, `STUDENT_PORT=3103`, `KAFKA_EXTERNAL_PORT=19092`, `MONGO_READ_EXTERNAL_PORT=27017` | Host port bindings for separated customer/admin gateways, microservices, brokers, and UIs |
+| **Databases**       | Isolated logical PostgreSQL DBs (`account_db`, `payment_db`, `verification_db`, `ledger_db`, `notification_db`, `reconciliation_db`) + `tuition_db`, `student_db`, MongoDB `banking_read`                                          | Per-service credentials/schemas (Prisma ORM) + MongoDB replica set                        |
+| **Auth & Security** | `ADMIN_API_TOKEN`, `INTERNAL_GRPC_TOKEN`, `BANK_PARTNER_TOKEN`, `TUITION_CALLBACK_TOKEN`, `BANKING_JWT_SECRET`, `OTP_HMAC_KEY`                                                                                                     | Bearer/gRPC/HMAC tokens (local dev placeholders)                                          |
+| **Kafka & Workers** | `SETTLEMENT_TRANSPORT_MODE=kafka`, `EMAIL_TRANSPORT_MODE=kafka`, `READ_MODEL_MODE=read_with_watermark_fallback`, `EMAIL_RETRY_15S_MS=15000`, `EMAIL_RETRY_60S_MS=60000`                                                            | Leader-locked outbox relays, retry delays, and CQRS watermark routing                     |
 
 ### 3.3 Start the Enterprise Stack
 
@@ -162,54 +162,44 @@ Key environment groups in [`.env.example`](.env.example):
 # 1. Install workspace dependencies
 pnpm install --frozen-lockfile
 
-# 2. Build and start all containers (waits for healthchecks + init jobs)
-docker compose up --build --wait
+# 2. Build and start all microservices + dependencies (waits for healthchecks + init jobs)
+docker compose -f compose.microservices.yaml up -d --build --wait
 
 # 3. Seed demo customer, students, and tuition obligation (idempotent)
 pnpm seed:local
 ```
 
-> **Note:** On startup, `kafka-topics-init` creates all **10** Banking Kafka topics before services boot, and `debezium-init` registers the **1** Debezium PostgreSQL logical-replication connector on `banking-db` (`banking-outbox-connector`, `50ms` `poll.interval.ms`). All services run their own SQL migrations on boot.
+> **Note:** On startup, `kafka-init` creates all Banking Kafka topics before services boot, and each microservice runs its own SQL migrations and leader-locked PostgreSQL `TransactionalOutboxRelay` cleanly.
 >
-> To stop the stack while keeping database volumes: `docker compose down`. To wipe volumes and start fresh: `docker compose down -v`.
+> To stop the stack while keeping database volumes: `docker compose -f compose.microservices.yaml down`. To wipe volumes and start fresh: `docker compose -f compose.microservices.yaml down -v`.
 
 ### 3.4 Service Endpoints, Ports & Gateway Routes
 
-#### Host-Exposed Services (`compose.yaml`)
+#### Host-Exposed Services (`compose.microservices.yaml`)
 
-| Service                      | Host URL / Address                                                | Notes                                                                                                 |
-| ---------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| **iBanking Nginx Gateway**   | `http://localhost:8080`                                           | iBanking entry point (`/` Customer Web UI, `/admin.html` iBanking Accounts Console, `/api/`, SSE)     |
-| **University Admin Gateway** | `http://localhost:8090`                                           | Separated University Admin entry point (`/` University Console, `/tuition-admin/`, `/student-admin/`) |
-| **Kafbat UI**                | `http://localhost:8085`                                           | Live Kafka brokers, 10 Banking topics, consumer groups, DLQs & Debezium Connect status                |
-| **Mailpit Web UI**           | `http://localhost:8125` (or `http://localhost:8080/mailpit/`)     | Inspect OTP emails and payment receipts                                                               |
-| **Debezium Connect API**     | `http://localhost:8083`                                           | REST control plane for `banking-outbox-connector`                                                     |
-| **Banking Web UI**           | `http://localhost:3100`                                           | Direct Customer + iBanking Accounts Admin Vite UI (prefer `:8080` in browser)                         |
-| **University Web UI**        | `http://localhost:3104`                                           | Direct University Admin Console Vite UI (prefer `:8090` in browser)                                   |
-| **Banking API**              | `http://localhost:3101`                                           | Direct Banking REST service                                                                           |
-| **Tuition API**              | `http://localhost:3102`                                           | Direct External University Tuition REST service                                                       |
-| **Student Management API**   | `http://localhost:3103`                                           | Direct External University Student Management REST service                                            |
-| **Banking Workers**          | `:3111` (settlement), `:3112` (notification), `:3113` (projector) | Internal Banking worker health endpoints                                                              |
-| **Kafka External Listener**  | `127.0.0.1:19092`                                                 | Local external listener for host tools/tests                                                          |
-| **MongoDB `rs0`**            | `127.0.0.1:27017`                                                 | Single-node `rs0` replica set for `banking_read`                                                      |
+| Service                      | Host URL / Address      | Notes                                                                                                 |
+| ---------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------- |
+| **Customer Public Gateway**  | `http://127.0.0.1:8080` | Public iBanking entry point (`/` Customer Web UI, `/api/v1/auth/*`, `/api/v1/payments*`, SSE)         |
+| **Internal Admin Gateway**   | `http://127.0.0.1:8081` | Internal-only operator entry point (`/admin.html`, `/api/admin/*`, `/api/v1/reconciliation/*`)        |
+| **University Admin Gateway** | `http://127.0.0.1:8090` | Separated University Admin entry point (`/` University Console, `/tuition-admin/`, `/student-admin/`) |
+| **Mailpit Web UI**           | `http://127.0.0.1:8025` | Inspect OTP emails and payment receipts                                                               |
+| **Account Service API**      | `http://127.0.0.1:3105` | Direct Account Service HTTP + internal gRPC (`:50051`)                                                |
+| **Payment Service API**      | `http://127.0.0.1:3101` | Direct Payment Service HTTP + internal gRPC (`:50053`)                                                |
+| **History Projection API**   | `http://127.0.0.1:3106` | Direct CQRS MongoDB Query & SSE service                                                               |
+| **Reconciliation API**       | `http://127.0.0.1:3107` | Five-way distributed reconciliation & quarantine service                                              |
+| **Tuition API**              | `http://127.0.0.1:3102` | External University Tuition REST service                                                              |
+| **MongoDB `rs0`**            | `127.0.0.1:27017`       | Single-node `rs0` replica set for `banking_read`                                                      |
 
-#### iBanking Nginx Gateway Routing ([`gateway/default.conf.template`](gateway/default.conf.template))
+#### iBanking Nginx Gateway Routing ([`docker/gateway/nginx.conf`](docker/gateway/nginx.conf))
 
-| Path Prefix             | Upstream Target            | Purpose                                                                                            |
-| ----------------------- | -------------------------- | -------------------------------------------------------------------------------------------------- |
-| `/api/v1/events/stream` | `http://banking:3101`      | Authenticated unbuffered SSE stream (`proxy_buffering off`, `gzip off`, `3600s` read/send timeout) |
-| `/api/`                 | `http://banking:3101/api/` | Customer auth, tuition lookup, payment initiation/OTP/status/history/timeline, Banking admin API   |
-| `/health/`              | `http://banking:3101/`     | `/health/live`, `/health/ready`, `/health/tuition` probes                                          |
-| `/mailpit/`             | `http://mailpit:8025`      | Proxied Mailpit UI + WebSocket updates                                                             |
-| `/`                     | `http://web:3100`          | iBanking React frontend (`index.html`, iBanking Accounts `admin.html`)                             |
-
-#### University Admin Gateway Routing ([`university-gateway/default.conf.template`](university-gateway/default.conf.template))
-
-| Path Prefix       | Upstream Target                 | Purpose                                                           |
-| ----------------- | ------------------------------- | ----------------------------------------------------------------- |
-| `/tuition-admin/` | `http://tuition:3102/v1/admin/` | External University tuition obligation admin API                  |
-| `/student-admin/` | `http://student:3103/v1/admin/` | External University student directory admin API                   |
-| `/`               | `http://university-web:3104`    | Standalone University Admin React console (`apps/university-web`) |
+| Listener | Path Prefix                                     | Upstream Target                    | Purpose                                                                     |
+| -------- | ----------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------- |
+| `:8080`  | `/api/v1/events/stream`                         | `history-projection-service:3106`  | Authenticated unbuffered SSE stream (`gzip off`, `3600s` read/send timeout) |
+| `:8080`  | `GET /api/v1/payments*`                         | `history-projection-service:3106`  | CQRS payment history, status, and timeline queries                          |
+| `:8080`  | `POST /api/v1/payments*`                        | `payment-service:3101`             | Payment initiation, OTP verification, and tuition lookup                    |
+| `:8080`  | `/api/v1/auth/`, `/api/v1/me`, `/api/v1/wallet` | `account-service:3105`             | Customer authentication and wallet balances                                 |
+| `:8081`  | `/admin.html`, `/api/admin/`                    | `web:3100`, `account-service:3105` | Internal Customer Account Admin Console                                     |
+| `:8081`  | `/api/v1/reconciliation/`                       | `reconciliation-service:3107`      | Internal Reconciliation, Audit & Discrepancy control plane                  |
 
 ---
 

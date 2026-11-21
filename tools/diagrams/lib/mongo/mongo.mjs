@@ -3,7 +3,10 @@ import { DIAGRAMS_DIR, ROOT, finalizeSvg, readText } from '../common.mjs';
 import { renderGraphviz } from '../erd/erd.mjs';
 
 export const MONGO_MODEL_FILE = path.join(DIAGRAMS_DIR, '02-mongodb-model.json');
-const MONGO_SERVICE_FILE = path.join(ROOT, 'apps/banking/src/database/mongo-read.service.ts');
+const MONGO_SERVICE_FILE = path.join(
+  ROOT,
+  'apps/history-projection-service/src/projection/infrastructure/persistence/mongo-read.service.ts',
+);
 
 const FONT = 'Arial';
 const BADGE_COLORS = {
@@ -26,7 +29,7 @@ export function loadMongoModel() {
   return JSON.parse(readText(MONGO_MODEL_FILE));
 }
 
-/** Validates 02-mongodb-model.json against apps/banking/src/database/mongo-read.service.ts. */
+/** Validates 02-mongodb-model.json against history-projection-service's mongo-read.service.ts. */
 export function validateMongoModel(model) {
   const problems = [];
   const source = readText(MONGO_SERVICE_FILE);

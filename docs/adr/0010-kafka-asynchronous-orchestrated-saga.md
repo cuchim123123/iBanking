@@ -91,3 +91,9 @@ Once University settlement is `CONFIRMED`, the Saga enters forward recovery only
 
 - **Higher Message Latency vs Direct gRPC**: A complete payment takes $\sim 80\text{–}180\text{ ms}$ across Kafka command/reply hops compared to $\sim 20\text{–}50\text{ ms}$ over direct loopback gRPC. (Acceptable for tuition payments).
 - **Dual Outbox Connectors**: Requires running CDC outbox relays across three distinct logical databases (`payment_db`, `account_db`, `ledger_db`).
+
+---
+
+## Amendment (`WS-4` & `WS-5`): Leader-Locked Polling Outbox Relays & Cached-Reply Consumer Inbox
+
+Instead of external Debezium Connect containers on logical Banking databases, each producing Banking service (`payment-service`, `account-service`, `ledger-service`, `verification-service`, `notification-service`) runs an in-process PostgreSQL `TransactionalOutboxRelay` fenced by `pg_try_advisory_lock` and enforcing per-`(topic, partition_key)` retry-backoff ordering. Consumers use a shared `TransactionalKafkaConsumer` with `autoCommit: false`, Zod DLQ quarantine to `banking.saga.dlq.v1`, and deterministic `consumer_inbox(payload_hash, reply_envelope)` replay caching. `PaymentSaga` persists `active_command_id` across steps to eliminate duplicate command bursts and enable crash recovery.

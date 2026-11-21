@@ -1,6 +1,6 @@
 # Implementation Progress & AI Agent Handoff Guide
 
-**Current phase:** **Phase 0 (`WS-1`)**, **Phase 1 (`WS-2` & `WS-3`)**, **Phase 2 (`WS-4` & `WS-5`)**, **Phase 3 (`WS-6` & `WS-7`)**, and **Phase 4 (`WS-8` & `WS-9`)** Complete & Verified. Proceeding to **Phase 5 (`WS-10` & `WS-11`)**.
+**Current phase:** **All Phases (`Phase 0` -> `Phase 5` / `WS-1` -> `WS-11`) Complete & Verified.** Legacy monolith retired; 7-microservice Banking architecture + REST-only University active.
 
 ---
 
@@ -78,6 +78,20 @@ All 6 approved audit and implementation documents have been persisted in `docs/a
 ---
 
 ## Task log
+
+### 2026-11-22 — Phase 5 (`WS-10` & `WS-11`): Internal gRPC Auth, Architecture Boundaries & Legacy Monolith Retirement
+
+- **WS-10 (Lightweight Internal gRPC Auth, Rate Limiting & Architecture Fitness)**:
+  - Added `INTERNAL_GRPC_TOKEN` schema support across all 7 Banking services (`packages/runtime/config.ts`, `.env.example`, `compose.microservices.yaml`), timing-safe `x-internal-token` + `x-service-id` caller-allowlist enforcement (`ClaimOtpDelivery` restricted to `notification-service`), and mandatory 3s default deadline client interceptor (`packages/runtime/grpc.ts`, `packages/runtime/grpc-auth.spec.ts`), plus `OnApplicationShutdown` `client.close()` across all gRPC client adapters.
+  - Added sliding-window brute-force rate limiting (`429 RATE_LIMITED`) on `POST /api/v1/auth/login` in `apps/account-service/src/account/presentation/http/customer.controller.ts` (`customer-rate-limit.spec.ts`).
+  - Removed all remaining `@nestjs/*` and infrastructure imports from `application/` across `ledger-service`, `verification-service`, `notification-service`, `history-projection-service`, `reconciliation-service`, and `payment-service`, moved `UniversitySettlementDecision` into `application/ports/university-gateway.port.ts`, and expanded `tests/architecture-boundaries.spec.ts` across all 9 active backend services (`NEW-09`, `NEW-10`).
+  - Documented local-dev security baseline vs production hardening in `docs/13-operations-runbook.md` (committed at `6e2ab75`).
+- **WS-11 (Legacy Monolith Retirement & Full Verification Cutover)**:
+  - Ported `ReadModelRebuilderService` + CLI (`apps/history-projection-service/src/rebuild-read-model.ts`) for `pnpm ops:rebuild-read-model`, updated `scripts/seed-local.mjs` for `compose.microservices.yaml` (`account_db`, `student_db`, `tuition_db`), and updated `tests/microservices-compose.test.mjs` for `:8081` internal admin gateway isolation (`VER-GW-01`).
+  - Updated `tools/diagrams/lib/erd/sql-schema.mjs`, `tools/diagrams/lib/erd/dot.mjs`, `tools/diagrams/lib/mongo/mongo.mjs`, `docs/diagrams/02-erd.dbml`, and `docs/diagrams/erd-views.json` to validate all 6 Banking microservice DB schemas + `tuition` + `student` + `history-projection-service` (`pnpm diagrams:validate` passes).
+  - Removed `apps/banking/`, `compose.yaml`, `debezium/`, `gateway/`, durability UI (`apps/web/durability.html`, `src/durability-*`, `src/api/durability.ts`), and legacy monolith test suites; updated `package.json`, `tsconfig.base.json`, `tsconfig.services.json`, `Dockerfile`, `README.md`, and ADRs `0008`/`0009`/`0010`.
+- **Verification**:
+  - `pnpm build` (8 Prisma schemas + 9 backend services + both React SPAs), `pnpm typecheck`, `pnpm lint`, `pnpm test:unit` (130 files, 463 tests), `pnpm diagrams:validate`, `pnpm test:integration:db` (4 files, 14 tests), `pnpm ops:rebuild-read-model` (`{"customers":119,"paymentStatuses":141,"paymentHistories":89,"timelineSteps":419,"watermarks":39,"processedEvents":865}`), `pnpm test:e2e` (1/1), and `pnpm test:integration` (`tests/microservices-compose.test.mjs`, 9/9) verified against `compose.microservices.yaml`.
 
 ### 2026-11-22 — Phase 4 (`WS-8` & `WS-9`): Notification 3-Phase TX, Banking-Only CQRS Projection, SSE & Web Alignment
 

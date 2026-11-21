@@ -7,7 +7,7 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import type { EnrollmentStatus, TuitionCaseStatus } from '@ibanking/contracts';
-import { SERVICE_CONFIG, type HistoryProjectionConfig } from '@ibanking/runtime/config';
+import { SERVICE_CONFIG, type HistoryProjectionConfig } from '@ibanking/runtime';
 import {
   Long,
   MongoClient,

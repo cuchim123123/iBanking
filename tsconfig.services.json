@@ -5,7 +5,6 @@
     "outDir": "dist"
   },
   "include": [
-    "apps/banking/src/**/*.ts",
     "apps/tuition/src/**/*.ts",
     "apps/student-management/src/**/*.ts",
     "apps/verification-service/src/**/*.ts",

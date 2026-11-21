@@ -2,17 +2,17 @@
   "views": [
     {
       "id": "02-banking-erd",
-      "title": "Banking (banking-db) — Logical Business ERD",
-      "subtitle": "Core financial entities and physical FOREIGN KEYs. Operational/outbox tables appear in the Physical Database Schema Appendix (02-physical-erd).",
+      "title": "Banking Microservices — Core Domain ERD",
+      "subtitle": "Core financial entities owned by account_db, payment_db, verification_db, and ledger_db. Outbox/inbox and operational tables appear in 02-physical-erd.",
       "tables": [
-        "bank.customers",
-        "bank.accounts",
-        "bank.payments",
-        "bank.obligation_guards",
-        "bank.otp_challenges",
-        "bank.holds",
-        "bank.journals",
-        "bank.journal_entries"
+        "account.customers",
+        "account.accounts",
+        "account.fund_reservations",
+        "payment.payments",
+        "payment.obligation_guards",
+        "verification.otp_challenges",
+        "ledger.journals",
+        "ledger.journal_entries"
       ],
       "nodesep": 0.35,
       "ranksep": 1.05
@@ -42,28 +42,44 @@
     },
     {
       "id": "02-physical-erd",
-      "title": "Physical Database Schema Appendix — All 26 PostgreSQL Tables",
-      "subtitle": "Complete physical schema across banking-db (19), tuition-db (6), and student-db (1): business core, Banking outbox, jobs/redrives, idempotency, watermarks, quarantine, and heartbeat.",
+      "title": "Physical Database Schema Appendix — All 41 PostgreSQL Tables",
+      "subtitle": "Complete physical schema across 6 Banking microservice logical DBs, tuition-db (6), and student-db (1).",
       "tables": [
-        "bank.customers",
-        "bank.accounts",
-        "bank.payments",
-        "bank.obligation_guards",
-        "bank.otp_challenges",
-        "bank.otp_outbox",
-        "bank.holds",
-        "bank.journals",
-        "bank.journal_entries",
-        "bank.operations",
-        "bank.outbox",
-        "bank.work_redrives",
-        "bank.university_inbox",
-        "bank.email_deliveries",
-        "bank.payer_watermarks",
-        "bank.outbox_events",
-        "bank.settlement_quarantine",
-        "bank.reconciliation_pages",
-        "bank.debezium_heartbeat",
+        "account.customers",
+        "account.accounts",
+        "account.fund_reservations",
+        "account.account_operations",
+        "account.account_outbox_events",
+        "account.consumer_inbox",
+        "payment.payments",
+        "payment.obligation_guards",
+        "payment.payment_sagas",
+        "payment.payment_saga_steps",
+        "payment.payment_operations",
+        "payment.university_inbox",
+        "payment.settlement_quarantine",
+        "payment.payment_outbox_events",
+        "payment.consumer_inbox",
+        "payment.payer_watermarks",
+        "verification.otp_challenges",
+        "verification.otp_verifications",
+        "verification.otp_outbox_events",
+        "verification.otp_delivery_payloads",
+        "verification.consumer_inbox",
+        "ledger.ledger_accounts",
+        "ledger.journals",
+        "ledger.journal_entries",
+        "ledger.ledger_outbox_events",
+        "ledger.consumer_inbox",
+        "notification.email_deliveries",
+        "notification.consumer_inbox",
+        "notification.notification_outbox_events",
+        "reconciliation.reconciliation_pages",
+        "reconciliation.reconciliation_discrepancies",
+        "reconciliation.settlement_quarantine",
+        "reconciliation.work_redrives",
+        "reconciliation.consumer_inbox",
+        "reconciliation.reconciliation_cursors",
         "tuition.student_snapshots",
         "tuition.obligations",
         "tuition.confirmation_operations",
@@ -74,29 +90,80 @@
       ],
       "clusters": [
         {
-          "id": "banking_db",
-          "label": "banking-db (PostgreSQL 16 + WAL)",
+          "id": "account_db",
+          "label": "account_db (Account Service)",
           "fill": "#f8fafc",
           "tables": [
-            "bank.customers",
-            "bank.accounts",
-            "bank.payments",
-            "bank.obligation_guards",
-            "bank.otp_challenges",
-            "bank.otp_outbox",
-            "bank.holds",
-            "bank.journals",
-            "bank.journal_entries",
-            "bank.operations",
-            "bank.outbox",
-            "bank.work_redrives",
-            "bank.university_inbox",
-            "bank.email_deliveries",
-            "bank.payer_watermarks",
-            "bank.outbox_events",
-            "bank.settlement_quarantine",
-            "bank.reconciliation_pages",
-            "bank.debezium_heartbeat"
+            "account.customers",
+            "account.accounts",
+            "account.fund_reservations",
+            "account.account_operations",
+            "account.account_outbox_events",
+            "account.consumer_inbox"
+          ]
+        },
+        {
+          "id": "payment_db",
+          "label": "payment_db (Payment Service)",
+          "fill": "#f8fafc",
+          "tables": [
+            "payment.payments",
+            "payment.obligation_guards",
+            "payment.payment_sagas",
+            "payment.payment_saga_steps",
+            "payment.payment_operations",
+            "payment.university_inbox",
+            "payment.settlement_quarantine",
+            "payment.payment_outbox_events",
+            "payment.consumer_inbox",
+            "payment.payer_watermarks"
+          ]
+        },
+        {
+          "id": "verification_db",
+          "label": "verification_db (Verification Service)",
+          "fill": "#f8fafc",
+          "tables": [
+            "verification.otp_challenges",
+            "verification.otp_verifications",
+            "verification.otp_outbox_events",
+            "verification.otp_delivery_payloads",
+            "verification.consumer_inbox"
+          ]
+        },
+        {
+          "id": "ledger_db",
+          "label": "ledger_db (Ledger Service)",
+          "fill": "#f8fafc",
+          "tables": [
+            "ledger.ledger_accounts",
+            "ledger.journals",
+            "ledger.journal_entries",
+            "ledger.ledger_outbox_events",
+            "ledger.consumer_inbox"
+          ]
+        },
+        {
+          "id": "notification_db",
+          "label": "notification_db (Notification Service)",
+          "fill": "#f8fafc",
+          "tables": [
+            "notification.email_deliveries",
+            "notification.consumer_inbox",
+            "notification.notification_outbox_events"
+          ]
+        },
+        {
+          "id": "reconciliation_db",
+          "label": "reconciliation_db (Reconciliation Service)",
+          "fill": "#f8fafc",
+          "tables": [
+            "reconciliation.reconciliation_pages",
+            "reconciliation.reconciliation_discrepancies",
+            "reconciliation.settlement_quarantine",
+            "reconciliation.work_redrives",
+            "reconciliation.consumer_inbox",
+            "reconciliation.reconciliation_cursors"
           ]
         },
         {
@@ -127,18 +194,18 @@
     {
       "id": "02-cross-context-erd",
       "title": "Cross-Context Logical References (Zero Cross-Database FKs)",
-      "subtitle": "Databases share no foreign keys. Identifiers cross boundaries via S2S HTTP calls and Kafka events (only referenced columns shown).",
+      "subtitle": "Databases share no foreign keys. Identifiers cross boundaries via S2S HTTP/gRPC calls and Kafka events (only referenced columns shown).",
       "tables": [
-        "bank.payments",
-        "bank.obligation_guards",
+        "payment.payments",
+        "payment.obligation_guards",
         "tuition.obligations",
         "tuition.student_snapshots",
         "tuition.confirmation_operations",
         "student.students"
       ],
       "columns": {
-        "bank.payments": ["id", "obligation_id", "mssv"],
-        "bank.obligation_guards": ["obligation_id", "payment_id"],
+        "payment.payments": ["id", "obligation_id", "student_id"],
+        "payment.obligation_guards": ["obligation_id", "payment_id"],
         "tuition.obligations": ["id", "mssv"],
         "tuition.student_snapshots": ["mssv"],
         "tuition.confirmation_operations": ["bank_id", "payment_id"],
@@ -146,10 +213,10 @@
       },
       "clusters": [
         {
-          "id": "bank",
-          "label": "banking-db (Banking)",
+          "id": "payment",
+          "label": "payment_db (Payment Service)",
           "fill": "#eff6ff",
-          "tables": ["bank.payments", "bank.obligation_guards"]
+          "tables": ["payment.payments", "payment.obligation_guards"]
         },
         {
           "id": "tuition",
@@ -177,23 +244,23 @@
   "logicalReferences": [
     {
       "id": "L1",
-      "from": "bank.payments.obligation_id",
+      "from": "payment.payments.obligation_id",
       "to": "tuition.obligations.id",
       "scope": "cross-context",
       "label": "obligation id (HTTP)",
-      "mechanism": "Banking stores the canonical invoice id returned by Tuition `GET /v1/obligations/:id` and sends it in the settlement envelope."
+      "mechanism": "Payment Service stores the canonical invoice id returned by Tuition `GET /v1/obligations/:id` and sends it in the settlement envelope."
     },
     {
       "id": "L2",
-      "from": "bank.obligation_guards.obligation_id",
+      "from": "payment.obligation_guards.obligation_id",
       "to": "tuition.obligations.id",
       "scope": "cross-context",
       "label": "same obligation id",
-      "mechanism": "Banking guard row keyed by the Tuition invoice id (INV-002: one active payment per invoice) without a database link."
+      "mechanism": "Payment guard row keyed by the Tuition invoice id (INV-002: one active payment per invoice) without a database link."
     },
     {
       "id": "L3",
-      "from": "bank.payments.mssv",
+      "from": "payment.payments.student_id",
       "to": "tuition.obligations.mssv",
       "scope": "cross-context",
       "label": "MSSV (HTTP)",
@@ -218,23 +285,23 @@
     {
       "id": "L6",
       "from": "tuition.confirmation_operations.payment_id",
-      "to": "bank.payments.id",
+      "to": "payment.payments.id",
       "scope": "cross-context",
       "label": "payment id (HTTP PUT)",
       "mechanism": "Banking payment id used as the idempotency key of `PUT /v1/banks/:bankId/tuition-confirmations/:paymentId`; bank_id names the partner bank."
     },
     {
       "id": "L7",
-      "from": "bank.outbox_events.payer_id",
-      "to": "bank.customers.id",
-      "scope": "same-database",
+      "from": "payment.payment_outbox_events.payer_id",
+      "to": "account.customers.id",
+      "scope": "cross-context",
       "label": "payer id (no FK)",
-      "mechanism": "Outbox rows carry the payer id for per-payer watermark ordering; the column is not declared as a FOREIGN KEY."
+      "mechanism": "Outbox rows carry the payer id for per-payer watermark ordering; cross-database FK is intentionally absent."
     },
     {
       "id": "L8",
-      "from": "bank.settlement_quarantine.payment_id",
-      "to": "bank.payments.id",
+      "from": "payment.settlement_quarantine.payment_id",
+      "to": "payment.payments.id",
       "scope": "same-database",
       "label": "payment id (no FK)",
       "mechanism": "Quarantined evidence may name a payment that does not exist, so the column is intentionally not a FOREIGN KEY."

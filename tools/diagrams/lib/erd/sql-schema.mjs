@@ -7,7 +7,27 @@ const require = createRequire(`${ROOT}/package.json`);
 
 /** DBML schema prefix -> database + migration directory (single source of truth for ownership). */
 export const DATABASES = {
-  bank: { database: 'banking-db', dir: 'apps/banking/migrations' },
+  account: { database: 'account_db', dir: 'apps/account-service/migrations' },
+  payment: {
+    database: 'payment_db',
+    dir: 'apps/payment-service/src/payment/infrastructure/persistence/migrations',
+  },
+  verification: {
+    database: 'verification_db',
+    dir: 'apps/verification-service/src/verification/infrastructure/persistence/migrations',
+  },
+  ledger: {
+    database: 'ledger_db',
+    dir: 'apps/ledger-service/src/ledger/infrastructure/persistence/migrations',
+  },
+  notification: {
+    database: 'notification_db',
+    dir: 'apps/notification-service/src/notification/infrastructure/persistence/migrations',
+  },
+  reconciliation: {
+    database: 'reconciliation_db',
+    dir: 'apps/reconciliation-service/migrations',
+  },
   tuition: { database: 'tuition-db', dir: 'apps/tuition/migrations' },
   student: { database: 'student-db', dir: 'apps/student-management/migrations' },
 };
@@ -121,6 +141,8 @@ export async function loadSqlSchema(schema) {
             if (!table.columns.has(cmd.def.ColumnDef.colname)) addColumn(table, cmd.def.ColumnDef);
           } else if (cmd.subtype === 'AT_DropNotNull') {
             table.columns.get(cmd.name).notNull = false;
+          } else if (cmd.subtype === 'AT_DropConstraint') {
+            table.uniques = table.uniques.filter((cols) => !cmd.name?.includes(cols[0]));
           } else if (cmd.subtype === 'AT_AddConstraint') {
             applyConstraint(table, cmd.def.Constraint, []);
           }
