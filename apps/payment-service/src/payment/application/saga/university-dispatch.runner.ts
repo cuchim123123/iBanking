@@ -1,32 +1,24 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { Submission } from '@ibanking/contracts/settlement';
 import {
-  PAYMENT_REPOSITORY_PORT,
-  PAYMENT_SAGA_REPOSITORY_PORT,
-  PAYMENT_UNIT_OF_WORK_PORT,
   type PaymentRepositoryPort,
   type PaymentSagaRepositoryPort,
   type PaymentUnitOfWorkPort,
 } from '../ports/payment.ports';
-import {
-  UNIVERSITY_GATEWAY_PORT,
-  type UniversityGatewayPort,
-} from '../ports/university-gateway.port';
+import { type UniversityGatewayPort } from '../ports/university-gateway.port';
 import { SagaCommandDispatcher } from './saga-command.dispatcher';
 import { StaleWorkerError, type PaymentSaga } from '../../domain';
 
-@Injectable()
 export class UniversityDispatchRunner {
-  private readonly logger = new Logger(UniversityDispatchRunner.name);
+  private readonly logger = {
+    log: (msg: string) => console.info(`[UniversityDispatchRunner] ${msg}`),
+    warn: (msg: string) => console.warn(`[UniversityDispatchRunner] ${msg}`),
+    error: (msg: string) => console.error(`[UniversityDispatchRunner] ${msg}`),
+  };
 
   constructor(
-    @Inject(PAYMENT_REPOSITORY_PORT)
     private readonly paymentRepository: PaymentRepositoryPort,
-    @Inject(PAYMENT_SAGA_REPOSITORY_PORT)
     private readonly sagaRepository: PaymentSagaRepositoryPort,
-    @Inject(PAYMENT_UNIT_OF_WORK_PORT)
     private readonly uow: PaymentUnitOfWorkPort,
-    @Inject(UNIVERSITY_GATEWAY_PORT)
     private readonly universityGateway: UniversityGatewayPort,
     private readonly commandDispatcher: SagaCommandDispatcher,
     private readonly tuitionWindowSeconds: number = 900,

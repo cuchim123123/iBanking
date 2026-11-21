@@ -6,7 +6,10 @@ import {
 } from '@ibanking/runtime/health.controller';
 import { MongoReadService } from './projection/infrastructure/persistence/mongo-read.service';
 import { MongoPaymentProjectionRepository } from './projection/infrastructure/persistence/mongo-payment-projection.repository';
-import { PAYMENT_PROJECTION_STORE_PORT } from './projection/application/ports/payment-projection-store.port';
+import {
+  PAYMENT_PROJECTION_STORE_PORT,
+  type PaymentProjectionStorePort,
+} from './projection/application/ports/payment-projection-store.port';
 import { MongoPaymentHistoryDao } from './projection/infrastructure/persistence/dao/mongo-payment-history.dao';
 import { MongoPaymentStatusDao } from './projection/infrastructure/persistence/dao/mongo-payment-status.dao';
 import { MongoPaymentTimelineDao } from './projection/infrastructure/persistence/dao/mongo-payment-timeline.dao';
@@ -29,9 +32,18 @@ import {
   CqrsPaymentTimelineRouter,
   DefaultReadModelObservability,
 } from './projection/application/queries/cqrs-read-routers';
-import { PAYMENT_HISTORY_READ_PORT } from './projection/application/ports/payment-history.dao.port';
-import { PAYMENT_STATUS_READ_PORT } from './projection/application/ports/payment-status.dao.port';
-import { PAYMENT_TIMELINE_READ_PORT } from './projection/application/ports/payment-timeline.dao.port';
+import {
+  PAYMENT_HISTORY_READ_PORT,
+  type PaymentHistoryReadPort,
+} from './projection/application/ports/payment-history.dao.port';
+import {
+  PAYMENT_STATUS_READ_PORT,
+  type PaymentStatusReadPort,
+} from './projection/application/ports/payment-status.dao.port';
+import {
+  PAYMENT_TIMELINE_READ_PORT,
+  type PaymentTimelineReadPort,
+} from './projection/application/ports/payment-timeline.dao.port';
 import { PaymentHistoryHandler } from './projection/application/queries/payment-history.handler';
 import { PaymentStatusHandler } from './projection/application/queries/payment-status.handler';
 import { PaymentTimelineHandler } from './projection/application/queries/payment-timeline.handler';
@@ -89,13 +101,19 @@ import { JwtAuthGuard } from './presentation/http/guards/jwt-auth.guard';
     {
       provide: PAYMENT_CLIENT_PORT,
       useFactory: (config: HistoryProjectionConfig) =>
-        new GrpcPaymentClientAdapter(config.PAYMENT_SERVICE_GRPC),
+        new GrpcPaymentClientAdapter(config.PAYMENT_SERVICE_GRPC, {
+          serviceId: 'history-projection-service',
+          token: config.INTERNAL_GRPC_TOKEN,
+        }),
       inject: [SERVICE_CONFIG],
     },
     {
       provide: ACCOUNT_CLIENT_PORT,
       useFactory: (config: HistoryProjectionConfig) =>
-        new GrpcAccountClientAdapter(config.ACCOUNT_SERVICE_GRPC),
+        new GrpcAccountClientAdapter(config.ACCOUNT_SERVICE_GRPC, {
+          serviceId: 'history-projection-service',
+          token: config.INTERNAL_GRPC_TOKEN,
+        }),
       inject: [SERVICE_CONFIG],
     },
     AuthoritativeFallbackPaymentDao,
@@ -146,10 +164,26 @@ import { JwtAuthGuard } from './presentation/http/guards/jwt-auth.guard';
         READ_PROJECTION_WATERMARK_PORT,
       ],
     },
-    PaymentHistoryHandler,
-    PaymentStatusHandler,
-    PaymentTimelineHandler,
-    ProjectDomainEventHandler,
+    {
+      provide: PaymentHistoryHandler,
+      useFactory: (payments: PaymentHistoryReadPort) => new PaymentHistoryHandler(payments),
+      inject: [PAYMENT_HISTORY_READ_PORT],
+    },
+    {
+      provide: PaymentStatusHandler,
+      useFactory: (statuses: PaymentStatusReadPort) => new PaymentStatusHandler(statuses),
+      inject: [PAYMENT_STATUS_READ_PORT],
+    },
+    {
+      provide: PaymentTimelineHandler,
+      useFactory: (timelines: PaymentTimelineReadPort) => new PaymentTimelineHandler(timelines),
+      inject: [PAYMENT_TIMELINE_READ_PORT],
+    },
+    {
+      provide: ProjectDomainEventHandler,
+      useFactory: (store: PaymentProjectionStorePort) => new ProjectDomainEventHandler(store),
+      inject: [PAYMENT_PROJECTION_STORE_PORT],
+    },
     {
       provide: ProjectorRunner,
       useFactory: (config: HistoryProjectionConfig, handler: ProjectDomainEventHandler) =>

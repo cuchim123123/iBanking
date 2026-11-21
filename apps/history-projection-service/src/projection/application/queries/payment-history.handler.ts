@@ -1,16 +1,11 @@
-import { Inject, Injectable } from '@nestjs/common';
 import {
-  PAYMENT_HISTORY_READ_PORT,
   type HistoryCursor,
   type HistoryFilters,
   type PaymentHistoryReadPort,
 } from '../ports/payment-history.dao.port';
 
-@Injectable()
 export class PaymentHistoryHandler {
-  constructor(
-    @Inject(PAYMENT_HISTORY_READ_PORT) private readonly payments: PaymentHistoryReadPort,
-  ) {}
+  constructor(private readonly payments: PaymentHistoryReadPort) {}
 
   async execute(
     payerId: string,

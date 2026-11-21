@@ -1,8 +1,6 @@
-import { Inject, Injectable } from '@nestjs/common';
 import { uuidv7 } from '@ibanking/contracts';
 import { Journal, JournalConflictError } from '../../../domain/entities/journal.entity';
 import {
-  LEDGER_UOW_PORT,
   type LedgerUnitOfWorkPort,
   type LedgerUnitOfWorkRepositories,
 } from '../../ports/ledger-unit-of-work.port';
@@ -47,12 +45,8 @@ function assertMatchingCaptureJournal(
   }
 }
 
-@Injectable()
 export class PostCaptureJournalHandler {
-  constructor(
-    @Inject(LEDGER_UOW_PORT)
-    private readonly uow: LedgerUnitOfWorkPort,
-  ) {}
+  constructor(private readonly uow: LedgerUnitOfWorkPort) {}
 
   async execute(
     command: PostCaptureJournalCommand,

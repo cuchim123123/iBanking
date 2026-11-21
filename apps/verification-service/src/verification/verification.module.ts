@@ -1,7 +1,10 @@
 import { Module, type DynamicModule } from '@nestjs/common';
 import { Pool } from 'pg';
 import { SERVICE_CONFIG, type VerificationConfig } from '@ibanking/runtime/config';
-import { VERIFICATION_UNIT_OF_WORK_PORT } from './application/ports/verification-unit-of-work.port';
+import {
+  VERIFICATION_UNIT_OF_WORK_PORT,
+  type VerificationUnitOfWorkPort,
+} from './application/ports/verification-unit-of-work.port';
 import { ClaimOtpDeliveryHandler } from './application/commands/claim-otp-delivery.handler';
 import { CreateChallengeHandler } from './application/commands/create-challenge.handler';
 import { VerifyChallengeHandler } from './application/commands/verify-challenge.handler';
@@ -40,9 +43,21 @@ export class VerificationModule {
           provide: VERIFICATION_UNIT_OF_WORK_PORT,
           useFactory: () => new PostgresVerificationUnitOfWork(options.pool),
         },
-        CreateChallengeHandler,
-        VerifyChallengeHandler,
-        ClaimOtpDeliveryHandler,
+        {
+          provide: CreateChallengeHandler,
+          useFactory: (uow: VerificationUnitOfWorkPort) => new CreateChallengeHandler(uow),
+          inject: [VERIFICATION_UNIT_OF_WORK_PORT],
+        },
+        {
+          provide: VerifyChallengeHandler,
+          useFactory: (uow: VerificationUnitOfWorkPort) => new VerifyChallengeHandler(uow),
+          inject: [VERIFICATION_UNIT_OF_WORK_PORT],
+        },
+        {
+          provide: ClaimOtpDeliveryHandler,
+          useFactory: (uow: VerificationUnitOfWorkPort) => new ClaimOtpDeliveryHandler(uow),
+          inject: [VERIFICATION_UNIT_OF_WORK_PORT],
+        },
         {
           provide: VerificationGrpcController,
           useFactory: (

@@ -1,32 +1,22 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  type OnModuleDestroy,
-  type OnModuleInit,
-} from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import {
-  PAYMENT_SAGA_REPOSITORY_PORT,
-  PAYMENT_UNIT_OF_WORK_PORT,
-  type PaymentSagaRepositoryPort,
-  type PaymentUnitOfWorkPort,
-} from '../ports/payment.ports';
+import { type PaymentSagaRepositoryPort, type PaymentUnitOfWorkPort } from '../ports/payment.ports';
 import { PaymentSagaOrchestrator } from './payment-saga.orchestrator';
 import { UniversityDispatchRunner } from './university-dispatch.runner';
 
-@Injectable()
-export class PaymentSagaRunner implements OnModuleInit, OnModuleDestroy {
-  private readonly logger = new Logger(PaymentSagaRunner.name);
+export class PaymentSagaRunner {
+  private readonly logger = {
+    log: (msg: string) => console.info(`[PaymentSagaRunner] ${msg}`),
+    warn: (msg: string) => console.warn(`[PaymentSagaRunner] ${msg}`),
+    error: (msg: string, stack?: string) =>
+      console.error(`[PaymentSagaRunner] ${msg}${stack ? `\n${stack}` : ''}`),
+  };
   private running = false;
   private readonly claimToken = randomUUID();
   private loopPromise: Promise<void> | null = null;
   private wakeUpSignal: (() => void) | null = null;
 
   constructor(
-    @Inject(PAYMENT_SAGA_REPOSITORY_PORT)
     private readonly sagaRepository: PaymentSagaRepositoryPort,
-    @Inject(PAYMENT_UNIT_OF_WORK_PORT)
     private readonly uow: PaymentUnitOfWorkPort,
     private readonly orchestrator: PaymentSagaOrchestrator,
     private readonly universityDispatchRunner?: UniversityDispatchRunner,

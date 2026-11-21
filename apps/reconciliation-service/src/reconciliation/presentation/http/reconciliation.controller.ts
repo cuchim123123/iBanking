@@ -19,7 +19,10 @@ import { AuditOrphanHoldsHandler } from '../../application/commands/audit-orphan
 import { RedriveWorkCommand } from '../../application/commands/redrive-work/redrive-work.command';
 import { RedriveWorkHandler } from '../../application/commands/redrive-work/redrive-work.handler';
 import { ResolveDiscrepancyCommand } from '../../application/commands/resolve-discrepancy/resolve-discrepancy.command';
-import { ResolveDiscrepancyHandler } from '../../application/commands/resolve-discrepancy/resolve-discrepancy.handler';
+import {
+  DiscrepancyNotFoundError,
+  ResolveDiscrepancyHandler,
+} from '../../application/commands/resolve-discrepancy/resolve-discrepancy.handler';
 import { GetReconciliationStatusQuery } from '../../application/queries/get-reconciliation-status.query';
 import { GetReconciliationStatusHandler } from '../../application/queries/get-reconciliation-status.handler';
 import { ListDiscrepanciesQuery } from '../../application/queries/list-discrepancies.query';
@@ -76,7 +79,14 @@ export class ReconciliationController {
     if (!id || id.trim().length === 0) {
       throw apiError(400, 'INVALID_REQUEST', 'Discrepancy id is required.');
     }
-    return this.resolveDiscrepancyHandler.execute(new ResolveDiscrepancyCommand(id.trim()));
+    try {
+      return await this.resolveDiscrepancyHandler.execute(new ResolveDiscrepancyCommand(id.trim()));
+    } catch (error) {
+      if (error instanceof DiscrepancyNotFoundError) {
+        throw apiError(404, 'NOT_FOUND', error.message);
+      }
+      throw error;
+    }
   }
 
   @Post('audit/accounting-lag')

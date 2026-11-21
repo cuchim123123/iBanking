@@ -1,13 +1,6 @@
-import { Inject, Injectable } from '@nestjs/common';
 import { createHmac } from 'node:crypto';
 import { formatUtcMicrosecondIso, KAFKA_TOPICS, VerifyChallengeResult } from '@ibanking/contracts';
 import {
-  PAYMENT_OPERATIONS_PORT,
-  PAYMENT_OUTBOX_PORT,
-  PAYMENT_REPOSITORY_PORT,
-  PAYMENT_SAGA_REPOSITORY_PORT,
-  PAYMENT_UNIT_OF_WORK_PORT,
-  VERIFICATION_CLIENT_PORT,
   type PaymentOperationsRepositoryPort,
   type PaymentOutboxPort,
   type PaymentRepositoryPort,
@@ -18,20 +11,13 @@ import {
 import { PaymentSagaOrchestrator } from '../../saga/payment-saga.orchestrator';
 import type { AuthorizationResult, VerifyOtpCommand } from './verify-otp.command';
 
-@Injectable()
 export class VerifyOtpHandler {
   constructor(
-    @Inject(PAYMENT_REPOSITORY_PORT)
     private readonly paymentRepository: PaymentRepositoryPort,
-    @Inject(PAYMENT_SAGA_REPOSITORY_PORT)
     private readonly sagaRepository: PaymentSagaRepositoryPort,
-    @Inject(PAYMENT_OPERATIONS_PORT)
     private readonly operationsRepository: PaymentOperationsRepositoryPort,
-    @Inject(PAYMENT_OUTBOX_PORT)
     private readonly outbox: PaymentOutboxPort,
-    @Inject(PAYMENT_UNIT_OF_WORK_PORT)
     private readonly uow: PaymentUnitOfWorkPort,
-    @Inject(VERIFICATION_CLIENT_PORT)
     private readonly verificationClient: VerificationClientPort,
     private readonly orchestrator: PaymentSagaOrchestrator,
     private readonly otpKey: string,

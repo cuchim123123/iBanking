@@ -1,9 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
-  PAYMENT_REPOSITORY_PORT,
-  PAYMENT_SAGA_REPOSITORY_PORT,
-  PAYMENT_UNIT_OF_WORK_PORT,
-  UNIVERSITY_INBOX_PORT,
   type PaymentRepositoryPort,
   type PaymentSagaRepositoryPort,
   type PaymentUnitOfWorkPort,
@@ -13,18 +8,17 @@ import { PaymentSagaOrchestrator } from '../../saga/payment-saga.orchestrator';
 import { SagaCommandDispatcher } from '../../saga/saga-command.dispatcher';
 import type { ReceiveUniversityOutcomeCommand } from './receive-university-outcome.command';
 
-@Injectable()
 export class ReceiveUniversityOutcomeHandler {
-  private readonly logger = new Logger(ReceiveUniversityOutcomeHandler.name);
+  private readonly logger = {
+    log: (msg: string) => console.info(`[ReceiveUniversityOutcomeHandler] ${msg}`),
+    warn: (msg: string) => console.warn(`[ReceiveUniversityOutcomeHandler] ${msg}`),
+    error: (msg: string) => console.error(`[ReceiveUniversityOutcomeHandler] ${msg}`),
+  };
 
   constructor(
-    @Inject(PAYMENT_REPOSITORY_PORT)
     private readonly paymentRepository: PaymentRepositoryPort,
-    @Inject(PAYMENT_SAGA_REPOSITORY_PORT)
     private readonly sagaRepository: PaymentSagaRepositoryPort,
-    @Inject(PAYMENT_UNIT_OF_WORK_PORT)
     private readonly uow: PaymentUnitOfWorkPort,
-    @Inject(UNIVERSITY_INBOX_PORT)
     private readonly universityInbox: UniversityInboxPort,
     private readonly orchestrator: PaymentSagaOrchestrator,
     private readonly partnerBankId: string,

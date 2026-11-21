@@ -1,4 +1,3 @@
-import { Logger } from '@nestjs/common';
 import type { PaymentTimelineResponse } from '@ibanking/contracts';
 import type {
   HistoryCursor,
@@ -24,16 +23,18 @@ export interface CqrsRouteConfig {
 }
 
 export class DefaultReadModelObservability implements ReadModelObservabilityPort {
-  private readonly logger = new Logger(DefaultReadModelObservability.name);
-
   recordReadRoute(query: ReadModelQueryKind, source: ReadModelSource, reason?: string): void {
     if (source === 'authoritative-grpc-fallback') {
-      this.logger.debug(`Routed ${query} to ${source}${reason ? `: ${reason}` : ''}`);
+      console.debug(
+        `[DefaultReadModelObservability] Routed ${query} to ${source}${reason ? `: ${reason}` : ''}`,
+      );
     }
   }
 
   recordShadowDrift(query: ReadModelQueryKind, payerId: string, detail: string): void {
-    this.logger.warn(`Shadow drift on ${query} for payer ${payerId}: ${detail}`);
+    console.warn(
+      `[DefaultReadModelObservability] Shadow drift on ${query} for payer ${payerId}: ${detail}`,
+    );
   }
 }
 

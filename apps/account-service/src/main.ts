@@ -24,6 +24,7 @@ import {
   resolveMigrationDirectory,
   runSqlMigrations,
   startGrpcServer,
+  wrapGrpcServiceHandlers,
 } from '@ibanking/runtime';
 import { AccountModule } from './account/account.module';
 import { AccountGrpcController } from './account/presentation/grpc/account-grpc.controller';
@@ -69,28 +70,43 @@ export async function bootstrapAccountService() {
   });
 
   const grpcServer = new grpc.Server();
-  grpcServer.addService(ServiceConstructor.service, {
-    GetWallet: (
-      call: grpc.ServerUnaryCall<GetWalletRequest, GetWalletResponse>,
-      callback: grpc.sendUnaryData<GetWalletResponse>,
-    ) => controller.getWallet(call, callback),
-    ReserveFunds: (
-      call: grpc.ServerUnaryCall<ReserveFundsRequest, ReserveFundsResponse>,
-      callback: grpc.sendUnaryData<ReserveFundsResponse>,
-    ) => controller.reserveFunds(call, callback),
-    CaptureReservation: (
-      call: grpc.ServerUnaryCall<CaptureReservationRequest, CaptureReservationResponse>,
-      callback: grpc.sendUnaryData<CaptureReservationResponse>,
-    ) => controller.captureReservation(call, callback),
-    ReleaseReservation: (
-      call: grpc.ServerUnaryCall<ReleaseReservationRequest, ReleaseReservationResponse>,
-      callback: grpc.sendUnaryData<ReleaseReservationResponse>,
-    ) => controller.releaseReservation(call, callback),
-    GetReservation: (
-      call: grpc.ServerUnaryCall<GetReservationRequest, GetReservationResponse>,
-      callback: grpc.sendUnaryData<GetReservationResponse>,
-    ) => controller.getReservation(call, callback),
-  });
+  grpcServer.addService(
+    ServiceConstructor.service,
+    wrapGrpcServiceHandlers(
+      {
+        GetWallet: (
+          call: grpc.ServerUnaryCall<GetWalletRequest, GetWalletResponse>,
+          callback: grpc.sendUnaryData<GetWalletResponse>,
+        ) => controller.getWallet(call, callback),
+        ReserveFunds: (
+          call: grpc.ServerUnaryCall<ReserveFundsRequest, ReserveFundsResponse>,
+          callback: grpc.sendUnaryData<ReserveFundsResponse>,
+        ) => controller.reserveFunds(call, callback),
+        CaptureReservation: (
+          call: grpc.ServerUnaryCall<CaptureReservationRequest, CaptureReservationResponse>,
+          callback: grpc.sendUnaryData<CaptureReservationResponse>,
+        ) => controller.captureReservation(call, callback),
+        ReleaseReservation: (
+          call: grpc.ServerUnaryCall<ReleaseReservationRequest, ReleaseReservationResponse>,
+          callback: grpc.sendUnaryData<ReleaseReservationResponse>,
+        ) => controller.releaseReservation(call, callback),
+        GetReservation: (
+          call: grpc.ServerUnaryCall<GetReservationRequest, GetReservationResponse>,
+          callback: grpc.sendUnaryData<GetReservationResponse>,
+        ) => controller.getReservation(call, callback),
+      },
+      {
+        expectedToken: env.INTERNAL_GRPC_TOKEN,
+        allowedCallers: {
+          GetWallet: ['payment-service', 'history-projection-service', 'reconciliation-service'],
+          ReserveFunds: ['payment-service'],
+          CaptureReservation: ['payment-service'],
+          ReleaseReservation: ['payment-service', 'reconciliation-service'],
+          GetReservation: ['payment-service', 'reconciliation-service'],
+        },
+      },
+    ),
+  );
 
   const { boundPort, stop: stopGrpc } = await startGrpcServer(
     grpcServer,

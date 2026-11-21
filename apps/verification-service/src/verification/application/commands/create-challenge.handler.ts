@@ -1,12 +1,8 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
 import { sealOtpEnvelope } from '@ibanking/runtime';
 import { OtpChallenge } from '../../domain/entities/otp-challenge.entity';
 import { computeOtpFingerprint } from '../../domain/policies/otp-fingerprint.policy';
-import {
-  VERIFICATION_UNIT_OF_WORK_PORT,
-  type VerificationUnitOfWorkPort,
-} from '../ports/verification-unit-of-work.port';
+import { type VerificationUnitOfWorkPort } from '../ports/verification-unit-of-work.port';
 
 const MAX_COLLISION_RETRIES = 8;
 
@@ -33,12 +29,8 @@ function isPgUniqueViolation(err: unknown): boolean {
   );
 }
 
-@Injectable()
 export class CreateChallengeHandler {
-  constructor(
-    @Inject(VERIFICATION_UNIT_OF_WORK_PORT)
-    private readonly uow: VerificationUnitOfWorkPort,
-  ) {}
+  constructor(private readonly uow: VerificationUnitOfWorkPort) {}
 
   async execute(command: CreateChallengeCommand): Promise<CreateChallengeResult> {
     const normalizedPaymentId = command.paymentId.toLowerCase();

@@ -1,6 +1,15 @@
 import type { Submission } from '@ibanking/contracts/settlement';
 import type { PayableTuition } from '../../domain';
-import type { UniversitySettlementDecision } from '../../infrastructure/acl/university/models/university-settlement-decision.model';
+
+export type SettlementOutcome = 'CONFIRMED' | 'PENDING_ASYNC' | 'DEFINITIVELY_DECLINED';
+
+export interface UniversitySettlementDecision {
+  outcome: SettlementOutcome;
+  code?: string;
+  settlementId?: string;
+  declineReason?: string;
+  rawEvidenceHash?: string;
+}
 
 export const UNIVERSITY_GATEWAY_PORT = Symbol('UNIVERSITY_GATEWAY_PORT');
 

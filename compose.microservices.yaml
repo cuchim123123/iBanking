@@ -159,6 +159,7 @@ services:
       DATABASE_URL: postgresql://tuition_user:tuition_password@tuition-db:5432/tuition_db
       ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-dev_admin_api_token_for_local_compose_only}
       BANK_PARTNER_TOKEN: ${BANK_PARTNER_TOKEN:-dev_partner_token_for_local_compose_only}
+      INTERNAL_GRPC_TOKEN: ${INTERNAL_GRPC_TOKEN:-dev_internal_grpc_token_for_local_compose_only}
       TUITION_CALLBACK_TOKEN: ${TUITION_CALLBACK_TOKEN:-dev_tuition_callback_token_for_local_only}
       PARTNER_BANK_ID: ${PARTNER_BANK_ID:-test-bank}
       BANKING_BASE_URL: http://payment-service:3101
@@ -196,6 +197,7 @@ services:
       HTTP_PORT: 3108
       DATABASE_URL: postgresql://verification_user:verification_password@banking-db:5432/verification_db?schema=public
       OTP_HMAC_KEY: ${OTP_HMAC_KEY:-dev_otp_hmac_secret_for_local_compose_only}
+      INTERNAL_GRPC_TOKEN: ${INTERNAL_GRPC_TOKEN:-dev_internal_grpc_token_for_local_compose_only}
       KAFKA_BROKERS: kafka:9092
       KAFKA_CLIENT_ID: ibanking-verification-service
     depends_on:
@@ -219,6 +221,7 @@ services:
       GRPC_HOST: 0.0.0.0
       HTTP_PORT: 3109
       DATABASE_URL: postgresql://ledger_user:ledger_password@banking-db:5432/ledger_db?schema=public
+      INTERNAL_GRPC_TOKEN: ${INTERNAL_GRPC_TOKEN:-dev_internal_grpc_token_for_local_compose_only}
       KAFKA_BROKERS: kafka:9092
       KAFKA_CLIENT_ID: ibanking-ledger-service
     depends_on:
@@ -244,6 +247,7 @@ services:
       DATABASE_URL: postgresql://account_user:account_password@banking-db:5432/account_db?schema=public
       JWT_SECRET: ${BANKING_JWT_SECRET:-dev_jwt_signing_secret_for_local_compose_only}
       ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-dev_admin_api_token_for_local_compose_only}
+      INTERNAL_GRPC_TOKEN: ${INTERNAL_GRPC_TOKEN:-dev_internal_grpc_token_for_local_compose_only}
       ACCESS_TOKEN_TTL_SECONDS: 3600
       KAFKA_BROKERS: kafka:9092
       KAFKA_CLIENT_ID: ibanking-account-service
@@ -281,6 +285,7 @@ services:
       ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-dev_admin_api_token_for_local_compose_only}
       JWT_SECRET: ${BANKING_JWT_SECRET:-dev_jwt_signing_secret_for_local_compose_only}
       OTP_HMAC_KEY: ${OTP_HMAC_KEY:-dev_otp_hmac_secret_for_local_compose_only}
+      INTERNAL_GRPC_TOKEN: ${INTERNAL_GRPC_TOKEN:-dev_internal_grpc_token_for_local_compose_only}
       KAFKA_BROKERS: kafka:9092
       KAFKA_CLIENT_ID: ibanking-payment-service
       WORK_POLL_MS: 500
@@ -322,6 +327,7 @@ services:
       SMTP_PORT: 1025
       SMTP_FROM: no-reply@ibanking.local
       VERIFICATION_SERVICE_GRPC: verification-service:50052
+      INTERNAL_GRPC_TOKEN: ${INTERNAL_GRPC_TOKEN:-dev_internal_grpc_token_for_local_compose_only}
     depends_on:
       banking-db:
         condition: service_healthy
@@ -349,6 +355,7 @@ services:
       ACCOUNT_SERVICE_GRPC: account-service:50051
       PAYMENT_SERVICE_GRPC: payment-service:50053
       JWT_SECRET: ${BANKING_JWT_SECRET:-dev_jwt_signing_secret_for_local_compose_only}
+      INTERNAL_GRPC_TOKEN: ${INTERNAL_GRPC_TOKEN:-dev_internal_grpc_token_for_local_compose_only}
     ports: ['127.0.0.1:3106:3106']
     depends_on:
       banking-read-mongo:
@@ -376,6 +383,7 @@ services:
       PARTNER_BANK_ID: ${PARTNER_BANK_ID:-test-bank}
       ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-dev_admin_api_token_for_local_compose_only}
       BANK_PARTNER_TOKEN: ${BANK_PARTNER_TOKEN:-dev_partner_token_for_local_compose_only}
+      INTERNAL_GRPC_TOKEN: ${INTERNAL_GRPC_TOKEN:-dev_internal_grpc_token_for_local_compose_only}
     ports: ['127.0.0.1:3107:3107']
     depends_on:
       banking-db:

@@ -19,6 +19,8 @@ import {
   UNIVERSITY_CLIENT_PORT,
   UNIVERSITY_INBOX_PORT,
   VERIFICATION_CLIENT_PORT,
+  type PaymentOutboxPort,
+  type PaymentStatusReadPort,
 } from './application/ports/payment.ports';
 import { InitiatePaymentHandler } from './application/commands/initiate-payment/initiate-payment.handler';
 import { VerifyOtpHandler } from './application/commands/verify-otp/verify-otp.handler';
@@ -121,16 +123,27 @@ export class PaymentModule {
         },
         {
           provide: ACCOUNT_CLIENT_PORT,
-          useFactory: () => new GrpcAccountClientAdapter(options.config.ACCOUNT_SERVICE_GRPC),
+          useFactory: () =>
+            new GrpcAccountClientAdapter(options.config.ACCOUNT_SERVICE_GRPC, {
+              serviceId: 'payment-service',
+              token: options.config.INTERNAL_GRPC_TOKEN,
+            }),
         },
         {
           provide: VERIFICATION_CLIENT_PORT,
           useFactory: () =>
-            new GrpcVerificationClientAdapter(options.config.VERIFICATION_SERVICE_GRPC),
+            new GrpcVerificationClientAdapter(options.config.VERIFICATION_SERVICE_GRPC, {
+              serviceId: 'payment-service',
+              token: options.config.INTERNAL_GRPC_TOKEN,
+            }),
         },
         {
           provide: LEDGER_CLIENT_PORT,
-          useFactory: () => new GrpcLedgerClientAdapter(options.config.LEDGER_SERVICE_GRPC),
+          useFactory: () =>
+            new GrpcLedgerClientAdapter(options.config.LEDGER_SERVICE_GRPC, {
+              serviceId: 'payment-service',
+              token: options.config.INTERNAL_GRPC_TOKEN,
+            }),
         },
         {
           provide: UNIVERSITY_CLIENT_PORT,
@@ -146,7 +159,11 @@ export class PaymentModule {
           provide: UNIVERSITY_GATEWAY_PORT,
           useClass: HttpUniversityGatewayAdapter,
         },
-        SagaCommandDispatcher,
+        {
+          provide: SagaCommandDispatcher,
+          useFactory: (outbox: PaymentOutboxPort) => new SagaCommandDispatcher(outbox),
+          inject: [PAYMENT_OUTBOX_PORT],
+        },
         {
           provide: UniversityDispatchRunner,
           useFactory: (paymentRepo, sagaRepo, uow, gateway, dispatcher) =>
@@ -341,7 +358,12 @@ export class PaymentModule {
             SagaCommandDispatcher,
           ],
         },
-        PaymentStatusHandler,
+        {
+          provide: PaymentStatusHandler,
+          useFactory: (statusReadDao: PaymentStatusReadPort) =>
+            new PaymentStatusHandler(statusReadDao),
+          inject: [PAYMENT_STATUS_READ_PORT],
+        },
         PaymentGrpcController,
         VerificationEventConsumer,
       ],

@@ -161,6 +161,7 @@ const verificationSchema = z.object({
   OTP_HMAC_KEY: z.string().min(32),
   OTP_TTL_SECONDS: z.coerce.number().int().min(1).max(300).default(300),
   OTP_ATTEMPT_LIMIT: z.coerce.number().int().min(1).max(10).default(5),
+  INTERNAL_GRPC_TOKEN: z.string().min(32).optional(),
   KAFKA_BROKERS: z.string().optional(),
   KAFKA_CLIENT_ID: z.string().default('ibanking-verification-service'),
 });
@@ -180,6 +181,7 @@ const notificationSchema = z.object({
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
   VERIFICATION_SERVICE_GRPC: z.string().default('localhost:50052'),
+  INTERNAL_GRPC_TOKEN: z.string().min(32).optional(),
   HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3110),
 });
 
@@ -188,6 +190,7 @@ const ledgerSchema = z.object({
   GRPC_PORT: z.coerce.number().int().min(1).max(65_535).default(50054),
   GRPC_HOST: z.string().default('0.0.0.0'),
   HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3109),
+  INTERNAL_GRPC_TOKEN: z.string().min(32).optional(),
   KAFKA_BROKERS: z.string().optional(),
   KAFKA_CLIENT_ID: z.string().default('ledger-service'),
 });
@@ -201,6 +204,7 @@ const accountSchema = z.object({
   JWT_SECRET: z.string().min(32),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(3600),
   ADMIN_API_TOKEN: optionalAdminApiTokenSchema,
+  INTERNAL_GRPC_TOKEN: z.string().min(32).optional(),
   KAFKA_BROKERS: z.string().optional(),
   KAFKA_CLIENT_ID: z.string().default('account-service'),
 });
@@ -229,6 +233,7 @@ const paymentSchema = workerServiceSchema.extend({
   OTP_ISSUANCE_LIMIT: z.coerce.number().int().positive().default(3),
   OTP_ISSUANCE_WINDOW_SECONDS: z.coerce.number().int().positive().default(300),
   ACCEPTED_TERMS_VERSION: z.string().default('2026.1'),
+  INTERNAL_GRPC_TOKEN: z.string().min(32).optional(),
   KAFKA_BROKERS: z.string().optional(),
   KAFKA_CLIENT_ID: z.string().default('payment-service'),
 });
@@ -239,6 +244,7 @@ const historyProjectionSchema = z.object({
   MONGO_READ_DB_NAME: z.string().trim().min(1).default('banking_read'),
   ACCOUNT_SERVICE_GRPC: z.string().default('localhost:50051'),
   PAYMENT_SERVICE_GRPC: z.string().default('localhost:50053'),
+  INTERNAL_GRPC_TOKEN: z.string().min(32).optional(),
   TUITION_BASE_URL: z.url({ protocol: /^https?$/ }).default('http://localhost:3102'),
   TUITION_TIMEOUT_MS: z.coerce.number().int().positive().default(2000),
   BANK_PARTNER_TOKEN: z.string().min(32).optional(),
@@ -275,6 +281,7 @@ const reconciliationSchema = z.object({
   ACCOUNTING_LAG_THRESHOLD_SECONDS: z.coerce.number().int().positive().default(60),
   ORPHAN_HOLD_THRESHOLD_MINUTES: z.coerce.number().int().positive().default(20),
   ADMIN_API_TOKEN: optionalAdminApiTokenSchema,
+  INTERNAL_GRPC_TOKEN: z.string().min(32).optional(),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
 });
 

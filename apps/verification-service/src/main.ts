@@ -22,6 +22,7 @@ import {
   startGrpcServer,
   startHealthServer,
   TransactionalOutboxRelay,
+  wrapGrpcServiceHandlers,
   type KafkaProducer,
 } from '@ibanking/runtime';
 import { VerificationGrpcController } from './verification/presentation/grpc/verification-grpc.controller';
@@ -72,20 +73,33 @@ export async function bootstrapVerificationService() {
   });
 
   const server = new grpc.Server();
-  server.addService(ServiceConstructor.service, {
-    CreateChallenge: (
-      call: grpc.ServerUnaryCall<CreateChallengeRequest, CreateChallengeResponse>,
-      callback: grpc.sendUnaryData<CreateChallengeResponse>,
-    ) => controller.createChallenge(call, callback),
-    VerifyChallenge: (
-      call: grpc.ServerUnaryCall<VerifyChallengeRequest, VerifyChallengeResponse>,
-      callback: grpc.sendUnaryData<VerifyChallengeResponse>,
-    ) => controller.verifyChallenge(call, callback),
-    ClaimOtpDelivery: (
-      call: grpc.ServerUnaryCall<ClaimOtpDeliveryRequest, ClaimOtpDeliveryResponse>,
-      callback: grpc.sendUnaryData<ClaimOtpDeliveryResponse>,
-    ) => controller.claimOtpDelivery(call, callback),
-  });
+  server.addService(
+    ServiceConstructor.service,
+    wrapGrpcServiceHandlers(
+      {
+        CreateChallenge: (
+          call: grpc.ServerUnaryCall<CreateChallengeRequest, CreateChallengeResponse>,
+          callback: grpc.sendUnaryData<CreateChallengeResponse>,
+        ) => controller.createChallenge(call, callback),
+        VerifyChallenge: (
+          call: grpc.ServerUnaryCall<VerifyChallengeRequest, VerifyChallengeResponse>,
+          callback: grpc.sendUnaryData<VerifyChallengeResponse>,
+        ) => controller.verifyChallenge(call, callback),
+        ClaimOtpDelivery: (
+          call: grpc.ServerUnaryCall<ClaimOtpDeliveryRequest, ClaimOtpDeliveryResponse>,
+          callback: grpc.sendUnaryData<ClaimOtpDeliveryResponse>,
+        ) => controller.claimOtpDelivery(call, callback),
+      },
+      {
+        expectedToken: env.INTERNAL_GRPC_TOKEN,
+        allowedCallers: {
+          CreateChallenge: ['payment-service'],
+          VerifyChallenge: ['payment-service'],
+          ClaimOtpDelivery: ['notification-service'],
+        },
+      },
+    ),
+  );
 
   const { boundPort, stop: stopGrpc } = await startGrpcServer(server, env.GRPC_PORT, env.GRPC_HOST);
   logger.log(`gRPC server listening on ${env.GRPC_HOST}:${boundPort}`);

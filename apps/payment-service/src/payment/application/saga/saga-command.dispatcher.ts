@@ -1,4 +1,3 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   formatUtcMicrosecondIso,
   SAGA_COMMAND_TOPICS,
@@ -9,21 +8,18 @@ import {
   type ReserveFundsCommandPayload,
   type SagaCommandEnvelope,
 } from '@ibanking/contracts';
-import {
-  PAYMENT_OUTBOX_PORT,
-  type PaymentOutboxPort,
-  type TransactionHandle,
-} from '../ports/payment.ports';
+import { type PaymentOutboxPort, type TransactionHandle } from '../ports/payment.ports';
 import type { Payment, PaymentSaga } from '../../domain';
 
-@Injectable()
 export class SagaCommandDispatcher {
-  private readonly logger = new Logger(SagaCommandDispatcher.name);
+  private readonly logger = {
+    debug: (msg: string) => console.debug(`[SagaCommandDispatcher] ${msg}`),
+    log: (msg: string) => console.info(`[SagaCommandDispatcher] ${msg}`),
+    warn: (msg: string) => console.warn(`[SagaCommandDispatcher] ${msg}`),
+    error: (msg: string) => console.error(`[SagaCommandDispatcher] ${msg}`),
+  };
 
-  constructor(
-    @Inject(PAYMENT_OUTBOX_PORT)
-    private readonly outbox: PaymentOutboxPort,
-  ) {}
+  constructor(private readonly outbox: PaymentOutboxPort) {}
 
   async dispatchReserveFunds(
     payment: Payment,

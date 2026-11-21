@@ -1,10 +1,6 @@
-import { Inject, Injectable } from '@nestjs/common';
 import { ClaimOtpDeliveryResult } from '@ibanking/contracts';
 import { openOtpEnvelope } from '@ibanking/runtime';
-import {
-  VERIFICATION_UNIT_OF_WORK_PORT,
-  type VerificationUnitOfWorkPort,
-} from '../ports/verification-unit-of-work.port';
+import { type VerificationUnitOfWorkPort } from '../ports/verification-unit-of-work.port';
 
 export interface ClaimOtpDeliveryCommand {
   paymentId: string;
@@ -18,12 +14,8 @@ export interface ClaimOtpDeliveryOutput {
   expiresAtIso: string;
 }
 
-@Injectable()
 export class ClaimOtpDeliveryHandler {
-  constructor(
-    @Inject(VERIFICATION_UNIT_OF_WORK_PORT)
-    private readonly uow: VerificationUnitOfWorkPort,
-  ) {}
+  constructor(private readonly uow: VerificationUnitOfWorkPort) {}
 
   async execute(command: ClaimOtpDeliveryCommand): Promise<ClaimOtpDeliveryOutput> {
     return this.uow.execute(async ({ otpRepo, payloads }) => {

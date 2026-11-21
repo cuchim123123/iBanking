@@ -1,15 +1,6 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
 import { submissionFingerprint } from '@ibanking/runtime/partner-identity';
 import type { Submission } from '@ibanking/contracts/settlement';
 import {
-  ACCOUNT_CLIENT_PORT,
-  LEDGER_CLIENT_PORT,
-  OBLIGATION_GUARD_REPOSITORY_PORT,
-  PAYMENT_OUTBOX_PORT,
-  PAYMENT_REPOSITORY_PORT,
-  PAYMENT_SAGA_REPOSITORY_PORT,
-  PAYMENT_UNIT_OF_WORK_PORT,
-  UNIVERSITY_CLIENT_PORT,
   type AccountClientPort,
   type LedgerClientPort,
   type ObligationGuardRepositoryPort,
@@ -28,26 +19,23 @@ import {
 } from '@ibanking/contracts';
 import { SagaCommandDispatcher } from './saga-command.dispatcher';
 
-@Injectable()
 export class PaymentSagaOrchestrator {
-  private readonly logger = new Logger(PaymentSagaOrchestrator.name);
+  private readonly logger = {
+    debug: (msg: string) => console.debug(`[PaymentSagaOrchestrator] ${msg}`),
+    log: (msg: string) => console.info(`[PaymentSagaOrchestrator] ${msg}`),
+    warn: (msg: string) => console.warn(`[PaymentSagaOrchestrator] ${msg}`),
+    error: (msg: string, stack?: string) =>
+      console.error(`[PaymentSagaOrchestrator] ${msg}${stack ? `\n${stack}` : ''}`),
+  };
 
   constructor(
-    @Inject(PAYMENT_REPOSITORY_PORT)
     private readonly paymentRepository: PaymentRepositoryPort,
-    @Inject(OBLIGATION_GUARD_REPOSITORY_PORT)
     private readonly obligationGuardRepository: ObligationGuardRepositoryPort,
-    @Inject(PAYMENT_SAGA_REPOSITORY_PORT)
     private readonly sagaRepository: PaymentSagaRepositoryPort,
-    @Inject(PAYMENT_OUTBOX_PORT)
     private readonly outbox: PaymentOutboxPort,
-    @Inject(PAYMENT_UNIT_OF_WORK_PORT)
     private readonly uow: PaymentUnitOfWorkPort,
-    @Inject(ACCOUNT_CLIENT_PORT)
     private readonly accountClient: AccountClientPort,
-    @Inject(LEDGER_CLIENT_PORT)
     private readonly ledgerClient: LedgerClientPort,
-    @Inject(UNIVERSITY_CLIENT_PORT)
     private readonly universityClient: UniversityClientPort,
     private readonly partnerBankId: string,
     private readonly tuitionWindowSeconds: number = 900,

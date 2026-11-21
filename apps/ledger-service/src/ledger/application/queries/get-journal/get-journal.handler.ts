@@ -1,8 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
-import {
-  JOURNAL_REPOSITORY_PORT,
-  type JournalRepositoryPort,
-} from '../../ports/journal.repository.port';
+import { type JournalRepositoryPort } from '../../ports/journal.repository.port';
 
 export interface GetJournalQuery {
   readonly paymentId: string;
@@ -21,12 +17,8 @@ export interface GetJournalResult {
   readonly entries: ReadonlyArray<JournalEntryOutput>;
 }
 
-@Injectable()
 export class GetJournalHandler {
-  constructor(
-    @Inject(JOURNAL_REPOSITORY_PORT)
-    private readonly journalRepo: JournalRepositoryPort,
-  ) {}
+  constructor(private readonly journalRepo: JournalRepositoryPort) {}
 
   async execute(query: GetJournalQuery): Promise<GetJournalResult | null> {
     const journal = await this.journalRepo.findByPaymentId(query.paymentId);

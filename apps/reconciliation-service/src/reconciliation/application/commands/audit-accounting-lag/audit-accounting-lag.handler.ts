@@ -1,14 +1,7 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Discrepancy } from '../../../domain/entities/discrepancy.entity';
-import {
-  DISCREPANCY_REPOSITORY_PORT,
-  type DiscrepancyRepositoryPort,
-} from '../../ports/repositories/discrepancy.repository.port';
-import {
-  PAYMENT_CLIENT_PORT,
-  type PaymentClientPort,
-} from '../../ports/clients/payment-client.port';
-import { LEDGER_CLIENT_PORT, type LedgerClientPort } from '../../ports/clients/ledger-client.port';
+import { type DiscrepancyRepositoryPort } from '../../ports/repositories/discrepancy.repository.port';
+import { type PaymentClientPort } from '../../ports/clients/payment-client.port';
+import { type LedgerClientPort } from '../../ports/clients/ledger-client.port';
 import type { AuditAccountingLagCommand } from './audit-accounting-lag.command';
 
 export interface AccountingLagAuditResult {
@@ -17,16 +10,16 @@ export interface AccountingLagAuditResult {
   healthyCount: number;
 }
 
-@Injectable()
 export class AuditAccountingLagHandler {
-  private readonly logger = new Logger(AuditAccountingLagHandler.name);
+  private readonly logger = {
+    log: (msg: string) => console.info(`[AuditAccountingLagHandler] ${msg}`),
+    warn: (msg: string) => console.warn(`[AuditAccountingLagHandler] ${msg}`),
+    error: (msg: string) => console.error(`[AuditAccountingLagHandler] ${msg}`),
+  };
 
   constructor(
-    @Inject(PAYMENT_CLIENT_PORT)
     private readonly paymentClient: PaymentClientPort,
-    @Inject(LEDGER_CLIENT_PORT)
     private readonly ledgerClient: LedgerClientPort,
-    @Inject(DISCREPANCY_REPOSITORY_PORT)
     private readonly discrepancyRepo: DiscrepancyRepositoryPort,
   ) {}
 

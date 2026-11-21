@@ -6,12 +6,30 @@ import {
   HEALTH_READINESS_CHECK,
   ServiceHealthController,
 } from '@ibanking/runtime/health.controller';
-import { RECONCILIATION_AUDIT_PORT } from './application/ports/repositories/reconciliation-audit.repository.port';
-import { DISCREPANCY_REPOSITORY_PORT } from './application/ports/repositories/discrepancy.repository.port';
-import { UNIVERSITY_TERMINAL_EXPORT_PORT } from './application/ports/clients/university-terminal-export.port';
-import { PAYMENT_CLIENT_PORT } from './application/ports/clients/payment-client.port';
-import { ACCOUNT_CLIENT_PORT } from './application/ports/clients/account-client.port';
-import { LEDGER_CLIENT_PORT } from './application/ports/clients/ledger-client.port';
+import {
+  RECONCILIATION_AUDIT_PORT,
+  type ReconciliationAuditRepositoryPort,
+} from './application/ports/repositories/reconciliation-audit.repository.port';
+import {
+  DISCREPANCY_REPOSITORY_PORT,
+  type DiscrepancyRepositoryPort,
+} from './application/ports/repositories/discrepancy.repository.port';
+import {
+  UNIVERSITY_TERMINAL_EXPORT_PORT,
+  type UniversityTerminalExportPort,
+} from './application/ports/clients/university-terminal-export.port';
+import {
+  PAYMENT_CLIENT_PORT,
+  type PaymentClientPort,
+} from './application/ports/clients/payment-client.port';
+import {
+  ACCOUNT_CLIENT_PORT,
+  type AccountClientPort,
+} from './application/ports/clients/account-client.port';
+import {
+  LEDGER_CLIENT_PORT,
+  type LedgerClientPort,
+} from './application/ports/clients/ledger-client.port';
 import { PostgresReconciliationAuditRepository } from './infrastructure/persistence/postgres-reconciliation-audit.repository';
 import { PostgresDiscrepancyRepository } from './infrastructure/persistence/postgres-discrepancy.repository';
 import { UniversityTerminalClient } from './infrastructure/clients/university-terminal.client';
@@ -63,23 +81,100 @@ export class ReconciliationModule {
       },
       {
         provide: PAYMENT_CLIENT_PORT,
-        useFactory: () => new GrpcPaymentClientAdapter(options.config.PAYMENT_SERVICE_GRPC),
+        useFactory: () =>
+          new GrpcPaymentClientAdapter(options.config.PAYMENT_SERVICE_GRPC, {
+            serviceId: 'reconciliation-service',
+            token: options.config.INTERNAL_GRPC_TOKEN,
+          }),
       },
       {
         provide: ACCOUNT_CLIENT_PORT,
-        useFactory: () => new GrpcAccountClientAdapter(options.config.ACCOUNT_SERVICE_GRPC),
+        useFactory: () =>
+          new GrpcAccountClientAdapter(options.config.ACCOUNT_SERVICE_GRPC, {
+            serviceId: 'reconciliation-service',
+            token: options.config.INTERNAL_GRPC_TOKEN,
+          }),
       },
       {
         provide: LEDGER_CLIENT_PORT,
-        useFactory: () => new GrpcLedgerClientAdapter(options.config.LEDGER_SERVICE_GRPC),
+        useFactory: () =>
+          new GrpcLedgerClientAdapter(options.config.LEDGER_SERVICE_GRPC, {
+            serviceId: 'reconciliation-service',
+            token: options.config.INTERNAL_GRPC_TOKEN,
+          }),
       },
-      ReconcileTerminalsHandler,
-      AuditAccountingLagHandler,
-      AuditOrphanHoldsHandler,
-      RedriveWorkHandler,
-      ResolveDiscrepancyHandler,
-      GetReconciliationStatusHandler,
-      ListDiscrepanciesHandler,
+      {
+        provide: ReconcileTerminalsHandler,
+        useFactory: (
+          university: UniversityTerminalExportPort,
+          paymentClient: PaymentClientPort,
+          auditRepo: ReconciliationAuditRepositoryPort,
+          discrepancyRepo: DiscrepancyRepositoryPort,
+        ) =>
+          new ReconcileTerminalsHandler(
+            options.config,
+            university,
+            paymentClient,
+            auditRepo,
+            discrepancyRepo,
+          ),
+        inject: [
+          UNIVERSITY_TERMINAL_EXPORT_PORT,
+          PAYMENT_CLIENT_PORT,
+          RECONCILIATION_AUDIT_PORT,
+          DISCREPANCY_REPOSITORY_PORT,
+        ],
+      },
+      {
+        provide: AuditAccountingLagHandler,
+        useFactory: (
+          paymentClient: PaymentClientPort,
+          ledgerClient: LedgerClientPort,
+          discrepancyRepo: DiscrepancyRepositoryPort,
+        ) => new AuditAccountingLagHandler(paymentClient, ledgerClient, discrepancyRepo),
+        inject: [PAYMENT_CLIENT_PORT, LEDGER_CLIENT_PORT, DISCREPANCY_REPOSITORY_PORT],
+      },
+      {
+        provide: AuditOrphanHoldsHandler,
+        useFactory: (
+          accountClient: AccountClientPort,
+          paymentClient: PaymentClientPort,
+          university: UniversityTerminalExportPort,
+          discrepancyRepo: DiscrepancyRepositoryPort,
+        ) => new AuditOrphanHoldsHandler(accountClient, paymentClient, university, discrepancyRepo),
+        inject: [
+          ACCOUNT_CLIENT_PORT,
+          PAYMENT_CLIENT_PORT,
+          UNIVERSITY_TERMINAL_EXPORT_PORT,
+          DISCREPANCY_REPOSITORY_PORT,
+        ],
+      },
+      {
+        provide: RedriveWorkHandler,
+        useFactory: (auditRepo: ReconciliationAuditRepositoryPort) =>
+          new RedriveWorkHandler(auditRepo),
+        inject: [RECONCILIATION_AUDIT_PORT],
+      },
+      {
+        provide: ResolveDiscrepancyHandler,
+        useFactory: (discrepancyRepo: DiscrepancyRepositoryPort) =>
+          new ResolveDiscrepancyHandler(discrepancyRepo),
+        inject: [DISCREPANCY_REPOSITORY_PORT],
+      },
+      {
+        provide: GetReconciliationStatusHandler,
+        useFactory: (
+          auditRepo: ReconciliationAuditRepositoryPort,
+          discrepancyRepo: DiscrepancyRepositoryPort,
+        ) => new GetReconciliationStatusHandler(auditRepo, discrepancyRepo),
+        inject: [RECONCILIATION_AUDIT_PORT, DISCREPANCY_REPOSITORY_PORT],
+      },
+      {
+        provide: ListDiscrepanciesHandler,
+        useFactory: (discrepancyRepo: DiscrepancyRepositoryPort) =>
+          new ListDiscrepanciesHandler(discrepancyRepo),
+        inject: [DISCREPANCY_REPOSITORY_PORT],
+      },
       ...(options.enableScheduler !== false ? [ReconciliationRunner] : []),
     ];
 

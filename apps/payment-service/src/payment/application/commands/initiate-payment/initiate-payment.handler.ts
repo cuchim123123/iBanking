@@ -1,18 +1,8 @@
-import { Inject, Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { formatUtcMicrosecondIso, KAFKA_TOPICS, uuidv7 } from '@ibanking/contracts';
 import { normalizeStudentId } from '@ibanking/contracts/tuition';
 import { Payment, PaymentSaga } from '../../../domain';
 import {
-  ACCOUNT_CLIENT_PORT,
-  OBLIGATION_GUARD_REPOSITORY_PORT,
-  PAYMENT_OPERATIONS_PORT,
-  PAYMENT_OUTBOX_PORT,
-  PAYMENT_REPOSITORY_PORT,
-  PAYMENT_SAGA_REPOSITORY_PORT,
-  PAYMENT_UNIT_OF_WORK_PORT,
-  UNIVERSITY_CLIENT_PORT,
-  VERIFICATION_CLIENT_PORT,
   type AccountClientPort,
   type ObligationGuardRepositoryPort,
   type PaymentOperationsRepositoryPort,
@@ -25,26 +15,16 @@ import {
 } from '../../ports/payment.ports';
 import type { Failure, InitiatePaymentCommand, Pending } from './initiate-payment.command';
 
-@Injectable()
 export class InitiatePaymentHandler {
   constructor(
-    @Inject(PAYMENT_REPOSITORY_PORT)
     private readonly paymentRepository: PaymentRepositoryPort,
-    @Inject(OBLIGATION_GUARD_REPOSITORY_PORT)
     private readonly obligationGuardRepository: ObligationGuardRepositoryPort,
-    @Inject(PAYMENT_SAGA_REPOSITORY_PORT)
     private readonly sagaRepository: PaymentSagaRepositoryPort,
-    @Inject(PAYMENT_OPERATIONS_PORT)
     private readonly operationsRepository: PaymentOperationsRepositoryPort,
-    @Inject(PAYMENT_OUTBOX_PORT)
     private readonly outbox: PaymentOutboxPort,
-    @Inject(PAYMENT_UNIT_OF_WORK_PORT)
     private readonly uow: PaymentUnitOfWorkPort,
-    @Inject(ACCOUNT_CLIENT_PORT)
     private readonly accountClient: AccountClientPort,
-    @Inject(VERIFICATION_CLIENT_PORT)
     private readonly verificationClient: VerificationClientPort,
-    @Inject(UNIVERSITY_CLIENT_PORT)
     private readonly universityClient: UniversityClientPort,
     private readonly expectedTermsVersion: string,
     private readonly otpIssuanceLimit: number = 3,

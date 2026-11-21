@@ -1,5 +1,10 @@
-import { Injectable } from '@nestjs/common';
-import { createGrpcClient, grpc, resolveContractProtoPath } from '@ibanking/runtime';
+import { Injectable, type OnApplicationShutdown } from '@nestjs/common';
+import {
+  createGrpcClient,
+  grpc,
+  type GrpcClientAuthOptions,
+  resolveContractProtoPath,
+} from '@ibanking/runtime';
 import type {
   GetPaymentRequest,
   GetPaymentResponse,
@@ -20,16 +25,25 @@ type RawPaymentGrpcClient = grpc.Client & {
 };
 
 @Injectable()
-export class GrpcPaymentClientAdapter implements PaymentClientPort {
+export class GrpcPaymentClientAdapter implements PaymentClientPort, OnApplicationShutdown {
   private readonly client: RawPaymentGrpcClient;
 
-  constructor(serverAddress: string) {
+  constructor(serverAddress: string, authOptions?: GrpcClientAuthOptions) {
     const protoPath = resolveContractProtoPath('payment_service.proto');
-    this.client = createGrpcClient<RawPaymentGrpcClient>(serverAddress, {
-      protoPath,
-      packageName: 'ibanking.payment.v1',
-      serviceName: 'PaymentService',
-    });
+    this.client = createGrpcClient<RawPaymentGrpcClient>(
+      serverAddress,
+      {
+        protoPath,
+        packageName: 'ibanking.payment.v1',
+        serviceName: 'PaymentService',
+      },
+      {},
+      authOptions,
+    );
+  }
+
+  onApplicationShutdown(): void {
+    this.client.close();
   }
 
   getPayment(paymentId: string): Promise<GetPaymentResponse> {

@@ -1,9 +1,15 @@
 import { Module, type DynamicModule } from '@nestjs/common';
 import { Pool } from 'pg';
 import { SERVICE_CONFIG, type LedgerConfig } from '@ibanking/runtime/config';
-import { JOURNAL_REPOSITORY_PORT } from './application/ports/journal.repository.port';
+import {
+  LEDGER_UOW_PORT,
+  type LedgerUnitOfWorkPort,
+} from './application/ports/ledger-unit-of-work.port';
+import {
+  JOURNAL_REPOSITORY_PORT,
+  type JournalRepositoryPort,
+} from './application/ports/journal.repository.port';
 import { LEDGER_ACCOUNT_REPOSITORY_PORT } from './application/ports/ledger-account.repository.port';
-import { LEDGER_UOW_PORT } from './application/ports/ledger-unit-of-work.port';
 import { PostCaptureJournalHandler } from './application/commands/post-capture-journal/post-capture-journal.handler';
 import { GetJournalHandler } from './application/queries/get-journal/get-journal.handler';
 import { PostgresJournalRepository } from './infrastructure/persistence/postgres-journal.repository';
@@ -47,8 +53,16 @@ export class LedgerModule {
           provide: LEDGER_ACCOUNT_REPOSITORY_PORT,
           useFactory: () => new PostgresLedgerAccountRepository(options.pool),
         },
-        PostCaptureJournalHandler,
-        GetJournalHandler,
+        {
+          provide: PostCaptureJournalHandler,
+          useFactory: (uow: LedgerUnitOfWorkPort) => new PostCaptureJournalHandler(uow),
+          inject: [LEDGER_UOW_PORT],
+        },
+        {
+          provide: GetJournalHandler,
+          useFactory: (journals: JournalRepositoryPort) => new GetJournalHandler(journals),
+          inject: [JOURNAL_REPOSITORY_PORT],
+        },
         LedgerGrpcController,
         LedgerCommandConsumer,
       ],

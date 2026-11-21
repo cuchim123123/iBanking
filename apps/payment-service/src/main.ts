@@ -18,6 +18,7 @@ import {
   resolveMigrationDirectory,
   runSqlMigrations,
   startGrpcServer,
+  wrapGrpcServiceHandlers,
 } from '@ibanking/runtime';
 import { PaymentModule } from './payment/payment.module';
 import { PaymentGrpcController } from './payment/presentation/grpc/payment-grpc.controller';
@@ -73,16 +74,28 @@ export async function bootstrapPaymentService() {
   });
 
   const grpcServer = new grpc.Server();
-  grpcServer.addService(ServiceConstructor.service, {
-    GetPayment: (
-      call: grpc.ServerUnaryCall<GetPaymentRequest, GetPaymentResponse>,
-      callback: grpc.sendUnaryData<GetPaymentResponse>,
-    ) => controller.getPayment(call, callback),
-    GetPaymentTimeline: (
-      call: grpc.ServerUnaryCall<GetPaymentTimelineRequest, GetPaymentTimelineResponse>,
-      callback: grpc.sendUnaryData<GetPaymentTimelineResponse>,
-    ) => controller.getPaymentTimeline(call, callback),
-  });
+  grpcServer.addService(
+    ServiceConstructor.service,
+    wrapGrpcServiceHandlers(
+      {
+        GetPayment: (
+          call: grpc.ServerUnaryCall<GetPaymentRequest, GetPaymentResponse>,
+          callback: grpc.sendUnaryData<GetPaymentResponse>,
+        ) => controller.getPayment(call, callback),
+        GetPaymentTimeline: (
+          call: grpc.ServerUnaryCall<GetPaymentTimelineRequest, GetPaymentTimelineResponse>,
+          callback: grpc.sendUnaryData<GetPaymentTimelineResponse>,
+        ) => controller.getPaymentTimeline(call, callback),
+      },
+      {
+        expectedToken: config.INTERNAL_GRPC_TOKEN,
+        allowedCallers: {
+          GetPayment: ['history-projection-service', 'reconciliation-service'],
+          GetPaymentTimeline: ['history-projection-service', 'reconciliation-service'],
+        },
+      },
+    ),
+  );
 
   const { boundPort, stop: stopGrpc } = await startGrpcServer(
     grpcServer,

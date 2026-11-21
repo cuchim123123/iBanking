@@ -40,7 +40,13 @@ function rel(filePath: string): string {
 
 describe('Clean / Hexagonal Architecture fitness boundaries', () => {
   const serviceRoots = [
-    path.join(repoRoot, 'apps/banking/src'),
+    path.join(repoRoot, 'apps/account-service/src'),
+    path.join(repoRoot, 'apps/payment-service/src'),
+    path.join(repoRoot, 'apps/ledger-service/src'),
+    path.join(repoRoot, 'apps/verification-service/src'),
+    path.join(repoRoot, 'apps/notification-service/src'),
+    path.join(repoRoot, 'apps/history-projection-service/src'),
+    path.join(repoRoot, 'apps/reconciliation-service/src'),
     path.join(repoRoot, 'apps/tuition/src'),
     path.join(repoRoot, 'apps/student-management/src'),
   ];
@@ -108,9 +114,21 @@ describe('Clean / Hexagonal Architecture fitness boundaries', () => {
     expect(violations).toEqual([]);
   });
 
-  it('enforces bounded context isolation across banking, tuition, and student-management', () => {
+  it('enforces bounded context isolation across all active microservices', () => {
     const contexts = [
-      { name: 'banking', root: path.join(repoRoot, 'apps/banking/src') },
+      { name: 'account-service', root: path.join(repoRoot, 'apps/account-service/src') },
+      { name: 'payment-service', root: path.join(repoRoot, 'apps/payment-service/src') },
+      { name: 'ledger-service', root: path.join(repoRoot, 'apps/ledger-service/src') },
+      { name: 'verification-service', root: path.join(repoRoot, 'apps/verification-service/src') },
+      { name: 'notification-service', root: path.join(repoRoot, 'apps/notification-service/src') },
+      {
+        name: 'history-projection-service',
+        root: path.join(repoRoot, 'apps/history-projection-service/src'),
+      },
+      {
+        name: 'reconciliation-service',
+        root: path.join(repoRoot, 'apps/reconciliation-service/src'),
+      },
       { name: 'tuition', root: path.join(repoRoot, 'apps/tuition/src') },
       { name: 'student-management', root: path.join(repoRoot, 'apps/student-management/src') },
     ];

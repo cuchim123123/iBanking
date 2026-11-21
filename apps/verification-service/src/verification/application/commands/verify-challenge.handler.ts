@@ -1,11 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
 import { VerifyChallengeResult } from '@ibanking/contracts';
 import { computeOtpFingerprint } from '../../domain/policies/otp-fingerprint.policy';
-import {
-  VERIFICATION_UNIT_OF_WORK_PORT,
-  type VerificationUnitOfWorkPort,
-} from '../ports/verification-unit-of-work.port';
+import { type VerificationUnitOfWorkPort } from '../ports/verification-unit-of-work.port';
 
 export interface VerifyChallengeCommand {
   paymentId: string;
@@ -20,12 +16,8 @@ export interface VerifyChallengeOutput {
   remainingAttempts: number;
 }
 
-@Injectable()
 export class VerifyChallengeHandler {
-  constructor(
-    @Inject(VERIFICATION_UNIT_OF_WORK_PORT)
-    private readonly uow: VerificationUnitOfWorkPort,
-  ) {}
+  constructor(private readonly uow: VerificationUnitOfWorkPort) {}
 
   async execute(command: VerifyChallengeCommand): Promise<VerifyChallengeOutput> {
     const normalizedPaymentId = command.paymentId.toLowerCase();

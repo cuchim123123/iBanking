@@ -17,6 +17,7 @@ import {
   runSqlMigrations,
   startGrpcServer,
   startHealthServer,
+  wrapGrpcServiceHandlers,
 } from '@ibanking/runtime';
 import { LedgerModule } from './ledger/ledger.module';
 import { LedgerGrpcController } from './ledger/presentation/grpc/ledger-grpc.controller';
@@ -69,16 +70,28 @@ export async function bootstrapLedgerService() {
   });
 
   const server = new grpc.Server();
-  server.addService(ServiceConstructor.service, {
-    PostCaptureJournal: (
-      call: grpc.ServerUnaryCall<PostCaptureJournalRequest, PostCaptureJournalResponse>,
-      callback: grpc.sendUnaryData<PostCaptureJournalResponse>,
-    ) => controller.postCaptureJournal(call, callback),
-    GetJournal: (
-      call: grpc.ServerUnaryCall<GetJournalRequest, GetJournalResponse>,
-      callback: grpc.sendUnaryData<GetJournalResponse>,
-    ) => controller.getJournal(call, callback),
-  });
+  server.addService(
+    ServiceConstructor.service,
+    wrapGrpcServiceHandlers(
+      {
+        PostCaptureJournal: (
+          call: grpc.ServerUnaryCall<PostCaptureJournalRequest, PostCaptureJournalResponse>,
+          callback: grpc.sendUnaryData<PostCaptureJournalResponse>,
+        ) => controller.postCaptureJournal(call, callback),
+        GetJournal: (
+          call: grpc.ServerUnaryCall<GetJournalRequest, GetJournalResponse>,
+          callback: grpc.sendUnaryData<GetJournalResponse>,
+        ) => controller.getJournal(call, callback),
+      },
+      {
+        expectedToken: env.INTERNAL_GRPC_TOKEN,
+        allowedCallers: {
+          PostCaptureJournal: ['payment-service'],
+          GetJournal: ['payment-service', 'reconciliation-service', 'history-projection-service'],
+        },
+      },
+    ),
+  );
 
   const { boundPort, stop: stopGrpc } = await startGrpcServer(server, env.GRPC_PORT, env.GRPC_HOST);
   logger.log(`gRPC server listening on ${env.GRPC_HOST}:${boundPort}`);

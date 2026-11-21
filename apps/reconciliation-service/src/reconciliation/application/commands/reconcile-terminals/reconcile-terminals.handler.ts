@@ -1,25 +1,12 @@
 import { createHash } from 'node:crypto';
-import { Inject, Injectable, Logger } from '@nestjs/common';
 import { uuidv7 } from '@ibanking/contracts';
-import { SERVICE_CONFIG, type ReconciliationConfig } from '@ibanking/runtime/config';
+import { type ReconciliationConfig } from '@ibanking/runtime/config';
 import { Discrepancy } from '../../../domain/entities/discrepancy.entity';
 import { ReconciliationPage } from '../../../domain/entities/reconciliation-page.entity';
-import {
-  DISCREPANCY_REPOSITORY_PORT,
-  type DiscrepancyRepositoryPort,
-} from '../../ports/repositories/discrepancy.repository.port';
-import {
-  RECONCILIATION_AUDIT_PORT,
-  type ReconciliationAuditRepositoryPort,
-} from '../../ports/repositories/reconciliation-audit.repository.port';
-import {
-  UNIVERSITY_TERMINAL_EXPORT_PORT,
-  type UniversityTerminalExportPort,
-} from '../../ports/clients/university-terminal-export.port';
-import {
-  PAYMENT_CLIENT_PORT,
-  type PaymentClientPort,
-} from '../../ports/clients/payment-client.port';
+import { type DiscrepancyRepositoryPort } from '../../ports/repositories/discrepancy.repository.port';
+import { type ReconciliationAuditRepositoryPort } from '../../ports/repositories/reconciliation-audit.repository.port';
+import { type UniversityTerminalExportPort } from '../../ports/clients/university-terminal-export.port';
+import { type PaymentClientPort } from '../../ports/clients/payment-client.port';
 import type { ReconcileTerminalsCommand } from './reconcile-terminals.command';
 
 export const UNIVERSITY_TERMINAL_STREAM = 'university-terminal-export';
@@ -30,20 +17,18 @@ export interface ReconcileTerminalsSummary {
   nextCursor: string | null;
 }
 
-@Injectable()
 export class ReconcileTerminalsHandler {
-  private readonly logger = new Logger(ReconcileTerminalsHandler.name);
+  private readonly logger = {
+    log: (msg: string) => console.info(`[ReconcileTerminalsHandler] ${msg}`),
+    warn: (msg: string) => console.warn(`[ReconcileTerminalsHandler] ${msg}`),
+    error: (msg: string) => console.error(`[ReconcileTerminalsHandler] ${msg}`),
+  };
 
   constructor(
-    @Inject(SERVICE_CONFIG)
     private readonly config: ReconciliationConfig,
-    @Inject(UNIVERSITY_TERMINAL_EXPORT_PORT)
     private readonly university: UniversityTerminalExportPort,
-    @Inject(PAYMENT_CLIENT_PORT)
     private readonly paymentClient: PaymentClientPort,
-    @Inject(RECONCILIATION_AUDIT_PORT)
     private readonly auditRepo: ReconciliationAuditRepositoryPort,
-    @Inject(DISCREPANCY_REPOSITORY_PORT)
     private readonly discrepancyRepo: DiscrepancyRepositoryPort,
   ) {}
 

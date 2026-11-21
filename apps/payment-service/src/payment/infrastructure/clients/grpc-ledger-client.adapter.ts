@@ -1,5 +1,10 @@
-import { Injectable } from '@nestjs/common';
-import { createGrpcClient, grpc, resolveContractProtoPath } from '@ibanking/runtime';
+import { Injectable, type OnApplicationShutdown } from '@nestjs/common';
+import {
+  createGrpcClient,
+  grpc,
+  type GrpcClientAuthOptions,
+  resolveContractProtoPath,
+} from '@ibanking/runtime';
 import type {
   GetJournalRequest,
   GetJournalResponse,
@@ -20,16 +25,25 @@ type RawLedgerGrpcClient = grpc.Client & {
 };
 
 @Injectable()
-export class GrpcLedgerClientAdapter implements LedgerClientPort {
+export class GrpcLedgerClientAdapter implements LedgerClientPort, OnApplicationShutdown {
   private readonly client: RawLedgerGrpcClient;
 
-  constructor(serverAddress: string) {
+  constructor(serverAddress: string, authOptions?: GrpcClientAuthOptions) {
     const protoPath = resolveContractProtoPath('ledger_service.proto');
-    this.client = createGrpcClient<RawLedgerGrpcClient>(serverAddress, {
-      protoPath,
-      packageName: 'ibanking.ledger.v1',
-      serviceName: 'LedgerService',
-    });
+    this.client = createGrpcClient<RawLedgerGrpcClient>(
+      serverAddress,
+      {
+        protoPath,
+        packageName: 'ibanking.ledger.v1',
+        serviceName: 'LedgerService',
+      },
+      {},
+      authOptions,
+    );
+  }
+
+  onApplicationShutdown(): void {
+    this.client.close();
   }
 
   postCaptureJournal(req: PostCaptureJournalRequest): Promise<PostCaptureJournalResponse> {

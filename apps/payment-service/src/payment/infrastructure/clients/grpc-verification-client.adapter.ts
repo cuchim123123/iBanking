@@ -1,5 +1,10 @@
-import { Injectable } from '@nestjs/common';
-import { createGrpcClient, grpc, resolveContractProtoPath } from '@ibanking/runtime';
+import { Injectable, type OnApplicationShutdown } from '@nestjs/common';
+import {
+  createGrpcClient,
+  grpc,
+  type GrpcClientAuthOptions,
+  resolveContractProtoPath,
+} from '@ibanking/runtime';
 import {
   CreateChallengeRequest,
   CreateChallengeResponse,
@@ -36,16 +41,27 @@ type RawVerificationGrpcClient = grpc.Client & {
 };
 
 @Injectable()
-export class GrpcVerificationClientAdapter implements VerificationClientPort {
+export class GrpcVerificationClientAdapter
+  implements VerificationClientPort, OnApplicationShutdown
+{
   private readonly client: RawVerificationGrpcClient;
 
-  constructor(serverAddress: string) {
+  constructor(serverAddress: string, authOptions?: GrpcClientAuthOptions) {
     const protoPath = resolveContractProtoPath('verification_service.proto');
-    this.client = createGrpcClient<RawVerificationGrpcClient>(serverAddress, {
-      protoPath,
-      packageName: 'ibanking.verification.v1',
-      serviceName: 'VerificationService',
-    });
+    this.client = createGrpcClient<RawVerificationGrpcClient>(
+      serverAddress,
+      {
+        protoPath,
+        packageName: 'ibanking.verification.v1',
+        serviceName: 'VerificationService',
+      },
+      {},
+      authOptions,
+    );
+  }
+
+  onApplicationShutdown(): void {
+    this.client.close();
   }
 
   createChallenge(req: CreateChallengeRequest): Promise<CreateChallengeResponse> {

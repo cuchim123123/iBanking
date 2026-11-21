@@ -1,12 +1,5 @@
-import { Inject, Injectable } from '@nestjs/common';
-import {
-  RECONCILIATION_AUDIT_PORT,
-  type ReconciliationAuditRepositoryPort,
-} from '../ports/repositories/reconciliation-audit.repository.port';
-import {
-  DISCREPANCY_REPOSITORY_PORT,
-  type DiscrepancyRepositoryPort,
-} from '../ports/repositories/discrepancy.repository.port';
+import { type ReconciliationAuditRepositoryPort } from '../ports/repositories/reconciliation-audit.repository.port';
+import { type DiscrepancyRepositoryPort } from '../ports/repositories/discrepancy.repository.port';
 import type { GetReconciliationStatusQuery } from './get-reconciliation-status.query';
 
 export interface ReconciliationStatusDto {
@@ -23,12 +16,9 @@ export interface ReconciliationStatusDto {
   unresolvedDiscrepanciesCount: number;
 }
 
-@Injectable()
 export class GetReconciliationStatusHandler {
   constructor(
-    @Inject(RECONCILIATION_AUDIT_PORT)
     private readonly auditRepo: ReconciliationAuditRepositoryPort,
-    @Inject(DISCREPANCY_REPOSITORY_PORT)
     private readonly discrepancyRepo: DiscrepancyRepositoryPort,
   ) {}
 

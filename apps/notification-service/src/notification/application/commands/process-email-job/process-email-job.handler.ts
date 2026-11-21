@@ -1,15 +1,8 @@
-import { Inject, Injectable } from '@nestjs/common';
 import { ClaimOtpDeliveryResult, type EmailRequestEvent } from '@ibanking/contracts';
 import { type DeliveryStatus, EmailDelivery } from '../../../domain/entities/email-delivery.entity';
-import { MAIL_SENDER_PORT, type MailSenderPort } from '../../ports/mail-sender.port';
-import {
-  NOTIFICATION_UOW_PORT,
-  type NotificationUnitOfWorkPort,
-} from '../../ports/notification-unit-of-work.port';
-import {
-  VERIFICATION_CLIENT_PORT,
-  type VerificationClientPort,
-} from '../../ports/verification-client.port';
+import { type MailSenderPort } from '../../ports/mail-sender.port';
+import { type NotificationUnitOfWorkPort } from '../../ports/notification-unit-of-work.port';
+import { type VerificationClientPort } from '../../ports/verification-client.port';
 
 export interface ProcessEmailJobInput {
   readonly event: EmailRequestEvent;
@@ -24,14 +17,10 @@ export type ProcessEmailJobOutcome =
   | { readonly outcome: 'RETRY'; readonly delayTier: '15s' | '60s'; readonly reason: string }
   | { readonly outcome: 'DLQ'; readonly reason: string };
 
-@Injectable()
 export class ProcessEmailJobHandler {
   constructor(
-    @Inject(NOTIFICATION_UOW_PORT)
     private readonly uow: NotificationUnitOfWorkPort,
-    @Inject(MAIL_SENDER_PORT)
     private readonly mailSender: MailSenderPort,
-    @Inject(VERIFICATION_CLIENT_PORT)
     private readonly verificationClient: VerificationClientPort,
   ) {}
 

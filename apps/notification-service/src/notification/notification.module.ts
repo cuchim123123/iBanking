@@ -1,9 +1,15 @@
 import { Module, type DynamicModule } from '@nestjs/common';
 import { Pool } from 'pg';
 import { type NotificationConfig, SERVICE_CONFIG } from '@ibanking/runtime';
-import { MAIL_SENDER_PORT } from './application/ports/mail-sender.port';
-import { NOTIFICATION_UOW_PORT } from './application/ports/notification-unit-of-work.port';
-import { VERIFICATION_CLIENT_PORT } from './application/ports/verification-client.port';
+import { MAIL_SENDER_PORT, type MailSenderPort } from './application/ports/mail-sender.port';
+import {
+  NOTIFICATION_UOW_PORT,
+  type NotificationUnitOfWorkPort,
+} from './application/ports/notification-unit-of-work.port';
+import {
+  VERIFICATION_CLIENT_PORT,
+  type VerificationClientPort,
+} from './application/ports/verification-client.port';
 import { ProcessEmailJobHandler } from './application/commands/process-email-job/process-email-job.handler';
 import { SmtpMailAdapter } from './infrastructure/email/smtp-mail.adapter';
 import { GrpcVerificationAdapter } from './infrastructure/grpc/grpc-verification.adapter';
@@ -49,10 +55,21 @@ export class NotificationModule {
         {
           provide: VERIFICATION_CLIENT_PORT,
           useFactory: () => {
-            return new GrpcVerificationAdapter(options.config.VERIFICATION_SERVICE_GRPC);
+            return new GrpcVerificationAdapter(options.config.VERIFICATION_SERVICE_GRPC, {
+              serviceId: 'notification-service',
+              token: options.config.INTERNAL_GRPC_TOKEN,
+            });
           },
         },
-        ProcessEmailJobHandler,
+        {
+          provide: ProcessEmailJobHandler,
+          useFactory: (
+            uow: NotificationUnitOfWorkPort,
+            mailSender: MailSenderPort,
+            verificationClient: VerificationClientPort,
+          ) => new ProcessEmailJobHandler(uow, mailSender, verificationClient),
+          inject: [NOTIFICATION_UOW_PORT, MAIL_SENDER_PORT, VERIFICATION_CLIENT_PORT],
+        },
         {
           provide: NotificationKafkaRunner,
           useFactory: (handler: ProcessEmailJobHandler) => {

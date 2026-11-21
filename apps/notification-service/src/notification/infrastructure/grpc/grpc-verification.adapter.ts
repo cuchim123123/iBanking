@@ -5,7 +5,11 @@ import {
   type ClaimOtpDeliveryRequest,
   type ClaimOtpDeliveryResponse,
 } from '@ibanking/contracts';
-import { createGrpcClient, resolveContractProtoPath } from '@ibanking/runtime';
+import {
+  createGrpcClient,
+  type GrpcClientAuthOptions,
+  resolveContractProtoPath,
+} from '@ibanking/runtime';
 import type { VerificationClientPort } from '../../application/ports/verification-client.port';
 
 function normalizeClaimResult(raw: unknown): ClaimOtpDeliveryResult {
@@ -32,15 +36,20 @@ export interface VerificationServiceClientInterface extends grpc.Client {
 export class GrpcVerificationAdapter implements VerificationClientPort, OnApplicationShutdown {
   private readonly client: VerificationServiceClientInterface;
 
-  constructor(endpoint: string) {
+  constructor(endpoint: string, authOptions?: GrpcClientAuthOptions) {
     const protoPath = resolveContractProtoPath(
       'ibanking/verification/v1/verification_service.proto',
     );
-    this.client = createGrpcClient<VerificationServiceClientInterface>(endpoint, {
-      protoPath,
-      packageName: 'ibanking.verification.v1',
-      serviceName: 'VerificationService',
-    });
+    this.client = createGrpcClient<VerificationServiceClientInterface>(
+      endpoint,
+      {
+        protoPath,
+        packageName: 'ibanking.verification.v1',
+        serviceName: 'VerificationService',
+      },
+      {},
+      authOptions,
+    );
   }
 
   async claimOtpDelivery(paymentId: string): Promise<ClaimOtpDeliveryResponse> {

@@ -1,22 +1,9 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ReleaseResult } from '@ibanking/contracts/grpc';
 import { Discrepancy } from '../../../domain/entities/discrepancy.entity';
-import {
-  DISCREPANCY_REPOSITORY_PORT,
-  type DiscrepancyRepositoryPort,
-} from '../../ports/repositories/discrepancy.repository.port';
-import {
-  ACCOUNT_CLIENT_PORT,
-  type AccountClientPort,
-} from '../../ports/clients/account-client.port';
-import {
-  PAYMENT_CLIENT_PORT,
-  type PaymentClientPort,
-} from '../../ports/clients/payment-client.port';
-import {
-  UNIVERSITY_TERMINAL_EXPORT_PORT,
-  type UniversityTerminalExportPort,
-} from '../../ports/clients/university-terminal-export.port';
+import { type DiscrepancyRepositoryPort } from '../../ports/repositories/discrepancy.repository.port';
+import { type AccountClientPort } from '../../ports/clients/account-client.port';
+import { type PaymentClientPort } from '../../ports/clients/payment-client.port';
+import { type UniversityTerminalExportPort } from '../../ports/clients/university-terminal-export.port';
 import type { AuditOrphanHoldsCommand } from './audit-orphan-holds.command';
 
 export interface OrphanHoldAuditResult {
@@ -25,18 +12,17 @@ export interface OrphanHoldAuditResult {
   releasedCount: number;
 }
 
-@Injectable()
 export class AuditOrphanHoldsHandler {
-  private readonly logger = new Logger(AuditOrphanHoldsHandler.name);
+  private readonly logger = {
+    log: (msg: string) => console.info(`[AuditOrphanHoldsHandler] ${msg}`),
+    warn: (msg: string) => console.warn(`[AuditOrphanHoldsHandler] ${msg}`),
+    error: (msg: string) => console.error(`[AuditOrphanHoldsHandler] ${msg}`),
+  };
 
   constructor(
-    @Inject(ACCOUNT_CLIENT_PORT)
     private readonly accountClient: AccountClientPort,
-    @Inject(PAYMENT_CLIENT_PORT)
     private readonly paymentClient: PaymentClientPort,
-    @Inject(UNIVERSITY_TERMINAL_EXPORT_PORT)
     private readonly university: UniversityTerminalExportPort,
-    @Inject(DISCREPANCY_REPOSITORY_PORT)
     private readonly discrepancyRepo: DiscrepancyRepositoryPort,
   ) {}
 
