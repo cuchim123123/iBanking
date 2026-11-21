@@ -19,6 +19,7 @@ export class VerificationGrpcController {
     private readonly verifyChallengeHandler: VerifyChallengeHandler,
     private readonly claimOtpDeliveryHandler: ClaimOtpDeliveryHandler,
     private readonly otpKey: string,
+    private readonly maxAttempts: number = 3,
   ) {}
 
   async createChallenge(
@@ -41,10 +42,10 @@ export class VerificationGrpcController {
         expires_at_iso: result.expiresAtIso,
         ttl_seconds: result.ttlSeconds,
       });
-    } catch (error) {
+    } catch {
       callback({
         code: grpc.status.INTERNAL,
-        message: error instanceof Error ? error.message : 'Internal gRPC error in createChallenge',
+        message: 'Internal gRPC error in createChallenge',
       });
     }
   }
@@ -54,22 +55,24 @@ export class VerificationGrpcController {
     callback: grpc.sendUnaryData<VerifyChallengeResponse>,
   ): Promise<void> {
     try {
-      const { payment_id, otp_code } = call.request;
+      const { payment_id, otp_code, verify_idempotency_key } = call.request;
 
       const output = await this.verifyChallengeHandler.execute({
         paymentId: payment_id,
         otpCode: otp_code,
         otpKey: this.otpKey,
+        ...(verify_idempotency_key ? { verifyIdempotencyKey: verify_idempotency_key } : {}),
+        maxAttempts: this.maxAttempts,
       });
 
       callback(null, {
         result: output.result,
         remaining_attempts: output.remainingAttempts,
       });
-    } catch (error) {
+    } catch {
       callback({
         code: grpc.status.INTERNAL,
-        message: error instanceof Error ? error.message : 'Internal gRPC error in verifyChallenge',
+        message: 'Internal gRPC error in verifyChallenge',
       });
     }
   }
@@ -92,10 +95,10 @@ export class VerificationGrpcController {
         recipient_email: output.recipientEmail,
         expires_at_iso: output.expiresAtIso,
       });
-    } catch (error) {
+    } catch {
       callback({
         code: grpc.status.INTERNAL,
-        message: error instanceof Error ? error.message : 'Internal gRPC error in claimOtpDelivery',
+        message: 'Internal gRPC error in claimOtpDelivery',
       });
     }
   }

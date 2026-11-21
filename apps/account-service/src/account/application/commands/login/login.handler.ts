@@ -18,8 +18,12 @@ export class LoginHandler {
   ) {}
 
   async execute(command: LoginCommand): Promise<AccessToken | null> {
-    const customer = await this.customers.findByUsername(command.username);
-    if (!customer) return null;
+    const normalizedUsername = command.username.trim();
+    const customer = await this.customers.findByUsername(normalizedUsername);
+    if (!customer) {
+      await this.hasher.verifyPassword(command.password, undefined);
+      return null;
+    }
 
     const valid = await this.hasher.verifyPassword(command.password, customer.passwordHash);
     if (!valid) return null;

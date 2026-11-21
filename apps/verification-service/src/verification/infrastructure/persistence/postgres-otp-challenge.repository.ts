@@ -20,6 +20,7 @@ interface OtpVerificationRow {
   payment_id: string;
   code_hash: Buffer;
   result: string;
+  verify_idempotency_key?: string | null;
   verified_at: Date;
 }
 
@@ -52,6 +53,17 @@ export class PostgresOtpChallengeRepository implements OtpChallengeRepositoryPor
     });
   }
 
+  async expireStaleActiveByFingerprint(fingerprint: Buffer): Promise<void> {
+    await this.client.query(
+      `UPDATE otp_challenges
+       SET status = 'EXPIRED'
+       WHERE fingerprint = $1
+         AND status = 'ACTIVE'
+         AND expires_at <= clock_timestamp()`,
+      [fingerprint],
+    );
+  }
+
   async save(challenge: OtpChallenge): Promise<void> {
     const snapshot = challenge.toSnapshot();
     await this.client.query(
@@ -74,18 +86,23 @@ export class PostgresOtpChallengeRepository implements OtpChallengeRepositoryPor
     );
   }
 
-  async recordVerification(paymentId: string, codeHash: Buffer, result: string): Promise<void> {
+  async recordVerification(
+    paymentId: string,
+    codeHash: Buffer,
+    result: string,
+    verifyIdempotencyKey?: string,
+  ): Promise<void> {
     await this.client.query(
-      `INSERT INTO otp_verifications (payment_id, code_hash, result)
-       VALUES ($1, $2, $3)
+      `INSERT INTO otp_verifications (payment_id, code_hash, result, verify_idempotency_key)
+       VALUES ($1, $2, $3, $4)
        ON CONFLICT (payment_id) DO NOTHING`,
-      [paymentId, codeHash, result],
+      [paymentId, codeHash, result, verifyIdempotencyKey ?? null],
     );
   }
 
   async getVerification(paymentId: string): Promise<OtpVerificationRecord | null> {
     const { rows } = await this.client.query<OtpVerificationRow>(
-      `SELECT payment_id, code_hash, result, verified_at
+      `SELECT payment_id, code_hash, result, verify_idempotency_key, verified_at
        FROM otp_verifications
        WHERE payment_id = $1`,
       [paymentId],
@@ -99,6 +116,7 @@ export class PostgresOtpChallengeRepository implements OtpChallengeRepositoryPor
       paymentId: rows[0].payment_id,
       codeHash: rows[0].code_hash,
       result: rows[0].result,
+      verifyIdempotencyKey: rows[0].verify_idempotency_key ?? null,
       verifiedAt: rows[0].verified_at,
     };
   }

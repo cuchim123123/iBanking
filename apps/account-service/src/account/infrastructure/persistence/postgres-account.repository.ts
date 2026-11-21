@@ -66,6 +66,17 @@ export class PostgresAccountRepository implements AccountRepositoryPort {
     return this.mapRow(res.rows[0]);
   }
 
+  async findByCustomerIdForUpdate(customerId: string, client: PoolClient): Promise<Account | null> {
+    const res = await client.query<AccountRow>(
+      `SELECT id, customer_id, account_number, role, currency,
+              posted_balance_vnd::text, reserved_vnd::text, created_at, updated_at
+       FROM accounts WHERE customer_id = $1 FOR UPDATE`,
+      [customerId],
+    );
+    if (res.rows.length === 0) return null;
+    return this.mapRow(res.rows[0]);
+  }
+
   async save(account: Account, client: PoolClient): Promise<void> {
     await client.query(
       `INSERT INTO accounts (id, customer_id, account_number, role, currency, posted_balance_vnd, reserved_vnd, created_at, updated_at)
@@ -96,5 +107,22 @@ export class PostgresAccountRepository implements AccountRepositoryPort {
         account.updatedAt,
       ],
     );
+  }
+
+  async updatePostedBalance(
+    id: string,
+    postedBalanceVnd: bigint,
+    updatedAt: Date,
+    client: PoolClient,
+  ): Promise<boolean> {
+    const res = await client.query(
+      `UPDATE accounts
+       SET posted_balance_vnd = $2,
+           updated_at = $3
+       WHERE id = $1
+         AND $2::bigint >= reserved_vnd`,
+      [id, postedBalanceVnd.toString(), updatedAt],
+    );
+    return (res.rowCount ?? 0) > 0;
   }
 }

@@ -59,14 +59,8 @@ export class VerifyOtpHandler {
       return { error: 'PAYMENT_NOT_FOUND' };
     }
 
+    // On a new Idempotency-Key, any non-PENDING_OTP payment is already past OTP verification (F-20 / B3)
     if (payment.status !== 'PENDING_OTP') {
-      if (
-        payment.status === 'PROCESSING' ||
-        payment.status === 'AWAITING_UNIVERSITY' ||
-        payment.status === 'SUCCEEDED'
-      ) {
-        return { paymentId, status: payment.status };
-      }
       return { error: 'PAYMENT_ALREADY_FINALIZED' };
     }
 
@@ -75,9 +69,10 @@ export class VerifyOtpHandler {
       verificationRes = await this.verificationClient.verifyChallenge({
         payment_id: paymentId,
         otp_code: otp,
+        verify_idempotency_key: key,
       });
     } catch {
-      return { error: 'OTP_INVALID' };
+      return { error: 'DEPENDENCY_UNAVAILABLE' };
     }
 
     if (verificationRes.result === VerifyChallengeResult.SUCCESS) {
@@ -128,21 +123,54 @@ export class VerifyOtpHandler {
     }
 
     if (verificationRes.result === VerifyChallengeResult.EXPIRED) {
+      const failure: AuthorizationResult = { error: 'OTP_EXPIRED' };
       await this.uow.transaction(async (client) => {
         payment.markExpired();
         await this.paymentRepository.update(payment, client);
+        await this.operationsRepository.saveOperation(
+          input.payerId,
+          'VERIFY',
+          key,
+          fingerprint,
+          failure,
+          client,
+        );
       });
-      return { error: 'OTP_EXPIRED' };
+      return failure;
     }
 
     if (verificationRes.result === VerifyChallengeResult.LOCKED) {
-      return { error: 'OTP_ATTEMPTS_EXCEEDED' };
+      const failure: AuthorizationResult = { error: 'OTP_ATTEMPTS_EXCEEDED' };
+      await this.uow.transaction(async (client) => {
+        payment.markFailed('OTP_ATTEMPTS_EXCEEDED');
+        await this.paymentRepository.update(payment, client);
+        await this.operationsRepository.saveOperation(
+          input.payerId,
+          'VERIFY',
+          key,
+          fingerprint,
+          failure,
+          client,
+        );
+      });
+      return failure;
     }
 
     if (verificationRes.result === VerifyChallengeResult.ALREADY_CONSUMED) {
       return { error: 'PAYMENT_ALREADY_FINALIZED' };
     }
 
-    return { error: 'OTP_INVALID' };
+    const invalidFailure: AuthorizationResult = { error: 'OTP_INVALID' };
+    await this.uow.transaction(async (client) => {
+      await this.operationsRepository.saveOperation(
+        input.payerId,
+        'VERIFY',
+        key,
+        fingerprint,
+        invalidFailure,
+        client,
+      );
+    });
+    return invalidFailure;
   }
 }

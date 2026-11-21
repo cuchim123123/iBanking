@@ -4,5 +4,5 @@ export const JOURNAL_REPOSITORY_PORT = Symbol('JOURNAL_REPOSITORY_PORT');
 
 export interface JournalRepositoryPort {
   findByPaymentId(paymentId: string): Promise<Journal | null>;
-  save(journal: Journal): Promise<void>;
+  save(journal: Journal): Promise<boolean | void>;
 }

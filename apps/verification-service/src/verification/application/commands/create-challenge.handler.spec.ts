@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { CreateChallengeHandler } from './create-challenge.handler';
-import type { OtpChallenge } from '../../domain/entities/otp-challenge.entity';
+import { OtpChallenge } from '../../domain/entities/otp-challenge.entity';
 import type { OtpChallengeRepositoryPort } from '../ports/otp-challenge.repository.port';
 import type { OtpDeliveryPayloadPort } from '../ports/otp-delivery-payload.port';
 import type { OtpOutboxPort, OtpEmailRequestedEvent } from '../ports/otp-outbox.port';
@@ -68,5 +68,97 @@ describe('CreateChallengeHandler', () => {
     const event = publishedEvent as unknown as OtpEmailRequestedEvent;
     expect(event.recipientEmail).toBe('payer@example.com');
     expect(event.paymentId).toBe('pay-123');
+  });
+
+  it('returns existing ACTIVE challenge idempotently without re-saving or publishing duplicate email', async () => {
+    const existing = OtpChallenge.create({
+      id: 'existing-chal',
+      paymentId: 'pay-123',
+      payerId: 'payer-456',
+      fingerprint: Buffer.from('fp'),
+      ttlSeconds: 300,
+    });
+
+    const saveSpy = vi.fn();
+    const outboxSpy = vi.fn();
+    const mockUow: VerificationUnitOfWorkPort = {
+      execute: async (fn) =>
+        fn({
+          otpRepo: {
+            findByPaymentId: async () => existing,
+            save: saveSpy,
+            recordVerification: async () => {},
+            getVerification: async () => null,
+          },
+          outbox: {
+            publishOtpEmailRequested: outboxSpy,
+          },
+          payloads: {
+            saveDeliveryPayload: vi.fn(),
+            claimDeliveryPayload: vi.fn(),
+          },
+        }),
+    };
+
+    const handler = new CreateChallengeHandler(mockUow);
+    const result = await handler.execute({
+      paymentId: 'PAY-123',
+      payerId: 'payer-456',
+      recipientEmail: 'payer@example.com',
+      amountVnd: 2000000n,
+      otpKey: 'super-secret-key-32-chars-long-minimum',
+    });
+
+    expect(result.challengeId).toBe('existing-chal');
+    expect(saveSpy).not.toHaveBeenCalled();
+    expect(outboxSpy).not.toHaveBeenCalled();
+  });
+
+  it('retries on 23505 active code collision up to 8 attempts (F-22 / B5)', async () => {
+    let attempts = 0;
+    const saveSpy = vi.fn(async () => {
+      attempts++;
+      if (attempts === 1) {
+        const collisionError = Object.assign(
+          new Error('duplicate key value violates unique constraint "otp_active_code"'),
+          {
+            code: '23505',
+          },
+        );
+        throw collisionError;
+      }
+    });
+
+    const mockUow: VerificationUnitOfWorkPort = {
+      execute: async (fn) =>
+        fn({
+          otpRepo: {
+            findByPaymentId: async () => null,
+            save: saveSpy,
+            expireStaleActiveByFingerprint: vi.fn(),
+            recordVerification: async () => {},
+            getVerification: async () => null,
+          },
+          outbox: {
+            publishOtpEmailRequested: vi.fn(),
+          },
+          payloads: {
+            saveDeliveryPayload: vi.fn(),
+            claimDeliveryPayload: vi.fn(),
+          },
+        }),
+    };
+
+    const handler = new CreateChallengeHandler(mockUow);
+    const result = await handler.execute({
+      paymentId: 'pay-retry',
+      payerId: 'payer-456',
+      recipientEmail: 'payer@example.com',
+      amountVnd: 2000000n,
+      otpKey: 'super-secret-key-32-chars-long-minimum',
+    });
+
+    expect(result.challengeId).toBeDefined();
+    expect(saveSpy).toHaveBeenCalledTimes(2);
   });
 });

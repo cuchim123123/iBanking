@@ -1,8 +1,40 @@
 # Implementation Progress
 
-**Current phase:** Phase 0 (`WS-1`) Complete — Immediate Financial & Security Guardrails, Config Hardening, Advisory-Locked SQL Migrations, Health Probes across all 7 Microservices, and Gateway Listener Isolation (`:8080` Public vs `127.0.0.1:8081` Admin/Reconciliation). Verified with 0 Lint Errors, 0 Typecheck Errors, and 176/176 Passing Unit Test Files (604/604 tests).
+**Current phase:** Phase 1 (`WS-2` & `WS-3`) Complete — Account & Ledger Financial Integrity (`INV-001`, `INV-003`), Payment OCC & Payment-First Initiation (`INV-002`), OTP Replay/Collision Hardening (`INV-006`), and Prisma ORM Standardization (`@prisma/client-{account,ledger,verification,payment}`). Verified with 0 Lint Errors, 0 Typecheck Errors, and 176/176 Passing Unit Test Files (614/614 tests).
 
 ## Task log
+
+### 2026-11-22 — Phase 1 (`WS-2` & `WS-3`): Financial State Integrity, Payment OCC, Payment-First Initiation, OTP Hardening & Prisma Standardization
+
+- **WS-2: Account & Ledger Correctness + Prisma Standardization**:
+  - **Prisma Schemas & Migrations (`account-service` & `ledger-service`)**:
+    - Added `apps/account-service/prisma/schema.prisma` (`@prisma/client-account`), `AccountPrismaService`, and `apps/account-service/migrations/0002_financial_constraints_and_versions.sql` (monotonic `version` on `customers` & `accounts`, `chk_fund_reservations_resolved_status`, `chk_account_operations_positive_amount`, partial `idx_fund_reservations_active_expires_at`, outbox relay & consumer inbox columns).
+    - Added `apps/ledger-service/prisma/schema.prisma` (`@prisma/client-ledger`), `LedgerPrismaService`, and `apps/ledger-service/src/ledger/infrastructure/persistence/migrations/0002_immutability_and_balance_trigger.sql` (`verify_journal_balanced()` across `INSERT OR UPDATE OR DELETE` requiring `entry_count >= 2 AND balance_sum = 0`, append-only `BEFORE UPDATE OR DELETE` immutability triggers on `journals` & `journal_entries`, `ON DELETE RESTRICT`, outbox relay & consumer inbox columns).
+    - Wired `LedgerModule` via NestJS DI in `apps/ledger-service/src/main.ts` (`NEW-10`).
+  - **Account Domain & Handler Invariants (`INV-001`)**:
+    - `ReserveFundsHandler`: Enforced canonical lock order (`accounts FOR UPDATE` -> `fund_reservations FOR UPDATE`), rejected `amount <= 0n` (`INVALID_AMOUNT`), and restricted `ALREADY_RESERVED` strictly to `status === 'ACTIVE'` with matching `(accountId, amountVnd)`, returning `ALREADY_CAPTURED`, `ALREADY_RELEASED`, or `CONFLICT` otherwise (`F-09` / `C3`).
+    - `CaptureReservationHandler` & `ReleaseReservationHandler`: Enforced canonical lock order (`accounts FOR UPDATE` -> `fund_reservations FOR UPDATE`), rejected `requestedAmount <= 0n` (`INVALID_AMOUNT`), and returned typed `CaptureResult.AMOUNT_MISMATCH` (`F-24` / `C4`).
+    - `UpdateCustomerAccountHandler`: Locked `accounts FOR UPDATE`, updated `posted_balance_vnd` via targeted `updatePostedBalance` (`WHERE id = $1 AND $2 >= reserved_vnd`) without overwriting `reserved_vnd` (`F-08` / `C2`), and recorded `CREDIT`/`DEBIT` `AccountOperation` entries.
+    - `LoginHandler`: Trimmed username and executed dummy `verifyPassword` on unknown usernames to prevent timing side-channels (`NEW-06`).
+  - **Ledger Double-Entry & Concurrency Safety (`INV-003`)**:
+    - `Journal.isBalanced()`: Required `entries.length >= 2 && sum === 0n`, rejecting 0-entry journals (`F-25` / `C5`).
+    - `PostgresJournalRepository.save` & `PostCaptureJournalHandler`: Used `ON CONFLICT (payment_id) DO NOTHING RETURNING id` on `journals` (eliminating `23503` FK race on `journal_entries`), removed `ON CONFLICT DO NOTHING` on `journal_entries`, and validated exact `(operation, payerAccountId, amountVnd)` on existing/concurrent journals, throwing `JournalConflictError` on mismatch (`F-25` / `C5`).
+- **WS-3: Payment OCC, Payment-First Initiation, Idempotency & Synchronous OTP Hardening + Prisma**:
+  - **Prisma Schemas & Migrations (`verification-service` & `payment-service`)**:
+    - Added `apps/verification-service/prisma/schema.prisma` (`@prisma/client-verification`), `VerificationPrismaService`, `0002_otp_replay_outbox_and_scrub.sql` (`otp_verifications.verify_idempotency_key`, nullable `encrypted_otp`, outbox relay & consumer inbox columns), and wired `VerificationModule` in `apps/verification-service/src/main.ts`.
+    - Added `apps/payment-service/prisma/schema.prisma` (`@prisma/client-payment`), `PaymentPrismaService`, and `0002_operations_occ_saga_watermarks_outbox.sql` (`uq_payments_succeeded_obligation` partial unique index for `INV-002`, `trg_payments_succeeded_immutable` trigger, `payment_sagas.active_command_id`, two-phase `payment_operations`, `payer_watermarks`, and dropped silent duplicate `UNIQUE` constraint on `payment_outbox_events`).
+  - **Verification OTP Replay, Collision & Scrubbing (`INV-006`)**:
+    - `CreateChallengeHandler`: Made idempotent on `payment_id` (returning existing `ACTIVE` unexpired challenge without sending duplicate email), used CSPRNG `000000..999999`, and added bounded 8-attempt collision retry reclaiming expired `ACTIVE` rows (`F-22` / `B5`).
+    - `VerifyChallengeHandler`: Verified `timingSafeEqual(candidateFingerprint, previousVerification.codeHash)` and `verifyIdempotencyKey` on `otp_verifications` hits (returning `ALREADY_CONSUMED` on mismatched code/key — closing `F-20` / `B3`), scrubbed `otp_delivery_payloads` on `SUCCESS`/`EXPIRED`/`LOCKED`, and appended `banking.verification.otp-verified.v1` / `otp-failed.v1` to `otp_outbox_events` (`F-19` / `B2`).
+  - **Payment OCC, Payment-First Initiation & OTP Verification (`F-06`, `F-07`, `F-18`, `F-20`, `F-21`)**:
+    - `Payment` & `PostgresPaymentRepository.update`: Tracked `persistedVersion` and enforced `WHERE id = $1 AND version = $9`, throwing `OptimisticConcurrencyError` on stale updates (`F-07` / `C1`).
+    - `InitiatePaymentHandler`: Persisted `Payment` (`PENDING_OTP`) and `PaymentSaga` BEFORE calling `verificationClient.createChallenge` (`F-18` / `B1`), validated `obligation.studentId === studentId` (`NEW-06`), used configurable `OTP_ISSUANCE_WINDOW_SECONDS`, and mapped gRPC failures on `getWallet` / `createChallenge` to `DEPENDENCY_UNAVAILABLE` (`F-21` / `B4`).
+    - `VerifyOtpHandler`: Rejected new `Idempotency-Key` requests on non-`PENDING_OTP` payments with `PAYMENT_ALREADY_FINALIZED` (`F-20` / `B3`), passed `verify_idempotency_key`, mapped gRPC errors to `DEPENDENCY_UNAVAILABLE` (`F-21` / `B4`), persisted `OTP_INVALID` / `OTP_EXPIRED` / `OTP_ATTEMPTS_EXCEEDED` in `payment_operations` (`F-06` / `B6`), and marked payment `FAILED('OTP_ATTEMPTS_EXCEEDED')` on `LOCKED`.
+- **Quality Gates**:
+  - `pnpm prisma:generate`: Generated all 7 workspace Prisma clients cleanly.
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 TypeScript errors across all workspace packages and apps.
+  - `pnpm test:unit`: 176 test files passed (614/614 tests).
 
 ### 2026-11-22 — Phase 0 (`WS-1`): Immediate Safety Brakes, Config Hardening, Migration Tracking, Health Probes & Gateway Isolation
 

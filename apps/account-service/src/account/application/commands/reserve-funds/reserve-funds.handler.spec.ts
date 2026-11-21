@@ -73,7 +73,7 @@ describe('ReserveFundsHandler', () => {
     expect(mockOutbox.append).toHaveBeenCalled();
   });
 
-  it('returns ALREADY_RESERVED when payment was already reserved (idempotent)', async () => {
+  it('returns ALREADY_RESERVED when payment was already ACTIVE with matching accountId and amountVnd', async () => {
     const existing = FundReservation.create({
       id: 'pay-1',
       accountId: 'acc-1',
@@ -108,6 +108,81 @@ describe('ReserveFundsHandler', () => {
     expect(result.reservationId).toBe('pay-1');
     expect(result.resultingAvailableVnd).toBe(3_000_000n);
     expect(reservations.save).not.toHaveBeenCalled();
+  });
+
+  it('returns ALREADY_RELEASED, ALREADY_CAPTURED, or CONFLICT instead of false ALREADY_RESERVED (F-09 / C3)', async () => {
+    const account = Account.create({
+      id: 'acc-1',
+      customerId: 'cust-1',
+      accountNumber: 'ACC-100',
+      postedBalanceVnd: 5_000_000n,
+    });
+
+    const released = FundReservation.create({
+      id: 'pay-1',
+      accountId: 'acc-1',
+      amountVnd: 2_000_000n,
+    });
+    released.release('Timeout');
+
+    const releasedHandler = new ReserveFundsHandler(
+      mockUow,
+      createMockAccounts(account),
+      createMockReservations(released),
+      mockOperations,
+      mockOutbox,
+    );
+    const relRes = await releasedHandler.execute({
+      accountId: 'acc-1',
+      paymentId: 'pay-1',
+      amountVnd: 2_000_000n,
+    });
+    expect(relRes.result).toBe(ReservationResult.ALREADY_RELEASED);
+
+    const captured = FundReservation.create({
+      id: 'pay-1',
+      accountId: 'acc-1',
+      amountVnd: 2_000_000n,
+    });
+    captured.capture();
+
+    const capturedHandler = new ReserveFundsHandler(
+      mockUow,
+      createMockAccounts(account),
+      createMockReservations(captured),
+      mockOperations,
+      mockOutbox,
+    );
+    const capRes = await capturedHandler.execute({
+      accountId: 'acc-1',
+      paymentId: 'pay-1',
+      amountVnd: 2_000_000n,
+    });
+    expect(capRes.result).toBe(ReservationResult.ALREADY_CAPTURED);
+
+    const conflictRes = await capturedHandler.execute({
+      accountId: 'acc-1',
+      paymentId: 'pay-1',
+      amountVnd: 9_000_000n,
+    });
+    expect(conflictRes.result).toBe(ReservationResult.CONFLICT);
+  });
+
+  it('returns INVALID_AMOUNT when amountVnd is zero', async () => {
+    const handler = new ReserveFundsHandler(
+      mockUow,
+      createMockAccounts(null),
+      createMockReservations(null),
+      mockOperations,
+      mockOutbox,
+    );
+
+    const result = await handler.execute({
+      accountId: 'acc-1',
+      paymentId: 'pay-1',
+      amountVnd: 0n,
+    });
+    expect(result.result).toBe(ReservationResult.INVALID_AMOUNT);
   });
 
   it('returns ACCOUNT_NOT_FOUND when account does not exist', async () => {

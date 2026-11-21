@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import { Logger } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
 import * as grpc from '@grpc/grpc-js';
 import type {
   ClaimOtpDeliveryRequest,
@@ -23,11 +24,8 @@ import {
   TransactionalOutboxRelay,
   type KafkaProducer,
 } from '@ibanking/runtime';
-import { ClaimOtpDeliveryHandler } from './verification/application/commands/claim-otp-delivery.handler';
-import { CreateChallengeHandler } from './verification/application/commands/create-challenge.handler';
-import { VerifyChallengeHandler } from './verification/application/commands/verify-challenge.handler';
-import { PostgresVerificationUnitOfWork } from './verification/infrastructure/persistence/postgres-verification.unit-of-work';
 import { VerificationGrpcController } from './verification/presentation/grpc/verification-grpc.controller';
+import { VerificationModule } from './verification/verification.module';
 
 export async function bootstrapVerificationService() {
   const logger = new Logger('VerificationService');
@@ -58,16 +56,13 @@ export async function bootstrapVerificationService() {
   await runSqlMigrations(pool, migrationDir);
   logger.log(`Applied SQL migrations from ${migrationDir}`);
 
-  const uow = new PostgresVerificationUnitOfWork(pool);
-  const createChallengeHandler = new CreateChallengeHandler(uow);
-  const verifyChallengeHandler = new VerifyChallengeHandler(uow);
-  const claimOtpDeliveryHandler = new ClaimOtpDeliveryHandler(uow);
-  const controller = new VerificationGrpcController(
-    createChallengeHandler,
-    verifyChallengeHandler,
-    claimOtpDeliveryHandler,
-    env.OTP_HMAC_KEY,
+  const app = await NestFactory.createApplicationContext(
+    VerificationModule.register({ pool, otpKey: env.OTP_HMAC_KEY, config: env }),
+    { logger: ['error', 'warn', 'log'] },
   );
+  await app.init();
+
+  const controller = app.get(VerificationGrpcController);
 
   const protoPath = resolveContractProtoPath('ibanking/verification/v1/verification_service.proto');
   const ServiceConstructor = loadGrpcClientConstructor({
@@ -140,6 +135,7 @@ export async function bootstrapVerificationService() {
     }
     await healthServer.stop();
     await stopGrpc();
+    await app.close();
     await pool.end();
   };
 
@@ -151,7 +147,7 @@ export async function bootstrapVerificationService() {
   process.on('SIGINT', () => void shutdown());
   process.on('SIGTERM', () => void shutdown());
 
-  return { server, boundPort, pool, stop };
+  return { app, server, boundPort, pool, stop };
 }
 
 if (require.main === module) {

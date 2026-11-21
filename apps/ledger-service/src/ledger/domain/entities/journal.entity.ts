@@ -1,3 +1,11 @@
+export class JournalConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'JournalConflictError';
+    Object.setPrototypeOf(this, JournalConflictError.prototype);
+  }
+}
+
 export interface JournalEntryProps {
   readonly accountId: string;
   readonly signedAmountVnd: bigint;
@@ -114,6 +122,9 @@ export class Journal {
   }
 
   isBalanced(): boolean {
+    if (this.props.entries.length < 2) {
+      return false;
+    }
     const sum = this.props.entries.reduce((acc, entry) => acc + entry.signedAmountVnd, 0n);
     return sum === 0n;
   }

@@ -6,12 +6,19 @@ export interface OtpVerificationRecord {
   paymentId: string;
   codeHash: Buffer;
   result: string;
+  verifyIdempotencyKey?: string | null;
   verifiedAt: Date;
 }
 
 export interface OtpChallengeRepositoryPort {
   findByPaymentId(paymentId: string): Promise<OtpChallenge | null>;
   save(challenge: OtpChallenge): Promise<void>;
-  recordVerification(paymentId: string, codeHash: Buffer, result: string): Promise<void>;
+  expireStaleActiveByFingerprint?(fingerprint: Buffer): Promise<void>;
+  recordVerification(
+    paymentId: string,
+    codeHash: Buffer,
+    result: string,
+    verifyIdempotencyKey?: string,
+  ): Promise<void>;
   getVerification(paymentId: string): Promise<OtpVerificationRecord | null>;
 }

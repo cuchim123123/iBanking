@@ -33,21 +33,61 @@ export class ReserveFundsHandler {
 
   async execute(command: ReserveFundsCommand, tx?: TransactionHandle): Promise<ReserveFundsResult> {
     const amount = parseNonNegativeInt64(command.amountVnd, 'amountVnd');
+    if (amount <= 0n) {
+      return {
+        result: ReservationResult.INVALID_AMOUNT,
+        reservationId: '',
+        resultingAvailableVnd: 0n,
+      };
+    }
+
+    const normalizedAccountId = command.accountId.toLowerCase();
 
     const work = async (client: TransactionHandle) => {
-      // 1. Idempotency Check: reservation already exists?
-      const existingReservation = await this.reservations.findById(command.paymentId, client);
+      // 1. Canonical Lock Order: Lock target account row FIRST (accounts -> fund_reservations)
+      const account = await this.accounts.findByIdForUpdate(normalizedAccountId, client);
+
+      // 2. Lock or check FundReservation row SECOND
+      const existingReservation = await this.reservations.findByIdForUpdate(
+        command.paymentId,
+        client,
+      );
       if (existingReservation) {
-        const account = await this.accounts.findById(existingReservation.accountId, client);
+        const availableVnd = account?.availableBalanceVnd ?? 0n;
+        if (
+          existingReservation.accountId !== normalizedAccountId ||
+          existingReservation.amountVnd !== amount
+        ) {
+          return {
+            result: ReservationResult.CONFLICT,
+            reservationId: existingReservation.id,
+            resultingAvailableVnd: availableVnd,
+          };
+        }
+
+        if (existingReservation.status === 'CAPTURED') {
+          return {
+            result: ReservationResult.ALREADY_CAPTURED,
+            reservationId: existingReservation.id,
+            resultingAvailableVnd: availableVnd,
+          };
+        }
+
+        if (existingReservation.status === 'RELEASED') {
+          return {
+            result: ReservationResult.ALREADY_RELEASED,
+            reservationId: existingReservation.id,
+            resultingAvailableVnd: availableVnd,
+          };
+        }
+
         return {
           result: ReservationResult.ALREADY_RESERVED,
           reservationId: existingReservation.id,
-          resultingAvailableVnd: account?.availableBalanceVnd ?? 0n,
+          resultingAvailableVnd: availableVnd,
         };
       }
 
-      // 2. Lock target account row for atomic balance evaluation
-      const account = await this.accounts.findByIdForUpdate(command.accountId, client);
       if (!account) {
         return {
           result: ReservationResult.ACCOUNT_NOT_FOUND,

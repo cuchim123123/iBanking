@@ -110,6 +110,34 @@ describe('CaptureReservationHandler', () => {
     expect(accounts.update).not.toHaveBeenCalled();
   });
 
+  it('returns AMOUNT_MISMATCH or INVALID_AMOUNT when capture amount differs or is zero (F-24 / C4)', async () => {
+    const reservation = FundReservation.create({
+      id: 'pay-1',
+      accountId: 'acc-1',
+      amountVnd: 2_000_000n,
+    });
+
+    const handler = new CaptureReservationHandler(
+      mockUow,
+      createMockAccounts(null),
+      createMockReservations(reservation),
+      mockOperations,
+      mockOutbox,
+    );
+
+    const mismatch = await handler.execute({
+      paymentId: 'pay-1',
+      amountVnd: 1_500_000n,
+    });
+    expect(mismatch.result).toBe(CaptureResult.AMOUNT_MISMATCH);
+
+    const zero = await handler.execute({
+      paymentId: 'pay-1',
+      amountVnd: 0n,
+    });
+    expect(zero.result).toBe(CaptureResult.INVALID_AMOUNT);
+  });
+
   it('returns RESERVATION_NOT_FOUND when reservation does not exist', async () => {
     const accounts = createMockAccounts(null);
     const reservations = createMockReservations(null);

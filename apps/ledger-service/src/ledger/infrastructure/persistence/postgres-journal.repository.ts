@@ -53,21 +53,27 @@ export class PostgresJournalRepository implements JournalRepositoryPort {
     });
   }
 
-  async save(journal: Journal): Promise<void> {
-    await this.client.query(
+  async save(journal: Journal): Promise<boolean> {
+    const inserted = await this.client.query<{ id: string }>(
       `INSERT INTO journals (id, payment_id, operation, posted_at)
        VALUES ($1, $2, $3, $4)
-       ON CONFLICT (payment_id) DO NOTHING`,
+       ON CONFLICT (payment_id) DO NOTHING
+       RETURNING id`,
       [journal.id, journal.paymentId, journal.operation, journal.postedAt],
     );
+
+    if (inserted.rows.length === 0) {
+      return false;
+    }
 
     for (const entry of journal.entries) {
       await this.client.query(
         `INSERT INTO journal_entries (journal_id, account_id, signed_amount_vnd, occurred_at)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (journal_id, account_id) DO NOTHING`,
-        [journal.id, entry.accountId, entry.signedAmountVnd, entry.occurredAt],
+         VALUES ($1, $2, $3, $4)`,
+        [journal.id, entry.accountId, entry.signedAmountVnd.toString(), entry.occurredAt],
       );
     }
+
+    return true;
   }
 }

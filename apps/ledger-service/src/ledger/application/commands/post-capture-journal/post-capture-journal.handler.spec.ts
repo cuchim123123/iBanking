@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Journal } from '../../../domain/entities/journal.entity';
+import { Journal, JournalConflictError } from '../../../domain/entities/journal.entity';
 import type { JournalRepositoryPort } from '../../ports/journal.repository.port';
 import type { LedgerAccountRepositoryPort } from '../../ports/ledger-account.repository.port';
 import type { LedgerUnitOfWorkPort } from '../../ports/ledger-unit-of-work.port';
@@ -18,6 +18,7 @@ describe('PostCaptureJournalHandler', () => {
       findByPaymentId: vi.fn().mockResolvedValue(null),
       save: vi.fn(async (j) => {
         savedJournal = j;
+        return true;
       }),
     };
 
@@ -27,7 +28,12 @@ describe('PostCaptureJournalHandler', () => {
 
     const mockUow: LedgerUnitOfWorkPort = {
       executeInTransaction: vi.fn(async (fn) =>
-        fn({ journals: mockJournals, accounts: mockAccounts }),
+        fn({
+          journals: mockJournals,
+          accounts: mockAccounts,
+          inbox: { recordIfNew: vi.fn() },
+          outbox: { append: vi.fn() },
+        }),
       ),
     };
 
@@ -46,7 +52,7 @@ describe('PostCaptureJournalHandler', () => {
     expect(journal.entries).toHaveLength(2);
   });
 
-  it('returns existing journal idempotently when already posted (INV-003)', async () => {
+  it('returns existing journal idempotently when already posted with matching parameters (INV-003)', async () => {
     const existing = Journal.createCapture({
       id: 'existing-journal-id',
       paymentId,
@@ -66,7 +72,12 @@ describe('PostCaptureJournalHandler', () => {
 
     const mockUow: LedgerUnitOfWorkPort = {
       executeInTransaction: vi.fn(async (fn) =>
-        fn({ journals: mockJournals, accounts: mockAccounts }),
+        fn({
+          journals: mockJournals,
+          accounts: mockAccounts,
+          inbox: { recordIfNew: vi.fn() },
+          outbox: { append: vi.fn() },
+        }),
       ),
     };
 
@@ -82,6 +93,87 @@ describe('PostCaptureJournalHandler', () => {
     expect(mockJournals.save).not.toHaveBeenCalled();
   });
 
+  it('throws JournalConflictError when existing journal has different amountVnd or payerAccountId (F-25 / C5)', async () => {
+    const existing = Journal.createCapture({
+      id: 'existing-journal-id',
+      paymentId,
+      payerAccountId,
+      clearingAccountId,
+      amountVnd,
+    });
+
+    const mockJournals: JournalRepositoryPort = {
+      findByPaymentId: vi.fn().mockResolvedValue(existing),
+      save: vi.fn(),
+    };
+
+    const mockAccounts: LedgerAccountRepositoryPort = {
+      findClearingAccountId: vi.fn(),
+    };
+
+    const mockUow: LedgerUnitOfWorkPort = {
+      executeInTransaction: vi.fn(async (fn) =>
+        fn({
+          journals: mockJournals,
+          accounts: mockAccounts,
+          inbox: { recordIfNew: vi.fn() },
+          outbox: { append: vi.fn() },
+        }),
+      ),
+    };
+
+    const handler = new PostCaptureJournalHandler(mockUow);
+    await expect(
+      handler.execute({
+        paymentId,
+        payerAccountId,
+        amountVnd: 999_999n,
+      }),
+    ).rejects.toThrow(JournalConflictError);
+  });
+
+  it('reloads winner journal safely when concurrent save returns false on ON CONFLICT (F-25 / C5)', async () => {
+    const winnerJournal = Journal.createCapture({
+      id: 'winner-journal-id',
+      paymentId,
+      payerAccountId,
+      clearingAccountId,
+      amountVnd,
+    });
+
+    const findSpy = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(winnerJournal);
+
+    const mockJournals: JournalRepositoryPort = {
+      findByPaymentId: findSpy,
+      save: vi.fn().mockResolvedValue(false),
+    };
+
+    const mockAccounts: LedgerAccountRepositoryPort = {
+      findClearingAccountId: vi.fn().mockResolvedValue(clearingAccountId),
+    };
+
+    const mockUow: LedgerUnitOfWorkPort = {
+      executeInTransaction: vi.fn(async (fn) =>
+        fn({
+          journals: mockJournals,
+          accounts: mockAccounts,
+          inbox: { recordIfNew: vi.fn() },
+          outbox: { append: vi.fn() },
+        }),
+      ),
+    };
+
+    const handler = new PostCaptureJournalHandler(mockUow);
+    const result = await handler.execute({
+      paymentId,
+      payerAccountId,
+      amountVnd,
+    });
+
+    expect(result.alreadyPosted).toBe(true);
+    expect(result.journalId).toBe('winner-journal-id');
+  });
+
   it('throws an error if TUITION_POSTING clearing account is not found', async () => {
     const mockJournals: JournalRepositoryPort = {
       findByPaymentId: vi.fn().mockResolvedValue(null),
@@ -94,7 +186,12 @@ describe('PostCaptureJournalHandler', () => {
 
     const mockUow: LedgerUnitOfWorkPort = {
       executeInTransaction: vi.fn(async (fn) =>
-        fn({ journals: mockJournals, accounts: mockAccounts }),
+        fn({
+          journals: mockJournals,
+          accounts: mockAccounts,
+          inbox: { recordIfNew: vi.fn() },
+          outbox: { append: vi.fn() },
+        }),
       ),
     };
 

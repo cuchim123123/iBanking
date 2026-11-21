@@ -33,7 +33,16 @@ export class ReleaseReservationHandler {
     tx?: TransactionHandle,
   ): Promise<ReleaseReservationResult> {
     const work = async (client: TransactionHandle) => {
-      // 1. Lock FundReservation
+      // 1. Canonical Lock Order: read reservation target account, lock Account FIRST, then lock FundReservation
+      const initialReservation = await this.reservations.findById(command.paymentId, client);
+      if (!initialReservation) {
+        return {
+          result: ReleaseResult.RESERVATION_NOT_FOUND,
+          releasedAtIso: '',
+        };
+      }
+
+      const account = await this.accounts.findByIdForUpdate(initialReservation.accountId, client);
       const reservation = await this.reservations.findByIdForUpdate(command.paymentId, client);
       if (!reservation) {
         return {
@@ -57,22 +66,20 @@ export class ReleaseReservationHandler {
         };
       }
 
-      // 3. Lock target Account
-      const account = await this.accounts.findByIdForUpdate(reservation.accountId, client);
       if (!account) {
         throw new Error(`Account ${reservation.accountId} not found for active reservation`);
       }
 
-      // 4. Release funds in Account Aggregate (decreasing reserved balance)
+      // 3. Release funds in Account Aggregate (decreasing reserved balance)
       account.release(reservation.amountVnd);
       await this.accounts.update(account, client);
 
-      // 5. Update Reservation Aggregate
+      // 4. Update Reservation Aggregate
       const now = new Date();
       reservation.release(command.reason, now);
       await this.reservations.update(reservation, client);
 
-      // 6. Record immutable AccountOperation audit
+      // 5. Record immutable AccountOperation audit
       const operation = AccountOperation.create({
         id: uuidv7(),
         accountId: account.id,
@@ -85,7 +92,7 @@ export class ReleaseReservationHandler {
       });
       await this.operations.record(operation, client);
 
-      // 7. Append Outbox Event
+      // 6. Append Outbox Event
       await this.outbox.append(
         {
           aggregateType: 'Account',

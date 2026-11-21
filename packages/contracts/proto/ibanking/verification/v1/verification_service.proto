@@ -24,6 +24,7 @@ message CreateChallengeResponse {
 message VerifyChallengeRequest {
   string payment_id = 1;
   string otp_code = 2;
+  string verify_idempotency_key = 3;
 }
 
 enum VerifyChallengeResult {

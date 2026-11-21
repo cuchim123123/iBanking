@@ -15,4 +15,5 @@ export interface OtpDeliveryPayloadPort {
   ): Promise<void>;
 
   claimDeliveryPayload(paymentId: string): Promise<StoredDeliveryPayload | null>;
+  scrubDeliveryPayload?(paymentId: string): Promise<void>;
 }

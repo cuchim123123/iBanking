@@ -174,13 +174,14 @@ export class AccountModule {
         },
         {
           provide: UpdateCustomerAccountHandler,
-          useFactory: (uow, customers, accounts, outbox) =>
-            new UpdateCustomerAccountHandler(uow, customers, accounts, outbox),
+          useFactory: (uow, customers, accounts, outbox, operations) =>
+            new UpdateCustomerAccountHandler(uow, customers, accounts, outbox, operations),
           inject: [
             ACCOUNT_UNIT_OF_WORK_PORT,
             CUSTOMER_REPOSITORY_PORT,
             ACCOUNT_REPOSITORY_PORT,
             ACCOUNT_OUTBOX_PORT,
+            ACCOUNT_OPERATION_REPOSITORY_PORT,
           ],
         },
         {

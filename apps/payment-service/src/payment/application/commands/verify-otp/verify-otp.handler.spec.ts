@@ -106,7 +106,41 @@ describe('VerifyOtpHandler', () => {
     expect(mockOrchestrator.executeStep).toHaveBeenCalled();
   });
 
-  it('rejects with OTP_INVALID on incorrect code', async () => {
+  it('rejects new Idempotency-Key on already PROCESSING/SUCCEEDED payment with PAYMENT_ALREADY_FINALIZED (F-20 / B3)', async () => {
+    vi.mocked(mockPaymentRepo.findById).mockResolvedValueOnce(createDummyPayment('PROCESSING'));
+
+    const handler = makeHandler();
+    const result = await handler.execute(
+      new VerifyOtpCommand({
+        payerId: 'payer-11111111-1111-1111-1111-111111111111',
+        key: 'brand-new-key',
+        paymentId: 'pay-11111111-1111-1111-1111-111111111111',
+        otp: '000000',
+      }),
+    );
+
+    expect('error' in result && result.error).toBe('PAYMENT_ALREADY_FINALIZED');
+  });
+
+  it('maps gRPC error on verifyChallenge to DEPENDENCY_UNAVAILABLE (F-21 / B4)', async () => {
+    vi.mocked(mockVerificationClient.verifyChallenge).mockRejectedValueOnce(
+      new Error('gRPC UNAVAILABLE'),
+    );
+
+    const handler = makeHandler();
+    const result = await handler.execute(
+      new VerifyOtpCommand({
+        payerId: 'payer-11111111-1111-1111-1111-111111111111',
+        key: 'verify-key-grpc-err',
+        paymentId: 'pay-11111111-1111-1111-1111-111111111111',
+        otp: '123456',
+      }),
+    );
+
+    expect('error' in result && result.error).toBe('DEPENDENCY_UNAVAILABLE');
+  });
+
+  it('rejects with OTP_INVALID on incorrect code and caches failed operation', async () => {
     vi.mocked(mockVerificationClient.verifyChallenge).mockResolvedValueOnce({
       result: VerifyChallengeResult.INVALID_CODE,
       remaining_attempts: 1,
@@ -123,6 +157,7 @@ describe('VerifyOtpHandler', () => {
     );
 
     expect('error' in result && result.error).toBe('OTP_INVALID');
+    expect(mockOpsRepo.saveOperation).toHaveBeenCalled();
   });
 
   it('marks payment EXPIRED when verification reports EXPIRED', async () => {
@@ -145,7 +180,7 @@ describe('VerifyOtpHandler', () => {
     expect(mockPaymentRepo.update).toHaveBeenCalled();
   });
 
-  it('returns OTP_ATTEMPTS_EXCEEDED when challenge is locked', async () => {
+  it('marks payment FAILED and returns OTP_ATTEMPTS_EXCEEDED when challenge is locked', async () => {
     vi.mocked(mockVerificationClient.verifyChallenge).mockResolvedValueOnce({
       result: VerifyChallengeResult.LOCKED,
       remaining_attempts: 0,
@@ -162,5 +197,6 @@ describe('VerifyOtpHandler', () => {
     );
 
     expect('error' in result && result.error).toBe('OTP_ATTEMPTS_EXCEEDED');
+    expect(mockPaymentRepo.update).toHaveBeenCalled();
   });
 });

@@ -35,9 +35,26 @@ export class CaptureReservationHandler {
     tx?: TransactionHandle,
   ): Promise<CaptureReservationResult> {
     const requestedAmount = parseNonNegativeInt64(command.amountVnd, 'amountVnd');
+    if (requestedAmount <= 0n) {
+      return {
+        result: CaptureResult.INVALID_AMOUNT,
+        capturedAmountVnd: 0n,
+        capturedAtIso: '',
+      };
+    }
 
     const work = async (client: TransactionHandle) => {
-      // 1. Lock FundReservation row
+      // 1. Canonical Lock Order: read reservation target account, lock Account FIRST, then lock FundReservation
+      const initialReservation = await this.reservations.findById(command.paymentId, client);
+      if (!initialReservation) {
+        return {
+          result: CaptureResult.RESERVATION_NOT_FOUND,
+          capturedAmountVnd: 0n,
+          capturedAtIso: '',
+        };
+      }
+
+      const account = await this.accounts.findByIdForUpdate(initialReservation.accountId, client);
       const reservation = await this.reservations.findByIdForUpdate(command.paymentId, client);
       if (!reservation) {
         return {
@@ -47,10 +64,12 @@ export class CaptureReservationHandler {
         };
       }
 
-      if (requestedAmount > 0n && requestedAmount !== reservation.amountVnd) {
-        throw new Error(
-          `Capture amount mismatch: requested ${requestedAmount} but reservation is ${reservation.amountVnd}`,
-        );
+      if (requestedAmount !== reservation.amountVnd) {
+        return {
+          result: CaptureResult.AMOUNT_MISMATCH,
+          capturedAmountVnd: 0n,
+          capturedAtIso: '',
+        };
       }
 
       // 2. Idempotency Checks
@@ -70,23 +89,21 @@ export class CaptureReservationHandler {
         };
       }
 
-      // 3. Lock target Account
-      const account = await this.accounts.findByIdForUpdate(reservation.accountId, client);
       if (!account) {
         throw new Error(`Account ${reservation.accountId} not found for active reservation`);
       }
 
-      // 4. Capture funds from Account Aggregate (mutating posted and reserved)
+      // 3. Capture funds from Account Aggregate (mutating posted and reserved)
       const captureAmount = reservation.amountVnd;
       account.capture(captureAmount);
       await this.accounts.update(account, client);
 
-      // 5. Update Reservation Aggregate
+      // 4. Update Reservation Aggregate
       const now = new Date();
       reservation.capture(now);
       await this.reservations.update(reservation, client);
 
-      // 6. Record immutable AccountOperation audit
+      // 5. Record immutable AccountOperation audit
       const operation = AccountOperation.create({
         id: uuidv7(),
         accountId: account.id,
@@ -99,7 +116,7 @@ export class CaptureReservationHandler {
       });
       await this.operations.record(operation, client);
 
-      // 7. Append Outbox Event
+      // 6. Append Outbox Event
       await this.outbox.append(
         {
           aggregateType: 'Account',

@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import { Logger } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
 import * as grpc from '@grpc/grpc-js';
 import type {
   GetJournalRequest,
@@ -17,10 +18,7 @@ import {
   startGrpcServer,
   startHealthServer,
 } from '@ibanking/runtime';
-import { PostCaptureJournalHandler } from './ledger/application/commands/post-capture-journal/post-capture-journal.handler';
-import { GetJournalHandler } from './ledger/application/queries/get-journal/get-journal.handler';
-import { PostgresJournalRepository } from './ledger/infrastructure/persistence/postgres-journal.repository';
-import { PostgresLedgerUnitOfWork } from './ledger/infrastructure/persistence/postgres-ledger.unit-of-work';
+import { LedgerModule } from './ledger/ledger.module';
 import { LedgerGrpcController } from './ledger/presentation/grpc/ledger-grpc.controller';
 import { LedgerCommandConsumer } from './ledger/presentation/messaging/ledger-command.consumer';
 import { LedgerKafkaRunner } from './ledger/infrastructure/messaging/ledger-kafka.runner';
@@ -54,11 +52,14 @@ export async function bootstrapLedgerService() {
   await runSqlMigrations(pool, migrationDir);
   logger.log(`Applied SQL migrations from ${migrationDir}`);
 
-  const uow = new PostgresLedgerUnitOfWork(pool);
-  const journalRepo = new PostgresJournalRepository(pool);
-  const postCaptureHandler = new PostCaptureJournalHandler(uow);
-  const getJournalHandler = new GetJournalHandler(journalRepo);
-  const controller = new LedgerGrpcController(postCaptureHandler, getJournalHandler);
+  const app = await NestFactory.createApplicationContext(
+    LedgerModule.register({ pool, config: env }),
+    { logger: ['error', 'warn', 'log'] },
+  );
+  await app.init();
+
+  const controller = app.get(LedgerGrpcController);
+  const commandConsumer = app.get(LedgerCommandConsumer);
 
   const protoPath = resolveContractProtoPath('ibanking/ledger/v1/ledger_service.proto');
   const ServiceConstructor = loadGrpcClientConstructor({
@@ -92,7 +93,6 @@ export async function bootstrapLedgerService() {
   });
   logger.log(`Health HTTP server listening on port ${healthServer.boundPort}`);
 
-  const commandConsumer = new LedgerCommandConsumer(uow, postCaptureHandler);
   const kafkaRunner = new LedgerKafkaRunner({
     pool,
     brokers: env.KAFKA_BROKERS,
@@ -109,6 +109,7 @@ export async function bootstrapLedgerService() {
     await kafkaRunner.stop();
     await healthServer.stop();
     await stopGrpc();
+    await app.close();
     await pool.end();
   };
 
@@ -120,7 +121,7 @@ export async function bootstrapLedgerService() {
   process.on('SIGINT', () => void shutdown());
   process.on('SIGTERM', () => void shutdown());
 
-  return { server, boundPort, pool, stop };
+  return { app, server, boundPort, pool, stop };
 }
 
 if (require.main === module) {

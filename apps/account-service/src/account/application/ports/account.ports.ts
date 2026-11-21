@@ -10,8 +10,15 @@ export interface AccountRepositoryPort {
   findById(id: string, tx?: TransactionHandle): Promise<Account | null>;
   findByCustomerId(customerId: string, tx?: TransactionHandle): Promise<Account | null>;
   findByIdForUpdate(id: string, tx: TransactionHandle): Promise<Account | null>;
+  findByCustomerIdForUpdate?(customerId: string, tx: TransactionHandle): Promise<Account | null>;
   save(account: Account, tx: TransactionHandle): Promise<void>;
   update(account: Account, tx: TransactionHandle): Promise<void>;
+  updatePostedBalance?(
+    id: string,
+    postedBalanceVnd: bigint,
+    updatedAt: Date,
+    tx: TransactionHandle,
+  ): Promise<boolean>;
 }
 
 export interface CustomerRepositoryPort {

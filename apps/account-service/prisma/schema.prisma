@@ -1,0 +1,106 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../../node_modules/@prisma/client-account"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Customer {
+  id           String   @id @db.Uuid
+  username     String   @unique
+  passwordHash String   @map("password_hash")
+  fullName     String   @map("full_name")
+  email        String
+  phone        String
+  version      Int      @default(1)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @default(now()) @map("updated_at") @db.Timestamptz
+  account      Account?
+
+  @@map("customers")
+}
+
+model Account {
+  id               String             @id @db.Uuid
+  customerId       String             @unique @map("customer_id") @db.Uuid
+  customer         Customer           @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  accountNumber    String             @unique @map("account_number")
+  role             String             @default("PAYER")
+  postedBalanceVnd BigInt             @map("posted_balance_vnd")
+  reservedVnd      BigInt             @default(0) @map("reserved_vnd")
+  currency         String             @default("VND")
+  version          Int                @default(1)
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime           @default(now()) @map("updated_at") @db.Timestamptz
+  reservations     FundReservation[]
+  operations       AccountOperation[]
+
+  @@map("accounts")
+}
+
+model FundReservation {
+  id         String    @id @db.Uuid
+  accountId  String    @map("account_id") @db.Uuid
+  account    Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  amountVnd  BigInt    @map("amount_vnd")
+  status     String
+  reason     String?
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  resolvedAt DateTime? @map("resolved_at") @db.Timestamptz
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz
+
+  @@index([accountId], map: "idx_fund_reservations_account_id")
+  @@index([status], map: "idx_fund_reservations_status")
+  @@map("fund_reservations")
+}
+
+model AccountOperation {
+  id                   String   @id @db.Uuid
+  accountId            String   @map("account_id") @db.Uuid
+  account              Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  paymentId            String   @map("payment_id") @db.Uuid
+  type                 String
+  amountVnd            BigInt   @map("amount_vnd")
+  resultingPostedVnd   BigInt   @map("resulting_posted_vnd")
+  resultingReservedVnd BigInt   @map("resulting_reserved_vnd")
+  recordedAt           DateTime @default(now()) @map("recorded_at") @db.Timestamptz
+
+  @@unique([accountId, paymentId, type])
+  @@index([accountId], map: "idx_account_operations_account_id")
+  @@index([paymentId], map: "idx_account_operations_payment_id")
+  @@map("account_operations")
+}
+
+model AccountOutboxEvent {
+  id            String    @id @db.Uuid
+  aggregateType String    @map("aggregate_type")
+  aggregateId   String    @map("aggregate_id") @db.Uuid
+  eventType     String    @map("event_type")
+  topic         String
+  partitionKey  String    @map("partition_key")
+  payload       Json
+  occurredAt    DateTime  @default(now()) @map("occurred_at") @db.Timestamptz
+  publishedAt   DateTime? @map("published_at") @db.Timestamptz
+  relayAttempts Int       @default(0) @map("relay_attempts")
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz
+  quarantinedAt DateTime? @map("quarantined_at") @db.Timestamptz
+  lastError     String?   @map("last_error")
+
+  @@index([occurredAt], map: "idx_account_outbox_events_occurred_at")
+  @@map("account_outbox_events")
+}
+
+model ConsumerInbox {
+  consumerName  String   @map("consumer_name")
+  eventId       String   @map("event_id") @db.Uuid
+  eventType     String   @map("event_type")
+  payloadHash   Bytes?   @map("payload_hash")
+  replyEnvelope Json?    @map("reply_envelope")
+  processedAt   DateTime @default(now()) @map("processed_at") @db.Timestamptz
+
+  @@id([consumerName, eventId])
+  @@map("consumer_inbox")
+}

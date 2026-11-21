@@ -275,6 +275,7 @@ export class PaymentModule {
               univClient,
               options.config.ACCEPTED_TERMS_VERSION,
               options.config.OTP_ISSUANCE_LIMIT,
+              options.config.OTP_ISSUANCE_WINDOW_SECONDS,
             ),
           inject: [
             PAYMENT_REPOSITORY_PORT,

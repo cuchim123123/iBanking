@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { VerifyChallengeResult } from '@ibanking/contracts';
 import { computeOtpFingerprint } from '../../domain/policies/otp-fingerprint.policy';
@@ -10,6 +11,8 @@ export interface VerifyChallengeCommand {
   paymentId: string;
   otpCode: string;
   otpKey: string;
+  verifyIdempotencyKey?: string;
+  maxAttempts?: number;
 }
 
 export interface VerifyChallengeOutput {
@@ -25,18 +28,37 @@ export class VerifyChallengeHandler {
   ) {}
 
   async execute(command: VerifyChallengeCommand): Promise<VerifyChallengeOutput> {
-    return this.uow.execute(async ({ otpRepo }) => {
-      // 1. Idempotency Check: if already verified, return idempotent result
-      const previousVerification = await otpRepo.getVerification(command.paymentId);
+    const normalizedPaymentId = command.paymentId.toLowerCase();
+    const maxAttempts = command.maxAttempts ?? 3;
+    const candidateFingerprint = computeOtpFingerprint(command.otpKey, command.otpCode);
+
+    return this.uow.execute(async ({ otpRepo, outbox, payloads }) => {
+      // 1. Idempotency Check: if already verified, return SUCCESS ONLY when codeHash (& key if stored) match (F-20 / B3)
+      const previousVerification = await otpRepo.getVerification(normalizedPaymentId);
       if (previousVerification) {
+        const hashMatches =
+          candidateFingerprint.length === previousVerification.codeHash.length &&
+          timingSafeEqual(candidateFingerprint, previousVerification.codeHash);
+        const keyMatches =
+          !previousVerification.verifyIdempotencyKey ||
+          !command.verifyIdempotencyKey ||
+          previousVerification.verifyIdempotencyKey === command.verifyIdempotencyKey;
+
+        if (hashMatches && keyMatches) {
+          return {
+            result: Number(previousVerification.result) as VerifyChallengeResult,
+            remainingAttempts: 0,
+          };
+        }
+
         return {
-          result: Number(previousVerification.result) as VerifyChallengeResult,
+          result: VerifyChallengeResult.ALREADY_CONSUMED,
           remainingAttempts: 0,
         };
       }
 
       // 2. Load active challenge by paymentId
-      const challenge = await otpRepo.findByPaymentId(command.paymentId);
+      const challenge = await otpRepo.findByPaymentId(normalizedPaymentId);
       if (!challenge) {
         return {
           result: VerifyChallengeResult.NOT_FOUND,
@@ -44,9 +66,8 @@ export class VerifyChallengeHandler {
         };
       }
 
-      // 3. Compute fingerprint and verify domain rules
-      const candidateFingerprint = computeOtpFingerprint(command.otpKey, command.otpCode);
-      const decision = challenge.verify(candidateFingerprint);
+      // 3. Verify domain rules
+      const decision = challenge.verify(candidateFingerprint, new Date(), maxAttempts);
 
       let mappedResult: VerifyChallengeResult;
       switch (decision) {
@@ -72,16 +93,33 @@ export class VerifyChallengeHandler {
       // 4. Persist updated challenge state
       await otpRepo.save(challenge);
 
-      // 5. If terminal success, record verification
+      // 5. If terminal success, record verification, scrub ciphertext, and emit outbox event (F-19 / B2)
       if (mappedResult === VerifyChallengeResult.SUCCESS) {
         await otpRepo.recordVerification(
-          command.paymentId,
+          normalizedPaymentId,
           candidateFingerprint,
           String(mappedResult),
+          command.verifyIdempotencyKey,
         );
+        await payloads.scrubDeliveryPayload?.(normalizedPaymentId);
+        await outbox.publishOtpVerified?.({
+          paymentId: normalizedPaymentId,
+          payerId: challenge.payerId,
+          verifyIdempotencyKey: command.verifyIdempotencyKey,
+        });
+      } else if (
+        mappedResult === VerifyChallengeResult.EXPIRED ||
+        mappedResult === VerifyChallengeResult.LOCKED
+      ) {
+        await payloads.scrubDeliveryPayload?.(normalizedPaymentId);
+        await outbox.publishOtpFailed?.({
+          paymentId: normalizedPaymentId,
+          payerId: challenge.payerId,
+          reason: mappedResult === VerifyChallengeResult.EXPIRED ? 'EXPIRED' : 'LOCKED',
+        });
       }
 
-      const remainingAttempts = Math.max(0, 3 - challenge.failedAttempts);
+      const remainingAttempts = Math.max(0, maxAttempts - challenge.failedAttempts);
 
       return {
         result: mappedResult,

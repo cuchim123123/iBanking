@@ -48,6 +48,7 @@ export class InitiatePaymentHandler {
     private readonly universityClient: UniversityClientPort,
     private readonly expectedTermsVersion: string,
     private readonly otpIssuanceLimit: number = 3,
+    private readonly otpIssuanceWindowSeconds: number = 300,
   ) {}
 
   async execute({ data: input }: InitiatePaymentCommand): Promise<Pending | Failure> {
@@ -89,6 +90,9 @@ export class InitiatePaymentHandler {
     }
 
     const { obligation } = obligationRes;
+    if (obligation.studentId && normalizeStudentId(obligation.studentId) !== studentId) {
+      return { error: 'INVOICE_NOT_FOUND' };
+    }
     if (obligation.status !== 'OPEN') {
       return { error: 'INVOICE_ALREADY_PAID' };
     }
@@ -97,7 +101,7 @@ export class InitiatePaymentHandler {
     try {
       wallet = await this.accountClient.getWallet(input.payerId);
     } catch {
-      return { error: 'WALLET_NOT_FOUND' };
+      return { error: 'DEPENDENCY_UNAVAILABLE' };
     }
 
     if (!wallet || !wallet.account_id) {
@@ -110,46 +114,27 @@ export class InitiatePaymentHandler {
 
     const recentIssuanceCount = await this.paymentRepository.countRecentIssuances(
       input.payerId,
-      300,
+      this.otpIssuanceWindowSeconds,
     );
     if (recentIssuanceCount >= this.otpIssuanceLimit) {
       return { error: 'RATE_LIMITED' };
     }
 
     const paymentId = uuidv7();
-
-    let challenge;
-    try {
-      challenge = await this.verificationClient.createChallenge({
-        payment_id: paymentId,
-        payer_id: input.payerId,
-        recipient_email: wallet.customer_email,
-        amount_vnd: obligation.amountVnd.toString(),
-      });
-    } catch {
-      return { error: 'RATE_LIMITED' };
-    }
-
-    const pending: Pending = {
-      paymentId,
-      status: 'PENDING_OTP',
-      amountVnd: obligation.amountVnd.toString(),
+    const payment = Payment.create({
+      id: paymentId,
+      payerId: input.payerId,
+      accountId: wallet.account_id,
+      obligationId: invoiceId,
+      obligationVersion: obligation.version,
+      studentId: studentId,
+      amountVnd: BigInt(obligation.amountVnd),
+      termsVersion: termsVersion,
       recipientEmail: wallet.customer_email,
-      expiresAt: challenge.expires_at_iso,
-    };
+    });
 
+    // TX 1 (Payment-First Initiation - F-18 / B1): Persist Payment & PaymentSaga before issuing OTP challenge
     await this.uow.transaction(async (client) => {
-      const payment = Payment.create({
-        id: paymentId,
-        payerId: input.payerId,
-        accountId: wallet.account_id,
-        obligationId: invoiceId,
-        obligationVersion: obligation.version,
-        studentId: studentId,
-        amountVnd: BigInt(obligation.amountVnd),
-        termsVersion: termsVersion,
-        recipientEmail: wallet.customer_email,
-      });
       await this.paymentRepository.save(payment, client);
 
       const saga = PaymentSaga.create({
@@ -164,7 +149,30 @@ export class InitiatePaymentHandler {
       });
       saga.scheduleRetry(365 * 86400 * 1000);
       await this.sagaRepository.save(saga, client);
+    });
 
+    let challenge;
+    try {
+      challenge = await this.verificationClient.createChallenge({
+        payment_id: paymentId,
+        payer_id: input.payerId,
+        recipient_email: wallet.customer_email,
+        amount_vnd: obligation.amountVnd.toString(),
+      });
+    } catch {
+      return { error: 'DEPENDENCY_UNAVAILABLE' };
+    }
+
+    const pending: Pending = {
+      paymentId,
+      status: 'PENDING_OTP',
+      amountVnd: obligation.amountVnd.toString(),
+      recipientEmail: wallet.customer_email,
+      expiresAt: challenge.expires_at_iso,
+    };
+
+    // TX 2: Finalize idempotency operation record and emit initiated.v1 event
+    await this.uow.transaction(async (client) => {
       await this.operationsRepository.saveOperation(
         input.payerId,
         'INITIATE',

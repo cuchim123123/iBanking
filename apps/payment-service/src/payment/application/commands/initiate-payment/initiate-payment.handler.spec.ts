@@ -105,7 +105,20 @@ describe('InitiatePaymentHandler', () => {
       3,
     );
 
-  it('successfully initiates payment, creating payment, saga, challenge, and outbox event', async () => {
+  it('successfully initiates payment, persisting payment BEFORE calling createChallenge (F-18 / B1)', async () => {
+    const callOrder: string[] = [];
+    vi.mocked(mockPaymentRepo.save).mockImplementationOnce(async () => {
+      callOrder.push('payment.save');
+    });
+    vi.mocked(mockVerificationClient.createChallenge).mockImplementationOnce(async () => {
+      callOrder.push('verification.createChallenge');
+      return {
+        challenge_id: 'chal-123',
+        expires_at_iso: new Date(Date.now() + 300000).toISOString(),
+        ttl_seconds: 300,
+      };
+    });
+
     const handler = makeHandler();
     const result = await handler.execute(
       new InitiatePaymentCommand({
@@ -119,11 +132,42 @@ describe('InitiatePaymentHandler', () => {
 
     expect('status' in result && result.status).toBe('PENDING_OTP');
     expect('amountVnd' in result && result.amountVnd).toBe('2000000');
+    expect(callOrder).toEqual(['payment.save', 'verification.createChallenge']);
     expect(mockPaymentRepo.save).toHaveBeenCalled();
     expect(mockSagaRepo.save).toHaveBeenCalled();
     expect(mockVerificationClient.createChallenge).toHaveBeenCalled();
     expect(mockOpsRepo.saveOperation).toHaveBeenCalled();
     expect(mockOutbox.append).toHaveBeenCalled();
+  });
+
+  it('maps gRPC failures on getWallet or createChallenge to DEPENDENCY_UNAVAILABLE (F-21 / B4)', async () => {
+    vi.mocked(mockAccountClient.getWallet).mockRejectedValueOnce(new Error('gRPC UNAVAILABLE'));
+    const handler = makeHandler();
+
+    const walletErr = await handler.execute(
+      new InitiatePaymentCommand({
+        payerId: 'payer-11111111-1111-1111-1111-111111111111',
+        key: 'idemp-key-grpc-1',
+        invoiceId: 'ob-11111111-1111-1111-1111-111111111111',
+        studentId: 'SV001',
+        termsVersion: '2026.1',
+      }),
+    );
+    expect('error' in walletErr && walletErr.error).toBe('DEPENDENCY_UNAVAILABLE');
+
+    vi.mocked(mockVerificationClient.createChallenge).mockRejectedValueOnce(
+      new Error('gRPC DEADLINE_EXCEEDED'),
+    );
+    const verifyErr = await handler.execute(
+      new InitiatePaymentCommand({
+        payerId: 'payer-11111111-1111-1111-1111-111111111111',
+        key: 'idemp-key-grpc-2',
+        invoiceId: 'ob-11111111-1111-1111-1111-111111111111',
+        studentId: 'SV001',
+        termsVersion: '2026.1',
+      }),
+    );
+    expect('error' in verifyErr && verifyErr.error).toBe('DEPENDENCY_UNAVAILABLE');
   });
 
   it('rejects initiation if terms version does not match', async () => {

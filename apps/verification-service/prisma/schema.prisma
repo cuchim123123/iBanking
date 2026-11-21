@@ -1,0 +1,71 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../../node_modules/@prisma/client-verification"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model OtpChallenge {
+  id             String   @id @db.Uuid
+  paymentId      String   @unique @map("payment_id") @db.Uuid
+  payerId        String   @map("payer_id") @db.Uuid
+  fingerprint    Bytes
+  status         String
+  failedAttempts Int      @default(0) @map("failed_attempts")
+  createdAt      DateTime @map("created_at") @db.Timestamptz
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz
+
+  @@map("otp_challenges")
+}
+
+model OtpVerification {
+  paymentId            String   @id @map("payment_id") @db.Uuid
+  codeHash             Bytes    @map("code_hash")
+  result               String
+  verifyIdempotencyKey String?  @map("verify_idempotency_key")
+  verifiedAt           DateTime @default(now()) @map("verified_at") @db.Timestamptz
+
+  @@map("otp_verifications")
+}
+
+model OtpOutboxEvent {
+  id            String    @id @db.Uuid
+  eventType     String    @map("event_type")
+  topic         String
+  partitionKey  String    @map("partition_key")
+  payload       Json
+  occurredAt    DateTime  @default(now()) @map("occurred_at") @db.Timestamptz
+  publishedAt   DateTime? @map("published_at") @db.Timestamptz
+  relayAttempts Int       @default(0) @map("relay_attempts")
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz
+  quarantinedAt DateTime? @map("quarantined_at") @db.Timestamptz
+  lastError     String?   @map("last_error")
+
+  @@map("otp_outbox_events")
+}
+
+model OtpDeliveryPayload {
+  paymentId      String    @id @map("payment_id") @db.Uuid
+  recipientEmail String    @map("recipient_email")
+  encryptedOtp   Bytes?    @map("encrypted_otp")
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz
+  claimedAt      DateTime? @map("claimed_at") @db.Timestamptz
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("otp_delivery_payloads")
+}
+
+model ConsumerInbox {
+  consumerName  String   @map("consumer_name")
+  eventId       String   @map("event_id") @db.Uuid
+  eventType     String   @map("event_type")
+  payloadHash   Bytes?   @map("payload_hash")
+  replyEnvelope Json?    @map("reply_envelope")
+  processedAt   DateTime @default(now()) @map("processed_at") @db.Timestamptz
+
+  @@id([consumerName, eventId])
+  @@map("consumer_inbox")
+}

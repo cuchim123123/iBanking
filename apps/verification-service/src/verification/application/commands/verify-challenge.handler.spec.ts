@@ -89,11 +89,12 @@ describe('VerifyChallengeHandler', () => {
     });
   });
 
-  it('returns idempotent verification record if already verified', async () => {
+  it('returns idempotent SUCCESS only when codeHash matches, and ALREADY_CONSUMED when a different code is sent (F-20 / B3)', async () => {
     const previous: OtpVerificationRecord = {
       paymentId: 'pay-1',
-      codeHash: Buffer.from('abc'),
+      codeHash: fingerprint,
       result: String(VerifyChallengeResult.SUCCESS),
+      verifyIdempotencyKey: 'verify-key-1',
       verifiedAt: new Date(),
     };
 
@@ -117,12 +118,27 @@ describe('VerifyChallengeHandler', () => {
     };
 
     const handler = new VerifyChallengeHandler(mockUow);
-    const result = await handler.execute({
+    const sameRetry = await handler.execute({
       paymentId: 'pay-1',
       otpCode: correctCode,
       otpKey,
+      verifyIdempotencyKey: 'verify-key-1',
     });
+    expect(sameRetry.result).toBe(VerifyChallengeResult.SUCCESS);
 
-    expect(result.result).toBe(VerifyChallengeResult.SUCCESS);
+    const wrongCodeReplay = await handler.execute({
+      paymentId: 'pay-1',
+      otpCode: '000000',
+      otpKey,
+    });
+    expect(wrongCodeReplay.result).toBe(VerifyChallengeResult.ALREADY_CONSUMED);
+
+    const differentKeyReplay = await handler.execute({
+      paymentId: 'pay-1',
+      otpCode: correctCode,
+      otpKey,
+      verifyIdempotencyKey: 'different-key-2',
+    });
+    expect(differentKeyReplay.result).toBe(VerifyChallengeResult.ALREADY_CONSUMED);
   });
 });

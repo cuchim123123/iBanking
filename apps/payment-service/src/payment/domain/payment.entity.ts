@@ -9,6 +9,14 @@ export class DomainInvariantViolation extends Error {
   }
 }
 
+export class OptimisticConcurrencyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'OptimisticConcurrencyError';
+    Object.setPrototypeOf(this, OptimisticConcurrencyError.prototype);
+  }
+}
+
 export interface UniversityEvidence {
   paymentId: string;
   bankId: string;
@@ -21,12 +29,15 @@ export interface UniversityEvidence {
 
 export interface PayableTuition {
   obligationId: string;
+  studentId?: string;
   amountVnd: bigint | string;
   version: string;
   status: 'OPEN' | 'PAID';
 }
 
 export class Payment {
+  private _persistedVersion: number;
+
   private constructor(
     private readonly _id: string,
     private readonly _payerId: string,
@@ -48,6 +59,7 @@ export class Payment {
     if (this._amountVnd <= 0n) {
       throw new DomainInvariantViolation('Payment amount must be strictly positive');
     }
+    this._persistedVersion = _version;
   }
 
   static create(input: {
@@ -167,6 +179,14 @@ export class Payment {
     return this._version;
   }
 
+  get persistedVersion(): number {
+    return this._persistedVersion;
+  }
+
+  commitVersion(): void {
+    this._persistedVersion = this._version;
+  }
+
   get acceptUntil(): Date | null {
     return this._acceptUntil;
   }
@@ -222,8 +242,8 @@ export class Payment {
   }
 
   markFailed(failureCode: string): void {
-    if (this._status === 'SUCCEEDED') {
-      throw new DomainInvariantViolation('Cannot fail an already SUCCEEDED payment');
+    if (this._status === 'SUCCEEDED' || this._status === 'EXPIRED') {
+      throw new DomainInvariantViolation(`Cannot fail an already ${this._status} payment`);
     }
     this._status = 'FAILED';
     this._failureCode = failureCode;

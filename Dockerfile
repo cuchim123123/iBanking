@@ -33,12 +33,16 @@ COPY apps/student-management/prisma apps/student-management/prisma
 COPY apps/student-management/tsconfig.json apps/student-management/tsconfig.build.json apps/student-management/
 COPY apps/student-management/src apps/student-management/src
 
+COPY apps/account-service/prisma apps/account-service/prisma
 COPY apps/account-service/tsconfig.json apps/account-service/tsconfig.build.json apps/account-service/
 COPY apps/account-service/src apps/account-service/src
+COPY apps/verification-service/prisma apps/verification-service/prisma
 COPY apps/verification-service/tsconfig.json apps/verification-service/tsconfig.build.json apps/verification-service/
 COPY apps/verification-service/src apps/verification-service/src
+COPY apps/ledger-service/prisma apps/ledger-service/prisma
 COPY apps/ledger-service/tsconfig.json apps/ledger-service/tsconfig.build.json apps/ledger-service/
 COPY apps/ledger-service/src apps/ledger-service/src
+COPY apps/payment-service/prisma apps/payment-service/prisma
 COPY apps/payment-service/tsconfig.json apps/payment-service/tsconfig.build.json apps/payment-service/
 COPY apps/payment-service/src apps/payment-service/src
 COPY apps/notification-service/tsconfig.json apps/notification-service/tsconfig.build.json apps/notification-service/
@@ -64,6 +68,10 @@ COPY --from=production-dependencies /workspace/node_modules ./node_modules
 COPY --from=services-build /workspace/node_modules/@prisma/client-banking ./node_modules/@prisma/client-banking
 COPY --from=services-build /workspace/node_modules/@prisma/client-tuition ./node_modules/@prisma/client-tuition
 COPY --from=services-build /workspace/node_modules/@prisma/client-student ./node_modules/@prisma/client-student
+COPY --from=services-build /workspace/node_modules/@prisma/client-account ./node_modules/@prisma/client-account
+COPY --from=services-build /workspace/node_modules/@prisma/client-ledger ./node_modules/@prisma/client-ledger
+COPY --from=services-build /workspace/node_modules/@prisma/client-verification ./node_modules/@prisma/client-verification
+COPY --from=services-build /workspace/node_modules/@prisma/client-payment ./node_modules/@prisma/client-payment
 COPY --from=services-build /workspace/dist/packages ./dist/packages
 COPY packages/contracts/proto /workspace/packages/contracts/proto
 RUN rm -rf ./node_modules/@ibanking && mkdir -p ./node_modules/@ibanking && \

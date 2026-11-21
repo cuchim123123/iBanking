@@ -41,10 +41,10 @@ describe('LoginHandler', () => {
     verifyPassword: vi.fn(async (p, h) => p === 'correct-password' && h === 'scrypt$dummyhash'),
   };
 
-  it('authenticates valid credentials and returns access token', async () => {
+  it('authenticates valid credentials and trims username', async () => {
     const handler = new LoginHandler(mockCustomers, mockAuth, mockHasher);
     const result = await handler.execute({
-      username: 'john.doe',
+      username: '  john.doe  ',
       password: 'correct-password',
     });
 
@@ -64,13 +64,18 @@ describe('LoginHandler', () => {
     expect(result).toBeNull();
   });
 
-  it('returns null on unknown username', async () => {
-    const handler = new LoginHandler(mockCustomers, mockAuth, mockHasher);
+  it('executes dummy verifyPassword on unknown username to prevent timing oracle (NEW-06)', async () => {
+    const verifySpy = vi.fn(async () => false);
+    const handler = new LoginHandler(mockCustomers, mockAuth, {
+      ...mockHasher,
+      verifyPassword: verifySpy,
+    });
     const result = await handler.execute({
       username: 'unknown.user',
       password: 'correct-password',
     });
 
     expect(result).toBeNull();
+    expect(verifySpy).toHaveBeenCalledWith('correct-password', undefined);
   });
 });

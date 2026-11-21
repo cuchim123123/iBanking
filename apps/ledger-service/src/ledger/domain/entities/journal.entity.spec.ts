@@ -100,7 +100,7 @@ describe('Journal Aggregate & JournalEntry (INV-003)', () => {
     expect(journal.postedAt).toEqual(now);
   });
 
-  it('rejects reconstitution if entries are unbalanced', () => {
+  it('rejects reconstitution if entries are unbalanced or empty (F-25 / C5)', () => {
     const now = new Date('2026-11-18T00:00:00Z');
     expect(() =>
       Journal.reconstitute({
@@ -120,6 +120,16 @@ describe('Journal Aggregate & JournalEntry (INV-003)', () => {
             occurredAt: now,
           }),
         ],
+      }),
+    ).toThrow('INV-003 Violation: Reconstituted journal is not balanced');
+
+    expect(() =>
+      Journal.reconstitute({
+        id: journalId,
+        paymentId,
+        operation: 'CAPTURE',
+        postedAt: now,
+        entries: [],
       }),
     ).toThrow('INV-003 Violation: Reconstituted journal is not balanced');
   });

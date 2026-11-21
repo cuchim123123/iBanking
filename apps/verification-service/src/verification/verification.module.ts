@@ -1,5 +1,6 @@
 import { Module, type DynamicModule } from '@nestjs/common';
 import { Pool } from 'pg';
+import { SERVICE_CONFIG, type VerificationConfig } from '@ibanking/runtime/config';
 import { VERIFICATION_UNIT_OF_WORK_PORT } from './application/ports/verification-unit-of-work.port';
 import { ClaimOtpDeliveryHandler } from './application/commands/claim-otp-delivery.handler';
 import { CreateChallengeHandler } from './application/commands/create-challenge.handler';
@@ -10,6 +11,7 @@ import { VerificationGrpcController } from './presentation/grpc/verification-grp
 export interface VerificationModuleOptions {
   pool: Pool;
   otpKey: string;
+  config?: VerificationConfig;
 }
 
 @Module({})
@@ -22,6 +24,14 @@ export class VerificationModule {
           provide: Pool,
           useValue: options.pool,
         },
+        ...(options.config
+          ? [
+              {
+                provide: SERVICE_CONFIG,
+                useValue: options.config,
+              },
+            ]
+          : []),
         {
           provide: 'OTP_KEY',
           useValue: options.otpKey,
@@ -45,6 +55,7 @@ export class VerificationModule {
               verifyHandler,
               claimHandler,
               options.otpKey,
+              options.config?.OTP_ATTEMPT_LIMIT ?? 3,
             );
           },
           inject: [CreateChallengeHandler, VerifyChallengeHandler, ClaimOtpDeliveryHandler],

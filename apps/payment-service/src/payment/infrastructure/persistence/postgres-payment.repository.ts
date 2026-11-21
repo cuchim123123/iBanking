@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
-import { Payment, type PaymentStatus } from '../../domain';
+import { OptimisticConcurrencyError, Payment, type PaymentStatus } from '../../domain';
 import type { PaymentRepositoryPort } from '../../application/ports/payment.ports';
 
 interface PaymentRow {
@@ -99,16 +99,18 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
         payment.outcomeEvidence ? JSON.stringify(payment.outcomeEvidence) : null,
       ],
     );
+    payment.commitVersion();
   }
 
   async update(payment: Payment, client: PoolClient): Promise<void> {
-    await client.query(
+    const res = await client.query(
       `UPDATE payments
        SET status = $2, failure_code = $3, version = $4,
            accept_until = $5, request_envelope = $6,
            request_fingerprint = $7, outcome_evidence = $8,
            completed_at = CASE WHEN $2 IN ('SUCCEEDED', 'FAILED', 'EXPIRED') THEN clock_timestamp() ELSE completed_at END
-       WHERE id = $1`,
+       WHERE id = $1
+         AND version = $9`,
       [
         payment.id,
         payment.status,
@@ -118,8 +120,17 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
         payment.requestEnvelope ? JSON.stringify(payment.requestEnvelope) : null,
         payment.requestFingerprint,
         payment.outcomeEvidence ? JSON.stringify(payment.outcomeEvidence) : null,
+        payment.persistedVersion,
       ],
     );
+
+    if ((res.rowCount ?? 0) === 0) {
+      throw new OptimisticConcurrencyError(
+        `Stale payment update rejected for payment ${payment.id}: expected version ${payment.persistedVersion}`,
+      );
+    }
+
+    payment.commitVersion();
   }
 
   async countRecentIssuances(

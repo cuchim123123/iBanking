@@ -13,6 +13,10 @@ export enum ReservationResult {
   INSUFFICIENT_FUNDS = 2,
   ACCOUNT_NOT_FOUND = 3,
   ALREADY_RESERVED = 4,
+  ALREADY_CAPTURED = 5,
+  ALREADY_RELEASED = 6,
+  CONFLICT = 7,
+  INVALID_AMOUNT = 8,
 }
 
 export interface GetWalletRequest {
@@ -47,6 +51,8 @@ export enum CaptureResult {
   ALREADY_CAPTURED = 2,
   RESERVATION_NOT_FOUND = 3,
   RESERVATION_RELEASED = 4,
+  AMOUNT_MISMATCH = 5,
+  INVALID_AMOUNT = 6,
 }
 
 export interface CaptureReservationRequest {
@@ -120,6 +126,7 @@ export interface CreateChallengeResponse {
 export interface VerifyChallengeRequest {
   payment_id: string;
   otp_code: string;
+  verify_idempotency_key?: string;
 }
 
 export interface VerifyChallengeResponse {
