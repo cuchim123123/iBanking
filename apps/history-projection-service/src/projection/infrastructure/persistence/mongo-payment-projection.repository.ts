@@ -208,6 +208,50 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
           };
         }
 
+        try {
+          await processedCol.insertOne(
+            {
+              _id: event.eventId,
+              eventType: event.eventType,
+              processedAt: new Date(),
+            },
+            { session },
+          );
+        } catch (err) {
+          if ((err as { code?: number })?.code === 11000) {
+            const wm = await watermarkCol.findOne({ _id: event.payerId }, { session });
+            return {
+              applied: false,
+              maxContiguousSeq: wm ? bsonLongToBigInt(wm.maxContiguousSeq) : 0n,
+            };
+          }
+          throw err;
+        }
+
+        await this.projectBankingEvent(db, session, event as BankingEvent, timelineStep);
+        const incomingSeq = BigInt(event.payerSeq);
+        if (event.eventType.startsWith('banking.payment.') && incomingSeq > 0n) {
+          const maxContiguousSeq = await this.advanceContiguousWatermark(
+            db,
+            session,
+            event.payerId,
+            incomingSeq,
+          );
+          return { applied: true, maxContiguousSeq };
+        }
+        const wm = await watermarkCol.findOne({ _id: event.payerId }, { session });
+        return {
+          applied: true,
+          maxContiguousSeq: wm ? bsonLongToBigInt(wm.maxContiguousSeq) : 0n,
+        };
+      }
+
+      const alreadyProcessed = await processedCol.findOne({ _id: event.eventId }, { session });
+      if (alreadyProcessed) {
+        return { applied: false, maxContiguousSeq: null };
+      }
+
+      try {
         await processedCol.insertOne(
           {
             _id: event.eventId,
@@ -216,30 +260,12 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
           },
           { session },
         );
-
-        await this.projectBankingEvent(db, session, event as BankingEvent, timelineStep);
-        const maxContiguousSeq = await this.advanceContiguousWatermark(
-          db,
-          session,
-          event.payerId,
-          BigInt(event.payerSeq),
-        );
-        return { applied: true, maxContiguousSeq };
+      } catch (err) {
+        if ((err as { code?: number })?.code === 11000) {
+          return { applied: false, maxContiguousSeq: null };
+        }
+        throw err;
       }
-
-      const alreadyProcessed = await processedCol.findOne({ _id: event.eventId }, { session });
-      if (alreadyProcessed) {
-        return { applied: false, maxContiguousSeq: null };
-      }
-
-      await processedCol.insertOne(
-        {
-          _id: event.eventId,
-          eventType: event.eventType,
-          processedAt: new Date(),
-        },
-        { session },
-      );
 
       if (event.eventType.startsWith('tuition.')) {
         await this.projectTuitionEvent(db, session, event as TuitionDomainEvent);
@@ -698,7 +724,9 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
         ) {
           doc.tuition.academicTerm = doc.tuition.academicTerm ?? tuitionSnap.academicTerm;
           doc.tuition.obligationVersion = doc.tuition.obligationVersion ?? tuitionSnap.version;
-          doc.tuition.status = tuitionSnap.caseStatus;
+          if (doc.tuition.status !== 'PAID') {
+            doc.tuition.status = tuitionSnap.caseStatus;
+          }
           doc.tuition.settlementId = doc.tuition.settlementId ?? tuitionSnap.settlementId;
           doc.tuition.rejectionCode = tuitionSnap.rejectionCode;
           doc.tuition.tuitionVersion = tuitionSnap.tuitionVersion;

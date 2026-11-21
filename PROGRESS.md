@@ -1,6 +1,6 @@
 # Implementation Progress & AI Agent Handoff Guide
 
-**Current phase:** **Phase 0 (`WS-1`)**, **Phase 1 (`WS-2` & `WS-3`)**, **Phase 2 (`WS-4` & `WS-5`)**, and **Phase 3 (`WS-6` & `WS-7`)** are **100% Complete & Verified (Unit + Real PostgreSQL Integration)**. Proceeding to **Phase 4 (`WS-8` & `WS-9`)**.
+**Current phase:** **Phase 0 (`WS-1`)**, **Phase 1 (`WS-2` & `WS-3`)**, **Phase 2 (`WS-4` & `WS-5`)**, **Phase 3 (`WS-6` & `WS-7`)**, and **Phase 4 (`WS-8` & `WS-9`)** Complete & Verified. Proceeding to **Phase 5 (`WS-10` & `WS-11`)**.
 
 ---
 
@@ -78,6 +78,31 @@ All 6 approved audit and implementation documents have been persisted in `docs/a
 ---
 
 ## Task log
+
+### 2026-11-22 — Phase 4 (`WS-8` & `WS-9`): Notification 3-Phase TX, Banking-Only CQRS Projection, SSE & Web Alignment
+
+- **WS-8 (`apps/notification-service`)**:
+  - Added `0002_notification_outbox_and_lease.sql` (`email_deliveries` `'IN_PROGRESS'` + `lease_until`, `notification_outbox_events`) and `apps/notification-service/prisma/schema.prisma` (`@prisma/client-notification`).
+  - Refactored `ProcessEmailJobHandler` into 3 phases (TX 1 `IN_PROGRESS` claim -> unlocked gRPC `claimOtpDelivery` + SMTP I/O -> TX 2 persist terminal status + append `banking.email.delivery-recorded.v1` / DLQ event to `notification_outbox_events` `F-15 / F4`).
+  - Redacted `recipientEmail` to `***@redacted` on Kafka DLQ payloads in `NotificationKafkaRunner`, and started `TransactionalOutboxRelay` on `notification_outbox_events` in `apps/notification-service/src/main.ts`.
+- **WS-9 (`apps/history-projection-service`, `apps/payment-service`)**:
+  - Updated `MongoPaymentProjectionRepository` to treat `E11000` on `processed_events` idempotently (`F-14 / F2`), advance `payer_projection_watermarks` strictly for `banking.payment.*` with `seq > 0n` (`F-13 / F1`), and preserve `PAID` tuition status in `enrichFromSnapshots`.
+  - Removed unused `tuition.obligation.events.v1` and `student.profile.events.v1` subscriptions from `ProjectorRunner` (`Decision 3`).
+  - Updated `MongoSseCatchupDao` (descending sort + reverse slice, `captured.v1 -> SUCCEEDED`, `otpDeliveryStatus`), `SseKafkaConsumerRunner` (`KAFKA_TOPICS.ACCOUNT_EVENTS` + per-instance `groupId`), and `SseBrokerService` (decoupled balance seq vs payment watermark).
+  - Updated `PostgresPaymentStatusDao` (`deliveryStatus`, `otpExpiresAt`) and prevented `CqrsPaymentHistoryRouter` from silently swallowing Mongo outages (`NEW-05`).
+- **Verification**:
+  - `pnpm prisma:generate`, `pnpm typecheck`, `pnpm lint`, `pnpm test:unit` (178 files, 625 tests), and `pnpm test:integration:db` (4 files, 14 tests including `phase4-notification-projection.integration.ts`) all passed.
+
+### 2026-11-22 — Phase 3 (`WS-6` & `WS-7`): University ACL Disambiguation & Authoritative Reconciliation
+
+- **WS-6 (`apps/payment-service` & `apps/tuition`)**:
+  - Moved `UniversityGatewayPort` into `payment/application/ports/` and removed terminal delete paths in `apps/tuition/migrations/0005_protect_terminal_deletes.sql`.
+  - Updated `PaymentSagaOrchestrator.stepRevalidate` to retry on transient `unavailable` responses (`F-26 / D1`), `PostgresObligationGuardRepository.claim` to reject obligations with an existing `SUCCEEDED` payment (`F-27 / D4`), `HttpUniversityGatewayAdapter` to disambiguate `IDEMPOTENCY_CONFLICT` via `inquirePayment` and honor persisted `requestEnvelope` (`F-11 / D3`, `F-28 / D5`), and `ReceiveUniversityOutcomeHandler` to lock & validate `Payment` before `universityInbox.recordIfNew` (`F-10 / D2`).
+  - Fixed `AccountCommandConsumer` (`RESERVATION_NOT_FOUND -> REJECTED`) and `PaymentGrpcController` microsecond timestamps (`NEW-04`).
+- **WS-7 (`apps/reconciliation-service`)**:
+  - Added `0002_cursors_quarantine_and_discrepancy_guards.sql`, `apps/reconciliation-service/prisma/schema.prisma` (`@prisma/client-reconciliation`), monotonic `reconciliation_cursors` persistence, partial open-discrepancy lookup (`AND resolved = false`), and empty/unbalanced journal `AMOUNT_MISMATCH` detection in `AuditAccountingLagHandler`.
+- **Verification**:
+  - Committed at `3af4b28`; verified with `pnpm lint`, `pnpm typecheck`, `pnpm test:unit`, and `pnpm test:integration:db` (`phase3-university-reconciliation.integration.ts` 3/3).
 
 ### 2026-11-22 — Phase 2 (`WS-4` & `WS-5`): Durable Messaging, Cached-Reply Inbox, Saga Fencing & Async OTP Recovery
 

@@ -277,15 +277,32 @@ export class NotificationKafkaRunner implements OnApplicationBootstrap, OnApplic
         await this.publishJson(targetTopic, parsedInput.event.payerId, retryEnvelope);
         return;
       }
-      case 'DLQ':
+      case 'DLQ': {
+        const redactedEvent =
+          parsedInput.event.eventType === 'banking.email.otp-requested.v1'
+            ? {
+                ...parsedInput.event,
+                payload: {
+                  ...parsedInput.event.payload,
+                  recipientEmail: '***@redacted',
+                },
+              }
+            : {
+                ...parsedInput.event,
+                payload: {
+                  ...parsedInput.event.payload,
+                  recipientEmail: '***@redacted',
+                },
+              };
         await this.publishDlq({
           sourceTopic: input.topic,
           reason: outcome.reason,
           attempts: parsedInput.attempt,
           rawKey: input.rawKey ?? parsedInput.event.payerId,
-          rawValue: JSON.stringify(parsedInput.event),
+          rawValue: JSON.stringify(redactedEvent),
         });
         return;
+      }
       default: {
         const exhaustive: never = outcome;
         throw new Error(`Unsupported email job outcome: ${String(exhaustive)}`);

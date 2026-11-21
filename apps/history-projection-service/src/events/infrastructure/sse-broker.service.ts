@@ -97,16 +97,16 @@ export class SseBrokerService implements SseStreamPublisherPort, OnApplicationSh
         if (watermarkSeq > subscriber.catchupSeq) {
           subscriber.catchupSeq = watermarkSeq;
         }
-        if (watermarkSeq > subscriber.lastBalanceSeq) {
-          subscriber.lastBalanceSeq = watermarkSeq;
-        }
         if (watermarkSeq > subscriber.maxSeq) {
           subscriber.maxSeq = watermarkSeq;
         }
         const pending = subscriber.buffer.splice(0, subscriber.buffer.length);
         subscriber.buffering = false;
         for (const bufferedEvent of pending) {
-          if (this.parseSeq(bufferedEvent.id) > watermarkSeq) {
+          if (
+            bufferedEvent.event === SSE_EVENT_NAMES.BALANCE_UPDATED ||
+            this.parseSeq(bufferedEvent.id) > watermarkSeq
+          ) {
             this.deliverIfFresh(subscriber, bufferedEvent);
           }
         }

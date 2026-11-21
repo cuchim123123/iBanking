@@ -1,6 +1,7 @@
 export type DeliveryKind = 'OTP_EMAIL' | 'RECEIPT_EMAIL';
 
-export type DeliveryStatus = 'ACCEPTED_BY_SMTP' | 'FAILED' | 'UNKNOWN' | 'SKIPPED_EXPIRED' | 'DLQ';
+export type DeliveryStatus =
+  'IN_PROGRESS' | 'ACCEPTED_BY_SMTP' | 'FAILED' | 'UNKNOWN' | 'SKIPPED_EXPIRED' | 'DLQ';
 
 const TERMINAL_STATUSES: ReadonlySet<DeliveryStatus> = new Set([
   'ACCEPTED_BY_SMTP',
@@ -109,6 +110,14 @@ export class EmailDelivery {
 
   isTerminal(): boolean {
     return TERMINAL_STATUSES.has(this._status);
+  }
+
+  markInProgress(updatedAt = new Date()): void {
+    if (this.isTerminal()) {
+      return;
+    }
+    this._status = 'IN_PROGRESS';
+    this._updatedAt = updatedAt;
   }
 
   recordSuccess(updatedAt = new Date()): void {

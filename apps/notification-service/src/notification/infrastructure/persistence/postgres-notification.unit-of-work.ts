@@ -7,6 +7,7 @@ import type {
 } from '../../application/ports/notification-unit-of-work.port';
 import { PostgresConsumerInboxRepository } from './postgres-consumer-inbox.repository';
 import { PostgresEmailDeliveryRepository } from './postgres-email-delivery.repository';
+import { PostgresNotificationOutboxRepository } from './postgres-notification-outbox.repository';
 
 @Injectable()
 export class PostgresNotificationUnitOfWork implements NotificationUnitOfWorkPort {
@@ -18,7 +19,8 @@ export class PostgresNotificationUnitOfWork implements NotificationUnitOfWorkPor
     return runPoolTransaction(this.pool, async (client) => {
       const deliveries = new PostgresEmailDeliveryRepository(client);
       const inbox = new PostgresConsumerInboxRepository(client);
-      return work({ deliveries, inbox });
+      const outbox = new PostgresNotificationOutboxRepository(client);
+      return work({ deliveries, inbox, outbox });
     });
   }
 }

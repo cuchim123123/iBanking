@@ -10,7 +10,9 @@ interface PaymentStatusRow {
   invoiceId: string;
   amountVnd: string;
   status: string;
+  deliveryStatus?: string;
   createdAt: string;
+  otpExpiresAt?: string | null;
   completedAt: string | null;
   failureCode: string | null;
 }
@@ -25,8 +27,10 @@ export class PostgresPaymentStatusDao implements PaymentStatusReadPort {
               obligation_id::text AS "invoiceId",
               amount_vnd::text AS "amountVnd",
               status,
+              CASE WHEN status = 'PENDING_OTP' THEN 'REQUESTED' ELSE 'ACCEPTED_BY_SMTP' END AS "deliveryStatus",
               failure_code AS "failureCode",
               to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt",
+              to_char(otp_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "otpExpiresAt",
               to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "completedAt"
        FROM payments
        WHERE id = $1 AND payer_id = $2`,
@@ -34,6 +38,6 @@ export class PostgresPaymentStatusDao implements PaymentStatusReadPort {
     );
 
     if (res.rows.length === 0) return null;
-    return res.rows[0];
+    return res.rows[0]!;
   }
 }

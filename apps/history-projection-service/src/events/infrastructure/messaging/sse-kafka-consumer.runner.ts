@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   Injectable,
   Logger,
@@ -19,6 +20,7 @@ import type { SseNotificationCoordinator } from '../../application/services/sse-
 const SSE_SOURCE_TOPICS = [
   KAFKA_TOPICS.PAYMENT_EVENTS,
   KAFKA_TOPICS.CUSTOMER_EVENTS,
+  KAFKA_TOPICS.ACCOUNT_EVENTS,
   KAFKA_TOPICS.EMAIL_EVENTS,
 ] as const;
 
@@ -73,9 +75,10 @@ export class SseKafkaConsumerRunner implements OnApplicationBootstrap, OnApplica
       brokers,
     });
 
+    const instanceId = randomUUID();
     const consumer = kafka.consumer({
       kafkaJS: {
-        groupId: `${this.config.KAFKA_CLIENT_ID}-sse-group`,
+        groupId: `banking-sse-${instanceId}-v1`,
         sessionTimeout: 30_000,
         heartbeatInterval: 3_000,
         allowAutoTopicCreation: false,

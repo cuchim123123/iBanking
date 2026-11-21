@@ -45,6 +45,7 @@ COPY apps/ledger-service/src apps/ledger-service/src
 COPY apps/payment-service/prisma apps/payment-service/prisma
 COPY apps/payment-service/tsconfig.json apps/payment-service/tsconfig.build.json apps/payment-service/
 COPY apps/payment-service/src apps/payment-service/src
+COPY apps/notification-service/prisma apps/notification-service/prisma
 COPY apps/notification-service/tsconfig.json apps/notification-service/tsconfig.build.json apps/notification-service/
 COPY apps/notification-service/src apps/notification-service/src
 COPY apps/history-projection-service/tsconfig.json apps/history-projection-service/tsconfig.build.json apps/history-projection-service/
@@ -74,6 +75,7 @@ COPY --from=services-build /workspace/node_modules/@prisma/client-ledger ./node_
 COPY --from=services-build /workspace/node_modules/@prisma/client-verification ./node_modules/@prisma/client-verification
 COPY --from=services-build /workspace/node_modules/@prisma/client-payment ./node_modules/@prisma/client-payment
 COPY --from=services-build /workspace/node_modules/@prisma/client-reconciliation ./node_modules/@prisma/client-reconciliation
+COPY --from=services-build /workspace/node_modules/@prisma/client-notification ./node_modules/@prisma/client-notification
 COPY --from=services-build /workspace/dist/packages ./dist/packages
 COPY packages/contracts/proto /workspace/packages/contracts/proto
 RUN rm -rf ./node_modules/@ibanking && mkdir -p ./node_modules/@ibanking && \

@@ -1,0 +1,51 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../../node_modules/@prisma/client-notification"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model EmailDeliveryRecord {
+  dedupeKey      String    @id @map("dedupe_key")
+  kind           String
+  paymentId      String    @map("payment_id") @db.Uuid
+  recipientEmail String    @map("recipient_email")
+  status         String
+  attempts       Int       @default(1)
+  lastError      String?   @map("last_error")
+  leaseUntil     DateTime? @map("lease_until") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@index([paymentId], map: "idx_email_deliveries_payment_id")
+  @@index([status], map: "idx_email_deliveries_status")
+  @@map("email_deliveries")
+}
+
+model NotificationOutboxEvent {
+  id            String    @id @db.Uuid
+  eventType     String    @map("event_type")
+  topic         String
+  partitionKey  String    @map("partition_key")
+  payload       Json
+  occurredAt    DateTime  @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  publishedAt   DateTime? @map("published_at") @db.Timestamptz(6)
+  relayAttempts Int       @default(0) @map("relay_attempts")
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  quarantinedAt DateTime? @map("quarantined_at") @db.Timestamptz(6)
+  lastError     String?   @map("last_error")
+
+  @@map("notification_outbox_events")
+}
+
+model ConsumerInbox {
+  consumerName String   @map("consumer_name")
+  eventId      String   @map("event_id") @db.Uuid
+  eventType    String   @map("event_type")
+  processedAt  DateTime @default(now()) @map("processed_at") @db.Timestamptz(6)
+
+  @@id([consumerName, eventId])
+  @@map("consumer_inbox")
+}

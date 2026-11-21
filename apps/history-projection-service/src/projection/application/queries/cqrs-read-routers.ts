@@ -124,6 +124,7 @@ export class CqrsPaymentHistoryRouter implements PaymentHistoryReadPort {
   constructor(
     private readonly readDao: PaymentHistoryReadPort,
     private readonly routeConfig: CqrsRouteConfig,
+    private readonly fallbackDao?: PaymentHistoryReadPort,
   ) {}
 
   async list(
@@ -133,7 +134,15 @@ export class CqrsPaymentHistoryRouter implements PaymentHistoryReadPort {
     filters?: HistoryFilters,
   ): Promise<HistoryEntry[]> {
     if (!this.routeConfig.readWatermarks.isAvailable()) {
-      return [];
+      if (this.fallbackDao) {
+        this.routeConfig.observability?.recordReadRoute(
+          'history',
+          'authoritative-grpc-fallback',
+          'read_db_unconfigured',
+        );
+        return this.fallbackDao.list(payerId, cursor, limit, filters);
+      }
+      throw new Error('History read store is unconfigured');
     }
     try {
       const result = await this.readDao.list(payerId, cursor, limit, filters);
@@ -141,8 +150,16 @@ export class CqrsPaymentHistoryRouter implements PaymentHistoryReadPort {
       return result;
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'read_db_error';
+      if (this.fallbackDao) {
+        this.routeConfig.observability?.recordReadRoute(
+          'history',
+          'authoritative-grpc-fallback',
+          `error:${reason}`,
+        );
+        return this.fallbackDao.list(payerId, cursor, limit, filters);
+      }
       this.routeConfig.observability?.recordReadRoute('history', 'read-db', `error:${reason}`);
-      return [];
+      throw error;
     }
   }
 }

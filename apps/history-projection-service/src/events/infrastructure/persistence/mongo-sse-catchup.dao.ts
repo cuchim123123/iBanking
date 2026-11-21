@@ -42,7 +42,9 @@ export class MongoSseCatchupDao implements SseCatchupReadPort {
         const casesCol = this.mongoRead.collection<PaymentHistoryCaseDocument>(
           MONGO_COLLECTIONS.PAYMENT_HISTORY_CASES,
         );
-        const docs = await casesCol.find({ payerId }).sort({ sortAtIso: 1 }).limit(limit).toArray();
+        const docs = (
+          await casesCol.find({ payerId }).sort({ sortAtIso: -1 }).limit(limit).toArray()
+        ).reverse();
 
         for (const doc of docs) {
           const createdAt = doc.createdAt ?? new Date(doc.sortAtIso);
@@ -85,11 +87,29 @@ export class MongoSseCatchupDao implements SseCatchupReadPort {
       const payload = (event.payload ?? {}) as Record<string, unknown>;
       const paymentId = String(payload.paymentId ?? event.aggregateId ?? '');
       const obligationId = String(payload.obligationId ?? '');
-      const statusRaw = String(payload.status ?? 'PROCESSING');
+      const statusRaw = String(
+        payload.status ??
+          (eventType === 'banking.payment.captured.v1'
+            ? 'SUCCEEDED'
+            : eventType === 'banking.payment.failed.v1'
+              ? 'FAILED'
+              : eventType === 'banking.payment.expired.v1'
+                ? 'EXPIRED'
+                : eventType === 'banking.payment.initiated.v1'
+                  ? 'PENDING_OTP'
+                  : 'PROCESSING'),
+      );
       const amountVnd = String(payload.amountVnd ?? '0');
       const otpExpiresAt = payload.otpExpiresAt ? String(payload.otpExpiresAt) : undefined;
       const completedAt = payload.completedAt ? String(payload.completedAt) : undefined;
       const failureCode = payload.failureCode ? String(payload.failureCode) : undefined;
+      const deliveryStatus = (
+        typeof payload.otpDeliveryStatus === 'string'
+          ? payload.otpDeliveryStatus
+          : eventType === 'banking.payment.initiated.v1'
+            ? 'REQUESTED'
+            : 'ACCEPTED_BY_SMTP'
+      ) as OtpDeliveryState;
 
       const normStatus =
         statusRaw === 'SUCCEEDED'
@@ -110,7 +130,7 @@ export class MongoSseCatchupDao implements SseCatchupReadPort {
             paymentId,
             invoiceId: obligationId,
             status: normStatus,
-            deliveryStatus: 'ACCEPTED_BY_SMTP',
+            deliveryStatus,
             amountVnd,
             payerSeq: seq,
             ...(failureCode ? { failureCode } : {}),
