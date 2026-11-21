@@ -4,8 +4,12 @@ import { ProjectorRunner } from './projector.runner';
 import type { ProjectDomainEventHandler } from '../../application/commands/project-domain-event/project-domain-event.handler';
 
 describe('ProjectorRunner', () => {
+  const testEnv = {
+    JWT_SECRET: 'test-jwt-secret-key-at-least-32-chars-long',
+  };
+
   it('processes valid domain event and invokes handler', async () => {
-    const config = loadConfig('history-projection');
+    const config = loadConfig('history-projection', testEnv);
     const mockHandler: Partial<ProjectDomainEventHandler> = {
       execute: vi.fn(async () => ({ applied: true, maxContiguousSeq: 1n })),
     };
@@ -50,7 +54,7 @@ describe('ProjectorRunner', () => {
   });
 
   it('routes poison message to DLQ when JSON is malformed', async () => {
-    const config = loadConfig('history-projection');
+    const config = loadConfig('history-projection', testEnv);
     const mockHandler: Partial<ProjectDomainEventHandler> = {
       execute: vi.fn(),
     };

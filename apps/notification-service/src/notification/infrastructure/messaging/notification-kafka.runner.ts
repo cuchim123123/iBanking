@@ -90,6 +90,7 @@ export class NotificationKafkaRunner implements OnApplicationBootstrap, OnApplic
   private consumers: KafkaConsumer[] = [];
   private stopping = false;
   private ready = false;
+  private bootstrapped = false;
 
   constructor(
     private readonly config: NotificationConfig,
@@ -111,6 +112,11 @@ export class NotificationKafkaRunner implements OnApplicationBootstrap, OnApplic
   }
 
   async onApplicationBootstrap(): Promise<void> {
+    if (this.bootstrapped) {
+      return;
+    }
+    this.bootstrapped = true;
+
     if (this.config.EMAIL_TRANSPORT_MODE !== 'kafka') {
       this.ready = true;
       return;

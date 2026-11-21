@@ -1,5 +1,5 @@
 import { formatUtcMicrosecondIso, uuidv7 } from '@ibanking/contracts';
-import { Account, Customer, parseNonNegativeInt64 } from '../../../domain';
+import { Account, Customer, CustomerDomainViolation, parseNonNegativeInt64 } from '../../../domain';
 import type {
   AccountOutboxPort,
   AccountRepositoryPort,
@@ -48,9 +48,15 @@ export class CreateCustomerAccountHandler {
       return { kind: 'username_taken' };
     }
 
-    const passwordHash = command.passwordHash
-      ? command.passwordHash
-      : await this.hasher.hashPassword(command.password ?? 'DefaultPassword123!');
+    const trimmedPasswordHash = command.passwordHash?.trim();
+    const trimmedPassword = command.password?.trim();
+    if (!trimmedPasswordHash && (!trimmedPassword || trimmedPassword.length < 6)) {
+      throw new CustomerDomainViolation('Password (min 6 characters) or passwordHash is required');
+    }
+
+    const passwordHash = trimmedPasswordHash
+      ? trimmedPasswordHash
+      : await this.hasher.hashPassword(trimmedPassword as string);
 
     const customerId = uuidv7();
     const accountId = uuidv7();

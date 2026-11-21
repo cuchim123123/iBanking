@@ -1,6 +1,5 @@
-import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { Pool } from 'pg';
+import { Logger } from '@nestjs/common';
 import * as grpc from '@grpc/grpc-js';
 import type {
   ClaimOtpDeliveryRequest,
@@ -11,13 +10,17 @@ import type {
   VerifyChallengeResponse,
 } from '@ibanking/contracts';
 import {
-  loadConfig,
-  resolveContractProtoPath,
-  loadGrpcClientConstructor,
-  startGrpcServer,
-  TransactionalOutboxRelay,
   createKafkaClient,
+  createPgPool,
+  loadConfig,
+  loadGrpcClientConstructor,
   parseKafkaBrokers,
+  resolveContractProtoPath,
+  resolveMigrationDirectory,
+  runSqlMigrations,
+  startGrpcServer,
+  startHealthServer,
+  TransactionalOutboxRelay,
   type KafkaProducer,
 } from '@ibanking/runtime';
 import { ClaimOtpDeliveryHandler } from './verification/application/commands/claim-otp-delivery.handler';
@@ -27,34 +30,33 @@ import { PostgresVerificationUnitOfWork } from './verification/infrastructure/pe
 import { VerificationGrpcController } from './verification/presentation/grpc/verification-grpc.controller';
 
 export async function bootstrapVerificationService() {
+  const logger = new Logger('VerificationService');
   const env = loadConfig('verification');
-  const pool = new Pool({ connectionString: env.DATABASE_URL });
+  const pool = createPgPool({
+    connectionString: env.DATABASE_URL,
+    timeoutMs: env.DATABASE_TIMEOUT_MS,
+    poolMax: env.DATABASE_POOL_MAX,
+    idleTimeoutMillis: env.DATABASE_POOL_IDLE_TIMEOUT_MS,
+    logger,
+    label: 'VerificationService',
+  });
 
-  // Run SQL schema migration
-  const migrationCandidates = [
-    path.resolve(
-      __dirname,
-      'verification/infrastructure/persistence/migrations/0001_init_verification.sql',
-    ),
-    path.resolve(
-      process.cwd(),
-      'apps/verification-service/src/verification/infrastructure/persistence/migrations/0001_init_verification.sql',
-    ),
-    path.resolve(
-      __dirname,
-      '../../../../apps/verification-service/src/verification/infrastructure/persistence/migrations/0001_init_verification.sql',
-    ),
-  ];
-  const migrationPath = migrationCandidates.find(fs.existsSync);
-  if (migrationPath) {
-    const migrationSql = fs.readFileSync(migrationPath, 'utf8');
-    await pool.query(migrationSql);
-    console.log(`[VerificationService] Executed migration from ${migrationPath}`);
-  } else {
-    console.warn(
-      '[VerificationService] Warning: 0001_init_verification.sql migration file not found!',
-    );
-  }
+  const migrationDir = resolveMigrationDirectory(
+    [
+      path.resolve(__dirname, 'verification/infrastructure/persistence/migrations'),
+      path.resolve(
+        process.cwd(),
+        'apps/verification-service/src/verification/infrastructure/persistence/migrations',
+      ),
+      path.resolve(
+        __dirname,
+        '../../../../apps/verification-service/src/verification/infrastructure/persistence/migrations',
+      ),
+    ],
+    'VerificationService',
+  );
+  await runSqlMigrations(pool, migrationDir);
+  logger.log(`Applied SQL migrations from ${migrationDir}`);
 
   const uow = new PostgresVerificationUnitOfWork(pool);
   const createChallengeHandler = new CreateChallengeHandler(uow);
@@ -90,8 +92,18 @@ export async function bootstrapVerificationService() {
     ) => controller.claimOtpDelivery(call, callback),
   });
 
-  const { boundPort, stop } = await startGrpcServer(server, env.GRPC_PORT, env.GRPC_HOST);
-  console.log(`[VerificationService] gRPC server listening on ${env.GRPC_HOST}:${boundPort}`);
+  const { boundPort, stop: stopGrpc } = await startGrpcServer(server, env.GRPC_PORT, env.GRPC_HOST);
+  logger.log(`gRPC server listening on ${env.GRPC_HOST}:${boundPort}`);
+
+  const healthServer = await startHealthServer({
+    host: env.GRPC_HOST,
+    port: env.HTTP_PORT,
+    serviceName: 'verification-service',
+    checkReady: async () => {
+      await pool.query('SELECT 1');
+    },
+  });
+  logger.log(`Health HTTP server listening on port ${healthServer.boundPort}`);
 
   let outboxRelay: TransactionalOutboxRelay | null = null;
   let producer: KafkaProducer | null = null;
@@ -111,25 +123,33 @@ export async function bootstrapVerificationService() {
         pollIntervalMs: 500,
       });
       await outboxRelay.start();
-      console.log('[VerificationService] Transactional outbox relay started.');
+      logger.log('Transactional outbox relay started.');
     }
   }
 
-  const shutdown = async () => {
-    console.log('[VerificationService] Shutting down gracefully...');
+  let stopped = false;
+  const stop = async () => {
+    if (stopped) return;
+    stopped = true;
+    logger.log('Shutting down gracefully...');
     if (outboxRelay) {
       await outboxRelay.stop();
     }
     if (producer) {
       await producer.disconnect();
     }
-    await stop();
+    await healthServer.stop();
+    await stopGrpc();
     await pool.end();
+  };
+
+  const shutdown = async () => {
+    await stop();
     process.exit(0);
   };
 
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', () => void shutdown());
+  process.on('SIGTERM', () => void shutdown());
 
   return { server, boundPort, pool, stop };
 }

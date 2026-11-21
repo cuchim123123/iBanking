@@ -33,27 +33,28 @@ export class CreateChallengeHandler {
     const code = randomInt(100000, 1000000).toString();
     const fingerprint = computeOtpFingerprint(command.otpKey, code);
     const challengeId = randomUUID();
+    const normalizedPaymentId = command.paymentId.toLowerCase();
 
     const challenge = OtpChallenge.create({
       id: challengeId,
-      paymentId: command.paymentId,
+      paymentId: normalizedPaymentId,
       payerId: command.payerId,
       fingerprint,
       ttlSeconds: 300,
     });
 
-    const sealedEnvelope = sealOtpEnvelope(command.otpKey, command.paymentId, code);
+    const sealedEnvelope = sealOtpEnvelope(command.otpKey, normalizedPaymentId, code);
 
     await this.uow.execute(async ({ otpRepo, outbox, payloads }) => {
       await otpRepo.save(challenge);
       await payloads.saveDeliveryPayload(
-        command.paymentId,
+        normalizedPaymentId,
         command.recipientEmail,
         sealedEnvelope,
         challenge.expiresAt,
       );
       await outbox.publishOtpEmailRequested({
-        paymentId: command.paymentId,
+        paymentId: normalizedPaymentId,
         payerId: command.payerId,
         recipientEmail: command.recipientEmail,
         amountVnd: command.amountVnd,

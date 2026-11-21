@@ -1,8 +1,38 @@
 # Implementation Progress
 
-**Current phase:** Distributed Systems Correctness, Consistency, Concurrency, and Fault-Tolerance Suite Complete — Full Verification of Component Failures, Transaction Atomicity, Distributed Concurrency & Invariants (INV-001, INV-002, INV-003, INV-006), Kafka Message Ordering & Correlation, Multi-Way Reconciliation Auditing, 176 Passed Test Files (599/599 tests), 9/9 Live Microservices Compose Chaos & Concurrency Drills Passed, 0 Lint Errors, 0 Typecheck Errors.
+**Current phase:** Phase 0 (`WS-1`) Complete — Immediate Financial & Security Guardrails, Config Hardening, Advisory-Locked SQL Migrations, Health Probes across all 7 Microservices, and Gateway Listener Isolation (`:8080` Public vs `127.0.0.1:8081` Admin/Reconciliation). Verified with 0 Lint Errors, 0 Typecheck Errors, and 176/176 Passing Unit Test Files (604/604 tests).
 
 ## Task log
+
+### 2026-11-22 — Phase 0 (`WS-1`): Immediate Safety Brakes, Config Hardening, Migration Tracking, Health Probes & Gateway Isolation
+
+- **Immediate Financial & Security Guardrails**:
+  - `AccountGrpcController` (`apps/account-service/src/account/presentation/grpc/account-grpc.controller.ts`): Fixed `getReservation` to return `grpc.status.NOT_FOUND` instead of a synthetic `{ status: 'ACTIVE' }` payload when no reservation exists (`NEW-02`), and sanitized gRPC `INTERNAL` error responses to avoid leaking raw SQL/stack traces (`F-33`).
+  - `CreateCustomerAccountHandler` (`apps/account-service/src/account/application/commands/create-customer-account/create-customer-account.handler.ts`): Removed hardcoded `'DefaultPassword123!'` fallback, throwing `CustomerDomainViolation` when neither `password` (min 6 chars) nor `passwordHash` is supplied (`F-37`).
+  - `CustomerAdminController` (`apps/account-service/src/account/presentation/http/customer-admin.controller.ts`): Guarded `DELETE /api/admin/v1/accounts` (`clearAllAccounts`) to fail with HTTP 403 `FORBIDDEN_IN_PRODUCTION` when `NODE_ENV === 'production'` (`F-35`).
+  - `CreateChallengeHandler`, `ClaimOtpDeliveryHandler`, `PostgresOtpDeliveryPayloadAdapter` (`apps/verification-service`): Normalized `paymentId` to lowercase for AES-256-GCM AAD sealing/opening (`NEW-06`), blocked OTP payload claims when challenge is `CONSUMED` or `LOCKED`, and added `AND claimed_at IS NULL` to `claimDeliveryPayload` so OTP ciphertext envelopes can only be claimed once (`F-11`).
+  - `AuditOrphanHoldsCommand`, `AuditOrphanHoldsHandler`, `ReconciliationController` (`apps/reconciliation-service`): Changed `autoRelease` default to `false` (dry-run detection by default), validated `created_at_iso` against `NaN`, checked `ReleaseResult` (`SUCCESS` / `ALREADY_RELEASED`) before incrementing `releasedCount` or resolving discrepancies (`F-12`), and added `ZodValidationPipe` DTO validation (`reconciliation.dto.ts`) across reconciliation endpoints (`F-34`).
+- **Configuration & Secret Hardening (`packages/runtime/config.ts`)**:
+  - Removed insecure hardcoded secret defaults (`JWT_SECRET`, `OTP_HMAC_KEY`, `BANK_PARTNER_TOKEN`, `DATABASE_URL`) across microservice schemas (`F-31`).
+  - Made `ADMIN_API_TOKEN` optional (`.min(32)...optional()`, empty string preprocessed to `undefined`) across `accountSchema`, `paymentSchema`, and `reconciliationSchema` so `AdminAuthGuard` fails closed (`403 ADMIN_DISABLED`) when unset.
+  - Fixed `historyProjectionSchema.SSE_ENABLED` boolean string preprocessor, added `DATABASE_TIMEOUT_MS`, `DATABASE_POOL_MAX`, `DATABASE_POOL_IDLE_TIMEOUT_MS`, `PRISMA_POOL_MAX` across all 6 PG microservice schemas, aligned `accountSchema.HTTP_PORT` (`3105`) and `paymentSchema.SAGA_LEASE_SECONDS` (`30`), and added health `HTTP_PORT` defaults for `verification` (`3108`), `ledger` (`3109`), and `notification` (`3110`).
+- **Canonical Migrations, `createPgPool`, `runSqlMigrations` & Trigger Safety**:
+  - Removed duplicate `apps/account-service/src/account/infrastructure/persistence/migrations/0001_init_account.sql` (`F-17`).
+  - Protected `INV-003` constraint trigger in `apps/ledger-service/src/ledger/infrastructure/persistence/migrations/0001_init_ledger.sql` using an idempotent `DO $$ BEGIN IF NOT EXISTS ... END IF; END $$;` block instead of `DROP TRIGGER IF EXISTS` (`F-19`).
+  - Standardized all 6 PG microservice `src/main.ts` entry points on `createPgPool()`, `resolveMigrationDirectory()`, and `runSqlMigrations()` (`schema_migrations` table + `pg_advisory_xact_lock`) (`F-16`, `F-20`, `F-21`).
+  - Added `-v ON_ERROR_STOP=1` to `psql` in `scripts/migrate-logical-dbs.mjs`.
+- **Health Probes, Error Filters, Keep-Alive & Lifecycle Cleanup**:
+  - Added `ServiceHealthController`, `HEALTH_READINESS_CHECK`, `startHealthServer()`, and `configureHttpServerTimeouts()` to `packages/runtime/health.controller.ts` (`F-18`, `F-23`, `F-24`).
+  - Wired `/health/live` and `/health/ready` readiness checks (`SELECT 1` / `mongo.ping()`), `ApiErrorFilter`, and 65s/66s keep-alive timeouts across `account-service`, `payment-service`, `history-projection-service`, and `reconciliation-service`, plus standalone health HTTP servers on `verification-service` (`:3108`), `ledger-service` (`:3109`), and `notification-service` (`:3110`).
+  - Eliminated duplicate `onApplicationBootstrap()` invocations in `notification-service` and `history-projection-service` and added idempotent `bootstrapped` and `shutdown` guards (`F-15`).
+- **Gateway Isolation & Docker Compose Hardening (`docker/gateway/nginx.conf`, `compose.microservices.yaml`, `.env.example`)**:
+  - Split Nginx gateway into public customer listener (`:80` -> `127.0.0.1:8080`, returning `404` for `/admin.html`, `/durability.html`, `/api/admin/*`, `/api/v1/reconciliation*`) and dedicated internal Admin & Operations listener (`:8081` -> `127.0.0.1:8081`) (`F-32`).
+  - Routed `GET /api/v1/payments` to `history_projection_upstream` and `POST /api/v1/payments` to `payment_upstream`, added `client_max_body_size 1m`, security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`), `X-Request-ID` propagation, and SSE `chunked_transfer_encoding on; gzip off;`.
+  - Removed `|| exit 0` from `x-service-health`, attached healthchecks to all services, aligned `PARTNER_BANK_ID` across `reconciliation-service` (`NEW-03`), added `TUITION_BASE_URL` to `student` (`NEW-08`), and marked `banking-data`, `banking-read-data`, `messaging`, and `internal-grpc` networks `internal: true`.
+- **Quality Gates**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 TypeScript errors across all workspace packages and apps.
+  - `pnpm test:unit`: 176 test files passed (604/604 tests).
 
 ### 2026-11-19 — Distributed Systems Correctness, Consistency, Concurrency & Fault-Tolerance Test Suite
 

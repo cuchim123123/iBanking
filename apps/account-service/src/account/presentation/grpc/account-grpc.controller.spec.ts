@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import * as grpc from '@grpc/grpc-js';
 import type { ServerUnaryCall, sendUnaryData } from '@grpc/grpc-js';
 import {
   CaptureResult,
@@ -175,5 +176,23 @@ describe('AccountGrpcController', () => {
       amount_vnd: '2000000',
       created_at_iso: '2026-11-18T00:00:00.000000Z',
     });
+  });
+
+  it('returns grpc.status.NOT_FOUND when reservation does not exist', async () => {
+    const call = {
+      request: {
+        payment_id: 'pay-missing',
+      },
+    } as ServerUnaryCall<GetReservationRequest, GetReservationResponse>;
+    const callback: sendUnaryData<GetReservationResponse> = vi.fn();
+
+    await controller.getReservation(call, callback);
+
+    expect(callback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: grpc.status.NOT_FOUND,
+      }),
+      null,
+    );
   });
 });

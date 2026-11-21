@@ -2,6 +2,10 @@ import { Module, type DynamicModule } from '@nestjs/common';
 import { Pool } from 'pg';
 import { AdminAuthGuard } from '@ibanking/runtime/admin-auth.guard';
 import { SERVICE_CONFIG, type AccountConfig } from '@ibanking/runtime/config';
+import {
+  HEALTH_READINESS_CHECK,
+  ServiceHealthController,
+} from '@ibanking/runtime/health.controller';
 import { ClearCustomerAccountsHandler } from './application/commands/clear-customer-accounts/clear-customer-accounts.handler';
 import { CreateCustomerAccountHandler } from './application/commands/create-customer-account/create-customer-account.handler';
 import { DeleteCustomerAccountHandler } from './application/commands/delete-customer-account/delete-customer-account.handler';
@@ -50,7 +54,7 @@ export class AccountModule {
   static register(options: AccountModuleOptions): DynamicModule {
     return {
       module: AccountModule,
-      controllers: [CustomerController, CustomerAdminController],
+      controllers: [CustomerController, CustomerAdminController, ServiceHealthController],
       providers: [
         {
           provide: Pool,
@@ -59,6 +63,12 @@ export class AccountModule {
         {
           provide: SERVICE_CONFIG,
           useValue: options.config,
+        },
+        {
+          provide: HEALTH_READINESS_CHECK,
+          useValue: async () => {
+            await options.pool.query('SELECT 1');
+          },
         },
         {
           provide: ACCOUNT_UNIT_OF_WORK_PORT,

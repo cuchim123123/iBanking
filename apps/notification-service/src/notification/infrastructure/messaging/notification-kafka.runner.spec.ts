@@ -1,24 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { KAFKA_TOPICS, type EmailRequestEvent } from '@ibanking/contracts';
-import type { NotificationConfig } from '@ibanking/runtime';
+import { loadConfig, type NotificationConfig } from '@ibanking/runtime';
 import { NotificationKafkaRunner } from './notification-kafka.runner';
 
 describe('NotificationKafkaRunner', () => {
-  const dummyConfig: NotificationConfig = {
+  const dummyConfig: NotificationConfig = loadConfig('notification', {
     DATABASE_URL: 'postgres://notif_user:notif_password@localhost:5432/notification_db',
-    KAFKA_BROKERS: 'localhost:9092',
-    KAFKA_CLIENT_ID: 'notification-service',
-    EMAIL_TRANSPORT_MODE: 'kafka',
-    EMAIL_RETRY_15S_MS: 15_000,
-    EMAIL_RETRY_60S_MS: 60_000,
-    EMAIL_RETRY_MAX_ATTEMPTS: 3,
-    SMTP_HOST: 'localhost',
-    SMTP_PORT: 1025,
-    SMTP_TIMEOUT_MS: 5000,
-    SMTP_FROM: 'no-reply@ibanking.local',
-    VERIFICATION_SERVICE_GRPC: 'localhost:50052',
-    HTTP_PORT: 3105,
-  };
+    HTTP_PORT: '3105',
+  });
 
   const sampleEvent: EmailRequestEvent = {
     eventId: '11111111-1111-4111-8111-111111111111',

@@ -1,8 +1,19 @@
+import { existsSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Inject, Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
 import { Pool, type PoolClient } from 'pg';
 import { SERVICE_CONFIG, type ServiceConfig } from './config';
+
+export function resolveMigrationDirectory(candidates: readonly string[], label: string): string {
+  const match = candidates.find((candidate) => existsSync(candidate));
+  if (!match) {
+    throw new Error(
+      `[${label}] Fatal startup error: SQL migration directory not found in candidates: ${candidates.join(', ')}`,
+    );
+  }
+  return match;
+}
 
 export async function runPoolTransaction<T>(
   pool: Pool,
@@ -38,6 +49,9 @@ export async function runPoolTransaction<T>(
 
 export async function runSqlMigrations(pool: Pool, directory: string): Promise<void> {
   const names = (await readdir(directory)).filter((name) => /^\d+_.+\.sql$/.test(name)).sort();
+  if (names.length === 0) {
+    throw new Error(`No SQL migration files found in directory: ${directory}`);
+  }
   const client = await pool.connect();
   let broken = false;
   const onClientError = () => {

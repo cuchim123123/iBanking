@@ -36,6 +36,7 @@ export class PostgresOtpDeliveryPayloadAdapter implements OtpDeliveryPayloadPort
       `UPDATE otp_delivery_payloads
        SET claimed_at = clock_timestamp()
        WHERE payment_id = $1
+         AND claimed_at IS NULL
        RETURNING recipient_email, encrypted_otp, expires_at`,
       [paymentId],
     );

@@ -27,7 +27,8 @@ export class ClaimOtpDeliveryHandler {
 
   async execute(command: ClaimOtpDeliveryCommand): Promise<ClaimOtpDeliveryOutput> {
     return this.uow.execute(async ({ otpRepo, payloads }) => {
-      const challenge = await otpRepo.findByPaymentId(command.paymentId);
+      const normalizedPaymentId = command.paymentId.toLowerCase();
+      const challenge = await otpRepo.findByPaymentId(normalizedPaymentId);
       if (!challenge) {
         return {
           result: ClaimOtpDeliveryResult.NOT_FOUND,
@@ -37,7 +38,7 @@ export class ClaimOtpDeliveryHandler {
         };
       }
 
-      if (challenge.status === 'CONSUMED') {
+      if (challenge.status === 'CONSUMED' || challenge.status === 'LOCKED') {
         return {
           result: ClaimOtpDeliveryResult.ALREADY_CONSUMED,
           otpCode: '',
@@ -55,7 +56,7 @@ export class ClaimOtpDeliveryHandler {
         };
       }
 
-      const payload = await payloads.claimDeliveryPayload(command.paymentId);
+      const payload = await payloads.claimDeliveryPayload(normalizedPaymentId);
       if (!payload) {
         return {
           result: ClaimOtpDeliveryResult.NOT_FOUND,
@@ -67,7 +68,7 @@ export class ClaimOtpDeliveryHandler {
 
       let otpCode: string;
       try {
-        otpCode = openOtpEnvelope(command.otpKey, command.paymentId, payload.encryptedOtp);
+        otpCode = openOtpEnvelope(command.otpKey, normalizedPaymentId, payload.encryptedOtp);
       } catch {
         return {
           result: ClaimOtpDeliveryResult.NOT_FOUND,

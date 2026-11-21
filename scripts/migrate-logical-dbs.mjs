@@ -42,7 +42,19 @@ for (const m of migrations) {
 
   execFileSync(
     'docker',
-    ['compose', 'exec', '-T', 'banking-db', 'psql', '-U', m.user, '-d', m.db],
+    [
+      'compose',
+      'exec',
+      '-T',
+      'banking-db',
+      'psql',
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-U',
+      m.user,
+      '-d',
+      m.db,
+    ],
     { input: sql, stdio: ['pipe', 'inherit', 'inherit'] },
   );
   console.log(`Successfully migrated ${m.db}.`);

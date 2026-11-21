@@ -2,6 +2,10 @@ import { Module, type DynamicModule } from '@nestjs/common';
 import { Pool } from 'pg';
 import { SERVICE_CONFIG, type PaymentConfig } from '@ibanking/runtime/config';
 import {
+  HEALTH_READINESS_CHECK,
+  ServiceHealthController,
+} from '@ibanking/runtime/health.controller';
+import {
   ACCOUNT_CLIENT_PORT,
   CONSUMER_INBOX_PORT,
   LEDGER_CLIENT_PORT,
@@ -57,7 +61,12 @@ export class PaymentModule {
   static register(options: PaymentModuleOptions): DynamicModule {
     return {
       module: PaymentModule,
-      controllers: [PaymentController, UniversityCallbackController, TuitionLookupController],
+      controllers: [
+        PaymentController,
+        UniversityCallbackController,
+        TuitionLookupController,
+        ServiceHealthController,
+      ],
       providers: [
         {
           provide: Pool,
@@ -66,6 +75,12 @@ export class PaymentModule {
         {
           provide: SERVICE_CONFIG,
           useValue: options.config,
+        },
+        {
+          provide: HEALTH_READINESS_CHECK,
+          useValue: async () => {
+            await options.pool.query('SELECT 1');
+          },
         },
         {
           provide: PAYMENT_UNIT_OF_WORK_PORT,

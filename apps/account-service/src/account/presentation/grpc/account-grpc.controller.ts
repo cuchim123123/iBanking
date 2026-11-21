@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import * as grpc from '@grpc/grpc-js';
 import type { ServerUnaryCall, sendUnaryData } from '@grpc/grpc-js';
 import type {
   CaptureReservationRequest,
@@ -17,6 +18,26 @@ import { ReleaseReservationHandler } from '../../application/commands/release-re
 import { ReserveFundsHandler } from '../../application/commands/reserve-funds/reserve-funds.handler';
 import { GetReservationHandler } from '../../application/queries/get-reservation/get-reservation.handler';
 import { GetWalletHandler } from '../../application/queries/get-wallet/get-wallet.handler';
+
+function internalGrpcError(message = 'Internal account service error'): grpc.ServiceError {
+  return {
+    name: 'ServiceError',
+    message,
+    code: grpc.status.INTERNAL,
+    details: message,
+    metadata: new grpc.Metadata(),
+  };
+}
+
+function notFoundGrpcError(message: string): grpc.ServiceError {
+  return {
+    name: 'ServiceError',
+    message,
+    code: grpc.status.NOT_FOUND,
+    details: message,
+    metadata: new grpc.Metadata(),
+  };
+}
 
 @Injectable()
 export class AccountGrpcController {
@@ -58,7 +79,7 @@ export class AccountGrpcController {
       });
     } catch (err) {
       this.logger.error(`Error in getWallet: ${(err as Error).message}`, (err as Error).stack);
-      callback(err as Error, null);
+      callback(internalGrpcError(), null);
     }
   }
 
@@ -81,7 +102,7 @@ export class AccountGrpcController {
       });
     } catch (err) {
       this.logger.error(`Error in reserveFunds: ${(err as Error).message}`, (err as Error).stack);
-      callback(err as Error, null);
+      callback(internalGrpcError(), null);
     }
   }
 
@@ -106,7 +127,7 @@ export class AccountGrpcController {
         `Error in captureReservation: ${(err as Error).message}`,
         (err as Error).stack,
       );
-      callback(err as Error, null);
+      callback(internalGrpcError(), null);
     }
   }
 
@@ -129,7 +150,7 @@ export class AccountGrpcController {
         `Error in releaseReservation: ${(err as Error).message}`,
         (err as Error).stack,
       );
-      callback(err as Error, null);
+      callback(internalGrpcError(), null);
     }
   }
 
@@ -140,12 +161,10 @@ export class AccountGrpcController {
     try {
       const result = await this.getReservationHandler.execute(call.request.payment_id);
       if (!result) {
-        callback(null, {
-          reservation_id: '',
-          status: 'ACTIVE',
-          amount_vnd: 0,
-          created_at_iso: '',
-        });
+        callback(
+          notFoundGrpcError(`Reservation not found for payment ${call.request.payment_id}`),
+          null,
+        );
         return;
       }
 
@@ -157,7 +176,7 @@ export class AccountGrpcController {
       });
     } catch (err) {
       this.logger.error(`Error in getReservation: ${(err as Error).message}`, (err as Error).stack);
-      callback(err as Error, null);
+      callback(internalGrpcError(), null);
     }
   }
 }

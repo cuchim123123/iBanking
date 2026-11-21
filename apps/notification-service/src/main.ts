@@ -1,60 +1,77 @@
-import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { Pool } from 'pg';
-import { loadConfig } from '@ibanking/runtime';
+import {
+  createPgPool,
+  loadConfig,
+  resolveMigrationDirectory,
+  runSqlMigrations,
+  startHealthServer,
+} from '@ibanking/runtime';
 import { NotificationKafkaRunner } from './notification/infrastructure/messaging/notification-kafka.runner';
 import { NotificationModule } from './notification/notification.module';
 
 export async function bootstrapNotificationService() {
+  const logger = new Logger('NotificationService');
   const config = loadConfig('notification');
-  const pool = new Pool({ connectionString: config.DATABASE_URL });
+  const pool = createPgPool({
+    connectionString: config.DATABASE_URL,
+    timeoutMs: config.DATABASE_TIMEOUT_MS,
+    poolMax: config.DATABASE_POOL_MAX,
+    idleTimeoutMillis: config.DATABASE_POOL_IDLE_TIMEOUT_MS,
+    logger,
+    label: 'NotificationService',
+  });
 
-  // Run SQL schema migration if present
-  const migrationCandidates = [
-    path.resolve(
-      __dirname,
-      'notification/infrastructure/persistence/migrations/0001_init_notification.sql',
-    ),
-    path.resolve(
-      process.cwd(),
-      'apps/notification-service/src/notification/infrastructure/persistence/migrations/0001_init_notification.sql',
-    ),
-    path.resolve(
-      __dirname,
-      '../../../../apps/notification-service/src/notification/infrastructure/persistence/migrations/0001_init_notification.sql',
-    ),
-  ];
-  const migrationPath = migrationCandidates.find(fs.existsSync);
-  if (migrationPath) {
-    const migrationSql = fs.readFileSync(migrationPath, 'utf8');
-    await pool.query(migrationSql);
-    console.log(`[NotificationService] Executed migration from ${migrationPath}`);
-  } else {
-    console.warn(
-      '[NotificationService] Warning: 0001_init_notification.sql migration file not found!',
-    );
-  }
+  const migrationDir = resolveMigrationDirectory(
+    [
+      path.resolve(__dirname, 'notification/infrastructure/persistence/migrations'),
+      path.resolve(
+        process.cwd(),
+        'apps/notification-service/src/notification/infrastructure/persistence/migrations',
+      ),
+      path.resolve(
+        __dirname,
+        '../../../../apps/notification-service/src/notification/infrastructure/persistence/migrations',
+      ),
+    ],
+    'NotificationService',
+  );
+  await runSqlMigrations(pool, migrationDir);
+  logger.log(`Applied SQL migrations from ${migrationDir}`);
 
   const app = await NestFactory.createApplicationContext(
     NotificationModule.register({ pool, config }),
     { logger: ['error', 'warn', 'log'] },
   );
+  await app.init();
 
   const runner = app.get(NotificationKafkaRunner);
-  await runner.onApplicationBootstrap();
-  console.log('[NotificationService] Kafka notification worker started.');
+  logger.log('Kafka notification worker started.');
 
+  const healthServer = await startHealthServer({
+    port: config.HTTP_PORT,
+    serviceName: 'notification-service',
+    checkReady: async () => {
+      await pool.query('SELECT 1');
+    },
+  });
+  logger.log(`Health HTTP server listening on port ${healthServer.boundPort}`);
+
+  let stopped = false;
   const shutdown = async () => {
-    console.log('[NotificationService] Shutting down gracefully...');
+    if (stopped) return;
+    stopped = true;
+    logger.log('Shutting down gracefully...');
+    await healthServer.stop();
     await runner.onApplicationShutdown();
     await app.close();
     await pool.end();
     process.exit(0);
   };
 
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', () => void shutdown());
+  process.on('SIGTERM', () => void shutdown());
 
   return { app, pool, runner };
 }

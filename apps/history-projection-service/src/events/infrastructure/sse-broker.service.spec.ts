@@ -10,6 +10,7 @@ const INVOICE_1 = '33333333-3333-4333-8333-333333333333';
 
 function makeTestConfig(overrides: Record<string, string> = {}) {
   const cfg = loadConfig('history-projection', {
+    JWT_SECRET: 'test-jwt-secret-key-at-least-32-chars-long',
     SSE_MAX_CONNECTIONS_PER_PAYER: '2',
     SSE_MAX_TOTAL_CONNECTIONS: '3',
     ...overrides,

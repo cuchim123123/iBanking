@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Customer } from '../../../domain';
+import { Customer, CustomerDomainViolation } from '../../../domain';
 import type {
   AccountOutboxPort,
   AccountRepositoryPort,
@@ -98,5 +98,24 @@ describe('CreateCustomerAccountHandler', () => {
 
     expect(result.kind).toBe('username_taken');
     expect(mockCustomers.save).not.toHaveBeenCalled();
+  });
+
+  it('rejects account creation when neither password nor passwordHash is provided', async () => {
+    const handler = new CreateCustomerAccountHandler(
+      mockUow,
+      mockCustomers,
+      mockAccounts,
+      mockHasher,
+      mockOutbox,
+    );
+
+    await expect(
+      handler.execute({
+        username: 'nopass.user',
+        fullName: 'No Pass',
+        phone: '0909999999',
+        email: 'nopass@example.com',
+      }),
+    ).rejects.toThrow(CustomerDomainViolation);
   });
 });

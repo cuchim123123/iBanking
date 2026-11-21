@@ -258,4 +258,51 @@ describe('AuditOrphanHoldsHandler', () => {
     expect(result.releasedCount).toBe(0);
     expect(accountClient.releaseReservation).not.toHaveBeenCalled();
   });
+
+  it('defaults to dry-run detection (autoRelease = false) and does not count release when ALREADY_CAPTURED', async () => {
+    const paymentId = 'pay-orphan-dryrun';
+    const mockReservation: GetReservationResponse = {
+      reservation_id: 'res-orphan-dryrun',
+      status: 'ACTIVE',
+      amount_vnd: '3000000',
+      created_at_iso: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
+    };
+    const accountClient: AccountClientPort = {
+      getReservation: vi.fn().mockResolvedValue(mockReservation),
+      releaseReservation: vi.fn().mockResolvedValue(ReleaseResult.ALREADY_CAPTURED),
+    };
+    const paymentClient: PaymentClientPort = {
+      getPayment: vi.fn().mockResolvedValue({ status: 'FAILED' } as GetPaymentResponse),
+    };
+    const universityClient: UniversityTerminalExportPort = {
+      read: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
+      inquire: vi.fn().mockResolvedValue({ outcome: 'REJECTED', code: 'STUDENT_INACTIVE' }),
+      close: vi.fn().mockResolvedValue({ outcome: 'CLOSED' }),
+    };
+    const discrepancyRepo: DiscrepancyRepositoryPort = {
+      save: vi.fn().mockResolvedValue(undefined),
+      findById: vi.fn().mockResolvedValue(null),
+      findByPaymentIdAndType: vi.fn().mockResolvedValue(null),
+      listUnresolved: vi.fn().mockResolvedValue([]),
+      countUnresolved: vi.fn().mockResolvedValue(0),
+    };
+
+    const handler = new AuditOrphanHoldsHandler(
+      accountClient,
+      paymentClient,
+      universityClient,
+      discrepancyRepo,
+    );
+
+    const dryRunRes = await handler.execute(new AuditOrphanHoldsCommand([paymentId]));
+    expect(dryRunRes.orphanCount).toBe(1);
+    expect(dryRunRes.releasedCount).toBe(0);
+    expect(accountClient.releaseReservation).not.toHaveBeenCalled();
+
+    const failedReleaseRes = await handler.execute(
+      new AuditOrphanHoldsCommand([paymentId], 20, true),
+    );
+    expect(failedReleaseRes.orphanCount).toBe(1);
+    expect(failedReleaseRes.releasedCount).toBe(0);
+  });
 });

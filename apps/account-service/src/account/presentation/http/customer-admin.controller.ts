@@ -4,12 +4,15 @@ import {
   Delete,
   Get,
   HttpCode,
+  Inject,
+  Optional,
   Param,
   Patch,
   Post,
   UseGuards,
 } from '@nestjs/common';
 import { AdminAuthGuard } from '@ibanking/runtime/admin-auth.guard';
+import { SERVICE_CONFIG, type AccountConfig } from '@ibanking/runtime/config';
 import { apiError } from '@ibanking/runtime/http-errors';
 import { ZodValidationPipe } from '@ibanking/runtime/zod-validation.pipe';
 import { ClearCustomerAccountsHandler } from '../../application/commands/clear-customer-accounts/clear-customer-accounts.handler';
@@ -34,6 +37,9 @@ export class CustomerAdminController {
     private readonly updateHandler: UpdateCustomerAccountHandler,
     private readonly deleteHandler: DeleteCustomerAccountHandler,
     private readonly clearHandler: ClearCustomerAccountsHandler,
+    @Optional()
+    @Inject(SERVICE_CONFIG)
+    private readonly config?: AccountConfig,
   ) {}
 
   @Get('accounts')
@@ -84,6 +90,13 @@ export class CustomerAdminController {
   @Delete('accounts')
   @HttpCode(200)
   async clearAllAccounts(): Promise<{ success: boolean; deletedCount: number }> {
+    if (this.config?.NODE_ENV === 'production') {
+      throw apiError(
+        403,
+        'FORBIDDEN_IN_PRODUCTION',
+        'Bulk customer account deletion is disabled in production',
+      );
+    }
     const result = await this.clearHandler.execute();
     return { success: true, deletedCount: result.deletedCount };
   }

@@ -63,9 +63,14 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-DROP TRIGGER IF EXISTS trg_verify_journal_balanced ON journal_entries;
-
-CREATE CONSTRAINT TRIGGER trg_verify_journal_balanced
-AFTER INSERT OR UPDATE ON journal_entries
-DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION verify_journal_balanced();
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger WHERE tgname = 'trg_verify_journal_balanced'
+  ) THEN
+    CREATE CONSTRAINT TRIGGER trg_verify_journal_balanced
+    AFTER INSERT OR UPDATE ON journal_entries
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION verify_journal_balanced();
+  END IF;
+END $$;

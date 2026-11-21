@@ -19,6 +19,8 @@ const baseTuitionEnv: NodeJS.ProcessEnv = {
   STUDENT_TIMEOUT_MS: '2000',
 };
 
+const testSecret = 'test-secret-key-at-least-32-characters-long';
+
 describe('Runtime pool config validation', () => {
   it('applies bounded connection pool defaults when env vars are omitted', () => {
     const config = loadConfig('tuition', baseTuitionEnv);
@@ -48,13 +50,37 @@ describe('Runtime pool config validation', () => {
     expect(config.DATABASE_POOL_MAX).toBe(10);
   });
 
-  it('loads account service config with defaults', () => {
+  it('loads account service config with defaults and optional ADMIN_API_TOKEN', () => {
     const config = loadConfig('account', {
       DATABASE_URL: 'postgresql://account_user:account_password@localhost:5432/account_db',
+      JWT_SECRET: testSecret,
     });
     expect(config.GRPC_PORT).toBe(50051);
     expect(config.GRPC_HOST).toBe('0.0.0.0');
-    expect(config.HTTP_PORT).toBe(3101);
+    expect(config.HTTP_PORT).toBe(3105);
+    expect(config.ADMIN_API_TOKEN).toBeUndefined();
+  });
+
+  it('fails fast when required secrets are omitted on microservices', () => {
+    expect(() =>
+      loadConfig('account', {
+        DATABASE_URL: 'postgresql://account_user:account_password@localhost:5432/account_db',
+      }),
+    ).toThrow(/JWT_SECRET/);
+
+    expect(() =>
+      loadConfig('verification', {
+        DATABASE_URL:
+          'postgresql://verification_user:verification_password@localhost:5432/verification_db',
+      }),
+    ).toThrow(/OTP_HMAC_KEY/);
+
+    expect(() =>
+      loadConfig('reconciliation', {
+        DATABASE_URL:
+          'postgresql://reconciliation_user:reconciliation_password@localhost:5432/reconciliation_db',
+      }),
+    ).toThrow(/BANK_PARTNER_TOKEN/);
   });
 
   it('loads payment service config with defaults', () => {
@@ -67,21 +93,39 @@ describe('Runtime pool config validation', () => {
       WORK_ATTEMPT_LIMIT: '20',
       WORK_INQUIRY_MS: '500',
       BANK_PARTNER_TOKEN: '0'.repeat(32),
+      JWT_SECRET: testSecret,
+      OTP_HMAC_KEY: testSecret,
       DATABASE_URL: 'postgresql://payment_user:payment_password@localhost:5432/payment_db',
       DATABASE_TIMEOUT_MS: '5000',
     });
     expect(config.HTTP_PORT).toBe(3101);
     expect(config.GRPC_PORT).toBe(50053);
     expect(config.SAGA_POLL_INTERVAL_MS).toBe(500);
+    expect(config.SAGA_LEASE_SECONDS).toBe(30);
     expect(config.ACCOUNT_SERVICE_GRPC).toBe('localhost:50051');
     expect(config.VERIFICATION_SERVICE_GRPC).toBe('localhost:50052');
     expect(config.LEDGER_SERVICE_GRPC).toBe('localhost:50054');
+  });
+
+  it('parses SSE_ENABLED boolean strings accurately in history-projection config', () => {
+    const disabled = loadConfig('history-projection', {
+      JWT_SECRET: testSecret,
+      SSE_ENABLED: 'false',
+    });
+    expect(disabled.SSE_ENABLED).toBe(false);
+
+    const enabled = loadConfig('history-projection', {
+      JWT_SECRET: testSecret,
+      SSE_ENABLED: 'true',
+    });
+    expect(enabled.SSE_ENABLED).toBe(true);
   });
 
   it('loads reconciliation service config with defaults', () => {
     const config = loadConfig('reconciliation', {
       DATABASE_URL:
         'postgresql://reconciliation_user:reconciliation_password@localhost:5432/reconciliation_db',
+      BANK_PARTNER_TOKEN: testSecret,
     });
     expect(config.HTTP_PORT).toBe(3107);
     expect(config.PAYMENT_SERVICE_GRPC).toBe('localhost:50053');
@@ -89,5 +133,6 @@ describe('Runtime pool config validation', () => {
     expect(config.LEDGER_SERVICE_GRPC).toBe('localhost:50054');
     expect(config.ACCOUNTING_LAG_THRESHOLD_SECONDS).toBe(60);
     expect(config.ORPHAN_HOLD_THRESHOLD_MINUTES).toBe(20);
+    expect(config.ADMIN_API_TOKEN).toBeUndefined();
   });
 });

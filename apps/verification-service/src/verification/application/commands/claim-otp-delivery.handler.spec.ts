@@ -49,14 +49,14 @@ describe('ClaimOtpDeliveryHandler', () => {
     };
 
     const handler = new ClaimOtpDeliveryHandler(mockUow);
-    const result = await handler.execute({ paymentId, otpKey });
+    const result = await handler.execute({ paymentId: paymentId.toUpperCase(), otpKey });
 
     expect(result.result).toBe(ClaimOtpDeliveryResult.SUCCESS);
     expect(result.otpCode).toBe(code);
     expect(result.recipientEmail).toBe(recipientEmail);
   });
 
-  it('returns ALREADY_CONSUMED when challenge status is CONSUMED', async () => {
+  it('returns ALREADY_CONSUMED when challenge status is CONSUMED without claiming payload', async () => {
     const challenge = OtpChallenge.create({
       id: 'challenge-1',
       paymentId,
@@ -66,6 +66,7 @@ describe('ClaimOtpDeliveryHandler', () => {
     });
     challenge.consume();
 
+    const claimSpy = vi.fn();
     const mockUow: VerificationUnitOfWorkPort = {
       execute: vi.fn(async (work) => {
         return work({
@@ -79,7 +80,7 @@ describe('ClaimOtpDeliveryHandler', () => {
           },
           payloads: {
             saveDeliveryPayload: vi.fn(),
-            claimDeliveryPayload: vi.fn(),
+            claimDeliveryPayload: claimSpy,
           },
         });
       }),
@@ -90,6 +91,7 @@ describe('ClaimOtpDeliveryHandler', () => {
 
     expect(result.result).toBe(ClaimOtpDeliveryResult.ALREADY_CONSUMED);
     expect(result.otpCode).toBe('');
+    expect(claimSpy).not.toHaveBeenCalled();
   });
 
   it('returns NOT_FOUND when challenge does not exist', async () => {

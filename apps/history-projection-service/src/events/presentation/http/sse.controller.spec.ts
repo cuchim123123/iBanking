@@ -10,6 +10,7 @@ const PAYER_ID = '11111111-1111-4111-8111-111111111111';
 
 function makeTestConfig() {
   return loadConfig('history-projection', {
+    JWT_SECRET: 'test-jwt-secret-key-at-least-32-chars-long',
     SSE_HEARTBEAT_MS: '5000',
   });
 }

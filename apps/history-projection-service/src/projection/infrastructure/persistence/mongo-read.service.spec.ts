@@ -9,6 +9,8 @@ import {
 } from './mongo-read.service';
 
 describe('MongoReadService', () => {
+  const testJwtSecret = 'test-jwt-secret-key-at-least-32-chars-long';
+
   it('converts between BigInt and BSON Long without precision loss', () => {
     const rawBig = 1234567890123456789n;
     const bson = toBsonLong(rawBig);
@@ -26,6 +28,7 @@ describe('MongoReadService', () => {
 
   it('fails fast when getDb is called without configured URI', () => {
     const config = loadConfig('history-projection', {
+      JWT_SECRET: testJwtSecret,
       MONGO_READ_URI: '',
     });
     const service = new MongoReadService(config);
@@ -48,6 +51,7 @@ describe('MongoReadService', () => {
     };
 
     const config = loadConfig('history-projection', {
+      JWT_SECRET: testJwtSecret,
       MONGO_READ_URI: 'mongodb://localhost:27017/test',
     });
     const service = new MongoReadService(config, () => mockClient as unknown as never);

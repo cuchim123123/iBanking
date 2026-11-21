@@ -1,6 +1,11 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import type { Pool } from 'pg';
+import { AdminAuthGuard } from '@ibanking/runtime/admin-auth.guard';
 import { SERVICE_CONFIG, type ReconciliationConfig } from '@ibanking/runtime/config';
+import {
+  HEALTH_READINESS_CHECK,
+  ServiceHealthController,
+} from '@ibanking/runtime/health.controller';
 import { RECONCILIATION_AUDIT_PORT } from './application/ports/repositories/reconciliation-audit.repository.port';
 import { DISCREPANCY_REPOSITORY_PORT } from './application/ports/repositories/discrepancy.repository.port';
 import { UNIVERSITY_TERMINAL_EXPORT_PORT } from './application/ports/clients/university-terminal-export.port';
@@ -38,6 +43,13 @@ export class ReconciliationModule {
         useValue: options.config,
       },
       {
+        provide: HEALTH_READINESS_CHECK,
+        useValue: async () => {
+          await options.pool.query('SELECT 1');
+        },
+      },
+      AdminAuthGuard,
+      {
         provide: RECONCILIATION_AUDIT_PORT,
         useFactory: () => new PostgresReconciliationAuditRepository(options.pool),
       },
@@ -73,7 +85,7 @@ export class ReconciliationModule {
 
     return {
       module: ReconciliationModule,
-      controllers: [ReconciliationController],
+      controllers: [ReconciliationController, ServiceHealthController],
       providers,
       exports: [
         RECONCILIATION_AUDIT_PORT,

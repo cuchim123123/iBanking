@@ -273,7 +273,9 @@ describe('History Projection Service - Distributed Failure Recovery & Resilience
   });
 
   it('SSE Catch-up with Last-Event-ID transitions seamlessly to Live Stream without event loss', async () => {
-    const config = loadConfig('history-projection');
+    const config = loadConfig('history-projection', {
+      JWT_SECRET: 'test-jwt-secret-key-at-least-32-chars-long',
+    });
     const broker = new SseBrokerService(config);
 
     const missedEvents: SseServerEvent[] = [

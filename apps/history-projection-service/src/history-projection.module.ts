@@ -1,5 +1,9 @@
 import { Module } from '@nestjs/common';
 import { SERVICE_CONFIG, loadConfig, type HistoryProjectionConfig } from '@ibanking/runtime/config';
+import {
+  HEALTH_READINESS_CHECK,
+  ServiceHealthController,
+} from '@ibanking/runtime/health.controller';
 import { MongoReadService } from './projection/infrastructure/persistence/mongo-read.service';
 import { MongoPaymentProjectionRepository } from './projection/infrastructure/persistence/mongo-payment-projection.repository';
 import { PAYMENT_PROJECTION_STORE_PORT } from './projection/application/ports/payment-projection-store.port';
@@ -47,7 +51,12 @@ import { SseController } from './events/presentation/http/sse.controller';
 import { JwtAuthGuard } from './presentation/http/guards/jwt-auth.guard';
 
 @Module({
-  controllers: [PaymentHistoryController, PaymentTimelineController, SseController],
+  controllers: [
+    PaymentHistoryController,
+    PaymentTimelineController,
+    SseController,
+    ServiceHealthController,
+  ],
   providers: [
     {
       provide: SERVICE_CONFIG,
@@ -55,6 +64,15 @@ import { JwtAuthGuard } from './presentation/http/guards/jwt-auth.guard';
     },
     JwtAuthGuard,
     MongoReadService,
+    {
+      provide: HEALTH_READINESS_CHECK,
+      useFactory: (mongo: MongoReadService) => async () => {
+        if (mongo.isConfigured()) {
+          await mongo.ping();
+        }
+      },
+      inject: [MongoReadService],
+    },
     MongoPaymentProjectionRepository,
     {
       provide: PAYMENT_PROJECTION_STORE_PORT,

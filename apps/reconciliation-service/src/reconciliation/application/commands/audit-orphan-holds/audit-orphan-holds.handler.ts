@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ReleaseResult } from '@ibanking/contracts/grpc';
 import { Discrepancy } from '../../../domain/entities/discrepancy.entity';
 import {
   DISCREPANCY_REPOSITORY_PORT,
@@ -52,6 +53,13 @@ export class AuditOrphanHoldsHandler {
       }
 
       const createdAtMs = new Date(reservation.created_at_iso).getTime();
+      if (Number.isNaN(createdAtMs)) {
+        this.logger.error(
+          `Invalid created_at_iso='${reservation.created_at_iso}' on active reservation for payment ${paymentId}; skipping auto-release`,
+        );
+        continue;
+      }
+
       const ageMs = now - createdAtMs;
 
       if (ageMs < thresholdMs) {
@@ -155,11 +163,23 @@ export class AuditOrphanHoldsHandler {
 
         if (command.autoRelease) {
           try {
-            await this.accountClient.releaseReservation(paymentId, 'ORPHAN_HOLD_CLEANUP');
-            releasedCount++;
-            discrepancy.resolve();
-            await this.discrepancyRepo.save(discrepancy);
-            this.logger.log(`Automatically released orphan hold for payment ${paymentId}`);
+            const releaseRes = await this.accountClient.releaseReservation(
+              paymentId,
+              'ORPHAN_HOLD_CLEANUP',
+            );
+            if (
+              releaseRes === ReleaseResult.SUCCESS ||
+              releaseRes === ReleaseResult.ALREADY_RELEASED
+            ) {
+              releasedCount++;
+              discrepancy.resolve();
+              await this.discrepancyRepo.save(discrepancy);
+              this.logger.log(`Automatically released orphan hold for payment ${paymentId}`);
+            } else {
+              this.logger.error(
+                `Failed to auto-release orphan hold for payment ${paymentId}: account-service returned ReleaseResult=${String(releaseRes)}`,
+              );
+            }
           } catch (err) {
             this.logger.error(
               `Failed to auto-release orphan hold for payment ${paymentId}: ${err instanceof Error ? err.message : String(err)}`,

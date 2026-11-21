@@ -1,6 +1,5 @@
-import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { Pool } from 'pg';
+import { Logger } from '@nestjs/common';
 import * as grpc from '@grpc/grpc-js';
 import { NestFactory } from '@nestjs/core';
 import type {
@@ -16,9 +15,14 @@ import type {
   ReserveFundsResponse,
 } from '@ibanking/contracts';
 import {
+  ApiErrorFilter,
+  configureHttpServerTimeouts,
+  createPgPool,
   loadConfig,
   loadGrpcClientConstructor,
   resolveContractProtoPath,
+  resolveMigrationDirectory,
+  runSqlMigrations,
   startGrpcServer,
 } from '@ibanking/runtime';
 import { AccountModule } from './account/account.module';
@@ -27,30 +31,31 @@ import { AccountCommandConsumer } from './account/presentation/messaging/account
 import { AccountKafkaRunner } from './account/infrastructure/messaging/account-kafka.runner';
 
 export async function bootstrapAccountService() {
+  const logger = new Logger('AccountService');
   const env = loadConfig('account');
-  const pool = new Pool({ connectionString: env.DATABASE_URL });
+  const pool = createPgPool({
+    connectionString: env.DATABASE_URL,
+    timeoutMs: env.DATABASE_TIMEOUT_MS,
+    poolMax: env.DATABASE_POOL_MAX,
+    idleTimeoutMillis: env.DATABASE_POOL_IDLE_TIMEOUT_MS,
+    logger,
+    label: 'AccountService',
+  });
 
-  // Run SQL schema migration if present
-  const migrationCandidates = [
-    path.resolve(__dirname, 'account/infrastructure/persistence/migrations/0001_init_account.sql'),
-    path.resolve(process.cwd(), 'apps/account-service/migrations/0001_init_account.sql'),
-    path.resolve(
-      process.cwd(),
-      'apps/account-service/src/account/infrastructure/persistence/migrations/0001_init_account.sql',
-    ),
-    path.resolve(__dirname, '../../../../apps/account-service/migrations/0001_init_account.sql'),
-  ];
-  const migrationPath = migrationCandidates.find(fs.existsSync);
-  if (migrationPath) {
-    const migrationSql = fs.readFileSync(migrationPath, 'utf8');
-    await pool.query(migrationSql);
-    console.log(`[AccountService] Executed migration from ${migrationPath}`);
-  } else {
-    console.warn('[AccountService] Warning: 0001_init_account.sql migration file not found!');
-  }
+  const migrationDir = resolveMigrationDirectory(
+    [
+      path.resolve(__dirname, '../migrations'),
+      path.resolve(process.cwd(), 'apps/account-service/migrations'),
+      path.resolve(__dirname, '../../../../apps/account-service/migrations'),
+    ],
+    'AccountService',
+  );
+  await runSqlMigrations(pool, migrationDir);
+  logger.log(`Applied SQL migrations from ${migrationDir}`);
 
   // 1. Scaffolding NestJS HTTP Application
   const app = await NestFactory.create(AccountModule.register({ pool, config: env }));
+  app.useGlobalFilters(new ApiErrorFilter());
   app.enableShutdownHooks();
 
   const controller = app.get(AccountGrpcController);
@@ -92,10 +97,11 @@ export async function bootstrapAccountService() {
     env.GRPC_PORT,
     env.GRPC_HOST,
   );
-  console.log(`[AccountService] gRPC server listening on ${env.GRPC_HOST}:${boundPort}`);
+  logger.log(`gRPC server listening on ${env.GRPC_HOST}:${boundPort}`);
 
-  await app.listen(env.HTTP_PORT);
-  console.log(`[AccountService] HTTP server listening on port ${env.HTTP_PORT}`);
+  const httpServer = await app.listen(env.HTTP_PORT);
+  configureHttpServerTimeouts(httpServer);
+  logger.log(`HTTP server listening on port ${env.HTTP_PORT}`);
 
   const commandConsumer = app.get(AccountCommandConsumer);
   const kafkaRunner = new AccountKafkaRunner({
@@ -106,8 +112,11 @@ export async function bootstrapAccountService() {
   });
   await kafkaRunner.start();
 
+  let stopped = false;
   const stop = async () => {
-    console.log('[AccountService] Shutting down gracefully...');
+    if (stopped) return;
+    stopped = true;
+    logger.log('Shutting down gracefully...');
     await kafkaRunner.stop();
     await stopGrpc();
     await app.close();
@@ -119,8 +128,8 @@ export async function bootstrapAccountService() {
     process.exit(0);
   };
 
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', () => void shutdown());
+  process.on('SIGTERM', () => void shutdown());
 
   return { app, grpcServer, boundPort, pool, stop };
 }

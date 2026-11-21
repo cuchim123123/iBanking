@@ -40,6 +40,7 @@ export class SseKafkaConsumerRunner implements OnApplicationBootstrap, OnApplica
 
   private consumer: KafkaConsumer | null = null;
   private stopping = false;
+  private bootstrapped = false;
 
   constructor(
     private readonly config: HistoryProjectionConfig,
@@ -52,6 +53,11 @@ export class SseKafkaConsumerRunner implements OnApplicationBootstrap, OnApplica
   }
 
   async onApplicationBootstrap(): Promise<void> {
+    if (this.bootstrapped) {
+      return;
+    }
+    this.bootstrapped = true;
+
     if (!this.config.SSE_ENABLED) {
       return;
     }

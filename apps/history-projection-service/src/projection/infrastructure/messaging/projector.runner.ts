@@ -80,6 +80,7 @@ export class ProjectorRunner implements OnApplicationBootstrap, OnApplicationShu
   private consumer: KafkaConsumer | null = null;
   private stopping = false;
   private ready = false;
+  private bootstrapped = false;
 
   constructor(
     private readonly config: HistoryProjectionConfig,
@@ -98,6 +99,11 @@ export class ProjectorRunner implements OnApplicationBootstrap, OnApplicationShu
   }
 
   async onApplicationBootstrap(): Promise<void> {
+    if (this.bootstrapped) {
+      return;
+    }
+    this.bootstrapped = true;
+
     const brokers = parseKafkaBrokers(this.config.KAFKA_BROKERS);
     if (brokers.length === 0) {
       throw new Error('KAFKA_BROKERS is required for history-projection-service');
@@ -142,6 +148,7 @@ export class ProjectorRunner implements OnApplicationBootstrap, OnApplicationShu
       });
       this.ready = true;
     } catch (error) {
+      this.bootstrapped = false;
       await this.shutdownClients();
       throw error;
     }
@@ -150,6 +157,7 @@ export class ProjectorRunner implements OnApplicationBootstrap, OnApplicationShu
   async onApplicationShutdown(): Promise<void> {
     this.stopping = true;
     this.ready = false;
+    this.bootstrapped = false;
     this.shutdownAbort.abort();
     await this.shutdownClients();
   }

@@ -1,5 +1,35 @@
 import { z } from 'zod';
 
+const optionalAdminApiTokenSchema = z.preprocess(
+  (value) => (value === '' ? undefined : value),
+  z
+    .string()
+    .min(32)
+    .regex(/^[A-Za-z0-9._~-]+$/)
+    .optional(),
+);
+
+const booleanEnvSchema = (defaultValue: boolean) =>
+  z
+    .preprocess((value) => {
+      if (typeof value === 'boolean') return value;
+      if (typeof value === 'string') {
+        const normalized = value.trim().toLowerCase();
+        if (normalized === 'true' || normalized === '1') return true;
+        if (normalized === 'false' || normalized === '0') return false;
+      }
+      return value;
+    }, z.boolean())
+    .default(defaultValue);
+
+const pgPoolDefaults = {
+  DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+  DATABASE_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+  DATABASE_POOL_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(300_000).default(30_000),
+  PRISMA_POOL_MAX: z.coerce.number().int().min(1).max(100).default(5),
+};
+
 export const baseServiceSchema = z.object({
   PARTNER_BANK_ID: z.string().regex(/^[A-Za-z0-9_-]+$/),
   BANK_PARTNER_TOKEN: z
@@ -12,14 +42,7 @@ export const baseServiceSchema = z.object({
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
   DATABASE_POOL_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(300_000).default(30_000),
   PRISMA_POOL_MAX: z.coerce.number().int().min(1).max(100).default(5),
-  ADMIN_API_TOKEN: z.preprocess(
-    (value) => (value === '' ? undefined : value),
-    z
-      .string()
-      .min(32)
-      .regex(/^[A-Za-z0-9._~-]+$/)
-      .optional(),
-  ),
+  ADMIN_API_TOKEN: optionalAdminApiTokenSchema,
 });
 
 export const workerServiceSchema = baseServiceSchema.extend({
@@ -73,17 +96,7 @@ const bankingSchema = workerServiceSchema
     EMAIL_RETRY_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(20).default(5),
     EMAIL_RETRY_15S_MS: z.coerce.number().int().positive().default(15_000),
     EMAIL_RETRY_60S_MS: z.coerce.number().int().positive().default(60_000),
-    SSE_ENABLED: z
-      .preprocess((value) => {
-        if (typeof value === 'boolean') return value;
-        if (typeof value === 'string') {
-          const normalized = value.trim().toLowerCase();
-          if (normalized === 'true' || normalized === '1') return true;
-          if (normalized === 'false' || normalized === '0') return false;
-        }
-        return value;
-      }, z.boolean())
-      .default(true),
+    SSE_ENABLED: booleanEnvSchema(true),
     SSE_HEARTBEAT_MS: z.coerce.number().int().min(1_000).max(120_000).default(15_000),
     SSE_MAX_CONNECTIONS_PER_PAYER: z.coerce.number().int().min(1).max(50).default(8),
     SSE_MAX_TOTAL_CONNECTIONS: z.coerce.number().int().min(10).max(50_000).default(2_000),
@@ -128,17 +141,7 @@ const tuitionSchema = workerServiceSchema.extend({
   TUITION_MAX_WINDOW_SECONDS: z.coerce.number().int().positive(),
   STUDENT_BASE_URL: z.url({ protocol: /^https?$/ }),
   STUDENT_TIMEOUT_MS: z.coerce.number().int().positive().default(2_000),
-  STUDENT_SYNC_ENABLED: z
-    .preprocess((value) => {
-      if (typeof value === 'boolean') return value;
-      if (typeof value === 'string') {
-        const normalized = value.trim().toLowerCase();
-        if (normalized === 'true' || normalized === '1') return true;
-        if (normalized === 'false' || normalized === '0') return false;
-      }
-      return value;
-    }, z.boolean())
-    .default(true),
+  STUDENT_SYNC_ENABLED: booleanEnvSchema(true),
   STUDENT_SYNC_INTERVAL_MS: z.coerce.number().int().min(1_000).max(86_400_000).default(300_000),
 });
 
@@ -151,16 +154,19 @@ const studentSchema = baseServiceSchema.extend({
 });
 
 const verificationSchema = z.object({
-  DATABASE_URL: z.string().min(1),
+  ...pgPoolDefaults,
   GRPC_PORT: z.coerce.number().int().min(1).max(65_535).default(50052),
   GRPC_HOST: z.string().default('0.0.0.0'),
-  OTP_HMAC_KEY: z.string().min(16).default('development-otp-secret-key-at-least-32-chars!'),
+  HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3108),
+  OTP_HMAC_KEY: z.string().min(32),
+  OTP_TTL_SECONDS: z.coerce.number().int().min(1).max(300).default(300),
+  OTP_ATTEMPT_LIMIT: z.coerce.number().int().min(1).max(10).default(5),
   KAFKA_BROKERS: z.string().optional(),
   KAFKA_CLIENT_ID: z.string().default('ibanking-verification-service'),
 });
 
 const notificationSchema = z.object({
-  DATABASE_URL: z.string().min(1),
+  ...pgPoolDefaults,
   KAFKA_BROKERS: z.string().default('localhost:9092'),
   KAFKA_CLIENT_ID: z.string().default('notification-service'),
   EMAIL_TRANSPORT_MODE: z.enum(['kafka', 'direct', 'log']).default('kafka'),
@@ -174,30 +180,38 @@ const notificationSchema = z.object({
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
   VERIFICATION_SERVICE_GRPC: z.string().default('localhost:50052'),
-  HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3105),
+  HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3110),
 });
 
 const ledgerSchema = z.object({
-  DATABASE_URL: z.string().min(1),
+  ...pgPoolDefaults,
   GRPC_PORT: z.coerce.number().int().min(1).max(65_535).default(50054),
   GRPC_HOST: z.string().default('0.0.0.0'),
+  HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3109),
   KAFKA_BROKERS: z.string().optional(),
   KAFKA_CLIENT_ID: z.string().default('ledger-service'),
 });
 
 const accountSchema = z.object({
-  DATABASE_URL: z.string().min(1),
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  ...pgPoolDefaults,
   GRPC_PORT: z.coerce.number().int().min(1).max(65_535).default(50051),
   GRPC_HOST: z.string().default('0.0.0.0'),
-  HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3101),
-  JWT_SECRET: z.string().min(16).default('development-jwt-secret-key-at-least-32-chars!'),
+  HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3105),
+  JWT_SECRET: z.string().min(32),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(3600),
-  ADMIN_API_TOKEN: z.string().min(1).default('development-admin-token'),
+  ADMIN_API_TOKEN: optionalAdminApiTokenSchema,
   KAFKA_BROKERS: z.string().optional(),
   KAFKA_CLIENT_ID: z.string().default('account-service'),
 });
 
 const paymentSchema = workerServiceSchema.extend({
+  PORT: z.coerce.number().int().min(1).max(65_535).default(3101),
+  DATABASE_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
+  WORK_POLL_MS: z.coerce.number().int().min(10).max(60_000).default(200),
+  WORK_LEASE_MS: z.coerce.number().int().positive().default(30000),
+  WORK_ATTEMPT_LIMIT: z.coerce.number().int().positive().default(20),
+  WORK_INQUIRY_MS: z.coerce.number().int().positive().default(500),
   TUITION_WINDOW_SECONDS: z.coerce.number().int().positive().default(900),
   TUITION_BASE_URL: z.url({ protocol: /^https?$/ }).default('http://localhost:3102'),
   TUITION_TIMEOUT_MS: z.coerce.number().int().positive().default(2000),
@@ -205,14 +219,15 @@ const paymentSchema = workerServiceSchema.extend({
   VERIFICATION_SERVICE_GRPC: z.string().default('localhost:50052'),
   LEDGER_SERVICE_GRPC: z.string().default('localhost:50054'),
   SAGA_POLL_INTERVAL_MS: z.coerce.number().int().min(50).max(60_000).default(500),
-  SAGA_LEASE_SECONDS: z.coerce.number().int().min(2).max(120).default(10),
+  SAGA_LEASE_SECONDS: z.coerce.number().int().min(2).max(120).default(30),
   SAGA_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(50).default(20),
   HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3101),
   GRPC_PORT: z.coerce.number().int().min(1).max(65_535).default(50053),
   GRPC_HOST: z.string().default('0.0.0.0'),
-  JWT_SECRET: z.string().min(16).default('development-jwt-secret-key-at-least-32-chars!'),
-  OTP_HMAC_KEY: z.string().min(16).default('development-otp-hmac-key-at-least-32-chars!'),
+  JWT_SECRET: z.string().min(32),
+  OTP_HMAC_KEY: z.string().min(32),
   OTP_ISSUANCE_LIMIT: z.coerce.number().int().positive().default(3),
+  OTP_ISSUANCE_WINDOW_SECONDS: z.coerce.number().int().positive().default(300),
   ACCEPTED_TERMS_VERSION: z.string().default('2026.1'),
   KAFKA_BROKERS: z.string().optional(),
   KAFKA_CLIENT_ID: z.string().default('payment-service'),
@@ -226,8 +241,8 @@ const historyProjectionSchema = z.object({
   PAYMENT_SERVICE_GRPC: z.string().default('localhost:50053'),
   TUITION_BASE_URL: z.url({ protocol: /^https?$/ }).default('http://localhost:3102'),
   TUITION_TIMEOUT_MS: z.coerce.number().int().positive().default(2000),
-  BANK_PARTNER_TOKEN: z.string().default('development-bank-partner-token'),
-  JWT_SECRET: z.string().min(16).default('development-jwt-secret-key-at-least-32-chars!'),
+  BANK_PARTNER_TOKEN: z.string().min(32).optional(),
+  JWT_SECRET: z.string().min(32),
   KAFKA_BROKERS: z.preprocess(
     (val) => (val === '' ? undefined : val),
     z.string().default('localhost:9092'),
@@ -236,7 +251,7 @@ const historyProjectionSchema = z.object({
   READ_MODEL_MODE: z
     .enum(['write', 'shadow', 'read_with_watermark_fallback'])
     .default('read_with_watermark_fallback'),
-  SSE_ENABLED: z.boolean().default(true),
+  SSE_ENABLED: booleanEnvSchema(true),
   SSE_HEARTBEAT_MS: z.coerce.number().int().min(1000).max(120000).default(15000),
   SSE_MAX_CONNECTIONS_PER_PAYER: z.coerce.number().int().min(1).max(50).default(8),
   SSE_MAX_TOTAL_CONNECTIONS: z.coerce.number().int().min(1).max(50000).default(2000),
@@ -244,26 +259,22 @@ const historyProjectionSchema = z.object({
 });
 
 const reconciliationSchema = z.object({
-  DATABASE_URL: z
-    .string()
-    .default(
-      'postgresql://reconciliation_user:reconciliation_password@localhost:5432/reconciliation_db?schema=public',
-    ),
-  DATABASE_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
-  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
-  DATABASE_POOL_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300_000).default(30_000),
+  ...pgPoolDefaults,
   HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3107),
   TUITION_BASE_URL: z.url({ protocol: /^https?$/ }).default('http://localhost:3102'),
   TUITION_TIMEOUT_MS: z.coerce.number().int().positive().default(2000),
-  PARTNER_BANK_ID: z.string().default('VCB_DIGITAL'),
-  BANK_PARTNER_TOKEN: z.string().default('development-bank-partner-token'),
+  PARTNER_BANK_ID: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]+$/)
+    .default('test-bank'),
+  BANK_PARTNER_TOKEN: z.string().min(32),
   PAYMENT_SERVICE_GRPC: z.string().default('localhost:50053'),
   ACCOUNT_SERVICE_GRPC: z.string().default('localhost:50051'),
   LEDGER_SERVICE_GRPC: z.string().default('localhost:50054'),
   RECONCILIATION_INTERVAL_MS: z.coerce.number().int().min(500).max(600_000).default(10_000),
   ACCOUNTING_LAG_THRESHOLD_SECONDS: z.coerce.number().int().positive().default(60),
   ORPHAN_HOLD_THRESHOLD_MINUTES: z.coerce.number().int().positive().default(20),
-  ADMIN_API_TOKEN: z.string().min(8).default('test-admin-api-token'),
+  ADMIN_API_TOKEN: optionalAdminApiTokenSchema,
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
 });
 

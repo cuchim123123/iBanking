@@ -7,7 +7,7 @@ x-postgres-health: &postgres-health
   retries: 25
 
 x-service-health: &service-health
-  test: [CMD-SHELL, 'wget -q --spider "http://127.0.0.1:$${HTTP_PORT:-3101}/health/ready" || exit 0']
+  test: [CMD-SHELL, 'wget -q --spider "http://127.0.0.1:$${HTTP_PORT:-3101}/health/ready"']
   interval: 5s
   timeout: 3s
   retries: 20
@@ -136,14 +136,16 @@ services:
       PORT: 3104
       HTTP_PORT: 3104
       DATABASE_URL: postgresql://student_user:student_password@student-db:5432/student_db
-      PARTNER_BANK_ID: test-bank
-      BANK_PARTNER_TOKEN: dev_partner_token_for_local_compose_only
-      ADMIN_API_TOKEN: dev_admin_api_token_for_local_compose_only
+      TUITION_BASE_URL: http://tuition:3102
+      PARTNER_BANK_ID: ${PARTNER_BANK_ID:-test-bank}
+      BANK_PARTNER_TOKEN: ${BANK_PARTNER_TOKEN:-dev_partner_token_for_local_compose_only}
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-dev_admin_api_token_for_local_compose_only}
       DATABASE_TIMEOUT_MS: 5000
     depends_on:
       student-db:
         condition: service_healthy
     networks: [partner]
+    healthcheck: *service-health
 
   tuition:
     build:
@@ -155,16 +157,16 @@ services:
       PORT: 3102
       HTTP_PORT: 3102
       DATABASE_URL: postgresql://tuition_user:tuition_password@tuition-db:5432/tuition_db
-      ADMIN_API_TOKEN: dev_admin_api_token_for_local_compose_only
-      BANK_PARTNER_TOKEN: dev_partner_token_for_local_compose_only
-      TUITION_CALLBACK_TOKEN: dev_tuition_callback_token_for_local_only
-      PARTNER_BANK_ID: test-bank
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-dev_admin_api_token_for_local_compose_only}
+      BANK_PARTNER_TOKEN: ${BANK_PARTNER_TOKEN:-dev_partner_token_for_local_compose_only}
+      TUITION_CALLBACK_TOKEN: ${TUITION_CALLBACK_TOKEN:-dev_tuition_callback_token_for_local_only}
+      PARTNER_BANK_ID: ${PARTNER_BANK_ID:-test-bank}
       BANKING_BASE_URL: http://payment-service:3101
       PARTNER_HTTP_TIMEOUT_MS: 5000
       TUITION_MAX_WINDOW_SECONDS: 900
       STUDENT_BASE_URL: http://student:3104
       STUDENT_TIMEOUT_MS: 2000
-      STUDENT_ADMIN_TOKEN: dev_admin_api_token_for_local_compose_only
+      STUDENT_ADMIN_TOKEN: ${ADMIN_API_TOKEN:-dev_admin_api_token_for_local_compose_only}
       STUDENT_SYNC_ENABLED: 'true'
       STUDENT_SYNC_INTERVAL_MS: 300000
       WORK_POLL_MS: 500
@@ -179,6 +181,7 @@ services:
       student:
         condition: service_started
     networks: [partner]
+    healthcheck: *service-health
 
   # --- Microservices (Isolated DB Credentials & Endpoints) ---
   verification-service:
@@ -190,8 +193,9 @@ services:
     environment:
       GRPC_PORT: 50052
       GRPC_HOST: 0.0.0.0
+      HTTP_PORT: 3108
       DATABASE_URL: postgresql://verification_user:verification_password@banking-db:5432/verification_db?schema=public
-      OTP_HMAC_KEY: development-otp-secret-key-at-least-32-chars!
+      OTP_HMAC_KEY: ${OTP_HMAC_KEY:-dev_otp_hmac_secret_for_local_compose_only}
       KAFKA_BROKERS: kafka:9092
       KAFKA_CLIENT_ID: ibanking-verification-service
     depends_on:
@@ -202,6 +206,7 @@ services:
       kafka-init:
         condition: service_completed_successfully
     networks: [banking-data, internal-grpc, messaging]
+    healthcheck: *service-health
 
   ledger-service:
     build:
@@ -212,6 +217,7 @@ services:
     environment:
       GRPC_PORT: 50054
       GRPC_HOST: 0.0.0.0
+      HTTP_PORT: 3109
       DATABASE_URL: postgresql://ledger_user:ledger_password@banking-db:5432/ledger_db?schema=public
       KAFKA_BROKERS: kafka:9092
       KAFKA_CLIENT_ID: ibanking-ledger-service
@@ -223,6 +229,7 @@ services:
       kafka-init:
         condition: service_completed_successfully
     networks: [banking-data, internal-grpc, messaging]
+    healthcheck: *service-health
 
   account-service:
     build:
@@ -235,8 +242,8 @@ services:
       GRPC_PORT: 50051
       GRPC_HOST: 0.0.0.0
       DATABASE_URL: postgresql://account_user:account_password@banking-db:5432/account_db?schema=public
-      JWT_SECRET: development-jwt-secret-key-at-least-32-chars!
-      ADMIN_API_TOKEN: dev_admin_api_token_for_local_compose_only
+      JWT_SECRET: ${BANKING_JWT_SECRET:-dev_jwt_signing_secret_for_local_compose_only}
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-dev_admin_api_token_for_local_compose_only}
       ACCESS_TOKEN_TTL_SECONDS: 3600
       KAFKA_BROKERS: kafka:9092
       KAFKA_CLIENT_ID: ibanking-account-service
@@ -249,6 +256,7 @@ services:
       kafka-init:
         condition: service_completed_successfully
     networks: [banking-data, internal-grpc, messaging, edge]
+    healthcheck: *service-health
 
   payment-service:
     build:
@@ -267,12 +275,12 @@ services:
       LEDGER_SERVICE_GRPC: ledger-service:50054
       TUITION_BASE_URL: http://tuition:3102
       TUITION_TIMEOUT_MS: 3000
-      PARTNER_BANK_ID: test-bank
-      BANK_PARTNER_TOKEN: dev_partner_token_for_local_compose_only
-      TUITION_CALLBACK_TOKEN: dev_tuition_callback_token_for_local_only
-      ADMIN_API_TOKEN: dev_admin_api_token_for_local_compose_only
-      JWT_SECRET: development-jwt-secret-key-at-least-32-chars!
-      OTP_HMAC_KEY: development-otp-secret-key-at-least-32-chars!
+      PARTNER_BANK_ID: ${PARTNER_BANK_ID:-test-bank}
+      BANK_PARTNER_TOKEN: ${BANK_PARTNER_TOKEN:-dev_partner_token_for_local_compose_only}
+      TUITION_CALLBACK_TOKEN: ${TUITION_CALLBACK_TOKEN:-dev_tuition_callback_token_for_local_only}
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-dev_admin_api_token_for_local_compose_only}
+      JWT_SECRET: ${BANKING_JWT_SECRET:-dev_jwt_signing_secret_for_local_compose_only}
+      OTP_HMAC_KEY: ${OTP_HMAC_KEY:-dev_otp_hmac_secret_for_local_compose_only}
       KAFKA_BROKERS: kafka:9092
       KAFKA_CLIENT_ID: ibanking-payment-service
       WORK_POLL_MS: 500
@@ -297,6 +305,7 @@ services:
       tuition:
         condition: service_started
     networks: [banking-data, internal-grpc, messaging, edge, partner]
+    healthcheck: *service-health
 
   notification-service:
     build:
@@ -305,6 +314,7 @@ services:
         NODE_IMAGE: node:22-alpine
       target: notification-service
     environment:
+      HTTP_PORT: 3110
       DATABASE_URL: postgresql://notification_user:notification_password@banking-db:5432/notification_db?schema=public
       KAFKA_BROKERS: kafka:9092
       KAFKA_CLIENT_ID: ibanking-notification-service
@@ -322,6 +332,7 @@ services:
       mailpit:
         condition: service_started
     networks: [banking-data, internal-grpc, messaging]
+    healthcheck: *service-health
 
   history-projection-service:
     build:
@@ -337,7 +348,7 @@ services:
       KAFKA_CLIENT_ID: ibanking-history-projection
       ACCOUNT_SERVICE_GRPC: account-service:50051
       PAYMENT_SERVICE_GRPC: payment-service:50053
-      JWT_SECRET: development-jwt-secret-key-at-least-32-chars!
+      JWT_SECRET: ${BANKING_JWT_SECRET:-dev_jwt_signing_secret_for_local_compose_only}
     ports: ['127.0.0.1:3106:3106']
     depends_on:
       banking-read-mongo:
@@ -347,6 +358,7 @@ services:
       kafka-init:
         condition: service_completed_successfully
     networks: [banking-read-data, internal-grpc, messaging, edge]
+    healthcheck: *service-health
 
   reconciliation-service:
     build:
@@ -361,8 +373,9 @@ services:
       ACCOUNT_SERVICE_GRPC: account-service:50051
       LEDGER_SERVICE_GRPC: ledger-service:50054
       TUITION_BASE_URL: http://tuition:3102
-      ADMIN_API_TOKEN: dev_admin_api_token_for_local_compose_only
-      BANK_PARTNER_TOKEN: dev_partner_token_for_local_compose_only
+      PARTNER_BANK_ID: ${PARTNER_BANK_ID:-test-bank}
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-dev_admin_api_token_for_local_compose_only}
+      BANK_PARTNER_TOKEN: ${BANK_PARTNER_TOKEN:-dev_partner_token_for_local_compose_only}
     ports: ['127.0.0.1:3107:3107']
     depends_on:
       banking-db:
@@ -370,13 +383,15 @@ services:
       tuition:
         condition: service_started
     networks: [banking-data, internal-grpc, partner, edge]
+    healthcheck: *service-health
 
-  # --- Edge Gateway ---
+  # --- Edge Gateway (Public Customer :8080, Internal Admin & Reconciliation :8081) ---
   gateway:
     image: nginx:1.27-alpine
     restart: on-failure
     ports:
-      - '127.0.0.1:8080:80'
+      - '127.0.0.1:${GATEWAY_PORT:-8080}:80'
+      - '127.0.0.1:${ADMIN_GATEWAY_PORT:-8081}:8081'
     volumes:
       - ./docker/gateway/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
@@ -385,6 +400,11 @@ services:
       - history-projection-service
       - reconciliation-service
     networks: [edge]
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q --spider "http://127.0.0.1:80/health/ready" && wget -q --spider "http://127.0.0.1:8081/health/ready"']
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   web:
     build:
@@ -415,9 +435,13 @@ services:
 
 networks:
   banking-data:
+    internal: true
   banking-read-data:
+    internal: true
   messaging:
+    internal: true
   internal-grpc:
+    internal: true
   edge:
   partner:
 
