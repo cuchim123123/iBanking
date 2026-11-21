@@ -196,13 +196,19 @@ describe('Reconciliation Service Resilience & Distributed Drift Audit', () => {
 
     // First call: ledger journal missing -> lag detected
     const ledgerClient: LedgerClientPort = {
-      getJournal: vi.fn().mockResolvedValueOnce(null).mockResolvedValue({
-        journal_id: 'j-sync',
-        payment_id: paymentId,
-        operation: 'CAPTURE',
-        posted_at_iso: new Date().toISOString(),
-        entries: [],
-      }),
+      getJournal: vi
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValue({
+          journal_id: 'j-sync',
+          payment_id: paymentId,
+          operation: 'CAPTURE',
+          posted_at_iso: new Date().toISOString(),
+          entries: [
+            { account_id: 'a-1', signed_amount_vnd: '-5000000' },
+            { account_id: 'clearing', signed_amount_vnd: '5000000' },
+          ],
+        }),
     };
 
     const storedDiscrepancies: Map<string, Discrepancy> = new Map();

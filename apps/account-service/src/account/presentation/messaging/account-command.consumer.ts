@@ -251,8 +251,12 @@ export class AccountCommandConsumer {
 
           const isSuccess =
             result.result === ReleaseResult.SUCCESS ||
-            result.result === ReleaseResult.ALREADY_RELEASED ||
-            result.result === ReleaseResult.RESERVATION_NOT_FOUND;
+            result.result === ReleaseResult.ALREADY_RELEASED;
+          const status = isSuccess
+            ? 'SUCCESS'
+            : result.result === ReleaseResult.RESERVATION_NOT_FOUND
+              ? 'REJECTED'
+              : 'FAILED';
           const symbolicCode = formatReleaseCode(result.result);
 
           replyEnvelope = {
@@ -262,7 +266,7 @@ export class AccountCommandConsumer {
             sagaId: envelope.sagaId,
             sagaStep: 'RELEASE',
             replyType: 'account.reply.release-funds.v1',
-            status: isSuccess ? 'SUCCESS' : 'FAILED',
+            status,
             code: symbolicCode,
             timestamp: formatUtcMicrosecondIso(new Date()),
             payload: {

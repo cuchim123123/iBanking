@@ -1,6 +1,6 @@
 # Implementation Progress & AI Agent Handoff Guide
 
-**Current phase:** **Phase 0 (`WS-1`)**, **Phase 1 (`WS-2` & `WS-3`)**, and **Phase 2 (`WS-4` & `WS-5`)** are **100% Complete, Verified (Unit + Real PostgreSQL Integration), and Committed**. **Phase 3 (`WS-6` & `WS-7`)** is the immediate next step (`apps/tuition/migrations/0005_protect_terminal_deletes.sql` is already written).
+**Current phase:** **Phase 0 (`WS-1`)**, **Phase 1 (`WS-2` & `WS-3`)**, **Phase 2 (`WS-4` & `WS-5`)**, and **Phase 3 (`WS-6` & `WS-7`)** are **100% Complete & Verified (Unit + Real PostgreSQL Integration)**. Proceeding to **Phase 4 (`WS-8` & `WS-9`)**.
 
 ---
 

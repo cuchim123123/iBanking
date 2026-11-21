@@ -1,0 +1,71 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../../node_modules/@prisma/client-reconciliation"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model ReconciliationCursor {
+  streamName    String   @id @map("stream_name")
+  highWatermark String?  @map("high_watermark")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("reconciliation_cursors")
+}
+
+model ReconciliationPageRecord {
+  id          String   @id @db.Uuid
+  actor       String
+  inputCursor String?  @map("input_cursor")
+  nextCursor  String?  @map("next_cursor")
+  matched     Int
+  quarantined Int
+  recordedAt  DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  @@index([recordedAt(sort: Desc)], map: "idx_reconciliation_pages_recorded_at")
+  @@map("reconciliation_pages")
+}
+
+model ReconciliationDiscrepancyRecord {
+  id              String    @id @db.Uuid
+  paymentId       String    @map("payment_id") @db.Uuid
+  discrepancyType String    @map("discrepancy_type")
+  details         Json
+  resolved        Boolean   @default(false)
+  detectedAt      DateTime  @default(now()) @map("detected_at") @db.Timestamptz(6)
+  resolvedAt      DateTime? @map("resolved_at") @db.Timestamptz(6)
+  resolvedBy      String?   @map("resolved_by")
+  resolutionNote  String?   @map("resolution_note")
+
+  @@index([resolved, detectedAt(sort: Desc)], map: "idx_reconciliation_discrepancies_resolved")
+  @@index([paymentId], map: "idx_reconciliation_discrepancies_payment_id")
+  @@map("reconciliation_discrepancies")
+}
+
+model SettlementQuarantineRecord {
+  id         String   @id @db.Uuid
+  paymentId  String   @map("payment_id") @db.Uuid
+  source     String
+  reason     String
+  digest     String?
+  payload    Json
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  @@index([recordedAt(sort: Desc)], map: "idx_settlement_quarantine_recorded_at")
+  @@map("settlement_quarantine")
+}
+
+model WorkRedriveRecord {
+  id               String   @id @db.Uuid
+  workId           String   @map("work_id") @db.Uuid
+  serviceName      String   @map("service_name")
+  actor            String
+  reason           String
+  previousAttempts Int      @map("previous_attempts")
+  recordedAt       DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  @@map("work_redrives")
+}

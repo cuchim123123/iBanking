@@ -18,11 +18,15 @@ export class PostgresDiscrepancyRepository implements DiscrepancyRepositoryPort 
   async save(discrepancy: Discrepancy): Promise<void> {
     await this.client.query(
       `INSERT INTO reconciliation_discrepancies (
-        id, payment_id, discrepancy_type, details, resolved, detected_at
-      ) VALUES ($1, $2, $3, $4, $5, $6)
+        id, payment_id, discrepancy_type, details, resolved, detected_at, resolved_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $5 THEN clock_timestamp() ELSE NULL END)
       ON CONFLICT (id) DO UPDATE
       SET resolved = EXCLUDED.resolved,
-          details = EXCLUDED.details`,
+          details = EXCLUDED.details,
+          resolved_at = CASE
+            WHEN EXCLUDED.resolved AND reconciliation_discrepancies.resolved_at IS NULL THEN clock_timestamp()
+            ELSE reconciliation_discrepancies.resolved_at
+          END`,
       [
         discrepancy.id,
         discrepancy.paymentId,
@@ -45,7 +49,7 @@ export class PostgresDiscrepancyRepository implements DiscrepancyRepositoryPort 
     if (res.rows.length === 0) {
       return null;
     }
-    return this.mapRow(res.rows[0]);
+    return this.mapRow(res.rows[0]!);
   }
 
   async findByPaymentIdAndType(
@@ -55,7 +59,7 @@ export class PostgresDiscrepancyRepository implements DiscrepancyRepositoryPort 
     const res = await this.client.query<DiscrepancyRow>(
       `SELECT id, payment_id, discrepancy_type, details, resolved, detected_at
        FROM reconciliation_discrepancies
-       WHERE payment_id = $1 AND discrepancy_type = $2
+       WHERE payment_id = $1 AND discrepancy_type = $2 AND resolved = false
        ORDER BY detected_at DESC
        LIMIT 1`,
       [paymentId, type],
@@ -64,7 +68,7 @@ export class PostgresDiscrepancyRepository implements DiscrepancyRepositoryPort 
     if (res.rows.length === 0) {
       return null;
     }
-    return this.mapRow(res.rows[0]);
+    return this.mapRow(res.rows[0]!);
   }
 
   async listUnresolved(limit = 50): Promise<Discrepancy[]> {

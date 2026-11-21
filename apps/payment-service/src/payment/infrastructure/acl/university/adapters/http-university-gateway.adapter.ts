@@ -31,6 +31,7 @@ export class HttpUniversityGatewayAdapter implements UniversityGatewayPort {
     obligationVersion: string;
     amountVnd: bigint;
     acceptUntil: Date;
+    requestEnvelope?: Submission;
   }): Promise<UniversitySettlementDecision> {
     // 1. Pre-flight inquiry: if this payment already has an authoritative terminal outcome
     // (e.g. prior attempt succeeded but network dropped before client received HTTP response),
@@ -49,7 +50,7 @@ export class HttpUniversityGatewayAdapter implements UniversityGatewayPort {
       // Inquiry transient failure or not supported: proceed to submit
     }
 
-    const envelope: Submission = {
+    const envelope: Submission = input.requestEnvelope ?? {
       obligationId: input.obligationId,
       expectedVersion: input.obligationVersion,
       amountVnd: input.amountVnd.toString(),
@@ -62,11 +63,13 @@ export class HttpUniversityGatewayAdapter implements UniversityGatewayPort {
       body: envelope,
     });
 
-    // 2. Critical verification for ALREADY_PAID:
-    // If University returns ALREADY_PAID (via 409 or REJECTED), verify whether
-    // this payment itself was the one that settled it, distinguishing an idempotent retry
-    // from a genuinely conflicting payment!
-    if (raw.outcome === 'REJECTED' && raw.code === 'ALREADY_PAID') {
+    // 2. Critical verification for ALREADY_PAID and IDEMPOTENCY_CONFLICT (F-11 / D3):
+    // Verify via authoritative inquiry whether THIS payment was accepted at University
+    // before ever permitting compensation or fund release.
+    if (
+      raw.outcome === 'REJECTED' &&
+      (raw.code === 'ALREADY_PAID' || raw.code === 'IDEMPOTENCY_CONFLICT')
+    ) {
       try {
         const verifyInquire = await this.client.inquirePayment(input.paymentId);
         if (verifyInquire && verifyInquire.outcome === 'ACCEPTED') {
@@ -81,21 +84,24 @@ export class HttpUniversityGatewayAdapter implements UniversityGatewayPort {
           return UniversitySettlementTranslator.translate(verifyInquire);
         }
         // If 404 (!verifyInquire) or QUEUED:
-        // A 404 does NOT prove rejection per architecture spec (proposal-hold-first-async-tuition.md).
-        // It could be read replica lag or async pipeline latency at University.
-        // It MUST return PENDING_ASYNC so the hold is strictly retained while awaiting resolution!
+        // Hold MUST be strictly retained while awaiting authoritative resolution!
         return {
           outcome: 'PENDING_ASYNC',
-          code: 'UNRESOLVED_ALREADY_PAID',
+          code:
+            raw.code === 'IDEMPOTENCY_CONFLICT'
+              ? 'UNRESOLVED_IDEMPOTENCY_CONFLICT'
+              : 'UNRESOLVED_ALREADY_PAID',
           rawEvidenceHash: createHash('sha256').update(JSON.stringify(raw)).digest('hex'),
         };
       } catch {
-        // Inquiry failed during ALREADY_PAID verification:
+        // Inquiry failed during conflict verification:
         // Under INV-001, we CANNOT release funds while outcome is ambiguous!
-        // Return PENDING_ASYNC so hold remains protected and runner retries inquiry.
         return {
           outcome: 'PENDING_ASYNC',
-          code: 'UNRESOLVED_ALREADY_PAID',
+          code:
+            raw.code === 'IDEMPOTENCY_CONFLICT'
+              ? 'UNRESOLVED_IDEMPOTENCY_CONFLICT'
+              : 'UNRESOLVED_ALREADY_PAID',
           rawEvidenceHash: createHash('sha256').update(JSON.stringify(raw)).digest('hex'),
         };
       }
@@ -116,8 +122,9 @@ export class HttpUniversityGatewayAdapter implements UniversityGatewayPort {
     obligationVersion: string;
     amountVnd: bigint;
     acceptUntil: Date;
+    requestEnvelope?: Submission;
   }): Promise<UniversitySettlementDecision> {
-    const envelope: Submission = {
+    const envelope: Submission = input.requestEnvelope ?? {
       obligationId: input.obligationId,
       expectedVersion: input.obligationVersion,
       amountVnd: input.amountVnd.toString(),

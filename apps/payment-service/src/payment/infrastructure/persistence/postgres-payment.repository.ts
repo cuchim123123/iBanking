@@ -19,6 +19,8 @@ interface PaymentRow {
   request_envelope: unknown;
   request_fingerprint: string | null;
   outcome_evidence: unknown;
+  created_at: Date;
+  completed_at: Date | null;
 }
 
 export class PostgresPaymentRepository implements PaymentRepositoryPort {
@@ -42,6 +44,8 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
       requestEnvelope: row.request_envelope,
       requestFingerprint: row.request_fingerprint,
       outcomeEvidence: row.outcome_evidence,
+      createdAt: row.created_at,
+      completedAt: row.completed_at,
     });
   }
 
@@ -51,12 +55,13 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
       `SELECT id, payer_id, account_id, obligation_id, obligation_version,
               student_id, amount_vnd::text, terms_version, recipient_email,
               status, failure_code, version, accept_until,
-              request_envelope, request_fingerprint, outcome_evidence
+              request_envelope, request_fingerprint, outcome_evidence,
+              created_at, completed_at
        FROM payments WHERE id = $1`,
       [id],
     );
     if (res.rows.length === 0) return null;
-    return this.mapRow(res.rows[0]);
+    return this.mapRow(res.rows[0]!);
   }
 
   async findByIdForUpdate(id: string, client: PoolClient): Promise<Payment | null> {
@@ -64,12 +69,13 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
       `SELECT id, payer_id, account_id, obligation_id, obligation_version,
               student_id, amount_vnd::text, terms_version, recipient_email,
               status, failure_code, version, accept_until,
-              request_envelope, request_fingerprint, outcome_evidence
+              request_envelope, request_fingerprint, outcome_evidence,
+              created_at, completed_at
        FROM payments WHERE id = $1 FOR UPDATE`,
       [id],
     );
     if (res.rows.length === 0) return null;
-    return this.mapRow(res.rows[0]);
+    return this.mapRow(res.rows[0]!);
   }
 
   async save(payment: Payment, client: PoolClient): Promise<void> {

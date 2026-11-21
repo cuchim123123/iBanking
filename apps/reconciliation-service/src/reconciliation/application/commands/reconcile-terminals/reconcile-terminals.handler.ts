@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { uuidv7 } from '@ibanking/contracts';
 import { SERVICE_CONFIG, type ReconciliationConfig } from '@ibanking/runtime/config';
@@ -20,6 +21,8 @@ import {
   type PaymentClientPort,
 } from '../../ports/clients/payment-client.port';
 import type { ReconcileTerminalsCommand } from './reconcile-terminals.command';
+
+export const UNIVERSITY_TERMINAL_STREAM = 'university-terminal-export';
 
 export interface ReconcileTerminalsSummary {
   matched: number;
@@ -109,6 +112,7 @@ export class ReconcileTerminalsHandler {
       }
     }
 
+    const highWatermark = page.nextCursor ?? command.cursor;
     const reconciliationPage = ReconciliationPage.create({
       actor: command.actor,
       inputCursor: command.cursor,
@@ -117,6 +121,9 @@ export class ReconcileTerminalsHandler {
       quarantined,
     });
     await this.auditRepo.record(reconciliationPage);
+    if (highWatermark !== null) {
+      await this.auditRepo.saveCursor?.(UNIVERSITY_TERMINAL_STREAM, highWatermark);
+    }
 
     this.logger.log(
       `Reconciliation page processed: matched=${matched}, quarantined=${quarantined}, nextCursor=${page.nextCursor}`,
@@ -136,11 +143,22 @@ export class ReconcileTerminalsHandler {
     payload: Record<string, unknown>;
     discrepancyType: 'UNRESOLVED_SETTLEMENT_MISMATCH' | 'AMOUNT_MISMATCH';
   }): Promise<void> {
+    const digest = createHash('sha256')
+      .update(
+        JSON.stringify({
+          paymentId: input.paymentId.toLowerCase(),
+          source: input.source,
+          reason: input.reason,
+        }),
+      )
+      .digest('hex');
+
     await this.auditRepo.recordQuarantine({
       id: uuidv7(),
       paymentId: input.paymentId,
       source: input.source,
       reason: input.reason,
+      digest,
       payload: input.payload,
       recordedAt: new Date(),
     });

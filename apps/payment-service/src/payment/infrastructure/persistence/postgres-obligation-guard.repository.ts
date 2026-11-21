@@ -7,7 +7,11 @@ export class PostgresObligationGuardRepository implements ObligationGuardReposit
   async claim(obligationId: string, paymentId: string, client: PoolClient): Promise<boolean> {
     const res = await client.query<{ obligation_id: string }>(
       `INSERT INTO obligation_guards (obligation_id, payment_id)
-       VALUES ($1, $2)
+       SELECT $1, $2
+       WHERE NOT EXISTS (
+         SELECT 1 FROM payments
+         WHERE obligation_id = $1 AND status = 'SUCCEEDED'
+       )
        ON CONFLICT (obligation_id) DO UPDATE
          SET payment_id = EXCLUDED.payment_id
          WHERE obligation_guards.payment_id = EXCLUDED.payment_id

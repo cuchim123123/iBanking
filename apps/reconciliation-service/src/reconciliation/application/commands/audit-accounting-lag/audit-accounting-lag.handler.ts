@@ -49,12 +49,21 @@ export class AuditAccountingLagHandler {
       );
 
       if (journal) {
-        const debitEntry = journal.entries?.find((e) => BigInt(e.signed_amount_vnd) < 0n);
+        const entries = journal.entries ?? [];
+        const sum = entries.reduce((acc, e) => acc + BigInt(e.signed_amount_vnd), 0n);
+        const debitEntry = entries.find((e) => BigInt(e.signed_amount_vnd) < 0n);
         const journalAmount = debitEntry ? -BigInt(debitEntry.signed_amount_vnd) : null;
+        const expectedAmount = BigInt(payment.amount_vnd);
 
-        if (journalAmount !== null && journalAmount !== BigInt(payment.amount_vnd)) {
+        const isCorruptOrMismatched =
+          entries.length < 2 ||
+          sum !== 0n ||
+          journalAmount === null ||
+          journalAmount !== expectedAmount;
+
+        if (isCorruptOrMismatched) {
           this.logger.error(
-            `Critical mismatch: journal amount ${journalAmount} !== payment amount ${payment.amount_vnd}`,
+            `Critical mismatch: journal entries=${entries.length}, sum=${sum}, amount=${journalAmount ?? 'NONE'} !== payment amount ${payment.amount_vnd}`,
           );
           let amountDiscrepancy = await this.discrepancyRepo.findByPaymentIdAndType(
             paymentId,
@@ -65,7 +74,9 @@ export class AuditAccountingLagHandler {
               paymentId,
               discrepancyType: 'AMOUNT_MISMATCH',
               details: {
-                journalAmountVnd: journalAmount.toString(),
+                entryCount: entries.length,
+                balanceSumVnd: sum.toString(),
+                journalAmountVnd: journalAmount?.toString() ?? 'NONE',
                 paymentAmountVnd: payment.amount_vnd,
               },
             });

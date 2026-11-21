@@ -1,10 +1,11 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import * as grpc from '@grpc/grpc-js';
-import type {
-  GetPaymentRequest,
-  GetPaymentResponse,
-  GetPaymentTimelineRequest,
-  GetPaymentTimelineResponse,
+import {
+  formatUtcMicrosecondIso,
+  type GetPaymentRequest,
+  type GetPaymentResponse,
+  type GetPaymentTimelineRequest,
+  type GetPaymentTimelineResponse,
 } from '@ibanking/contracts';
 import {
   PAYMENT_REPOSITORY_PORT,
@@ -49,8 +50,8 @@ export class PaymentGrpcController {
         status: payment.status,
         failure_code: payment.failureCode ?? '',
         version: payment.version,
-        created_at_iso: new Date().toISOString(),
-        completed_at_iso: '',
+        created_at_iso: formatUtcMicrosecondIso(payment.createdAt),
+        completed_at_iso: payment.completedAt ? formatUtcMicrosecondIso(payment.completedAt) : '',
         terms_version: payment.termsVersion,
         recipient_email: payment.recipientEmail,
       });
@@ -58,7 +59,7 @@ export class PaymentGrpcController {
       this.logger.error(`Error in getPayment: ${(err as Error).message}`);
       callback({
         code: grpc.status.INTERNAL,
-        message: (err as Error).message,
+        message: 'Internal error retrieving payment',
       });
     }
   }
@@ -87,14 +88,14 @@ export class PaymentGrpcController {
         steps: steps.map((s) => ({
           step_name: s.stepName,
           status: s.status,
-          executed_at_iso: s.executedAt.toISOString(),
+          executed_at_iso: formatUtcMicrosecondIso(s.executedAt),
         })),
       });
     } catch (err) {
       this.logger.error(`Error in getPaymentTimeline: ${(err as Error).message}`);
       callback({
         code: grpc.status.INTERNAL,
-        message: (err as Error).message,
+        message: 'Internal error retrieving payment timeline',
       });
     }
   }

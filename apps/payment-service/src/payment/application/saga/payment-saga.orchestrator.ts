@@ -181,9 +181,19 @@ export class PaymentSagaOrchestrator {
     }
 
     const obligationRes = await this.universityClient.lookupObligation(payment.obligationId);
-    if (obligationRes.kind !== 'found') {
-      const reason =
-        obligationRes.kind === 'missing' ? 'INVOICE_NOT_FOUND' : 'DEPENDENCY_UNAVAILABLE';
+    if (obligationRes.kind === 'unavailable') {
+      this.logger.warn(
+        `University lookup unavailable during REVALIDATE for payment ${payment.id}; scheduling retry`,
+      );
+      await this.uow.transaction(async (client) => {
+        saga.scheduleRetry(3000);
+        await this.sagaRepository.update(saga, client);
+      });
+      return false;
+    }
+
+    if (obligationRes.kind === 'missing') {
+      const reason = 'INVOICE_NOT_FOUND';
       await this.uow.transaction(async (client) => {
         payment.markFailed(reason);
         await this.paymentRepository.update(payment, client);
@@ -231,7 +241,16 @@ export class PaymentSagaOrchestrator {
             eventType: 'banking.payment.failed.v1',
             topic: KAFKA_TOPICS.PAYMENT_EVENTS,
             partitionKey: payment.payerId,
-            payload: { paymentId: payment.id, payerId: payment.payerId, failureCode: eligible },
+            payload: {
+              paymentId: payment.id,
+              payerId: payment.payerId,
+              obligationId: payment.obligationId,
+              amountVnd: payment.amountVnd.toString(),
+              status: 'FAILED',
+              failureCode: eligible,
+              releasedHold: false,
+              completedAt: formatUtcMicrosecondIso(new Date()),
+            },
           },
           client,
         );
@@ -262,7 +281,12 @@ export class PaymentSagaOrchestrator {
             payload: {
               paymentId: payment.id,
               payerId: payment.payerId,
+              obligationId: payment.obligationId,
+              amountVnd: payment.amountVnd.toString(),
+              status: 'FAILED',
               failureCode: 'INVOICE_ALREADY_PAID',
+              releasedHold: false,
+              completedAt: formatUtcMicrosecondIso(new Date()),
             },
           },
           client,

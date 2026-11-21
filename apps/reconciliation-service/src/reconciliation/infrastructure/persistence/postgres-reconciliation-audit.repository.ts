@@ -47,7 +47,7 @@ export class PostgresReconciliationAuditRepository implements ReconciliationAudi
       return null;
     }
 
-    const row = res.rows[0];
+    const row = res.rows[0]!;
     return ReconciliationPage.reconstitute({
       id: row.id,
       actor: row.actor,
@@ -59,11 +59,36 @@ export class PostgresReconciliationAuditRepository implements ReconciliationAudi
     });
   }
 
+  async getCursor(streamName: string): Promise<string | null> {
+    const res = await this.client.query<{ high_watermark: string | null }>(
+      `SELECT high_watermark
+       FROM reconciliation_cursors
+       WHERE stream_name = $1`,
+      [streamName],
+    );
+    return res.rows[0]?.high_watermark ?? null;
+  }
+
+  async saveCursor(streamName: string, highWatermark: string | null): Promise<void> {
+    if (highWatermark === null) {
+      return;
+    }
+    await this.client.query(
+      `INSERT INTO reconciliation_cursors (stream_name, high_watermark, updated_at)
+       VALUES ($1, $2, clock_timestamp())
+       ON CONFLICT (stream_name) DO UPDATE
+       SET high_watermark = EXCLUDED.high_watermark,
+           updated_at = clock_timestamp()`,
+      [streamName, highWatermark],
+    );
+  }
+
   async recordQuarantine(quarantine: QuarantineItem): Promise<void> {
     await this.client.query(
       `INSERT INTO settlement_quarantine (
         id, payment_id, source, reason, digest, payload, recorded_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+      ON CONFLICT (digest) WHERE digest IS NOT NULL DO NOTHING`,
       [
         quarantine.id,
         quarantine.paymentId,
@@ -99,7 +124,6 @@ export class PostgresReconciliationAuditRepository implements ReconciliationAudi
       `SELECT count(*)::text AS count FROM settlement_quarantine`,
     );
     const quarantineCount = parseInt(countRes.rows[0]?.count ?? '0', 10);
-
     return {
       lastPage,
       quarantineCount,

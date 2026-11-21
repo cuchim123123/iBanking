@@ -55,6 +55,8 @@ export class Payment {
     private _requestEnvelope: unknown,
     private _requestFingerprint: string | null,
     private _outcomeEvidence: unknown,
+    private readonly _createdAt: Date = new Date(),
+    private _completedAt: Date | null = null,
   ) {
     if (this._amountVnd <= 0n) {
       throw new DomainInvariantViolation('Payment amount must be strictly positive');
@@ -110,6 +112,8 @@ export class Payment {
     requestEnvelope?: unknown;
     requestFingerprint?: string | null;
     outcomeEvidence?: unknown;
+    createdAt?: Date;
+    completedAt?: Date | null;
   }): Payment {
     return new Payment(
       input.id.toLowerCase(),
@@ -128,7 +132,17 @@ export class Payment {
       input.requestEnvelope ?? null,
       input.requestFingerprint ?? null,
       input.outcomeEvidence ?? null,
+      input.createdAt ?? new Date(),
+      input.completedAt ?? null,
     );
+  }
+
+  get createdAt(): Date {
+    return this._createdAt;
+  }
+
+  get completedAt(): Date | null {
+    return this._completedAt;
   }
 
   get id(): string {

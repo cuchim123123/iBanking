@@ -30,6 +30,8 @@ export interface ReconciliationStatusSummary {
 export interface ReconciliationAuditRepositoryPort {
   record(page: ReconciliationPage): Promise<void>;
   getLastPage(): Promise<ReconciliationPage | null>;
+  getCursor?(streamName: string): Promise<string | null>;
+  saveCursor?(streamName: string, highWatermark: string | null): Promise<void>;
   recordQuarantine(quarantine: QuarantineItem): Promise<void>;
   recordRedrive(redrive: RedriveItem): Promise<void>;
   getStatus(): Promise<ReconciliationStatusSummary>;

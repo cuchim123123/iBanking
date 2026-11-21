@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import type { Submission } from '@ibanking/contracts/settlement';
 import {
   PAYMENT_REPOSITORY_PORT,
   PAYMENT_SAGA_REPOSITORY_PORT,
@@ -10,7 +11,7 @@ import {
 import {
   UNIVERSITY_GATEWAY_PORT,
   type UniversityGatewayPort,
-} from '../../infrastructure/acl/university/ports/university-gateway.port';
+} from '../ports/university-gateway.port';
 import { SagaCommandDispatcher } from './saga-command.dispatcher';
 import { StaleWorkerError, type PaymentSaga } from '../../domain';
 
@@ -57,6 +58,7 @@ export class UniversityDispatchRunner {
 
     const acceptUntil =
       payment.acceptUntil ?? new Date(Date.now() + this.tuitionWindowSeconds * 1000);
+    const persistedEnvelope = payment.requestEnvelope as Submission | null;
 
     let decision;
     try {
@@ -66,6 +68,7 @@ export class UniversityDispatchRunner {
         obligationVersion: payment.obligationVersion,
         amountVnd: payment.amountVnd,
         acceptUntil,
+        ...(persistedEnvelope ? { requestEnvelope: persistedEnvelope } : {}),
       });
     } catch (err) {
       this.logger.warn(
@@ -111,6 +114,8 @@ export class UniversityDispatchRunner {
     const payment = await this.paymentRepository.findById(saga.id);
     if (!payment) return false;
 
+    const persistedEnvelope = payment.requestEnvelope as Submission | null;
+
     let decision;
     try {
       decision = await this.universityGateway.inquireTuitionSettlement(payment.id);
@@ -125,8 +130,29 @@ export class UniversityDispatchRunner {
       return false;
     }
 
+    const isDue = Boolean(payment.acceptUntil && Date.now() >= payment.acceptUntil.getTime());
+
+    // If University returned 404 (!decision) before acceptUntil (e.g. initial submit timed out before reaching University),
+    // resubmit the exact persisted immutable requestEnvelope rather than idling until window expiry (F-11 / D3).
+    if (!decision && !isDue) {
+      try {
+        decision = await this.universityGateway.submitTuitionSettlement({
+          paymentId: payment.id,
+          obligationId: payment.obligationId,
+          obligationVersion: payment.obligationVersion,
+          amountVnd: payment.amountVnd,
+          acceptUntil:
+            payment.acceptUntil ?? new Date(Date.now() + this.tuitionWindowSeconds * 1000),
+          ...(persistedEnvelope ? { requestEnvelope: persistedEnvelope } : {}),
+        });
+      } catch (err) {
+        this.logger.warn(
+          `University resubmit error during AWAIT_UNIVERSITY for payment ${payment.id}: ${(err as Error).message}`,
+        );
+      }
+    }
+
     if (!decision || decision.outcome === 'PENDING_ASYNC') {
-      const isDue = payment.acceptUntil && Date.now() >= payment.acceptUntil.getTime();
       if (isDue) {
         try {
           const closureDecision = await this.universityGateway.closeTuitionSettlement({
@@ -135,6 +161,7 @@ export class UniversityDispatchRunner {
             obligationVersion: payment.obligationVersion,
             amountVnd: payment.amountVnd,
             acceptUntil: payment.acceptUntil ?? new Date(),
+            ...(persistedEnvelope ? { requestEnvelope: persistedEnvelope } : {}),
           });
 
           if (closureDecision.outcome === 'CONFIRMED') {
