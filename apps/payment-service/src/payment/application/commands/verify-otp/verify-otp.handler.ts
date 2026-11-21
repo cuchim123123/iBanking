@@ -78,13 +78,37 @@ export class VerifyOtpHandler {
     if (verificationRes.result === VerifyChallengeResult.SUCCESS) {
       const result = { paymentId, status: 'PROCESSING' };
       await this.uow.transaction(async (client) => {
-        payment.markProcessing();
-        await this.paymentRepository.update(payment, client);
+        const lockedPayment =
+          (await this.paymentRepository.findByIdForUpdate(paymentId, client)) ?? payment;
 
-        const saga = await this.sagaRepository.findById(paymentId, client);
-        if (saga) {
-          saga.scheduleRetry(0);
-          await this.sagaRepository.update(saga, client);
+        if (lockedPayment.status === 'PENDING_OTP') {
+          lockedPayment.markProcessing();
+          await this.paymentRepository.update(lockedPayment, client);
+
+          const saga = await this.sagaRepository.findById(paymentId, client);
+          if (saga) {
+            saga.activateFromOtp();
+            await this.sagaRepository.update(saga, client);
+          }
+
+          await this.outbox.append(
+            {
+              aggregateType: 'Payment',
+              aggregateId: lockedPayment.id,
+              aggregateVersion: lockedPayment.version,
+              payerId: lockedPayment.payerId,
+              eventType: 'banking.payment.otp-verified.v1',
+              topic: KAFKA_TOPICS.PAYMENT_EVENTS,
+              partitionKey: lockedPayment.payerId,
+              payload: {
+                paymentId,
+                payerId: input.payerId,
+                status: 'PROCESSING',
+                verifiedAt: formatUtcMicrosecondIso(new Date()),
+              },
+            },
+            client,
+          );
         }
 
         await this.operationsRepository.saveOperation(
@@ -93,25 +117,6 @@ export class VerifyOtpHandler {
           key,
           fingerprint,
           result,
-          client,
-        );
-
-        await this.outbox.append(
-          {
-            aggregateType: 'Payment',
-            aggregateId: payment.id,
-            aggregateVersion: payment.version,
-            payerId: payment.payerId,
-            eventType: 'banking.payment.otp-verified.v1',
-            topic: KAFKA_TOPICS.PAYMENT_EVENTS,
-            partitionKey: payment.payerId,
-            payload: {
-              paymentId,
-              payerId: input.payerId,
-              status: 'PROCESSING',
-              verifiedAt: formatUtcMicrosecondIso(new Date()),
-            },
-          },
           client,
         );
       });
@@ -125,8 +130,17 @@ export class VerifyOtpHandler {
     if (verificationRes.result === VerifyChallengeResult.EXPIRED) {
       const failure: AuthorizationResult = { error: 'OTP_EXPIRED' };
       await this.uow.transaction(async (client) => {
-        payment.markExpired();
-        await this.paymentRepository.update(payment, client);
+        const lockedPayment =
+          (await this.paymentRepository.findByIdForUpdate(paymentId, client)) ?? payment;
+        if (lockedPayment.status === 'PENDING_OTP') {
+          lockedPayment.markExpired();
+          await this.paymentRepository.update(lockedPayment, client);
+          const saga = await this.sagaRepository.findById(paymentId, client);
+          if (saga) {
+            saga.fail('OTP_EXPIRED');
+            await this.sagaRepository.update(saga, client);
+          }
+        }
         await this.operationsRepository.saveOperation(
           input.payerId,
           'VERIFY',
@@ -142,8 +156,17 @@ export class VerifyOtpHandler {
     if (verificationRes.result === VerifyChallengeResult.LOCKED) {
       const failure: AuthorizationResult = { error: 'OTP_ATTEMPTS_EXCEEDED' };
       await this.uow.transaction(async (client) => {
-        payment.markFailed('OTP_ATTEMPTS_EXCEEDED');
-        await this.paymentRepository.update(payment, client);
+        const lockedPayment =
+          (await this.paymentRepository.findByIdForUpdate(paymentId, client)) ?? payment;
+        if (lockedPayment.status === 'PENDING_OTP') {
+          lockedPayment.markFailed('OTP_ATTEMPTS_EXCEEDED');
+          await this.paymentRepository.update(lockedPayment, client);
+          const saga = await this.sagaRepository.findById(paymentId, client);
+          if (saga) {
+            saga.fail('OTP_ATTEMPTS_EXCEEDED');
+            await this.sagaRepository.update(saga, client);
+          }
+        }
         await this.operationsRepository.saveOperation(
           input.payerId,
           'VERIFY',

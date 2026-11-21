@@ -8,6 +8,7 @@ export const SAGA_COMMAND_TOPICS = {
   ACCOUNT_REPLIES: 'banking.account.replies.v1',
   LEDGER_COMMANDS: 'banking.ledger.commands.v1',
   LEDGER_REPLIES: 'banking.ledger.replies.v1',
+  SAGA_DLQ: 'banking.saga.dlq.v1',
 } as const;
 
 export type SagaCommandTopic = (typeof SAGA_COMMAND_TOPICS)[keyof typeof SAGA_COMMAND_TOPICS];
@@ -93,6 +94,7 @@ export type ReleaseFundsReplyPayload = z.infer<typeof releaseFundsReplyPayloadSc
 export const postJournalReplyPayloadSchema = z.strictObject({
   result: z.string().min(1),
   journalId: z.string(),
+  alreadyPosted: z.boolean().optional(),
   postedAtIso: z.string(),
 });
 export type PostJournalReplyPayload = z.infer<typeof postJournalReplyPayloadSchema>;
@@ -125,3 +127,15 @@ export const sagaReplyEnvelopeSchema = z.strictObject({
   payload: z.record(z.string(), z.unknown()),
 });
 export type SagaReplyEnvelope = z.infer<typeof sagaReplyEnvelopeSchema>;
+
+export const sagaDlqEnvelopeSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  failedAtUs: utcMicrosecondIsoSchema,
+  sourceTopic: z.string().min(1),
+  partition: z.number().int().min(0),
+  offset: z.string().regex(/^[0-9]+$/),
+  reason: z.string().min(1).max(512),
+  rawKey: z.string().optional(),
+  rawValue: z.string(),
+});
+export type SagaDlqEnvelope = z.infer<typeof sagaDlqEnvelopeSchema>;

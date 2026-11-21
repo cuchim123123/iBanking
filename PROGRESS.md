@@ -1,8 +1,30 @@
 # Implementation Progress
 
-**Current phase:** Phase 1 (`WS-2` & `WS-3`) Complete — Account & Ledger Financial Integrity (`INV-001`, `INV-003`), Payment OCC & Payment-First Initiation (`INV-002`), OTP Replay/Collision Hardening (`INV-006`), and Prisma ORM Standardization (`@prisma/client-{account,ledger,verification,payment}`). Verified with 0 Lint Errors, 0 Typecheck Errors, and 176/176 Passing Unit Test Files (614/614 tests).
+**Current phase:** Phase 2 (`WS-4` & `WS-5`) Complete — Shared `TransactionalKafkaConsumer`, Leader-Locked `TransactionalOutboxRelay`, Cached-Reply `consumer_inbox`, `PaymentSaga` `active_command_id` Fencing & 0ms Triple-Command Storm Elimination, and Race-Safe Async `VerificationEventConsumer` (`banking.verification.events.v1`). Verified with Real PostgreSQL Integration Suites (`VER-PRI-01`, `VER-CON-01`, `VER-INV-01`, `VER-KFK-01`, `VER-WKR-01`, `VER-PC-01`), 0 Lint Errors, 0 Typecheck Errors, and 100% Passing Unit Tests.
 
 ## Task log
+
+### 2026-11-22 — Phase 2 (`WS-4` & `WS-5`): Durable Messaging, Cached-Reply Inbox, Saga Fencing & Async OTP Recovery
+
+- **WS-4: Shared Transactional Kafka Consumer, Leader-Locked Outbox Relay, Cached-Reply Inbox & Strict Contracts**:
+  - **Contracts (`packages/contracts/saga-commands.ts` & `packages/contracts/events.ts`)**:
+    - Added `SAGA_DLQ` (`banking.saga.dlq.v1`), `VERIFICATION_EVENTS` (`banking.verification.events.v1`), and `ACCOUNT_EVENTS` (`banking.account.events.v1`) to `KAFKA_TOPICS` / `SAGA_COMMAND_TOPICS`.
+    - Added `sagaDlqEnvelopeSchema`, `verificationEventEnvelopeSchema`, and `alreadyPosted` on `postJournalReplyPayloadSchema`.
+    - Updated `SagaCommandDispatcher`, `AccountCommandConsumer`, and `LedgerCommandConsumer` to emit microsecond timestamps (`formatUtcMicrosecondIso`) and symbolic Account reply codes (`F-17` / `A3`).
+    - Added `docker/kafka/init-topics.mjs` and updated `debezium/init-kafka-and-connect.mjs` with all new topics.
+  - **Leader-Locked `TransactionalOutboxRelay` (`packages/runtime/outbox-relay.ts`)**:
+    - Removed runtime `ALTER TABLE ensureSchema()`, validated `tableName` against an explicit allowlist, held a dedicated leader connection with `pg_try_advisory_lock(hashtext('outbox-relay:' || tableName))`, enforced per-`(topic, partition_key)` retry backoff ordering (`NOT EXISTS` earlier delayed row), and tracked per-topic publish success/backoff/quarantine (`F-05` / `A6`).
+  - **Shared `TransactionalKafkaConsumer` (`packages/runtime/kafka-consumer.runner.ts`)**:
+    - Enforced `autoCommit: false` with manual `commitOffsets`, strict Zod validation and `InboxPayloadConflictError` quarantine to `banking.saga.dlq.v1`, bounded transient retry with `heartbeat()`, and `isHealthy()` tracking across `AccountKafkaRunner`, `LedgerKafkaRunner`, and `PaymentKafkaRunner` (`F-01` / `A1`).
+  - **Cached-Reply `consumer_inbox` (`account-service` & `ledger-service`)**:
+    - Extended `ConsumerInboxPort` and `PostgresConsumerInboxRepository` to store `payload_hash` (`bytea`) and `reply_envelope` (`jsonb`), replaying cached replies verbatim without re-executing `ReserveFundsHandler` / `CaptureReservationHandler` / `ReleaseReservationHandler` / `PostCaptureJournalHandler` and throwing `InboxPayloadConflictError` on payload hash mismatch (`F-03` / `A4`).
+- **WS-5: Saga Fencing, `active_command_id`, Single-Path Orchestration & Race-Safe Async B2 Verification Recovery**:
+  - **`PaymentSaga` & `PostgresPaymentSagaRepository` (`apps/payment-service`)**:
+    - Persisted `active_command_id` and `command_dispatched_at` in `payment_sagas`, added `StaleWorkerError` and `saga.commitVersion()`, set a 15s command reply timeout (`DEFAULT_SAGA_COMMAND_TIMEOUT_MS`) on `AWAITING_*_REPLY` transitions and `recordDispatchedCommand`, and ensured `SagaCommandDispatcher.dispatch*` always executes before `sagaRepository.update` across `PaymentSagaOrchestrator`, `UniversityDispatchRunner`, and `PaymentSagaReplyConsumer` — eliminating the 0ms triple-command storm (`F-02` / `A2`, `F-04` / `A5`).
+    - Fixed `PaymentSagaRunner` `setTimeout` timer cleanup on `wakeUp()`.
+    - Fixed `PostgresPaymentOutboxRepository.append` to remove obsolete `ON CONFLICT (aggregate_type, aggregate_id, aggregate_version, event_type) DO NOTHING` and increment `payer_watermarks` strictly for `KAFKA_TOPICS.PAYMENT_EVENTS` (`F-13` / `F1`).
+  - **Race-Safe Sync & Async OTP Verification (`VerifyOtpHandler` & `VerificationEventConsumer`)**:
+    - Created `VerificationEventConsumer` (`apps/payment-service/src/payment/presentation/messaging/verification-event.consumer.ts`) subscribing to `banking.verification.events.v1` (`banking.verification.otp-verified.v1` and `banking.verification.otp-failed.v1`) and updated `VerifyOtpHandler` to lock `payments FOR UPDATE` inside TX 2 so both Async-Wins and Sync-Wins races converge with zero HTTP 500s and exact count 1 `banking.payment.otp-verified.v1` event (`F-19` / `B2`).
 
 ### 2026-11-22 — Phase 1 (`WS-2` & `WS-3`): Financial State Integrity, Payment OCC, Payment-First Initiation, OTP Hardening & Prisma Standardization
 

@@ -1,31 +1,53 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Pool } from 'pg';
-import { SAGA_COMMAND_TOPICS, type SagaReplyEnvelope } from '@ibanking/contracts';
+import {
+  KAFKA_TOPICS,
+  SAGA_COMMAND_TOPICS,
+  sagaReplyEnvelopeSchema,
+  verificationEventEnvelopeSchema,
+  type SagaReplyEnvelope,
+  type VerificationEventEnvelope,
+} from '@ibanking/contracts';
 import {
   createKafkaClient,
+  DEFAULT_CONSUMER_METADATA_MAX_AGE_MS,
   parseKafkaBrokers,
+  TransactionalKafkaConsumer,
   TransactionalOutboxRelay,
-  type KafkaConsumer,
   type KafkaProducer,
 } from '@ibanking/runtime';
+import { PaymentSagaRunner } from '../../application/saga/payment-saga.runner';
 import { PaymentSagaReplyConsumer } from '../../presentation/messaging/payment-saga-reply.consumer';
+import { VerificationEventConsumer } from '../../presentation/messaging/verification-event.consumer';
 
 export interface PaymentKafkaRunnerOptions {
   pool: Pool;
   brokers?: string;
   clientId?: string;
   consumer: PaymentSagaReplyConsumer;
+  verificationConsumer?: VerificationEventConsumer;
+  sagaRunner?: PaymentSagaRunner;
 }
 
 @Injectable()
 export class PaymentKafkaRunner {
   private readonly logger = new Logger(PaymentKafkaRunner.name);
   private producer: KafkaProducer | null = null;
-  private consumer: KafkaConsumer | null = null;
+  private replyConsumer: TransactionalKafkaConsumer<SagaReplyEnvelope> | null = null;
+  private verificationConsumer: TransactionalKafkaConsumer<VerificationEventEnvelope> | null = null;
   private outboxRelay: TransactionalOutboxRelay | null = null;
   private running = false;
 
   constructor(private readonly options: PaymentKafkaRunnerOptions) {}
+
+  isHealthy(): boolean {
+    if (!this.options.brokers) return true;
+    const replyOk = this.replyConsumer?.isHealthy() ?? false;
+    const verifyOk = this.options.verificationConsumer
+      ? (this.verificationConsumer?.isHealthy() ?? false)
+      : true;
+    return this.running && replyOk && verifyOk;
+  }
 
   async start(): Promise<void> {
     if (this.running || !this.options.brokers) return;
@@ -39,7 +61,12 @@ export class PaymentKafkaRunner {
         brokers: brokerList,
       });
 
-      this.producer = kafka.producer();
+      this.producer = kafka.producer({
+        kafkaJS: {
+          idempotent: true,
+          allowAutoTopicCreation: false,
+        },
+      });
       await this.producer.connect();
 
       this.outboxRelay = new TransactionalOutboxRelay({
@@ -49,30 +76,60 @@ export class PaymentKafkaRunner {
       });
       await this.outboxRelay.start();
 
-      this.consumer = kafka.consumer({
+      const rawReplyConsumer = kafka.consumer({
         kafkaJS: {
           groupId: 'payment-service-replies-v1',
+          allowAutoTopicCreation: false,
+          fromBeginning: true,
+          autoCommit: false,
+          metadataMaxAge: DEFAULT_CONSUMER_METADATA_MAX_AGE_MS,
         },
       });
-      await this.consumer.connect();
-      await this.consumer.subscribe({
+
+      this.replyConsumer = new TransactionalKafkaConsumer({
+        consumer: rawReplyConsumer,
+        producer: this.producer,
         topics: [SAGA_COMMAND_TOPICS.ACCOUNT_REPLIES, SAGA_COMMAND_TOPICS.LEDGER_REPLIES],
-      });
-
-      await this.consumer.run({
-        eachMessage: async ({ message }) => {
-          if (!message.value) return;
-          try {
-            const envelope = JSON.parse(message.value.toString()) as SagaReplyEnvelope;
-            await this.options.consumer.handleReply(envelope);
-          } catch (err) {
-            this.logger.error(`Error processing payment saga reply: ${(err as Error).message}`);
-          }
+        dlqTopic: SAGA_COMMAND_TOPICS.SAGA_DLQ,
+        schema: sagaReplyEnvelopeSchema,
+        loggerName: 'PaymentSagaReplyKafkaConsumer',
+        onMessage: async (envelope) => {
+          await this.options.consumer.handleReply(envelope);
+          this.options.sagaRunner?.wakeUp();
         },
       });
+      await this.replyConsumer.start();
 
-      this.logger.log('PaymentKafkaRunner initialized (outbox relay + saga reply consumer)');
+      if (this.options.verificationConsumer) {
+        const rawVerificationConsumer = kafka.consumer({
+          kafkaJS: {
+            groupId: 'payment-service-verification-events-v1',
+            allowAutoTopicCreation: false,
+            fromBeginning: true,
+            autoCommit: false,
+            metadataMaxAge: DEFAULT_CONSUMER_METADATA_MAX_AGE_MS,
+          },
+        });
+
+        this.verificationConsumer = new TransactionalKafkaConsumer({
+          consumer: rawVerificationConsumer,
+          producer: this.producer,
+          topics: [KAFKA_TOPICS.VERIFICATION_EVENTS],
+          dlqTopic: SAGA_COMMAND_TOPICS.SAGA_DLQ,
+          schema: verificationEventEnvelopeSchema,
+          loggerName: 'PaymentVerificationKafkaConsumer',
+          onMessage: async (event) => {
+            await this.options.verificationConsumer!.handleEvent(event);
+          },
+        });
+        await this.verificationConsumer.start();
+      }
+
+      this.logger.log(
+        'PaymentKafkaRunner initialized (outbox relay + transactional saga reply & verification event consumers)',
+      );
     } catch (err) {
+      this.running = false;
       this.logger.warn(`Could not start PaymentKafkaRunner: ${(err as Error).message}`);
     }
   }
@@ -80,12 +137,16 @@ export class PaymentKafkaRunner {
   async stop(): Promise<void> {
     this.running = false;
     if (this.outboxRelay) {
-      this.outboxRelay.stop();
+      await this.outboxRelay.stop();
       this.outboxRelay = null;
     }
-    if (this.consumer) {
-      await this.consumer.disconnect().catch(() => {});
-      this.consumer = null;
+    if (this.verificationConsumer) {
+      await this.verificationConsumer.stop();
+      this.verificationConsumer = null;
+    }
+    if (this.replyConsumer) {
+      await this.replyConsumer.stop();
+      this.replyConsumer = null;
     }
     if (this.producer) {
       await this.producer.disconnect().catch(() => {});

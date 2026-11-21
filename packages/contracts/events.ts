@@ -14,6 +14,8 @@ export { utcMicrosecondIsoSchema } from './timestamps';
 export const KAFKA_TOPICS = {
   PAYMENT_EVENTS: 'banking.payment.events.v1',
   CUSTOMER_EVENTS: 'banking.customer.events.v1',
+  ACCOUNT_EVENTS: 'banking.account.events.v1',
+  VERIFICATION_EVENTS: 'banking.verification.events.v1',
   SETTLEMENT_SIGNALS: 'banking.settlement.signals.v1',
   TUITION_EVENTS: 'tuition.obligation.events.v1',
   STUDENT_EVENTS: 'student.profile.events.v1',
@@ -23,6 +25,7 @@ export const KAFKA_TOPICS = {
   EMAIL_DLQ: 'banking.email.dlq.v1',
   EMAIL_EVENTS: 'banking.email.events.v1',
   PROJECTOR_DLQ: 'banking.projector.dlq.v1',
+  SAGA_DLQ: 'banking.saga.dlq.v1',
   ACCOUNT_COMMANDS: 'banking.account.commands.v1',
   ACCOUNT_REPLIES: 'banking.account.replies.v1',
   LEDGER_COMMANDS: 'banking.ledger.commands.v1',
@@ -333,3 +336,35 @@ export const projectorDlqEnvelopeSchema = z.strictObject({
 });
 
 export type ProjectorDlqEnvelope = z.infer<typeof projectorDlqEnvelopeSchema>;
+
+export const verificationOtpVerifiedPayloadSchema = z.strictObject({
+  paymentId: normalizedUuidSchema,
+  payerId: normalizedUuidSchema,
+  verifyIdempotencyKey: z.string().min(1).optional(),
+});
+export type VerificationOtpVerifiedPayload = z.infer<typeof verificationOtpVerifiedPayloadSchema>;
+
+export const verificationOtpFailedPayloadSchema = z.strictObject({
+  paymentId: normalizedUuidSchema,
+  payerId: normalizedUuidSchema,
+  reason: z.enum(['OTP_EXPIRED', 'OTP_ATTEMPTS_EXCEEDED']),
+});
+export type VerificationOtpFailedPayload = z.infer<typeof verificationOtpFailedPayloadSchema>;
+
+export const verificationEventEnvelopeSchema = z.discriminatedUnion('eventType', [
+  z.strictObject({
+    eventId: normalizedUuidSchema,
+    schemaVersion: z.literal(1),
+    eventType: z.literal('banking.verification.otp-verified.v1'),
+    occurredAtUs: utcMicrosecondIsoSchema,
+    payload: verificationOtpVerifiedPayloadSchema,
+  }),
+  z.strictObject({
+    eventId: normalizedUuidSchema,
+    schemaVersion: z.literal(1),
+    eventType: z.literal('banking.verification.otp-failed.v1'),
+    occurredAtUs: utcMicrosecondIsoSchema,
+    payload: verificationOtpFailedPayloadSchema,
+  }),
+]);
+export type VerificationEventEnvelope = z.infer<typeof verificationEventEnvelopeSchema>;

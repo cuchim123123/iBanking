@@ -16,6 +16,7 @@
     "format:check": "prettier --check \"**/*.{ts,tsx,json,md}\"",
     "test:unit": "vitest run",
     "test": "vitest run",
+    "test:integration:db": "vitest run -c vitest.integration.config.ts",
     "test:legacy": "pnpm build:services && node --test tests/config.test.mjs tests/customer-tuition.test.mjs tests/otp.test.mjs tests/payment-domain.test.mjs",
     "test:integration": "node --test tests/compose.test.mjs",
     "test:sse": "node --test tests/sse.test.mjs",

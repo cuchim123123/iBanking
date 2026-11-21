@@ -130,6 +130,24 @@ async function ensureTopics(env, heartbeatTopics) {
         cleanupPolicy: 'delete',
         retentionMs: '86400000',
       },
+      {
+        topic: 'banking.verification.events.v1',
+        partitions: env.KAFKA_TOPIC_PARTITIONS,
+        cleanupPolicy: 'delete',
+        retentionMs: '604800000',
+      },
+      {
+        topic: 'banking.account.events.v1',
+        partitions: env.KAFKA_TOPIC_PARTITIONS,
+        cleanupPolicy: 'delete',
+        retentionMs: '604800000',
+      },
+      {
+        topic: 'banking.saga.dlq.v1',
+        partitions: env.KAFKA_DLQ_PARTITIONS,
+        cleanupPolicy: 'delete',
+        retentionMs: '2592000000',
+      },
     ];
 
     const missing = desired

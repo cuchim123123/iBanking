@@ -56,13 +56,30 @@ export interface AccountOutboxPort {
   ): Promise<void>;
 }
 
+export interface ConsumerInboxEntry {
+  payloadHash: string | null;
+  replyEnvelope: unknown | null;
+}
+
 export interface ConsumerInboxPort {
   recordIfNew(
     consumerName: string,
     eventId: string,
     eventType: string,
     tx?: TransactionHandle,
+    payloadHash?: string,
   ): Promise<boolean>;
+  findEntry?(
+    consumerName: string,
+    eventId: string,
+    tx?: TransactionHandle,
+  ): Promise<ConsumerInboxEntry | null>;
+  saveReplyEnvelope?(
+    consumerName: string,
+    eventId: string,
+    replyEnvelope: unknown,
+    tx?: TransactionHandle,
+  ): Promise<void>;
 }
 
 export interface AccountUnitOfWorkPort {

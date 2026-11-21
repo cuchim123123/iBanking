@@ -22,6 +22,8 @@ import {
 import { PaymentModule } from './payment/payment.module';
 import { PaymentGrpcController } from './payment/presentation/grpc/payment-grpc.controller';
 import { PaymentSagaReplyConsumer } from './payment/presentation/messaging/payment-saga-reply.consumer';
+import { VerificationEventConsumer } from './payment/presentation/messaging/verification-event.consumer';
+import { PaymentSagaRunner } from './payment/application/saga/payment-saga.runner';
 import { PaymentKafkaRunner } from './payment/infrastructure/messaging/payment-kafka.runner';
 
 export async function bootstrapPaymentService() {
@@ -94,11 +96,15 @@ export async function bootstrapPaymentService() {
   logger.log(`Payment Service HTTP listening on http://0.0.0.0:${config.PORT}`);
 
   const replyConsumer = app.get(PaymentSagaReplyConsumer);
+  const verificationConsumer = app.get(VerificationEventConsumer);
+  const sagaRunner = app.get(PaymentSagaRunner);
   const kafkaRunner = new PaymentKafkaRunner({
     pool,
     brokers: config.KAFKA_BROKERS,
     clientId: config.KAFKA_CLIENT_ID,
     consumer: replyConsumer,
+    verificationConsumer,
+    sagaRunner,
   });
   await kafkaRunner.start();
 

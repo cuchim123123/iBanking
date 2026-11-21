@@ -1,10 +1,12 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
+  formatUtcMicrosecondIso,
   SAGA_COMMAND_TOPICS,
   uuidv7,
   type SagaCommandEnvelope,
   type SagaReplyEnvelope,
 } from '@ibanking/contracts';
+import { computeInboxPayloadHash, InboxPayloadConflictError } from '@ibanking/runtime';
 import {
   LEDGER_UOW_PORT,
   type LedgerUnitOfWorkPort,
@@ -35,17 +37,47 @@ export class LedgerCommandConsumer {
       payerAccountId: string;
       amountVnd: string;
     };
+    const payloadHash = computeInboxPayloadHash(envelope.payload);
 
     return this.uow.executeInTransaction(async ({ journals, accounts, inbox, outbox }) => {
-      // 1. Transactional Inbox Deduplication via dedicated port
-      const isNew = await inbox.recordIfNew(
-        'ledger-command-consumer',
-        envelope.commandId,
-        envelope.commandType,
-      );
+      // 1. Transactional Inbox Deduplication with Cached-Reply Replay
+      const isNew = inbox.findEntry
+        ? await inbox.recordIfNew(
+            'ledger-command-consumer',
+            envelope.commandId,
+            envelope.commandType,
+            payloadHash,
+          )
+        : await inbox.recordIfNew(
+            'ledger-command-consumer',
+            envelope.commandId,
+            envelope.commandType,
+          );
 
       if (!isNew) {
-        this.logger.log(`Command ${envelope.commandId} already processed in ledger consumer_inbox`);
+        const existing = await inbox.findEntry?.('ledger-command-consumer', envelope.commandId);
+        if (existing?.payloadHash && existing.payloadHash !== payloadHash) {
+          throw new InboxPayloadConflictError(
+            `Conflicting payload hash for duplicate ledger command ${envelope.commandId}`,
+          );
+        }
+        if (existing?.replyEnvelope) {
+          const cachedReply = existing.replyEnvelope as SagaReplyEnvelope;
+          this.logger.log(
+            `Command ${envelope.commandId} already processed in ledger consumer_inbox, replaying cached reply ${cachedReply.replyId}`,
+          );
+          await outbox.append({
+            aggregateType: 'Ledger',
+            aggregateId: String(
+              (cachedReply.payload as { journalId?: string }).journalId ?? envelope.correlationId,
+            ),
+            eventType: cachedReply.replyType,
+            topic: SAGA_COMMAND_TOPICS.LEDGER_REPLIES,
+            partitionKey: envelope.correlationId,
+            payload: cachedReply,
+          });
+          return cachedReply;
+        }
       }
 
       // 2. Execute domain handler within this exact transaction
@@ -66,7 +98,8 @@ export class LedgerCommandConsumer {
         sagaStep: 'POST_LEDGER',
         replyType: 'ledger.reply.post-journal.v1',
         status: 'SUCCESS',
-        timestamp: new Date().toISOString(),
+        code: 'COMMITTED',
+        timestamp: formatUtcMicrosecondIso(new Date()),
         payload: {
           result: 'COMMITTED',
           journalId: result.journalId,
@@ -75,7 +108,9 @@ export class LedgerCommandConsumer {
         },
       };
 
-      // 3. Append reply to Outbox via dedicated port
+      // 3. Cache reply in consumer_inbox and append to Outbox
+      await inbox.saveReplyEnvelope?.('ledger-command-consumer', envelope.commandId, replyEnvelope);
+
       await outbox.append({
         aggregateType: 'Ledger',
         aggregateId: result.journalId,

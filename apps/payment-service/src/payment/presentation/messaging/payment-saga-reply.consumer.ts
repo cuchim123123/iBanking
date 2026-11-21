@@ -187,10 +187,10 @@ export class PaymentSagaReplyConsumer {
 
           if (reply.status === 'SUCCESS') {
             saga.transitionTo('POST_LEDGER', { capture: reply.payload });
-            await this.sagaRepository.update(saga, tx);
 
-            // Forward recovery: Immediately dispatch post-ledger command via Outbox
+            // Forward recovery: Immediately dispatch post-ledger command via Outbox BEFORE updating saga so active_command_id is persisted
             await this.commandDispatcher.dispatchPostJournal(payment, saga, tx);
+            await this.sagaRepository.update(saga, tx);
           } else {
             this.logger.error(
               `Capture reply returned non-success for payment ${payment.id}: ${reply.code}`,

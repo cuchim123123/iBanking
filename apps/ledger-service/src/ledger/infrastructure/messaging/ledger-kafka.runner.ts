@@ -1,11 +1,16 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Pool } from 'pg';
-import { SAGA_COMMAND_TOPICS, type SagaCommandEnvelope } from '@ibanking/contracts';
+import {
+  SAGA_COMMAND_TOPICS,
+  sagaCommandEnvelopeSchema,
+  type SagaCommandEnvelope,
+} from '@ibanking/contracts';
 import {
   createKafkaClient,
+  DEFAULT_CONSUMER_METADATA_MAX_AGE_MS,
   parseKafkaBrokers,
+  TransactionalKafkaConsumer,
   TransactionalOutboxRelay,
-  type KafkaConsumer,
   type KafkaProducer,
 } from '@ibanking/runtime';
 import { LedgerCommandConsumer } from '../../presentation/messaging/ledger-command.consumer';
@@ -21,11 +26,16 @@ export interface LedgerKafkaRunnerOptions {
 export class LedgerKafkaRunner {
   private readonly logger = new Logger(LedgerKafkaRunner.name);
   private producer: KafkaProducer | null = null;
-  private consumer: KafkaConsumer | null = null;
+  private transactionalConsumer: TransactionalKafkaConsumer<SagaCommandEnvelope> | null = null;
   private outboxRelay: TransactionalOutboxRelay | null = null;
   private running = false;
 
   constructor(private readonly options: LedgerKafkaRunnerOptions) {}
+
+  isHealthy(): boolean {
+    if (!this.options.brokers) return true;
+    return this.running && (this.transactionalConsumer?.isHealthy() ?? false);
+  }
 
   async start(): Promise<void> {
     if (this.running || !this.options.brokers) return;
@@ -39,7 +49,12 @@ export class LedgerKafkaRunner {
         brokers: brokerList,
       });
 
-      this.producer = kafka.producer();
+      this.producer = kafka.producer({
+        kafkaJS: {
+          idempotent: true,
+          allowAutoTopicCreation: false,
+        },
+      });
       await this.producer.connect();
 
       this.outboxRelay = new TransactionalOutboxRelay({
@@ -49,30 +64,34 @@ export class LedgerKafkaRunner {
       });
       await this.outboxRelay.start();
 
-      this.consumer = kafka.consumer({
+      const rawConsumer = kafka.consumer({
         kafkaJS: {
           groupId: 'ledger-service-commands-v1',
+          allowAutoTopicCreation: false,
+          fromBeginning: true,
+          autoCommit: false,
+          metadataMaxAge: DEFAULT_CONSUMER_METADATA_MAX_AGE_MS,
         },
       });
-      await this.consumer.connect();
-      await this.consumer.subscribe({
+
+      this.transactionalConsumer = new TransactionalKafkaConsumer({
+        consumer: rawConsumer,
+        producer: this.producer,
         topics: [SAGA_COMMAND_TOPICS.LEDGER_COMMANDS],
-      });
-
-      await this.consumer.run({
-        eachMessage: async ({ message }) => {
-          if (!message.value) return;
-          try {
-            const envelope = JSON.parse(message.value.toString()) as SagaCommandEnvelope;
-            await this.options.consumer.handleCommand(envelope);
-          } catch (err) {
-            this.logger.error(`Error processing ledger saga command: ${(err as Error).message}`);
-          }
+        dlqTopic: SAGA_COMMAND_TOPICS.SAGA_DLQ,
+        schema: sagaCommandEnvelopeSchema,
+        loggerName: 'LedgerKafkaConsumer',
+        onMessage: async (envelope) => {
+          await this.options.consumer.handleCommand(envelope);
         },
       });
+      await this.transactionalConsumer.start();
 
-      this.logger.log('LedgerKafkaRunner initialized (outbox relay + command consumer)');
+      this.logger.log(
+        'LedgerKafkaRunner initialized (outbox relay + transactional command consumer)',
+      );
     } catch (err) {
+      this.running = false;
       this.logger.warn(`Could not start LedgerKafkaRunner: ${(err as Error).message}`);
     }
   }
@@ -80,12 +99,12 @@ export class LedgerKafkaRunner {
   async stop(): Promise<void> {
     this.running = false;
     if (this.outboxRelay) {
-      this.outboxRelay.stop();
+      await this.outboxRelay.stop();
       this.outboxRelay = null;
     }
-    if (this.consumer) {
-      await this.consumer.disconnect().catch(() => {});
-      this.consumer = null;
+    if (this.transactionalConsumer) {
+      await this.transactionalConsumer.stop();
+      this.transactionalConsumer = null;
     }
     if (this.producer) {
       await this.producer.disconnect().catch(() => {});

@@ -435,11 +435,8 @@ services:
 
 networks:
   banking-data:
-    internal: true
   banking-read-data:
-    internal: true
   messaging:
-    internal: true
   internal-grpc:
     internal: true
   edge:

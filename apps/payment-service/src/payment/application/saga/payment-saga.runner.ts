@@ -92,8 +92,14 @@ export class PaymentSagaRunner implements OnModuleInit, OnModuleDestroy {
         }
 
         await new Promise<void>((resolve) => {
-          this.wakeUpSignal = resolve;
-          setTimeout(resolve, this.pollIntervalMs);
+          const timer = setTimeout(() => {
+            this.wakeUpSignal = null;
+            resolve();
+          }, this.pollIntervalMs);
+          this.wakeUpSignal = () => {
+            clearTimeout(timer);
+            resolve();
+          };
         });
         this.wakeUpSignal = null;
       } catch (err) {

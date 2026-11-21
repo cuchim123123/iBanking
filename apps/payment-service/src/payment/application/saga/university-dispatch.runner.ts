@@ -12,7 +12,7 @@ import {
   type UniversityGatewayPort,
 } from '../../infrastructure/acl/university/ports/university-gateway.port';
 import { SagaCommandDispatcher } from './saga-command.dispatcher';
-import type { PaymentSaga } from '../../domain';
+import { StaleWorkerError, type PaymentSaga } from '../../domain';
 
 @Injectable()
 export class UniversityDispatchRunner {
@@ -32,13 +32,23 @@ export class UniversityDispatchRunner {
   ) {}
 
   async dispatchSaga(saga: PaymentSaga): Promise<boolean> {
-    if (saga.currentStep === 'DISPATCH_UNIVERSITY') {
-      return this.executeDispatch(saga);
+    try {
+      if (saga.currentStep === 'DISPATCH_UNIVERSITY') {
+        return await this.executeDispatch(saga);
+      }
+      if (saga.currentStep === 'AWAIT_UNIVERSITY') {
+        return await this.executeAwait(saga);
+      }
+      return false;
+    } catch (err) {
+      if (err instanceof StaleWorkerError || (err as Error).message.includes('Stale worker')) {
+        this.logger.warn(
+          `Ignoring stale worker update on saga ${saga.id}: ${(err as Error).message}`,
+        );
+        return false;
+      }
+      throw err;
     }
-    if (saga.currentStep === 'AWAIT_UNIVERSITY') {
-      return this.executeAwait(saga);
-    }
-    return false;
   }
 
   private async executeDispatch(saga: PaymentSaga): Promise<boolean> {
@@ -72,8 +82,8 @@ export class UniversityDispatchRunner {
     if (decision.outcome === 'CONFIRMED') {
       await this.uow.transaction(async (client) => {
         saga.transitionTo('CAPTURE_ACCOUNT', { decision });
-        await this.sagaRepository.update(saga, client);
         await this.commandDispatcher.dispatchCaptureFunds(payment, saga, client);
+        await this.sagaRepository.update(saga, client);
       });
       return true;
     }
@@ -82,8 +92,8 @@ export class UniversityDispatchRunner {
       await this.uow.transaction(async (client) => {
         const reason = decision.code ?? decision.declineReason ?? 'UNIVERSITY_DECLINED';
         saga.markCompensating(reason);
-        await this.sagaRepository.update(saga, client);
         await this.commandDispatcher.dispatchReleaseFunds(payment, saga, reason, client);
+        await this.sagaRepository.update(saga, client);
       });
       return true;
     }
@@ -127,13 +137,22 @@ export class UniversityDispatchRunner {
             acceptUntil: payment.acceptUntil ?? new Date(),
           });
 
+          if (closureDecision.outcome === 'CONFIRMED') {
+            await this.uow.transaction(async (client) => {
+              saga.transitionTo('CAPTURE_ACCOUNT', { decision: closureDecision });
+              await this.commandDispatcher.dispatchCaptureFunds(payment, saga, client);
+              await this.sagaRepository.update(saga, client);
+            });
+            return true;
+          }
+
           if (closureDecision.outcome === 'DEFINITIVELY_DECLINED') {
             await this.uow.transaction(async (client) => {
               const reason =
                 closureDecision.code ?? closureDecision.declineReason ?? 'SETTLEMENT_CLOSED';
               saga.markCompensating(reason);
-              await this.sagaRepository.update(saga, client);
               await this.commandDispatcher.dispatchReleaseFunds(payment, saga, reason, client);
+              await this.sagaRepository.update(saga, client);
             });
             return true;
           }
@@ -152,8 +171,8 @@ export class UniversityDispatchRunner {
     if (decision.outcome === 'CONFIRMED') {
       await this.uow.transaction(async (client) => {
         saga.transitionTo('CAPTURE_ACCOUNT', { decision });
-        await this.sagaRepository.update(saga, client);
         await this.commandDispatcher.dispatchCaptureFunds(payment, saga, client);
+        await this.sagaRepository.update(saga, client);
       });
       return true;
     }
@@ -162,8 +181,8 @@ export class UniversityDispatchRunner {
       await this.uow.transaction(async (client) => {
         const reason = decision.code ?? decision.declineReason ?? 'UNIVERSITY_DECLINED';
         saga.markCompensating(reason);
-        await this.sagaRepository.update(saga, client);
         await this.commandDispatcher.dispatchReleaseFunds(payment, saga, reason, client);
+        await this.sagaRepository.update(saga, client);
       });
       return true;
     }

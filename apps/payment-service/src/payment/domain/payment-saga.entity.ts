@@ -1,6 +1,14 @@
 import { DomainInvariantViolation } from './payment.entity';
 
-export type SagaStatus = 'RUNNING' | 'COMPLETED' | 'FAILED' | 'COMPENSATING';
+export class StaleWorkerError extends Error {
+  constructor(sagaId: string) {
+    super(`Stale worker detected for saga ${sagaId}: claim token mismatch or lease lost`);
+    this.name = 'StaleWorkerError';
+  }
+}
+
+export type SagaStatus =
+  'AWAITING_OTP' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'COMPENSATING' | 'STALLED';
 
 export type SagaStepName =
   | 'REVALIDATE'
@@ -46,8 +54,17 @@ const ALLOWED_STEP_TRANSITIONS: Record<SagaStepName, readonly SagaStepName[]> = 
   AWAITING_RELEASE_REPLY: ['AWAITING_RELEASE_REPLY'],
 };
 
+const AWAITING_REPLY_STEPS = new Set<SagaStepName>([
+  'AWAITING_RESERVE_REPLY',
+  'AWAITING_CAPTURE_REPLY',
+  'AWAITING_LEDGER_REPLY',
+  'AWAITING_RELEASE_REPLY',
+]);
+
+export const DEFAULT_SAGA_COMMAND_TIMEOUT_MS = 15_000;
+
 export class PaymentSaga {
-  private readonly _heldClaimToken: string | null = null;
+  private _heldClaimToken: string | null = null;
 
   private constructor(
     private readonly _id: string,
@@ -62,21 +79,33 @@ export class PaymentSaga {
     private _updatedAt: Date,
     private _version: number = 1,
     private _stepHistory: SagaStepRecord[] = [],
+    private _activeCommandId: string | null = null,
+    private _commandDispatchedAt: Date | null = null,
   ) {
     this._heldClaimToken = _claimToken;
+    if (!this._activeCommandId && typeof _payload.lastCommandId === 'string') {
+      this._activeCommandId = _payload.lastCommandId;
+    }
+    if (!this._commandDispatchedAt && typeof _payload.lastDispatchedAt === 'string') {
+      const parsed = new Date(_payload.lastDispatchedAt);
+      if (!Number.isNaN(parsed.getTime())) {
+        this._commandDispatchedAt = parsed;
+      }
+    }
   }
 
   static create(input: {
     id: string;
     payload: Record<string, unknown>;
     initialStep?: SagaStepName;
+    initialStatus?: SagaStatus;
     now?: Date;
   }): PaymentSaga {
     const now = input.now ?? new Date();
     return new PaymentSaga(
       input.id.toLowerCase(),
       input.initialStep ?? 'REVALIDATE',
-      'RUNNING',
+      input.initialStatus ?? 'RUNNING',
       null,
       null,
       0,
@@ -86,6 +115,8 @@ export class PaymentSaga {
       now,
       1,
       [],
+      null,
+      null,
     );
   }
 
@@ -102,6 +133,8 @@ export class PaymentSaga {
     updatedAt: Date;
     version?: number;
     stepHistory?: SagaStepRecord[];
+    activeCommandId?: string | null;
+    commandDispatchedAt?: Date | null;
   }): PaymentSaga {
     return new PaymentSaga(
       input.id.toLowerCase(),
@@ -116,6 +149,8 @@ export class PaymentSaga {
       input.updatedAt,
       input.version ?? 1,
       input.stepHistory ?? [],
+      input.activeCommandId ?? null,
+      input.commandDispatchedAt ?? null,
     );
   }
 
@@ -143,6 +178,11 @@ export class PaymentSaga {
     return this._version;
   }
 
+  commitVersion(): void {
+    this._version += 1;
+    this._heldClaimToken = this._claimToken;
+  }
+
   get leaseUntil(): Date | null {
     return this._leaseUntil;
   }
@@ -159,8 +199,16 @@ export class PaymentSaga {
     return this._payload;
   }
 
+  get activeCommandId(): string | null {
+    return this._activeCommandId ?? (this._payload.lastCommandId as string) ?? null;
+  }
+
   get lastCommandId(): string | null {
-    return (this._payload.lastCommandId as string) ?? null;
+    return this.activeCommandId;
+  }
+
+  get commandDispatchedAt(): Date | null {
+    return this._commandDispatchedAt;
   }
 
   get createdAt(): Date {
@@ -175,12 +223,31 @@ export class PaymentSaga {
     return this._stepHistory;
   }
 
-  recordDispatchedCommand(commandId: string, now: Date = new Date()): void {
+  isPostPointOfNoReturn(): boolean {
+    return (
+      this._currentStep === 'CAPTURE_ACCOUNT' ||
+      this._currentStep === 'AWAITING_CAPTURE_REPLY' ||
+      this._currentStep === 'POST_LEDGER' ||
+      this._currentStep === 'AWAITING_LEDGER_REPLY' ||
+      this._currentStep === 'FINALIZATION'
+    );
+  }
+
+  recordDispatchedCommand(
+    commandId: string,
+    now: Date = new Date(),
+    timeoutMs: number = DEFAULT_SAGA_COMMAND_TIMEOUT_MS,
+  ): void {
+    this._activeCommandId = commandId;
+    this._commandDispatchedAt = now;
     this._payload = {
       ...this._payload,
       lastCommandId: commandId,
       lastDispatchedAt: now.toISOString(),
     };
+    this._nextAttemptAt = new Date(now.getTime() + timeoutMs);
+    this._claimToken = null;
+    this._leaseUntil = null;
     this._updatedAt = now;
   }
 
@@ -200,9 +267,22 @@ export class PaymentSaga {
     this._updatedAt = now;
   }
 
+  activateFromOtp(now: Date = new Date()): void {
+    if (this._status === 'AWAITING_OTP') {
+      this._status = 'RUNNING';
+    }
+    this._nextAttemptAt = now;
+    this._claimToken = null;
+    this._leaseUntil = null;
+    this._updatedAt = now;
+  }
+
   transitionTo(nextStep: SagaStepName, stepResult?: unknown, now: Date = new Date()): void {
     if (this._status === 'COMPLETED' || this._status === 'FAILED') {
       throw new DomainInvariantViolation(`Cannot transition terminal saga (${this._status})`);
+    }
+    if (this._status === 'AWAITING_OTP' || this._status === 'STALLED') {
+      this._status = 'RUNNING';
     }
 
     const allowed = ALLOWED_STEP_TRANSITIONS[this._currentStep];
@@ -220,11 +300,16 @@ export class PaymentSaga {
     });
     this._currentStep = nextStep;
     this._updatedAt = now;
-    this._nextAttemptAt = now;
+    this._nextAttemptAt = AWAITING_REPLY_STEPS.has(nextStep)
+      ? new Date(now.getTime() + DEFAULT_SAGA_COMMAND_TIMEOUT_MS)
+      : now;
     this._claimToken = null;
     this._leaseUntil = null;
+    this._activeCommandId = null;
+    this._commandDispatchedAt = null;
     const restPayload = { ...this._payload };
     delete restPayload.lastCommandId;
+    delete restPayload.lastDispatchedAt;
     this._payload = {
       ...restPayload,
       ...(stepResult ? { [this._currentStep.toLowerCase()]: stepResult } : {}),
@@ -234,13 +319,7 @@ export class PaymentSaga {
   markCompensating(reason: string, now: Date = new Date()): void {
     // If we already reached CAPTURE_ACCOUNT, AWAITING_CAPTURE_REPLY, POST_LEDGER, AWAITING_LEDGER_REPLY, or FINALIZATION
     // due to University acceptance, compensation is forbidden (Forward Recovery strictly required!)
-    if (
-      this._currentStep === 'CAPTURE_ACCOUNT' ||
-      this._currentStep === 'AWAITING_CAPTURE_REPLY' ||
-      this._currentStep === 'POST_LEDGER' ||
-      this._currentStep === 'AWAITING_LEDGER_REPLY' ||
-      this._currentStep === 'FINALIZATION'
-    ) {
+    if (this.isPostPointOfNoReturn()) {
       throw new DomainInvariantViolation(
         'Cannot compensate saga after tuition debt is accepted by University; forward recovery required',
       );
@@ -253,9 +332,25 @@ export class PaymentSaga {
     });
     this._status = 'COMPENSATING';
     this._currentStep = 'COMPENSATE_RELEASE';
-    this._payload = { ...this._payload, reason };
+    this._activeCommandId = null;
+    this._commandDispatchedAt = null;
+    const restPayload = { ...this._payload };
+    delete restPayload.lastCommandId;
+    delete restPayload.lastDispatchedAt;
+    this._payload = { ...restPayload, reason };
     this._updatedAt = now;
     this._nextAttemptAt = now;
+    this._claimToken = null;
+    this._leaseUntil = null;
+  }
+
+  markStalled(reason: string, now: Date = new Date()): void {
+    if (this._status === 'COMPLETED' || this._status === 'FAILED') {
+      return;
+    }
+    this._status = 'STALLED';
+    this._payload = { ...this._payload, stallReason: reason };
+    this._updatedAt = now;
     this._claimToken = null;
     this._leaseUntil = null;
   }
@@ -267,6 +362,8 @@ export class PaymentSaga {
       executedAt: now,
     });
     this._status = 'COMPLETED';
+    this._activeCommandId = null;
+    this._commandDispatchedAt = null;
     this._updatedAt = now;
     this._claimToken = null;
     this._leaseUntil = null;
@@ -280,6 +377,8 @@ export class PaymentSaga {
       executedAt: now,
     });
     this._status = 'FAILED';
+    this._activeCommandId = null;
+    this._commandDispatchedAt = null;
     this._updatedAt = now;
     this._claimToken = null;
     this._leaseUntil = null;

@@ -44,6 +44,7 @@ import { HttpUniversityGatewayAdapter } from './infrastructure/acl/university/ad
 import { SagaCommandDispatcher } from './application/saga/saga-command.dispatcher';
 import { UniversityDispatchRunner } from './application/saga/university-dispatch.runner';
 import { PaymentSagaReplyConsumer } from './presentation/messaging/payment-saga-reply.consumer';
+import { VerificationEventConsumer } from './presentation/messaging/verification-event.consumer';
 import { PaymentController } from './presentation/http/payment.controller';
 import { UniversityCallbackController } from './presentation/http/university-callback.controller';
 import { TuitionLookupController } from './presentation/http/tuition-lookup.controller';
@@ -342,12 +343,14 @@ export class PaymentModule {
         },
         PaymentStatusHandler,
         PaymentGrpcController,
+        VerificationEventConsumer,
       ],
       exports: [
         UNIVERSITY_GATEWAY_PORT,
         SagaCommandDispatcher,
         UniversityDispatchRunner,
         PaymentSagaReplyConsumer,
+        VerificationEventConsumer,
         PaymentSagaOrchestrator,
         PaymentSagaRunner,
         InitiatePaymentHandler,

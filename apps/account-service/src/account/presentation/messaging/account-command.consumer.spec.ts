@@ -140,4 +140,54 @@ describe('AccountCommandConsumer', () => {
     expect(reply.status).toBe('SUCCESS');
     expect(reply.replyType).toBe('account.reply.release-funds.v1');
   });
+
+  it('replays cached reply envelope without re-running handler on duplicate commandId (F-03 / A4)', async () => {
+    const cachedReply = {
+      replyId: '01933df5-0000-7000-8000-000000000099',
+      commandId: sampleUuid,
+      correlationId: sampleUuid,
+      sagaId: sampleUuid,
+      sagaStep: 'RESERVE' as const,
+      replyType: 'account.reply.reserve-funds.v1' as const,
+      status: 'FAILED' as const,
+      code: 'INSUFFICIENT_FUNDS',
+      timestamp: '2026-11-18T12:00:00.000000Z',
+      payload: {
+        result: 'INSUFFICIENT_FUNDS',
+        reservationId: '',
+        resultingAvailableVnd: '0',
+      },
+    };
+
+    mockInbox.recordIfNew = vi.fn().mockResolvedValue(false);
+    mockInbox.findEntry = vi.fn().mockResolvedValue({
+      payloadHash: null,
+      replyEnvelope: cachedReply,
+    });
+
+    const command: SagaCommandEnvelope = {
+      commandId: sampleUuid,
+      correlationId: sampleUuid,
+      sagaId: sampleUuid,
+      sagaStep: 'RESERVE',
+      commandType: 'account.command.reserve-funds.v1',
+      timestamp: '2026-11-18T12:00:00.000000Z',
+      payload: {
+        accountId: sampleUuid,
+        paymentId: sampleUuid,
+        amountVnd: '1000000',
+        ttlSeconds: 900,
+      },
+    };
+
+    const reply = await consumer.handleCommand(command);
+    expect(reply).toEqual(cachedReply);
+    expect(mockReserveHandler.execute).not.toHaveBeenCalled();
+    expect(mockOutbox.append).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload: cachedReply,
+      }),
+      expect.anything(),
+    );
+  });
 });

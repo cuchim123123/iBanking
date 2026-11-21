@@ -124,6 +124,7 @@ export class PaymentSagaOrchestrator {
         client,
         this.tuitionWindowSeconds,
       );
+      await this.sagaRepository.update(saga, client);
     });
     return true;
   }
@@ -135,6 +136,7 @@ export class PaymentSagaOrchestrator {
 
     await this.uow.transaction(async (client) => {
       await this.commandDispatcher!.dispatchCaptureFunds(payment, saga, client);
+      await this.sagaRepository.update(saga, client);
     });
     return true;
   }
@@ -146,6 +148,7 @@ export class PaymentSagaOrchestrator {
 
     await this.uow.transaction(async (client) => {
       await this.commandDispatcher!.dispatchPostJournal(payment, saga, client);
+      await this.sagaRepository.update(saga, client);
     });
     return true;
   }
@@ -158,6 +161,7 @@ export class PaymentSagaOrchestrator {
     const reason = (saga.payload.reason as string) ?? 'SETTLEMENT_REJECTED';
     await this.uow.transaction(async (client) => {
       await this.commandDispatcher!.dispatchReleaseFunds(payment, saga, reason, client);
+      await this.sagaRepository.update(saga, client);
     });
     return true;
   }
@@ -270,13 +274,13 @@ export class PaymentSagaOrchestrator {
     if (this.commandDispatcher) {
       await this.uow.transaction(async (client) => {
         saga.transitionTo('AWAITING_RESERVE_REPLY');
-        await this.sagaRepository.update(saga, client);
         await this.commandDispatcher!.dispatchReserveFunds(
           payment,
           saga,
           client,
           this.tuitionWindowSeconds,
         );
+        await this.sagaRepository.update(saga, client);
       });
       return true;
     }
@@ -497,8 +501,8 @@ export class PaymentSagaOrchestrator {
     if (this.commandDispatcher) {
       await this.uow.transaction(async (client) => {
         saga.transitionTo('AWAITING_CAPTURE_REPLY');
-        await this.sagaRepository.update(saga, client);
         await this.commandDispatcher!.dispatchCaptureFunds(payment, saga, client);
+        await this.sagaRepository.update(saga, client);
       });
       return true;
     }
@@ -548,8 +552,8 @@ export class PaymentSagaOrchestrator {
     if (this.commandDispatcher) {
       await this.uow.transaction(async (client) => {
         saga.transitionTo('AWAITING_LEDGER_REPLY');
-        await this.sagaRepository.update(saga, client);
         await this.commandDispatcher!.dispatchPostJournal(payment, saga, client);
+        await this.sagaRepository.update(saga, client);
       });
       return true;
     }
@@ -652,8 +656,8 @@ export class PaymentSagaOrchestrator {
     if (this.commandDispatcher) {
       await this.uow.transaction(async (client) => {
         saga.transitionTo('AWAITING_RELEASE_REPLY');
-        await this.sagaRepository.update(saga, client);
         await this.commandDispatcher!.dispatchReleaseFunds(payment, saga, reason, client);
+        await this.sagaRepository.update(saga, client);
       });
       return true;
     }
