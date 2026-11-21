@@ -1,6 +1,81 @@
-# Implementation Progress
+# Implementation Progress & AI Agent Handoff Guide
 
-**Current phase:** Phase 2 (`WS-4` & `WS-5`) Complete — Shared `TransactionalKafkaConsumer`, Leader-Locked `TransactionalOutboxRelay`, Cached-Reply `consumer_inbox`, `PaymentSaga` `active_command_id` Fencing & 0ms Triple-Command Storm Elimination, and Race-Safe Async `VerificationEventConsumer` (`banking.verification.events.v1`). Verified with Real PostgreSQL Integration Suites (`VER-PRI-01`, `VER-CON-01`, `VER-INV-01`, `VER-KFK-01`, `VER-WKR-01`, `VER-PC-01`), 0 Lint Errors, 0 Typecheck Errors, and 100% Passing Unit Tests.
+**Current phase:** **Phase 0 (`WS-1`)**, **Phase 1 (`WS-2` & `WS-3`)**, and **Phase 2 (`WS-4` & `WS-5`)** are **100% Complete, Verified (Unit + Real PostgreSQL Integration), and Committed**. **Phase 3 (`WS-6` & `WS-7`)** is the immediate next step (`apps/tuition/migrations/0005_protect_terminal_deletes.sql` is already written).
+
+---
+
+## AI Agent Handoff & Continuation Guide
+
+### 1. Approved Audit & Remediation Blueprints (In-Repo)
+
+All 6 approved audit and implementation documents have been persisted in `docs/audit/` so any agent can read them directly from the repository:
+
+- `docs/audit/audit-doc-a-architecture-and-workflows.md` — Architecture & workflow analysis
+- `docs/audit/audit-doc-b-verified-findings-register.md` — Verified findings register (`F-01`..`F-31`, `NEW-01`..`NEW-10`)
+- `docs/audit/audit-doc-c-remediation-architecture.md` — Target remediation architecture & finalized architectural decisions (`Decision 1`..`Decision 5`)
+- `docs/audit/audit-doc-d-implementation-plan.md` — **Master Phase 0 -> Phase 5 (`WS-1`..`WS-11`) implementation specification**
+- `docs/audit/audit-doc-e-verification-and-fault-injection-plan.md` — T1/T2/T3/T4 verification & fault-injection matrix (`VER-HP-01`..`VER-LEG-01`)
+- `docs/audit/audit-doc-f-executive-assessment.md` — Executive assessment & risk register
+
+### 2. Completed & Committed Workstreams
+
+| Phase / Workstream            | Git Commit SHA                             | Verification Status                                                                                                                                                              | Summary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ----------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Phase 0 (`WS-1`)**          | `716685508965f8397477ceac836af0e5fd1a6985` | `pnpm lint`, `pnpm typecheck`, `pnpm test:unit` (604/604)                                                                                                                        | Emergency financial/security guardrails (`autoRelease = false`, `getReservation` `NOT_FOUND`, `ClaimOtpDelivery` single-claim `AND claimed_at IS NULL`, no secret defaults), `createPgPool()` + `runSqlMigrations()`, `/health/live` & `/health/ready` across all 7 microservices, `:8080` public vs. `127.0.0.1:8081` internal admin gateway split.                                                                                                                                                                                                                                                                             |
+| **Phase 1 (`WS-2` & `WS-3`)** | `4722f98f9bcb79ba5db077c479faf243a35d4491` | `pnpm prisma:generate`, `pnpm lint`, `pnpm typecheck`, `pnpm test:unit` (614/614), `pnpm test:integration:db` (`phase1-db-integrity.integration.ts` 5/5 on real PG 16)           | `0002_*.sql` migrations + Prisma schemas (`@prisma/client-{account,ledger,verification,payment}`), canonical lock order (`accounts -> fund_reservations`), targeted `updatePostedBalance` preserving `reserved_vnd` (`F-08`), strict `ReserveFunds` terminal hold rejection (`F-09`), `CaptureResult.AMOUNT_MISMATCH` (`F-24`), idempotent `PostCaptureJournal` (`F-25`), `VerifyChallenge` replay defense (`F-20`), OTP payload scrubbing + `otp_outbox_events` (`F-19`), `Payment` OCC (`F-07`), Payment-first initiation (`F-18`), and cached failed OTP verifications (`F-06`).                                              |
+| **Phase 2 (`WS-4` & `WS-5`)** | `ce37e51`                                  | `pnpm lint`, `pnpm typecheck`, `pnpm test:unit` (178/178 files, 625/625 tests), `pnpm test:integration:db` (`phase1` + `phase2-saga-messaging.integration.ts` 9/9 on real PG 16) | Microsecond timestamps & symbolic Account reply codes (`F-17`), leader-locked `TransactionalOutboxRelay` (`pg_try_advisory_lock` + per-key retry backoff ordering `F-05`), shared `TransactionalKafkaConsumer` (`autoCommit: false`, Zod DLQ quarantine to `banking.saga.dlq.v1`, transient DB retry + `heartbeat()` `F-01`), cached-reply `consumer_inbox(payload_hash, reply_envelope)` (`F-03`), `PaymentSaga` `active_command_id` persistence & 15s command reply timeout eliminating the 0ms triple-command storm (`F-02`, `F-04`), and race-safe `VerificationEventConsumer` on `banking.verification.events.v1` (`F-19`). |
+
+### 3. Live Docker & Test Environment State
+
+- `ibanking-microservices-banking-db-1` (PostgreSQL 16.15) is running with loopback port `127.0.0.1:5433->5432/tcp`.
+- All 6 logical Banking databases (`account_db`, `payment_db`, `verification_db`, `ledger_db`, `notification_db`, `reconciliation_db`) have `0001_*.sql` and `0002_*.sql` applied via `node scripts/migrate-logical-dbs.mjs`.
+- Run unit tests: `pnpm test:unit`
+- Run real-PostgreSQL integration tests: `pnpm test:integration:db`
+- Run quality gates: `pnpm prisma:generate && pnpm lint && pnpm typecheck`
+- Note: Husky `commitlint` enforces commit message headers `<= 100` characters.
+
+---
+
+### 4. Remaining Roadmap to Execute Next (Phase 3 -> Phase 5)
+
+#### Phase 3 — University Settlement Hardening & Authoritative Reconciliation (`WS-6` -> `WS-7`)
+
+1. **`WS-6` (`apps/payment-service` & `apps/tuition`)**:
+   - `apps/tuition/migrations/0005_protect_terminal_deletes.sql` is already created in the working tree (blocks `DELETE` on published `confirmation_operations` and `UPDATE`/`DELETE` on `settlements`).
+   - In `apps/payment-service/src/payment/application/saga/payment-saga.orchestrator.ts` (`stepRevalidate`):
+     - When `lookupObligation` returns `{ kind: 'unavailable' }`, call `saga.scheduleRetry(3000)` and `sagaRepository.update(saga, client)` instead of marking `payment` and `saga` terminal `FAILED` (`F-26 / D1`).
+     - In `PostgresObligationGuardRepository.claim` (`apps/payment-service/src/payment/infrastructure/persistence/postgres-obligation-guard.repository.ts`), guard against already-`SUCCEEDED` payments for the same `obligation_id` (`WHERE NOT EXISTS (SELECT 1 FROM payments WHERE obligation_id = $1 AND status = 'SUCCEEDED')`) (`F-27 / D4`).
+   - In `apps/payment-service/src/payment/infrastructure/acl/university/adapters/http-university-gateway.adapter.ts`:
+     - Handle `raw.outcome === 'REJECTED' && (raw.code === 'ALREADY_PAID' || raw.code === 'IDEMPOTENCY_CONFLICT')` via `inquirePayment` so `409 IDEMPOTENCY_CONFLICT` never blindly releases funds when University accepted the payment (`F-11 / D3`).
+     - Pass the payment's persisted `requestEnvelope` (`Submission`) when available so `acceptUntil` and `requestFingerprint` never drift across retries (`F-28 / D5`).
+   - In `apps/payment-service/src/payment/application/commands/receive-university-outcome/receive-university-outcome.handler.ts`:
+     - Lock `paymentRepository.findByIdForUpdate(paymentId, tx)` and validate existence, `requestFingerprint`, and non-`PENDING_OTP`/`EXPIRED` status **BEFORE** calling `universityInbox.recordIfNew(eventId, paymentId, result, tx)` so invalid callbacks do not poison `university_inbox` (`F-10 / D2`).
+     - Fix `saga.transitionTo('CAPTURE_ACCOUNT', { outcome: result })` / `saga.markCompensating(reason)` to call `this.commandDispatcher.dispatchCaptureFunds` / `dispatchReleaseFunds` **BEFORE** `this.sagaRepository.update(saga, tx)` so `active_command_id` is persisted.
+2. **`WS-7` (`apps/reconciliation-service`, `apps/payment-service`, `apps/account-service`)**:
+   - Create `apps/reconciliation-service/migrations/0002_cursors_quarantine_and_discrepancy_guards.sql` (`reconciliation_cursors`, partial unique index on open `(payment_id, discrepancy_type) WHERE resolved = false`, `resolved_at`/`resolved_by`/`resolution_note`) and `apps/reconciliation-service/prisma/schema.prisma` (`@prisma/client-reconciliation`).
+   - Fix `PaymentGrpcController.getPayment` (`apps/payment-service/src/payment/presentation/grpc/payment-grpc.controller.ts`) to return real `created_at_iso` and `completed_at_iso` (fixing `AuditAccountingLagHandler` `NEW-04`) and format `getPaymentTimeline` timestamps with `formatUtcMicrosecondIso`.
+   - Fix `AuditAccountingLagHandler` (`apps/reconciliation-service/src/reconciliation/application/commands/audit-accounting-lag/audit-accounting-lag.handler.ts`) to reject journals with empty `entries: []` or unbalanced legs as `AMOUNT_MISMATCH`.
+   - Fix `ReconcileTerminalsHandler` & `ReconciliationRunner` (`apps/reconciliation-service`) to persist `last_export_position` cursor in `reconciliation_cursors`, guard scheduled runs with `pg_try_advisory_lock`, and check `resolved = false` in `findByPaymentIdAndType`.
+
+#### Phase 4 — Notification 3-Phase TX, Banking-Only CQRS Projection, SSE & Web Alignment (`WS-8` & `WS-9`)
+
+1. **`WS-8` (`apps/notification-service`)**:
+   - Create `apps/notification-service/src/notification/infrastructure/persistence/migrations/0002_notification_outbox_and_lease.sql` (`email_deliveries` `'IN_PROGRESS'` + `lease_until`, `notification_outbox_events`) and `apps/notification-service/prisma/schema.prisma` (`@prisma/client-notification`).
+   - Refactor `ProcessEmailJobHandler` (`apps/notification-service/src/notification/application/commands/process-email-job/process-email-job.handler.ts`) to decouple gRPC `ClaimOtpDelivery` and SMTP I/O from PostgreSQL transactions (TX 1 claim -> external I/O -> TX 2 persist status + append `banking.email.delivery-recorded.v1` / retry / DLQ to `notification_outbox_events` `F-15 / F4`).
+2. **`WS-9` (`apps/history-projection-service`, `apps/payment-service`, `apps/web`)**:
+   - Update `MongoPaymentProjectionRepository` (`apps/history-projection-service`) so `payer_projection_watermarks.paymentMaxContiguousSeq` advances strictly on `banking.payment.*` events (`F-13 / F1`), handles `E11000` idempotently (`F-14 / F2`), and remove unused `tuition.obligation.events.v1` / `student.profile.events.v1` subscriptions from `ProjectorRunner` (`Decision 3`).
+   - Fix `MongoSseCatchupDao` & `SseBrokerService` (`F-14 / F3`: map `captured.v1 -> SUCCEEDED`, per-instance SSE Kafka consumer `groupId`, separate payment `payerSeq` vs account version tracking).
+   - Align `InitiatePaymentHandler` (`otpExpiresAt`), `PaymentStatusDao`, and `apps/web/src/api/banking.ts` DTOs (`NEW-01`), and prevent `CqrsPaymentHistoryRouter` from returning `[]` on MongoDB outage (`NEW-05`).
+
+#### Phase 5 — Lightweight Internal gRPC Auth, Architecture Fitness & Legacy Monolith Retirement (`WS-10` -> `WS-11`)
+
+1. **`WS-10` (`packages/runtime/grpc.ts`, `tests/architecture-boundaries.spec.ts`)**:
+   - Add lightweight internal gRPC token (`INTERNAL_GRPC_TOKEN`) + `x-service-id` caller metadata and per-RPC caller allowlist in `packages/runtime/grpc.ts` (`Decision 4`, `F-30 / G1`).
+   - Expand `tests/architecture-boundaries.spec.ts` to cover all 9 active backend services (`NEW-09`, `NEW-10`).
+2. **`WS-11` (Legacy Monolith Retirement — `Decision 2`)**:
+   - Complete the pre-deletion preservation checklist (Doc D §WS-11), then remove `apps/banking/`, `compose.yaml`, `compose.faults.yaml`, legacy Debezium connector configs, and monolith-only durability UI/tests, and update `package.json`, `Dockerfile`, `README.md`, and ADRs.
+
+---
 
 ## Task log
 
