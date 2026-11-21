@@ -81,8 +81,22 @@ export class PaymentSagaReplyConsumer {
         return true;
       }
 
+      if (saga.lastCommandId && reply.commandId && saga.lastCommandId !== reply.commandId) {
+        this.logger.warn(
+          `Dropping stale reply ${reply.replyId} for saga ${payment.id}: commandId mismatch (expected ${saga.lastCommandId}, received ${reply.commandId})`,
+        );
+        return true;
+      }
+
       switch (reply.replyType) {
         case 'account.reply.reserve-funds.v1': {
+          if (saga.currentStep !== 'REVALIDATE' && saga.currentStep !== 'AWAITING_RESERVE_REPLY') {
+            this.logger.warn(
+              `Dropping reserve reply ${reply.replyId} because saga ${payment.id} is in step ${saga.currentStep}`,
+            );
+            return true;
+          }
+
           if (reply.status === 'SUCCESS') {
             saga.transitionTo('DISPATCH_UNIVERSITY', { reservation: reply.payload });
 
@@ -161,6 +175,16 @@ export class PaymentSagaReplyConsumer {
         }
 
         case 'account.reply.capture-funds.v1': {
+          if (
+            saga.currentStep !== 'CAPTURE_ACCOUNT' &&
+            saga.currentStep !== 'AWAITING_CAPTURE_REPLY'
+          ) {
+            this.logger.warn(
+              `Dropping capture reply ${reply.replyId} because saga ${payment.id} is in step ${saga.currentStep}`,
+            );
+            return true;
+          }
+
           if (reply.status === 'SUCCESS') {
             saga.transitionTo('POST_LEDGER', { capture: reply.payload });
             await this.sagaRepository.update(saga, tx);
@@ -178,6 +202,13 @@ export class PaymentSagaReplyConsumer {
         }
 
         case 'ledger.reply.post-journal.v1': {
+          if (saga.currentStep !== 'POST_LEDGER' && saga.currentStep !== 'AWAITING_LEDGER_REPLY') {
+            this.logger.warn(
+              `Dropping ledger reply ${reply.replyId} because saga ${payment.id} is in step ${saga.currentStep}`,
+            );
+            return true;
+          }
+
           if (reply.status === 'SUCCESS') {
             payment.markSucceeded(saga.payload);
             await this.paymentRepository.update(payment, tx);
@@ -246,6 +277,26 @@ export class PaymentSagaReplyConsumer {
         }
 
         case 'account.reply.release-funds.v1': {
+          if (
+            saga.status !== 'COMPENSATING' ||
+            (saga.currentStep !== 'COMPENSATE_RELEASE' &&
+              saga.currentStep !== 'AWAITING_RELEASE_REPLY')
+          ) {
+            this.logger.warn(
+              `Dropping release reply ${reply.replyId} because saga ${payment.id} is in status ${saga.status}, step ${saga.currentStep}`,
+            );
+            return true;
+          }
+
+          if (reply.status !== 'SUCCESS') {
+            this.logger.error(
+              `Release funds reply failed for payment ${payment.id}: ${reply.code}. Retrying release; hold remains unreleased.`,
+            );
+            saga.scheduleRetry(3000);
+            await this.sagaRepository.update(saga, tx);
+            return true;
+          }
+
           const reason = (saga.payload.reason as string) ?? 'SETTLEMENT_REJECTED';
           payment.markFailed(reason);
           await this.paymentRepository.update(payment, tx);

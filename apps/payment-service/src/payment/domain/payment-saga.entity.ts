@@ -22,6 +22,30 @@ export interface SagaStepRecord {
   executedAt: Date;
 }
 
+const ALLOWED_STEP_TRANSITIONS: Record<SagaStepName, readonly SagaStepName[]> = {
+  REVALIDATE: ['AWAITING_RESERVE_REPLY', 'DISPATCH_UNIVERSITY', 'COMPENSATE_RELEASE'],
+  AWAITING_RESERVE_REPLY: ['DISPATCH_UNIVERSITY', 'COMPENSATE_RELEASE'],
+  DISPATCH_UNIVERSITY: [
+    'AWAIT_UNIVERSITY',
+    'CAPTURE_ACCOUNT',
+    'AWAITING_CAPTURE_REPLY',
+    'COMPENSATE_RELEASE',
+  ],
+  AWAIT_UNIVERSITY: [
+    'AWAIT_UNIVERSITY',
+    'CAPTURE_ACCOUNT',
+    'AWAITING_CAPTURE_REPLY',
+    'COMPENSATE_RELEASE',
+  ],
+  CAPTURE_ACCOUNT: ['AWAITING_CAPTURE_REPLY', 'POST_LEDGER', 'AWAITING_LEDGER_REPLY'],
+  AWAITING_CAPTURE_REPLY: ['POST_LEDGER', 'AWAITING_LEDGER_REPLY', 'AWAITING_CAPTURE_REPLY'],
+  POST_LEDGER: ['AWAITING_LEDGER_REPLY', 'FINALIZATION'],
+  AWAITING_LEDGER_REPLY: ['FINALIZATION', 'AWAITING_LEDGER_REPLY'],
+  FINALIZATION: [],
+  COMPENSATE_RELEASE: ['AWAITING_RELEASE_REPLY'],
+  AWAITING_RELEASE_REPLY: ['AWAITING_RELEASE_REPLY'],
+};
+
 export class PaymentSaga {
   private readonly _heldClaimToken: string | null = null;
 
@@ -135,6 +159,10 @@ export class PaymentSaga {
     return this._payload;
   }
 
+  get lastCommandId(): string | null {
+    return (this._payload.lastCommandId as string) ?? null;
+  }
+
   get createdAt(): Date {
     return this._createdAt;
   }
@@ -145,6 +173,15 @@ export class PaymentSaga {
 
   get stepHistory(): ReadonlyArray<SagaStepRecord> {
     return this._stepHistory;
+  }
+
+  recordDispatchedCommand(commandId: string, now: Date = new Date()): void {
+    this._payload = {
+      ...this._payload,
+      lastCommandId: commandId,
+      lastDispatchedAt: now.toISOString(),
+    };
+    this._updatedAt = now;
   }
 
   acquireLease(claimToken: string, leaseDurationMs: number, now: Date = new Date()): void {
@@ -164,6 +201,17 @@ export class PaymentSaga {
   }
 
   transitionTo(nextStep: SagaStepName, stepResult?: unknown, now: Date = new Date()): void {
+    if (this._status === 'COMPLETED' || this._status === 'FAILED') {
+      throw new DomainInvariantViolation(`Cannot transition terminal saga (${this._status})`);
+    }
+
+    const allowed = ALLOWED_STEP_TRANSITIONS[this._currentStep];
+    if (!allowed || !allowed.includes(nextStep)) {
+      throw new DomainInvariantViolation(
+        `Illegal saga step transition from ${this._currentStep} to ${nextStep}`,
+      );
+    }
+
     this._stepHistory.push({
       stepName: this._currentStep,
       status: 'EXECUTED',
@@ -175,12 +223,24 @@ export class PaymentSaga {
     this._nextAttemptAt = now;
     this._claimToken = null;
     this._leaseUntil = null;
+    const restPayload = { ...this._payload };
+    delete restPayload.lastCommandId;
+    this._payload = {
+      ...restPayload,
+      ...(stepResult ? { [this._currentStep.toLowerCase()]: stepResult } : {}),
+    };
   }
 
   markCompensating(reason: string, now: Date = new Date()): void {
-    // If we already reached CAPTURE_ACCOUNT or POST_LEDGER due to University acceptance,
-    // compensation is forbidden (Forward Recovery strictly required!)
-    if (this._currentStep === 'POST_LEDGER' || this._currentStep === 'FINALIZATION') {
+    // If we already reached CAPTURE_ACCOUNT, AWAITING_CAPTURE_REPLY, POST_LEDGER, AWAITING_LEDGER_REPLY, or FINALIZATION
+    // due to University acceptance, compensation is forbidden (Forward Recovery strictly required!)
+    if (
+      this._currentStep === 'CAPTURE_ACCOUNT' ||
+      this._currentStep === 'AWAITING_CAPTURE_REPLY' ||
+      this._currentStep === 'POST_LEDGER' ||
+      this._currentStep === 'AWAITING_LEDGER_REPLY' ||
+      this._currentStep === 'FINALIZATION'
+    ) {
       throw new DomainInvariantViolation(
         'Cannot compensate saga after tuition debt is accepted by University; forward recovery required',
       );

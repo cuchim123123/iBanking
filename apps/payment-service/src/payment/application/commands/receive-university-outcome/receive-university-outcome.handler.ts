@@ -10,6 +10,7 @@ import {
   type UniversityInboxPort,
 } from '../../ports/payment.ports';
 import { PaymentSagaOrchestrator } from '../../saga/payment-saga.orchestrator';
+import { SagaCommandDispatcher } from '../../saga/saga-command.dispatcher';
 import type { ReceiveUniversityOutcomeCommand } from './receive-university-outcome.command';
 
 @Injectable()
@@ -27,6 +28,7 @@ export class ReceiveUniversityOutcomeHandler {
     private readonly universityInbox: UniversityInboxPort,
     private readonly orchestrator: PaymentSagaOrchestrator,
     private readonly partnerBankId: string,
+    private readonly commandDispatcher?: SagaCommandDispatcher,
   ) {}
 
   async execute({ callback }: ReceiveUniversityOutcomeCommand): Promise<boolean> {
@@ -41,53 +43,71 @@ export class ReceiveUniversityOutcomeHandler {
 
     const paymentId = result.paymentId.toLowerCase();
 
-    // Deduplicate in university_inbox via port
-    const inserted = await this.uow.transaction(async (tx) => {
-      return this.universityInbox.recordIfNew(eventId, paymentId, result, tx);
-    });
+    return this.uow.transaction(async (tx) => {
+      // 1. Transactional Inbox Deduplication within the exact same atomic transaction
+      const isNew = await this.universityInbox.recordIfNew(eventId, paymentId, result, tx);
+      if (!isNew) {
+        this.logger.log(`Duplicate University callback ignored for event ${eventId}`);
+        return true;
+      }
 
-    if (!inserted) {
-      this.logger.log(`Duplicate University callback ignored for event ${eventId}`);
-      return true;
-    }
+      // 2. Lock Payment & Saga for Update
+      const payment = await this.paymentRepository.findByIdForUpdate(paymentId, tx);
+      if (!payment) {
+        this.logger.warn(`University callback rejected: Payment ${paymentId} not found`);
+        return false;
+      }
 
-    const payment = await this.paymentRepository.findById(paymentId);
-    if (!payment) {
-      this.logger.warn(`University callback rejected: Payment ${paymentId} not found`);
-      return false;
-    }
+      if (payment.requestFingerprint && result.requestFingerprint !== payment.requestFingerprint) {
+        this.logger.warn(
+          `University callback rejected: fingerprint mismatch for Payment ${paymentId}`,
+        );
+        return false;
+      }
 
-    if (payment.requestFingerprint && result.requestFingerprint !== payment.requestFingerprint) {
-      this.logger.warn(
-        `University callback rejected: fingerprint mismatch for Payment ${paymentId}`,
-      );
-      return false;
-    }
+      if (payment.status === 'SUCCEEDED' || payment.status === 'FAILED') {
+        return true;
+      }
 
-    if (payment.status === 'SUCCEEDED' || payment.status === 'FAILED') {
-      return true;
-    }
-
-    await this.uow.transaction(async (client) => {
-      const saga = await this.sagaRepository.findById(paymentId, client);
+      const saga = await this.sagaRepository.findById(paymentId, tx);
       if (!saga || saga.status === 'COMPLETED' || saga.status === 'FAILED') {
-        return;
+        return true;
+      }
+
+      // If saga already reached CAPTURE_ACCOUNT or beyond, ignore redundant callback
+      if (
+        saga.currentStep === 'CAPTURE_ACCOUNT' ||
+        saga.currentStep === 'AWAITING_CAPTURE_REPLY' ||
+        saga.currentStep === 'POST_LEDGER' ||
+        saga.currentStep === 'AWAITING_LEDGER_REPLY' ||
+        saga.currentStep === 'FINALIZATION'
+      ) {
+        this.logger.log(
+          `Saga ${paymentId} already at ${saga.currentStep}, ignoring duplicate callback`,
+        );
+        return true;
       }
 
       if (result.outcome === 'ACCEPTED') {
         saga.transitionTo('CAPTURE_ACCOUNT', { outcome: result });
-        saga.scheduleRetry(0);
-        await this.sagaRepository.update(saga, client);
+        await this.sagaRepository.update(saga, tx);
+        if (this.commandDispatcher) {
+          await this.commandDispatcher.dispatchCaptureFunds(payment, saga, tx);
+        }
       } else {
-        saga.markCompensating(result.code);
-        saga.scheduleRetry(0);
-        await this.sagaRepository.update(saga, client);
+        const reason = result.code ?? 'UNIVERSITY_DECLINED';
+        saga.markCompensating(reason);
+        await this.sagaRepository.update(saga, tx);
+        if (this.commandDispatcher) {
+          await this.commandDispatcher.dispatchReleaseFunds(payment, saga, reason, tx);
+        }
       }
+
+      if (!this.commandDispatcher) {
+        void this.orchestrator.executeStep(paymentId).catch(() => {});
+      }
+
+      return true;
     });
-
-    // Eagerly advance step in background
-    void this.orchestrator.executeStep(paymentId).catch(() => {});
-
-    return true;
   }
 }

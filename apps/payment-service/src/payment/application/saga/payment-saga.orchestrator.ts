@@ -26,6 +26,7 @@ import {
   KAFKA_TOPICS,
   ReservationResult,
 } from '@ibanking/contracts';
+import { SagaCommandDispatcher } from './saga-command.dispatcher';
 
 @Injectable()
 export class PaymentSagaOrchestrator {
@@ -50,6 +51,7 @@ export class PaymentSagaOrchestrator {
     private readonly universityClient: UniversityClientPort,
     private readonly partnerBankId: string,
     private readonly tuitionWindowSeconds: number = 900,
+    private readonly commandDispatcher?: SagaCommandDispatcher,
   ) {}
 
   async executeStep(sagaId: string): Promise<boolean> {
@@ -71,18 +73,26 @@ export class PaymentSagaOrchestrator {
       switch (saga.currentStep) {
         case 'REVALIDATE':
           return await this.stepRevalidate(saga);
+        case 'AWAITING_RESERVE_REPLY':
+          return await this.stepRetryReserve(saga);
         case 'DISPATCH_UNIVERSITY':
           return await this.stepDispatchUniversity(saga);
         case 'AWAIT_UNIVERSITY':
           return await this.stepAwaitUniversity(saga);
         case 'CAPTURE_ACCOUNT':
           return await this.stepCaptureAccount(saga);
+        case 'AWAITING_CAPTURE_REPLY':
+          return await this.stepRetryCapture(saga);
         case 'POST_LEDGER':
           return await this.stepPostLedger(saga);
+        case 'AWAITING_LEDGER_REPLY':
+          return await this.stepRetryPostLedger(saga);
         case 'FINALIZATION':
           return await this.stepFinalization(saga);
         case 'COMPENSATE_RELEASE':
           return await this.stepCompensateRelease(saga);
+        case 'AWAITING_RELEASE_REPLY':
+          return await this.stepRetryRelease(saga);
         default:
           this.logger.warn(`Unknown saga step: ${saga.currentStep}`);
           return false;
@@ -100,6 +110,56 @@ export class PaymentSagaOrchestrator {
       }
       return false;
     }
+  }
+
+  private async stepRetryReserve(saga: PaymentSaga): Promise<boolean> {
+    if (!this.commandDispatcher) return false;
+    const payment = await this.paymentRepository.findById(saga.id);
+    if (!payment) return false;
+
+    await this.uow.transaction(async (client) => {
+      await this.commandDispatcher!.dispatchReserveFunds(
+        payment,
+        saga,
+        client,
+        this.tuitionWindowSeconds,
+      );
+    });
+    return true;
+  }
+
+  private async stepRetryCapture(saga: PaymentSaga): Promise<boolean> {
+    if (!this.commandDispatcher) return false;
+    const payment = await this.paymentRepository.findById(saga.id);
+    if (!payment) return false;
+
+    await this.uow.transaction(async (client) => {
+      await this.commandDispatcher!.dispatchCaptureFunds(payment, saga, client);
+    });
+    return true;
+  }
+
+  private async stepRetryPostLedger(saga: PaymentSaga): Promise<boolean> {
+    if (!this.commandDispatcher) return false;
+    const payment = await this.paymentRepository.findById(saga.id);
+    if (!payment) return false;
+
+    await this.uow.transaction(async (client) => {
+      await this.commandDispatcher!.dispatchPostJournal(payment, saga, client);
+    });
+    return true;
+  }
+
+  private async stepRetryRelease(saga: PaymentSaga): Promise<boolean> {
+    if (!this.commandDispatcher) return false;
+    const payment = await this.paymentRepository.findById(saga.id);
+    if (!payment) return false;
+
+    const reason = (saga.payload.reason as string) ?? 'SETTLEMENT_REJECTED';
+    await this.uow.transaction(async (client) => {
+      await this.commandDispatcher!.dispatchReleaseFunds(payment, saga, reason, client);
+    });
+    return true;
   }
 
   private async stepRevalidate(saga: PaymentSaga): Promise<boolean> {
@@ -205,6 +265,20 @@ export class PaymentSagaOrchestrator {
         );
       });
       return false;
+    }
+
+    if (this.commandDispatcher) {
+      await this.uow.transaction(async (client) => {
+        saga.transitionTo('AWAITING_RESERVE_REPLY');
+        await this.sagaRepository.update(saga, client);
+        await this.commandDispatcher!.dispatchReserveFunds(
+          payment,
+          saga,
+          client,
+          this.tuitionWindowSeconds,
+        );
+      });
+      return true;
     }
 
     // Call Account Service gRPC to reserve funds
@@ -420,6 +494,15 @@ export class PaymentSagaOrchestrator {
     const payment = await this.paymentRepository.findById(saga.id);
     if (!payment) return false;
 
+    if (this.commandDispatcher) {
+      await this.uow.transaction(async (client) => {
+        saga.transitionTo('AWAITING_CAPTURE_REPLY');
+        await this.sagaRepository.update(saga, client);
+        await this.commandDispatcher!.dispatchCaptureFunds(payment, saga, client);
+      });
+      return true;
+    }
+
     let captureRes;
     try {
       captureRes = await this.accountClient.captureReservation({
@@ -461,6 +544,15 @@ export class PaymentSagaOrchestrator {
   private async stepPostLedger(saga: PaymentSaga): Promise<boolean> {
     const payment = await this.paymentRepository.findById(saga.id);
     if (!payment) return false;
+
+    if (this.commandDispatcher) {
+      await this.uow.transaction(async (client) => {
+        saga.transitionTo('AWAITING_LEDGER_REPLY');
+        await this.sagaRepository.update(saga, client);
+        await this.commandDispatcher!.dispatchPostJournal(payment, saga, client);
+      });
+      return true;
+    }
 
     let ledgerRes;
     try {
@@ -554,6 +646,17 @@ export class PaymentSagaOrchestrator {
   private async stepCompensateRelease(saga: PaymentSaga): Promise<boolean> {
     const payment = await this.paymentRepository.findById(saga.id);
     if (!payment) return false;
+
+    const reason = (saga.payload.reason as string) ?? 'SETTLEMENT_REJECTED';
+
+    if (this.commandDispatcher) {
+      await this.uow.transaction(async (client) => {
+        saga.transitionTo('AWAITING_RELEASE_REPLY');
+        await this.sagaRepository.update(saga, client);
+        await this.commandDispatcher!.dispatchReleaseFunds(payment, saga, reason, client);
+      });
+      return true;
+    }
 
     try {
       await this.accountClient.releaseReservation({

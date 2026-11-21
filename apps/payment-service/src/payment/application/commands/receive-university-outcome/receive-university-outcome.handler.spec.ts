@@ -8,6 +8,7 @@ import type {
   UniversityInboxPort,
 } from '../../ports/payment.ports';
 import type { PaymentSagaOrchestrator } from '../../saga/payment-saga.orchestrator';
+import type { SagaCommandDispatcher } from '../../saga/saga-command.dispatcher';
 import { ReceiveUniversityOutcomeCommand } from './receive-university-outcome.command';
 import { ReceiveUniversityOutcomeHandler } from './receive-university-outcome.handler';
 
@@ -46,7 +47,7 @@ describe('ReceiveUniversityOutcomeHandler', () => {
 
   const mockPaymentRepo: PaymentRepositoryPort = {
     findById: vi.fn(async () => createDummyPayment()),
-    findByIdForUpdate: vi.fn(async () => null),
+    findByIdForUpdate: vi.fn(async () => createDummyPayment()),
     save: vi.fn(async () => {}),
     update: vi.fn(async () => {}),
     countRecentIssuances: vi.fn(async () => 0),
@@ -139,5 +140,40 @@ describe('ReceiveUniversityOutcomeHandler', () => {
     );
 
     expect(success).toBe(false);
+  });
+
+  it('dispatches capture funds command via Kafka when commandDispatcher is present', async () => {
+    const mockDispatcher = {
+      dispatchCaptureFunds: vi.fn(async () => 'cmd-1'),
+      dispatchReleaseFunds: vi.fn(async () => 'cmd-2'),
+    } as unknown as SagaCommandDispatcher;
+
+    const handler = new ReceiveUniversityOutcomeHandler(
+      mockPaymentRepo,
+      mockSagaRepo,
+      mockUow,
+      mockUniversityInbox,
+      mockOrchestrator,
+      'test-bank',
+      mockDispatcher,
+    );
+
+    const success = await handler.execute(
+      new ReceiveUniversityOutcomeCommand({
+        eventId: '00000000-0000-0000-0000-000000000004',
+        result: {
+          outcome: 'ACCEPTED',
+          bankId: 'test-bank',
+          paymentId: 'pay-11111111-1111-1111-1111-111111111111',
+          settlementId: '00000000-0000-0000-0000-000000000002',
+          recordedAt: new Date().toISOString(),
+          requestFingerprint: 'a'.repeat(64),
+        },
+      }),
+    );
+
+    expect(success).toBe(true);
+    expect(mockDispatcher.dispatchCaptureFunds).toHaveBeenCalled();
+    expect(mockOrchestrator.executeStep).not.toHaveBeenCalled();
   });
 });

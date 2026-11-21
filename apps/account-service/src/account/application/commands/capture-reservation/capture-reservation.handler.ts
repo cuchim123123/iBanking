@@ -6,6 +6,7 @@ import type {
   AccountRepositoryPort,
   AccountUnitOfWorkPort,
   FundReservationRepositoryPort,
+  TransactionHandle,
 } from '../../ports/account.ports';
 
 export interface CaptureReservationCommand {
@@ -29,10 +30,13 @@ export class CaptureReservationHandler {
     private readonly outbox: AccountOutboxPort,
   ) {}
 
-  async execute(command: CaptureReservationCommand): Promise<CaptureReservationResult> {
+  async execute(
+    command: CaptureReservationCommand,
+    tx?: TransactionHandle,
+  ): Promise<CaptureReservationResult> {
     const requestedAmount = parseNonNegativeInt64(command.amountVnd, 'amountVnd');
 
-    return this.uow.transaction(async (client) => {
+    const work = async (client: TransactionHandle) => {
       // 1. Lock FundReservation row
       const reservation = await this.reservations.findByIdForUpdate(command.paymentId, client);
       if (!reservation) {
@@ -121,6 +125,11 @@ export class CaptureReservationHandler {
         capturedAmountVnd: captureAmount,
         capturedAtIso: now.toISOString(),
       };
-    });
+    };
+
+    if (tx) {
+      return work(tx);
+    }
+    return this.uow.transaction(work);
   }
 }

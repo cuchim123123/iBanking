@@ -30,7 +30,8 @@ export class SagaCommandDispatcher {
     tx: TransactionHandle,
     ttlSeconds: number = 900,
   ): Promise<string> {
-    const commandId = uuidv7();
+    const commandId = saga.lastCommandId ?? uuidv7();
+    saga.recordDispatchedCommand(commandId);
     const payload: ReserveFundsCommandPayload = {
       accountId: payment.accountId,
       paymentId: payment.id,
@@ -74,7 +75,8 @@ export class SagaCommandDispatcher {
     saga: PaymentSaga,
     tx: TransactionHandle,
   ): Promise<string> {
-    const commandId = uuidv7();
+    const commandId = saga.lastCommandId ?? uuidv7();
+    saga.recordDispatchedCommand(commandId);
     const payload: CaptureFundsCommandPayload = {
       paymentId: payment.id,
       amountVnd: payment.amountVnd.toString(),
@@ -118,7 +120,8 @@ export class SagaCommandDispatcher {
     reason: string,
     tx: TransactionHandle,
   ): Promise<string> {
-    const commandId = uuidv7();
+    const commandId = saga.lastCommandId ?? uuidv7();
+    saga.recordDispatchedCommand(commandId);
     const payload: ReleaseFundsCommandPayload = {
       paymentId: payment.id,
       reason,
@@ -160,7 +163,8 @@ export class SagaCommandDispatcher {
     saga: PaymentSaga,
     tx: TransactionHandle,
   ): Promise<string> {
-    const commandId = uuidv7();
+    const commandId = saga.lastCommandId ?? uuidv7();
+    saga.recordDispatchedCommand(commandId);
     const payload: PostJournalCommandPayload = {
       paymentId: payment.id,
       payerAccountId: payment.accountId,

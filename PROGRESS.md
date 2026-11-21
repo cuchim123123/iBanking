@@ -1,8 +1,77 @@
 # Implementation Progress
 
-**Current phase:** Docker Compose Distributed Microservices Infrastructure & Live Chaos Drills (Option 1) — Complete Live Verification of 7 Containerized Microservices (`account-service`, `payment-service`, `ledger-service`, `verification-service`, `notification-service`, `history-projection-service`, `reconciliation-service`), Multi-Logical PostgreSQL Databases (`account_db`, `payment_db`, `ledger_db`, `verification_db`, `reconciliation_db`) with Strict RBAC Isolation, MongoDB Replica Set (`rs0`), Apache Kafka Broker (`kafka:9092`), Mailpit SMTP/HTTP (`mailpit:1025`/`8025`), Edge Reverse Proxy Gateway (`nginx:1.27-alpine`), Asynchronous Kafka Saga Orchestration, Clean Hexagonal Architecture, Zero Raw SQL in Application/Presentation Layers, 174 Passed Test Files (572/572 tests), 6/6 Live Container E2E Chaos Drills Passed, 0 Lint Errors, 0 Typecheck Errors.
+**Current phase:** Distributed Systems Correctness, Consistency, Concurrency, and Fault-Tolerance Suite Complete — Full Verification of Component Failures, Transaction Atomicity, Distributed Concurrency & Invariants (INV-001, INV-002, INV-003, INV-006), Kafka Message Ordering & Correlation, Multi-Way Reconciliation Auditing, 176 Passed Test Files (599/599 tests), 9/9 Live Microservices Compose Chaos & Concurrency Drills Passed, 0 Lint Errors, 0 Typecheck Errors.
 
 ## Task log
+
+### 2026-11-19 — Distributed Systems Correctness, Consistency, Concurrency & Fault-Tolerance Test Suite
+
+- **Comprehensive Multi-Category Test Suite (`tests/distributed-systems-correctness.spec.ts`)**:
+  - **Category A: Component Failures & Fault Tolerance**:
+    - `TC-FAIL-01`: Participant consumer crash post-DB commit, pre-Kafka offset commit (at-least-once redelivery). Verifies transactional inbox prevents duplicate balance reservation and produces idempotent saga reply (`INV-001`).
+    - `TC-FAIL-02`: Outbox publisher transient failure buffers events durably in PostgreSQL. Verifies aggregate version ordering is maintained during recovery sweeps.
+    - `TC-FAIL-03`: PostgreSQL transaction abort rolls back consumer inbox, domain aggregate mutation, and outbox event write atomically.
+    - `TC-FAIL-04`: University HTTP API timeout transitions to `AWAIT_UNIVERSITY` without premature fund release; late webhook callback properly transitions to `CAPTURE_ACCOUNT` and dispatches command.
+    - `TC-FAIL-05`: Orchestrator crash at Point-of-No-Return guarantees forward recovery without compensation. Verifies domain model strictly forbids compensation after University acceptance.
+  - **Category B: Consistency & Transaction Correctness**:
+    - `TC-TX-01`: Verifies single atomic transaction across consumer inbox deduplication, aggregate state mutation, and outbox write in `AccountCommandConsumer`.
+    - `TC-TX-02`: Zero duplicate debits / journal postings under retried `PostJournalCommand` (`INV-003`: double-entry debit in ledger per successful payment).
+    - `TC-TX-03`: Safe compensation rejection prevents false `FAILED` terminal states (`INV-001`). Failed release replies schedule retries without releasing obligation guards or marking payment failed.
+  - **Category C: Concurrency & Race Conditions**:
+    - `TC-CON-01`: Obligation guard mutual exclusion fences 10 concurrent payment initiations (`INV-002`: at most one successful settlement per tuition debt).
+    - `TC-CON-02`: Serialized row locking on account prevents overdraft under concurrent reservations (`INV-001`: available balance >= 0).
+    - `TC-CON-03`: Concurrent conflicting capture and release requests on same reservation serialize cleanly through domain aggregate invariants (`CAPTURED` vs `RELEASED`).
+    - `TC-CON-04`: Distributed saga worker lease fencing & stale worker rejection via claim token OCC.
+  - **Category D: Kafka Messaging Correctness**:
+    - `TC-MSG-01`: Out-of-order and delayed Kafka replies dropped when step mismatch occurs.
+    - `TC-MSG-02`: Stale reply rejected via `commandId` correlation against `saga.lastCommandId`.
+    - `TC-MSG-03`: `SagaCommandDispatcher` preserves stable command identity across step retries.
+  - **Category E: Recovery & Reconciliation**:
+    - `TC-REC-01`: Multi-way reconciliation audit flags accounting lag between account capture and ledger (`ACCOUNTING_LAG_ALERT`).
+    - `TC-REC-02`: Orphan hold audit strictly protects unresolved or accepted settlements from automated hold release (`UNRESOLVED_SETTLEMENT_MISMATCH`).
+
+- **Live Microservices Chaos, Concurrency & Reconciliation Drills (`tests/microservices-compose.test.mjs`)**:
+  - Expanded test suite from 6 to 9 automated E2E container drills:
+    - `Drill 1`: Service Readiness & Gateway HTTP Probes (All 18 containers healthy).
+    - `Drill 2`: Multi-Logical DB RBAC Isolation across Microservices.
+    - `Drill 3`: Live Distributed Saga Payment (Gateway -> Auth -> Saga -> Invariants).
+    - `Drill 4`: Live Chaos Drill 1: Temporary participant outage (`account-service`) & Kafka buffering.
+    - `Drill 5`: Live Chaos Drill 2: Point-of-No-Return Ledger Outage & Forward Recovery.
+    - `Drill 6`: Live Chaos Drill 3: Orchestrator Crash & Saga Lease Recovery.
+    - `Drill 7`: Live Concurrency Drill 1: Mutual Exclusion on Tuition Obligation (`INV-002`). Two separate customers race to pay the same tuition debt; exactly 1 payment reaches `SUCCEEDED`, the other fails with `INVOICE_ALREADY_PAID`. Exactly 1 debit occurs; obligation marked `PAID`.
+    - `Drill 8`: Live Concurrency Drill 2: Balance Isolation Under Concurrent Overdraft Attempts (`INV-001`). Customer with 1,000,000 VND attempts two concurrent 800,000 VND payments (total 1,600,000 VND); exactly 1 succeeds, 1 fails with `INSUFFICIENT_FUNDS`; posted balance is 200,000 VND, reserved is 0 VND (never negative).
+    - `Drill 9`: Live Reconciliation Drill: Automated Accounting Lag & Settlement Verification via Admin Gateway API (`/api/v1/reconciliation/status`, `/audit/accounting-lag`, `/audit/orphan-holds`).
+
+- **Quality Gates Status**:
+  - `pnpm lint`: 0 errors across entire workspace.
+  - `pnpm typecheck`: 0 TypeScript errors across all 12 apps and packages.
+  - `pnpm test:unit`: 176 test files passed (599/599 tests, 100% pass rate).
+  - `node --test tests/microservices-compose.test.mjs`: 9/9 containerized chaos & concurrency drills passed (100% pass rate).
+
+- **Audit Findings & Systemic Hardening Across Microservices**:
+  - **Single Authoritative Kafka Saga Workflow (Issue 1 Resolved)**:
+    - Injected `SagaCommandDispatcher` into `PaymentSagaOrchestrator` and `ReceiveUniversityOutcomeHandler`. Production orchestration now dispatches commands exclusively via Kafka (`banking.account.commands.v1`, `banking.ledger.commands.v1`), completely eliminating legacy synchronous gRPC calls during active workflows.
+  - **Kafka Reply Step & Command Correlation (Issue 2 Resolved)**:
+    - Hardened `PaymentSagaReplyConsumer`: added step validation to all reply handlers (`account.reply.reserve-funds.v1`, `account.reply.capture-funds.v1`, `ledger.reply.post-journal.v1`, `account.reply.release-funds.v1`). Stale or unexpected replies from completed/intermediate steps are safely dropped without regressing saga state. Added `commandId` correlation with `saga.lastCommandId`.
+  - **Safe Compensation Invariant Protection (Issue 3 Resolved)**:
+    - Fixed release reply handling in `PaymentSagaReplyConsumer`: failed release replies (`status !== 'SUCCESS'`) now schedule retries instead of marking payments `FAILED` or releasing the obligation guard. Preserves `INV-001` (funds cannot remain reserved while the payment is marked terminated).
+  - **Consumer Transaction Atomicity (Issue 4 Resolved)**:
+    - Refactored `AccountCommandConsumer` and `ReserveFundsHandler`, `CaptureReservationHandler`, `ReleaseReservationHandler` to propagate transaction handles (`tx`). Consumer inbox record, domain mutation, and outbox reply commit in **one single atomic database transaction**.
+  - **Pure Hexagonal Architecture in Ledger Service (Issue 8 Resolved)**:
+    - Replaced presentation-layer raw SQL and `pg.Pool` imports in `LedgerCommandConsumer` with clean application ports: `ConsumerInboxPort`, `LedgerOutboxPort`, and `LedgerUnitOfWorkPort`. All operations execute inside `uow.executeInTransaction`.
+  - **DDD State Invariants & Point-of-No-Return Matrix (Issue 5 Resolved)**:
+    - Introduced `ALLOWED_STEP_TRANSITIONS` matrix to `PaymentSaga.transitionTo`, raising `DomainInvariantViolation` on illegal jumps.
+    - Hardened `markCompensating` to forbid compensation once University acceptance has been reached (`CAPTURE_ACCOUNT`, `AWAITING_CAPTURE_REPLY`, `POST_LEDGER`, `AWAITING_LEDGER_REPLY`, `FINALIZATION`).
+  - **Deterministic Command Idempotency (Issue 6 Resolved)**:
+    - Updated `SagaCommandDispatcher` to track and reuse `saga.lastCommandId` during step retries, ensuring participant `consumer_inbox` deduplication detects redelivered commands across worker crashes.
+  - **Atomic University Outcome Handling (Issue 7 Resolved)**:
+    - Consolidated inbox deduplication, row-level locking (`findByIdForUpdate`), and command dispatch in `ReceiveUniversityOutcomeHandler` into a single atomic transaction.
+- **Verification Gates**:
+  - `pnpm lint`: 0 errors across entire workspace.
+  - `pnpm typecheck`: 0 TypeScript errors across all 11 packages and services.
+  - `pnpm test:unit`: 175 test files passed (582/582 tests, 100% pass rate).
+  - `tests/distributed-kafka-saga.spec.ts`: 9/9 tests passed.
+  - `node --test tests/microservices-compose.test.mjs`: 6/6 containerized chaos drills passed.
 
 ### 2026-11-19 — Option 1: Docker Compose Live E2E & Distributed Chaos Drills Verification
 

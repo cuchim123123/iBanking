@@ -1,11 +1,14 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   SAGA_COMMAND_TOPICS,
   uuidv7,
   type SagaCommandEnvelope,
   type SagaReplyEnvelope,
 } from '@ibanking/contracts';
+import {
+  LEDGER_UOW_PORT,
+  type LedgerUnitOfWorkPort,
+} from '../../application/ports/ledger-unit-of-work.port';
 import { PostCaptureJournalHandler } from '../../application/commands/post-capture-journal/post-capture-journal.handler';
 
 @Injectable()
@@ -13,7 +16,8 @@ export class LedgerCommandConsumer {
   private readonly logger = new Logger(LedgerCommandConsumer.name);
 
   constructor(
-    private readonly pool: Pool,
+    @Inject(LEDGER_UOW_PORT)
+    private readonly uow: LedgerUnitOfWorkPort,
     private readonly postCaptureHandler: PostCaptureJournalHandler,
   ) {}
 
@@ -32,29 +36,27 @@ export class LedgerCommandConsumer {
       amountVnd: string;
     };
 
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-
-      // 1. Transactional Inbox Deduplication
-      const inboxRes = await client.query<{ event_id: string }>(
-        `INSERT INTO consumer_inbox (consumer_name, event_id, event_type, processed_at)
-         VALUES ($1, $2, $3, clock_timestamp())
-         ON CONFLICT (consumer_name, event_id) DO NOTHING
-         RETURNING event_id`,
-        ['ledger-command-consumer', envelope.commandId, envelope.commandType],
+    return this.uow.executeInTransaction(async ({ journals, accounts, inbox, outbox }) => {
+      // 1. Transactional Inbox Deduplication via dedicated port
+      const isNew = await inbox.recordIfNew(
+        'ledger-command-consumer',
+        envelope.commandId,
+        envelope.commandType,
       );
 
-      if (inboxRes.rows.length === 0) {
+      if (!isNew) {
         this.logger.log(`Command ${envelope.commandId} already processed in ledger consumer_inbox`);
       }
 
-      // 2. Execute domain handler
-      const result = await this.postCaptureHandler.execute({
-        paymentId: payload.paymentId,
-        payerAccountId: payload.payerAccountId,
-        amountVnd: BigInt(payload.amountVnd),
-      });
+      // 2. Execute domain handler within this exact transaction
+      const result = await this.postCaptureHandler.execute(
+        {
+          paymentId: payload.paymentId,
+          payerAccountId: payload.payerAccountId,
+          amountVnd: BigInt(payload.amountVnd),
+        },
+        { journals, accounts },
+      );
 
       const replyEnvelope: SagaReplyEnvelope = {
         replyId: uuidv7(),
@@ -73,31 +75,17 @@ export class LedgerCommandConsumer {
         },
       };
 
-      // 3. Append reply to Outbox
-      await client.query(
-        `INSERT INTO ledger_outbox_events (id, aggregate_type, aggregate_id, event_type, topic, partition_key, payload, occurred_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp())`,
-        [
-          uuidv7(),
-          'Ledger',
-          result.journalId,
-          replyEnvelope.replyType,
-          SAGA_COMMAND_TOPICS.LEDGER_REPLIES,
-          envelope.correlationId,
-          JSON.stringify(replyEnvelope),
-        ],
-      );
+      // 3. Append reply to Outbox via dedicated port
+      await outbox.append({
+        aggregateType: 'Ledger',
+        aggregateId: result.journalId,
+        eventType: replyEnvelope.replyType,
+        topic: SAGA_COMMAND_TOPICS.LEDGER_REPLIES,
+        partitionKey: envelope.correlationId,
+        payload: replyEnvelope,
+      });
 
-      await client.query('COMMIT');
       return replyEnvelope;
-    } catch (err) {
-      await client.query('ROLLBACK');
-      this.logger.error(
-        `Error processing ledger command ${envelope.commandId}: ${(err as Error).message}`,
-      );
-      throw err;
-    } finally {
-      client.release();
-    }
+    });
   }
 }

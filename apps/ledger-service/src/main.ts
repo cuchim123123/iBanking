@@ -75,7 +75,7 @@ export async function bootstrapLedgerService() {
   const { boundPort, stop } = await startGrpcServer(server, env.GRPC_PORT, env.GRPC_HOST);
   console.log(`[LedgerService] gRPC server listening on ${env.GRPC_HOST}:${boundPort}`);
 
-  const commandConsumer = new LedgerCommandConsumer(pool, postCaptureHandler);
+  const commandConsumer = new LedgerCommandConsumer(uow, postCaptureHandler);
   const kafkaRunner = new LedgerKafkaRunner({
     pool,
     brokers: env.KAFKA_BROKERS,

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Pool, PoolClient, QueryResult } from 'pg';
+import type { PoolClient, QueryResult } from 'pg';
 import {
   SAGA_COMMAND_TOPICS,
   uuidv7,
@@ -36,6 +36,11 @@ import type {
   PaymentUnitOfWorkPort,
 } from '../apps/payment-service/src/payment/application/ports/payment.ports';
 import type { PostCaptureJournalHandler } from '../apps/ledger-service/src/ledger/application/commands/post-capture-journal/post-capture-journal.handler';
+import type {
+  LedgerUnitOfWorkPort,
+  JournalRepositoryPort,
+  LedgerAccountRepositoryPort,
+} from '../apps/ledger-service/src/ledger/application/ports/ledger-unit-of-work.port';
 
 interface OutboxRecord {
   topic: string;
@@ -165,36 +170,32 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       const ledgerJournals = new Map<string, unknown>();
       const ledgerOutboxEvents: OutboxRecord[] = [];
 
-      const ledgerClient = {
-        query: vi.fn(async (sql: string, params: unknown[] = []): Promise<QueryResult> => {
-          if (sql.includes('BEGIN') || sql.includes('COMMIT')) {
-            return { rows: [], command: '', rowCount: 0, oid: 0, fields: [] };
-          }
-          if (sql.includes('consumer_inbox')) {
-            const eventId = params[1] as string;
-            if (ledgerInbox.has(eventId)) {
-              return { rows: [], command: '', rowCount: 0, oid: 0, fields: [] };
-            }
-            ledgerInbox.add(eventId);
-            return { rows: [{ event_id: eventId }], command: '', rowCount: 1, oid: 0, fields: [] };
-          }
-          if (sql.includes('ledger_outbox_events')) {
-            ledgerOutboxEvents.push({
-              topic: params[4] as string,
-              partitionKey: params[5] as string,
-              eventType: params[3] as string,
-              payload: JSON.parse(params[6] as string),
-            });
-            return { rows: [], command: '', rowCount: 1, oid: 0, fields: [] };
-          }
-          return { rows: [], command: '', rowCount: 0, oid: 0, fields: [] };
+      const ledgerUow: LedgerUnitOfWorkPort = {
+        executeInTransaction: vi.fn(async (work) => {
+          return work({
+            journals: {} as JournalRepositoryPort,
+            accounts: {} as LedgerAccountRepositoryPort,
+            inbox: {
+              recordIfNew: vi.fn(async (...args: unknown[]) => {
+                const eventId = args[1] as string;
+                if (ledgerInbox.has(eventId)) return false;
+                ledgerInbox.add(eventId);
+                return true;
+              }),
+            },
+            outbox: {
+              append: vi.fn(async (event) => {
+                ledgerOutboxEvents.push({
+                  topic: event.topic,
+                  partitionKey: event.partitionKey,
+                  eventType: event.eventType,
+                  payload: event.payload,
+                });
+              }),
+            },
+          });
         }),
-        release: vi.fn(),
-      } as unknown as PoolClient;
-
-      const ledgerPool = {
-        connect: vi.fn(async () => ledgerClient),
-      } as unknown as Pool;
+      };
 
       const postCaptureJournalHandler = {
         execute: vi.fn(async (cmd) => {
@@ -204,7 +205,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         }),
       } as unknown as PostCaptureJournalHandler;
 
-      const ledgerConsumer = new LedgerCommandConsumer(ledgerPool, postCaptureJournalHandler);
+      const ledgerConsumer = new LedgerCommandConsumer(ledgerUow, postCaptureJournalHandler);
 
       // 3. Payment Service In-Memory Database Harness
       let currentPayment = Payment.reconstitute({

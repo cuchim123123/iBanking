@@ -1,35 +1,44 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import type { Pool, PoolClient } from 'pg';
 import { LedgerCommandConsumer } from './ledger-command.consumer';
 import type { SagaCommandEnvelope } from '@ibanking/contracts';
 import type { PostCaptureJournalHandler } from '../../application/commands/post-capture-journal/post-capture-journal.handler';
+import type {
+  LedgerUnitOfWorkPort,
+  LedgerUnitOfWorkRepositories,
+} from '../../application/ports/ledger-unit-of-work.port';
 
 describe('LedgerCommandConsumer', () => {
   const sampleUuid = '01933df5-0000-7000-8000-000000000001';
 
-  let mockClient: PoolClient;
-  let mockPool: Pool;
+  let mockUow: LedgerUnitOfWorkPort;
+  let mockRepos: LedgerUnitOfWorkRepositories;
   let mockPostCaptureHandler: PostCaptureJournalHandler;
   let consumer: LedgerCommandConsumer;
 
   beforeEach(() => {
-    mockClient = {
-      query: vi.fn().mockResolvedValue({ rows: [{ event_id: sampleUuid }] }),
-      release: vi.fn(),
-    } as unknown as PoolClient;
+    mockRepos = {
+      journals: {} as never,
+      accounts: {} as never,
+      inbox: {
+        recordIfNew: vi.fn().mockResolvedValue(true),
+      },
+      outbox: {
+        append: vi.fn().mockResolvedValue(undefined),
+      },
+    };
 
-    mockPool = {
-      connect: vi.fn().mockResolvedValue(mockClient),
-    } as unknown as Pool;
+    mockUow = {
+      executeInTransaction: vi.fn().mockImplementation(async (work) => work(mockRepos)),
+    };
 
     mockPostCaptureHandler = {
       execute: vi.fn(),
     } as unknown as PostCaptureJournalHandler;
 
-    consumer = new LedgerCommandConsumer(mockPool, mockPostCaptureHandler);
+    consumer = new LedgerCommandConsumer(mockUow, mockPostCaptureHandler);
   });
 
-  it('handles post-journal command and records reply in ledger_outbox_events', async () => {
+  it('handles post-journal command and records reply in ledger_outbox_events via clean ports', async () => {
     vi.mocked(mockPostCaptureHandler.execute).mockResolvedValueOnce({
       journalId: sampleUuid,
       alreadyPosted: false,
@@ -54,17 +63,29 @@ describe('LedgerCommandConsumer', () => {
 
     expect(reply.status).toBe('SUCCESS');
     expect(reply.replyType).toBe('ledger.reply.post-journal.v1');
-    expect(mockPostCaptureHandler.execute).toHaveBeenCalledWith({
-      paymentId: sampleUuid,
-      payerAccountId: sampleUuid,
-      amountVnd: 2000000n,
-    });
-    expect(mockClient.query).toHaveBeenCalledWith('BEGIN');
-    expect(mockClient.query).toHaveBeenCalledWith('COMMIT');
-    expect(mockClient.release).toHaveBeenCalled();
+    expect(mockRepos.inbox.recordIfNew).toHaveBeenCalledWith(
+      'ledger-command-consumer',
+      sampleUuid,
+      'ledger.command.post-journal.v1',
+    );
+    expect(mockPostCaptureHandler.execute).toHaveBeenCalledWith(
+      {
+        paymentId: sampleUuid,
+        payerAccountId: sampleUuid,
+        amountVnd: 2000000n,
+      },
+      { journals: mockRepos.journals, accounts: mockRepos.accounts },
+    );
+    expect(mockRepos.outbox.append).toHaveBeenCalledWith(
+      expect.objectContaining({
+        aggregateType: 'Ledger',
+        aggregateId: sampleUuid,
+        eventType: 'ledger.reply.post-journal.v1',
+      }),
+    );
   });
 
-  it('rolls back on handler failure and releases client', async () => {
+  it('propagates error when handler fails during unit of work transaction', async () => {
     vi.mocked(mockPostCaptureHandler.execute).mockRejectedValueOnce(new Error('DB failure'));
 
     const command: SagaCommandEnvelope = {
@@ -82,7 +103,5 @@ describe('LedgerCommandConsumer', () => {
     };
 
     await expect(consumer.handleCommand(command)).rejects.toThrow('DB failure');
-    expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
-    expect(mockClient.release).toHaveBeenCalled();
   });
 });

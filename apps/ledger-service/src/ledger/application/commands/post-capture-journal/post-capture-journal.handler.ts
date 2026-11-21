@@ -1,7 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { uuidv7 } from '@ibanking/contracts';
 import { Journal } from '../../../domain/entities/journal.entity';
-import { LEDGER_UOW_PORT, type LedgerUnitOfWorkPort } from '../../ports/ledger-unit-of-work.port';
+import {
+  LEDGER_UOW_PORT,
+  type LedgerUnitOfWorkPort,
+  type LedgerUnitOfWorkRepositories,
+} from '../../ports/ledger-unit-of-work.port';
 
 export interface PostCaptureJournalCommand {
   readonly paymentId: string;
@@ -22,8 +26,14 @@ export class PostCaptureJournalHandler {
     private readonly uow: LedgerUnitOfWorkPort,
   ) {}
 
-  async execute(command: PostCaptureJournalCommand): Promise<PostCaptureJournalResult> {
-    return this.uow.executeInTransaction(async ({ journals, accounts }) => {
+  async execute(
+    command: PostCaptureJournalCommand,
+    repos?: Pick<LedgerUnitOfWorkRepositories, 'journals' | 'accounts'>,
+  ): Promise<PostCaptureJournalResult> {
+    const doWork = async ({
+      journals,
+      accounts,
+    }: Pick<LedgerUnitOfWorkRepositories, 'journals' | 'accounts'>) => {
       const existing = await journals.findByPaymentId(command.paymentId);
       if (existing) {
         return {
@@ -54,6 +64,11 @@ export class PostCaptureJournalHandler {
         alreadyPosted: false,
         postedAtIso: journal.postedAt.toISOString(),
       };
-    });
+    };
+
+    if (repos) {
+      return doWork(repos);
+    }
+    return this.uow.executeInTransaction(doWork);
   }
 }

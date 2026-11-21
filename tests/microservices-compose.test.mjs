@@ -664,3 +664,394 @@ test('6. Live Chaos Drill 3: Orchestrator Crash & Saga Lease Recovery', async ()
     composeAction('start', 'payment-service');
   }
 });
+
+// -----------------------------------------------------------------------------
+// Test 7: Live Concurrency Drill 1: Mutual Exclusion on Tuition Obligation (INV-002)
+// -----------------------------------------------------------------------------
+test('7. Live Concurrency Drill 1: Mutual Exclusion on Tuition Obligation (INV-002)', async () => {
+  const testId = crypto.randomUUID().slice(0, 8);
+  const customerA = await createCustomerAccount(`${testId}_a`, 5000000);
+  const customerB = await createCustomerAccount(`${testId}_b`, 5000000);
+  const tokenA = await loginCustomer(customerA.username, customerA.password);
+  const tokenB = await loginCustomer(customerB.username, customerB.password);
+  const { studentId, obligationId } = seedStudentAndObligation(testId, 500000);
+
+  // Both customers initiate payment for the exact same tuition obligation
+  const initResA = await fetch(`${GATEWAY_BASE}/api/v1/payments`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${tokenA}`,
+      'idempotency-key': crypto.randomUUID(),
+    },
+    body: JSON.stringify({
+      studentId,
+      invoiceId: obligationId,
+      acceptedTermsVersion: '2026.1',
+    }),
+  });
+  const initResB = await fetch(`${GATEWAY_BASE}/api/v1/payments`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${tokenB}`,
+      'idempotency-key': crypto.randomUUID(),
+    },
+    body: JSON.stringify({
+      studentId,
+      invoiceId: obligationId,
+      acceptedTermsVersion: '2026.1',
+    }),
+  });
+
+  assert.equal(initResA.status, 201);
+  assert.equal(initResB.status, 201);
+  const paymentA = await initResA.json();
+  const paymentB = await initResB.json();
+
+  // Fetch unique OTPs sent to separate customer email inboxes
+  const [otpA, otpB] = await Promise.all([
+    fetchOtpFromMailpit(paymentA.paymentId, customerA.email),
+    fetchOtpFromMailpit(paymentB.paymentId, customerB.email),
+  ]);
+
+  // Race both customers verifying OTP to trigger concurrent saga execution
+  const [verifyA, verifyB] = await Promise.all([
+    fetch(`${GATEWAY_BASE}/api/v1/payments/${paymentA.paymentId}/verify-otp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${tokenA}`,
+        'idempotency-key': crypto.randomUUID(),
+      },
+      body: JSON.stringify({ otp: otpA }),
+    }),
+    fetch(`${GATEWAY_BASE}/api/v1/payments/${paymentB.paymentId}/verify-otp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${tokenB}`,
+        'idempotency-key': crypto.randomUUID(),
+      },
+      body: JSON.stringify({ otp: otpB }),
+    }),
+  ]);
+
+  assert.equal(verifyA.status, 202);
+  assert.equal(verifyB.status, 202);
+
+  // Await terminal state for both payments
+  const [statusA, statusB] = await Promise.all([
+    eventually(
+      async () => {
+        const sRes = await fetch(`${GATEWAY_BASE}/api/v1/payments/${paymentA.paymentId}`, {
+          headers: { authorization: `Bearer ${tokenA}` },
+        });
+        if (!sRes.ok) return null;
+        const b = await sRes.json();
+        return b.status === 'SUCCEEDED' || b.status === 'FAILED' ? b : null;
+      },
+      'Payment A terminal state',
+      35000,
+      500,
+    ),
+    eventually(
+      async () => {
+        const sRes = await fetch(`${GATEWAY_BASE}/api/v1/payments/${paymentB.paymentId}`, {
+          headers: { authorization: `Bearer ${tokenB}` },
+        });
+        if (!sRes.ok) return null;
+        const b = await sRes.json();
+        return b.status === 'SUCCEEDED' || b.status === 'FAILED' ? b : null;
+      },
+      'Payment B terminal state',
+      35000,
+      500,
+    ),
+  ]);
+
+  // Invariant Assertion (INV-002): Exactly one payment may succeed, the other MUST fail
+  const terminalStatuses = [statusA.status, statusB.status];
+  assert.ok(
+    terminalStatuses.includes('SUCCEEDED'),
+    `At least one payment must succeed (got ${terminalStatuses.join(', ')})`,
+  );
+  assert.ok(
+    terminalStatuses.includes('FAILED'),
+    `The conflicting payment must fail with INVOICE_ALREADY_PAID (got ${terminalStatuses.join(', ')})`,
+  );
+
+  // Exactly 1 SUCCEEDED payment exists in payment_db for this obligation (INV-002)
+  const succeededCount = psql(
+    'payment_user',
+    'payment_db',
+    `SELECT count(*) FROM payments WHERE obligation_id = '${obligationId}' AND status = 'SUCCEEDED';`,
+  );
+  assert.equal(succeededCount, '1', 'Exactly one payment may settle the obligation (INV-002)');
+
+  const failedCount = psql(
+    'payment_user',
+    'payment_db',
+    `SELECT count(*) FROM payments WHERE obligation_id = '${obligationId}' AND status = 'FAILED';`,
+  );
+  assert.equal(failedCount, '1', 'Conflicting payment must be marked FAILED (INV-002)');
+
+  // Obligation in tuition_db must be PAID
+  const oblStatus = tuitionDb(`SELECT status FROM obligations WHERE id = '${obligationId}';`);
+  assert.equal(oblStatus, 'PAID');
+});
+
+// -----------------------------------------------------------------------------
+// Test 8: Live Concurrency Drill 2: Balance Isolation Under Concurrent Overdraft Attempts (INV-001)
+// -----------------------------------------------------------------------------
+test('8. Live Concurrency Drill 2: Balance Isolation Under Concurrent Overdraft Attempts (INV-001)', async () => {
+  const testId = crypto.randomUUID().slice(0, 8);
+  // Initial balance is 1,000,000 VND
+  const customer = await createCustomerAccount(testId, 1000000);
+  const token = await loginCustomer(customer.username, customer.password);
+
+  // Two independent student obligations of 800,000 VND each (total 1,600,000 VND > 1,000,000 VND)
+  const seed1 = seedStudentAndObligation(`${testId}_a`, 800000);
+  const seed2 = seedStudentAndObligation(`${testId}_b`, 800000);
+
+  // Initiate Payment 1 and fetch OTP immediately before initiating Payment 2
+  const initRes1 = await fetch(`${GATEWAY_BASE}/api/v1/payments`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${token}`,
+      'idempotency-key': crypto.randomUUID(),
+    },
+    body: JSON.stringify({
+      studentId: seed1.studentId,
+      invoiceId: seed1.obligationId,
+      acceptedTermsVersion: '2026.1',
+    }),
+  });
+  assert.equal(initRes1.status, 201);
+  const payment1 = await initRes1.json();
+  const otp1 = await fetchOtpFromMailpit(payment1.paymentId, customer.email);
+
+  // Initiate Payment 2 and fetch its fresh OTP
+  const initRes2 = await fetch(`${GATEWAY_BASE}/api/v1/payments`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${token}`,
+      'idempotency-key': crypto.randomUUID(),
+    },
+    body: JSON.stringify({
+      studentId: seed2.studentId,
+      invoiceId: seed2.obligationId,
+      acceptedTermsVersion: '2026.1',
+    }),
+  });
+  assert.equal(initRes2.status, 201);
+  const payment2 = await initRes2.json();
+
+  // Fetch the latest OTP message from Mailpit
+  const otp2 = await eventually(async () => {
+    const res = await fetch(`${MAILPIT_BASE}/api/v1/messages`);
+    if (!res.ok) return null;
+    const json = await res.json();
+    for (const msg of json.messages ?? []) {
+      const isRecipient = msg.To?.some((t) => t.Address === customer.email);
+      if (isRecipient) {
+        const detailRes = await fetch(`${MAILPIT_BASE}/api/v1/message/${msg.ID}`);
+        if (!detailRes.ok) continue;
+        const detail = await detailRes.json();
+        const bodyText = detail.Text || detail.HTML || '';
+        const match =
+          /verification code is ([0-9]{6})\b/.exec(bodyText) || bodyText.match(/\b\d{6}\b/);
+        const code = match ? match[1] || match[0] : null;
+        if (code && code !== otp1) return code;
+      }
+    }
+    return null;
+  }, `Fetch second OTP distinct from ${otp1}`);
+
+  // Concurrently verify OTP for both payments
+  const [verify1, verify2] = await Promise.all([
+    fetch(`${GATEWAY_BASE}/api/v1/payments/${payment1.paymentId}/verify-otp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+        'idempotency-key': crypto.randomUUID(),
+      },
+      body: JSON.stringify({ otp: otp1 }),
+    }),
+    fetch(`${GATEWAY_BASE}/api/v1/payments/${payment2.paymentId}/verify-otp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+        'idempotency-key': crypto.randomUUID(),
+      },
+      body: JSON.stringify({ otp: otp2 }),
+    }),
+  ]);
+
+  assert.equal(verify1.status, 202);
+  assert.equal(verify2.status, 202);
+
+  // Await terminal state for both payments
+  const [status1, status2] = await Promise.all([
+    eventually(
+      async () => {
+        const res = await fetch(`${GATEWAY_BASE}/api/v1/payments/${payment1.paymentId}`, {
+          headers: { authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return null;
+        const b = await res.json();
+        return b.status === 'SUCCEEDED' || b.status === 'FAILED' ? b : null;
+      },
+      'Payment 1 terminal state',
+      35000,
+      500,
+    ),
+    eventually(
+      async () => {
+        const res = await fetch(`${GATEWAY_BASE}/api/v1/payments/${payment2.paymentId}`, {
+          headers: { authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return null;
+        const b = await res.json();
+        return b.status === 'SUCCEEDED' || b.status === 'FAILED' ? b : null;
+      },
+      'Payment 2 terminal state',
+      35000,
+      500,
+    ),
+  ]);
+
+  // Invariant assertion (INV-001): Exactly one succeeded, one failed due to insufficient funds
+  const terminalStatuses = [status1.status, status2.status];
+  assert.ok(
+    terminalStatuses.includes('SUCCEEDED'),
+    `One payment must succeed (got ${terminalStatuses.join(', ')})`,
+  );
+  assert.ok(
+    terminalStatuses.includes('FAILED'),
+    `One payment must fail due to overdraft protection (got ${terminalStatuses.join(', ')})`,
+  );
+
+  // Verify account balance in account_db: strictly non-negative, posted balance = 200,000 VND
+  const accountRow = psql(
+    'account_user',
+    'account_db',
+    `SELECT posted_balance_vnd, reserved_vnd FROM accounts WHERE id = '${customer.accountId}';`,
+  );
+  const [postedVnd, reservedVnd] = accountRow.split('|').map((s) => BigInt(s));
+  assert.equal(postedVnd, 200000n, 'Posted balance must be exactly 200,000 VND');
+  assert.equal(reservedVnd, 0n, 'Reserved balance must be 0 VND');
+  assert.ok(postedVnd >= 0n, 'Invariant INV-001 satisfied: balance is non-negative');
+});
+
+// -----------------------------------------------------------------------------
+// Test 9: Live Reconciliation Drill: Automated Accounting Lag & Settlement Verification
+// -----------------------------------------------------------------------------
+test('9. Live Reconciliation Drill: Automated Accounting Lag & Settlement Verification', async () => {
+  // Probe reconciliation health & status endpoint via edge gateway
+  const statusRes = await fetch(`${GATEWAY_BASE}/api/v1/reconciliation/status`, {
+    headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+  });
+  assert.equal(
+    statusRes.status,
+    200,
+    'Reconciliation /status must return 200 with admin bearer token',
+  );
+  const statusBody = await statusRes.json();
+  assert.equal(typeof statusBody.unresolvedDiscrepanciesCount, 'number');
+
+  // Create a successful payment to audit
+  const testId = crypto.randomUUID().slice(0, 8);
+  const customer = await createCustomerAccount(testId, 3000000);
+  const token = await loginCustomer(customer.username, customer.password);
+  const { studentId, obligationId } = seedStudentAndObligation(testId, 600000);
+
+  const initRes = await fetch(`${GATEWAY_BASE}/api/v1/payments`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${token}`,
+      'idempotency-key': crypto.randomUUID(),
+    },
+    body: JSON.stringify({
+      studentId,
+      invoiceId: obligationId,
+      acceptedTermsVersion: '2026.1',
+    }),
+  });
+  assert.equal(initRes.status, 201);
+  const payment = await initRes.json();
+
+  const otpCode = await fetchOtpFromMailpit(payment.paymentId, customer.email);
+  const verifyRes = await fetch(`${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${token}`,
+      'idempotency-key': crypto.randomUUID(),
+    },
+    body: JSON.stringify({ otp: otpCode }),
+  });
+  assert.equal(verifyRes.status, 202);
+
+  const finalStatus = await eventually(
+    async () => {
+      const sRes = await fetch(`${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      if (!sRes.ok) return null;
+      const b = await sRes.json();
+      return b.status === 'SUCCEEDED' ? b : null;
+    },
+    'Payment to complete SUCCEEDED for reconciliation audit',
+    30000,
+    500,
+  );
+  assert.equal(finalStatus.status, 'SUCCEEDED');
+
+  // Trigger accounting lag audit across payment and ledger
+  const lagAuditRes = await fetch(`${GATEWAY_BASE}/api/v1/reconciliation/audit/accounting-lag`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${ADMIN_TOKEN}`,
+    },
+    body: JSON.stringify({
+      paymentIds: [payment.paymentId],
+      thresholdSeconds: 1,
+    }),
+  });
+  assert.equal(lagAuditRes.status, 200);
+  const lagResult = await lagAuditRes.json();
+  assert.equal(
+    lagResult.healthyCount,
+    1,
+    'Accounting lag audit must detect healthy matching journal',
+  );
+  assert.equal(
+    lagResult.laggingCount,
+    0,
+    'No lagging payments should be detected for completed payment',
+  );
+
+  // Trigger orphan hold audit
+  const orphanAuditRes = await fetch(`${GATEWAY_BASE}/api/v1/reconciliation/audit/orphan-holds`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${ADMIN_TOKEN}`,
+    },
+    body: JSON.stringify({
+      paymentIds: [payment.paymentId],
+      thresholdMinutes: 0,
+    }),
+  });
+  assert.equal(orphanAuditRes.status, 200);
+  const orphanResult = await orphanAuditRes.json();
+  assert.equal(orphanResult.orphanCount, 0, 'No orphan holds for fully settled payment');
+  assert.equal(orphanResult.releasedCount, 0, 'No holds released');
+});

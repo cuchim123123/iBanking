@@ -7,6 +7,8 @@ import type {
 } from '../../application/ports/ledger-unit-of-work.port';
 import { PostgresJournalRepository } from './postgres-journal.repository';
 import { PostgresLedgerAccountRepository } from './postgres-ledger-account.repository';
+import { PostgresConsumerInboxRepository } from './postgres-consumer-inbox.repository';
+import { PostgresLedgerOutboxRepository } from './postgres-ledger-outbox.repository';
 
 @Injectable()
 export class PostgresLedgerUnitOfWork implements LedgerUnitOfWorkPort {
@@ -18,7 +20,9 @@ export class PostgresLedgerUnitOfWork implements LedgerUnitOfWorkPort {
     return runPoolTransaction(this.pool, async (client) => {
       const journals = new PostgresJournalRepository(client);
       const accounts = new PostgresLedgerAccountRepository(client);
-      return work({ journals, accounts });
+      const inbox = new PostgresConsumerInboxRepository(client);
+      const outbox = new PostgresLedgerOutboxRepository(client);
+      return work({ journals, accounts, inbox, outbox });
     });
   }
 }

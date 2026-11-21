@@ -252,4 +252,103 @@ describe('PaymentSagaReplyConsumer', () => {
     expect(saga.status).toBe('FAILED');
     expect(mockGuardRepo.release).toHaveBeenCalledWith(payment.id, mockTx);
   });
+
+  it('handles release FAILED reply: does NOT mark payment FAILED or release guard, schedules retry', async () => {
+    const payment = createPayment('AWAITING_UNIVERSITY');
+    const saga = PaymentSaga.create({
+      id: sampleUuid,
+      payload: { reason: 'UNIVERSITY_DECLINED' },
+      initialStep: 'COMPENSATE_RELEASE',
+    });
+    saga.markCompensating('UNIVERSITY_DECLINED');
+
+    vi.mocked(mockPaymentRepo.findByIdForUpdate).mockResolvedValueOnce(payment);
+    vi.mocked(mockSagaRepo.findById).mockResolvedValueOnce(saga);
+
+    const reply: SagaReplyEnvelope = {
+      replyId: sampleUuid,
+      commandId: sampleUuid,
+      correlationId: sampleUuid,
+      sagaId: sampleUuid,
+      sagaStep: 'RELEASE',
+      replyType: 'account.reply.release-funds.v1',
+      status: 'FAILED',
+      code: 'RELEASE_FAILED_TEMPORARY',
+      timestamp: '2026-11-18T12:00:00.000000Z',
+      payload: { error: 'Temporary connection error' },
+    };
+
+    const handled = await consumer.handleReply(reply);
+
+    expect(handled).toBe(true);
+    expect(payment.status).toBe('AWAITING_UNIVERSITY'); // Not marked FAILED
+    expect(saga.status).toBe('COMPENSATING'); // Not marked FAILED
+    expect(mockGuardRepo.release).not.toHaveBeenCalled(); // Obligation guard remains active
+    expect(mockPaymentRepo.update).not.toHaveBeenCalled();
+    expect(mockSagaRepo.update).toHaveBeenCalledWith(saga, mockTx); // Scheduled retry persisted
+  });
+
+  it('drops unexpected reserve reply when saga step does not match replyType', async () => {
+    const payment = createPayment('AWAITING_UNIVERSITY');
+    const saga = PaymentSaga.create({
+      id: sampleUuid,
+      payload: {},
+      initialStep: 'POST_LEDGER',
+    });
+
+    vi.mocked(mockPaymentRepo.findByIdForUpdate).mockResolvedValueOnce(payment);
+    vi.mocked(mockSagaRepo.findById).mockResolvedValueOnce(saga);
+
+    const reply: SagaReplyEnvelope = {
+      replyId: sampleUuid,
+      commandId: sampleUuid,
+      correlationId: sampleUuid,
+      sagaId: sampleUuid,
+      sagaStep: 'RESERVE',
+      replyType: 'account.reply.reserve-funds.v1',
+      status: 'SUCCESS',
+      timestamp: '2026-11-18T12:00:00.000000Z',
+      payload: { reservationId: sampleUuid },
+    };
+
+    const handled = await consumer.handleReply(reply);
+
+    expect(handled).toBe(true);
+    expect(saga.currentStep).toBe('POST_LEDGER'); // Unchanged
+    expect(mockPaymentRepo.update).not.toHaveBeenCalled();
+  });
+
+  it('drops stale reply when commandId does not match saga.lastCommandId', async () => {
+    const payment = createPayment('PROCESSING');
+    const saga = PaymentSaga.create({
+      id: sampleUuid,
+      payload: {},
+      initialStep: 'REVALIDATE',
+    });
+    const currentCommandId = '01933df5-0000-7000-8000-000000000099';
+    saga.recordDispatchedCommand(currentCommandId);
+
+    vi.mocked(mockPaymentRepo.findByIdForUpdate).mockResolvedValueOnce(payment);
+    vi.mocked(mockSagaRepo.findById).mockResolvedValueOnce(saga);
+
+    // Reply arrives for an old, stale command
+    const staleCommandId = '01933df5-0000-7000-8000-000000000011';
+    const reply: SagaReplyEnvelope = {
+      replyId: sampleUuid,
+      commandId: staleCommandId,
+      correlationId: sampleUuid,
+      sagaId: sampleUuid,
+      sagaStep: 'RESERVE',
+      replyType: 'account.reply.reserve-funds.v1',
+      status: 'SUCCESS',
+      timestamp: '2026-11-18T12:00:00.000000Z',
+      payload: { reservationId: sampleUuid },
+    };
+
+    const handled = await consumer.handleReply(reply);
+
+    expect(handled).toBe(true);
+    expect(saga.currentStep).toBe('REVALIDATE'); // Unchanged
+    expect(mockPaymentRepo.update).not.toHaveBeenCalled();
+  });
 });

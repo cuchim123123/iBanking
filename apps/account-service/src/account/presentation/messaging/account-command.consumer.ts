@@ -67,12 +67,15 @@ export class AccountCommandConsumer {
             ttlSeconds?: number;
           };
 
-          const result = await this.reserveHandler.execute({
-            accountId: payload.accountId,
-            paymentId: payload.paymentId,
-            amountVnd: payload.amountVnd,
-            ttlSeconds: payload.ttlSeconds,
-          });
+          const result = await this.reserveHandler.execute(
+            {
+              accountId: payload.accountId,
+              paymentId: payload.paymentId,
+              amountVnd: payload.amountVnd,
+              ttlSeconds: payload.ttlSeconds,
+            },
+            tx,
+          );
 
           const isSuccess =
             result.result === ReservationResult.SUCCESS ||
@@ -104,11 +107,14 @@ export class AccountCommandConsumer {
             operationReference?: string;
           };
 
-          const result = await this.captureHandler.execute({
-            paymentId: payload.paymentId,
-            amountVnd: payload.amountVnd,
-            operationReference: payload.operationReference,
-          });
+          const result = await this.captureHandler.execute(
+            {
+              paymentId: payload.paymentId,
+              amountVnd: payload.amountVnd,
+              operationReference: payload.operationReference,
+            },
+            tx,
+          );
 
           const isSuccess =
             result.result === CaptureResult.SUCCESS ||
@@ -139,10 +145,13 @@ export class AccountCommandConsumer {
             reason: string;
           };
 
-          const result = await this.releaseHandler.execute({
-            paymentId: payload.paymentId,
-            reason: payload.reason,
-          });
+          const result = await this.releaseHandler.execute(
+            {
+              paymentId: payload.paymentId,
+              reason: payload.reason,
+            },
+            tx,
+          );
 
           const isSuccess =
             result.result === ReleaseResult.SUCCESS ||

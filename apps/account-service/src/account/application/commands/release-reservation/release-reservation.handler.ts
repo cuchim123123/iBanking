@@ -6,6 +6,7 @@ import type {
   AccountRepositoryPort,
   AccountUnitOfWorkPort,
   FundReservationRepositoryPort,
+  TransactionHandle,
 } from '../../ports/account.ports';
 
 export interface ReleaseReservationCommand {
@@ -27,8 +28,11 @@ export class ReleaseReservationHandler {
     private readonly outbox: AccountOutboxPort,
   ) {}
 
-  async execute(command: ReleaseReservationCommand): Promise<ReleaseReservationResult> {
-    return this.uow.transaction(async (client) => {
+  async execute(
+    command: ReleaseReservationCommand,
+    tx?: TransactionHandle,
+  ): Promise<ReleaseReservationResult> {
+    const work = async (client: TransactionHandle) => {
       // 1. Lock FundReservation
       const reservation = await this.reservations.findByIdForUpdate(command.paymentId, client);
       if (!reservation) {
@@ -106,6 +110,11 @@ export class ReleaseReservationHandler {
         result: ReleaseResult.SUCCESS,
         releasedAtIso: now.toISOString(),
       };
-    });
+    };
+
+    if (tx) {
+      return work(tx);
+    }
+    return this.uow.transaction(work);
   }
 }

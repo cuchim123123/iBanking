@@ -188,6 +188,7 @@ export class PaymentModule {
             accountClient,
             ledgerClient,
             univClient,
+            commandDispatcher,
           ) =>
             new PaymentSagaOrchestrator(
               paymentRepo,
@@ -200,6 +201,7 @@ export class PaymentModule {
               univClient,
               options.config.PARTNER_BANK_ID,
               options.config.TUITION_WINDOW_SECONDS,
+              commandDispatcher,
             ),
           inject: [
             PAYMENT_REPOSITORY_PORT,
@@ -210,6 +212,7 @@ export class PaymentModule {
             ACCOUNT_CLIENT_PORT,
             LEDGER_CLIENT_PORT,
             UNIVERSITY_CLIENT_PORT,
+            SagaCommandDispatcher,
           ],
         },
         // Runner
@@ -295,7 +298,14 @@ export class PaymentModule {
         },
         {
           provide: ReceiveUniversityOutcomeHandler,
-          useFactory: (paymentRepo, sagaRepo, uow, universityInbox, orchestrator) =>
+          useFactory: (
+            paymentRepo,
+            sagaRepo,
+            uow,
+            universityInbox,
+            orchestrator,
+            commandDispatcher,
+          ) =>
             new ReceiveUniversityOutcomeHandler(
               paymentRepo,
               sagaRepo,
@@ -303,6 +313,7 @@ export class PaymentModule {
               universityInbox,
               orchestrator,
               options.config.PARTNER_BANK_ID,
+              commandDispatcher,
             ),
           inject: [
             PAYMENT_REPOSITORY_PORT,
@@ -310,6 +321,7 @@ export class PaymentModule {
             PAYMENT_UNIT_OF_WORK_PORT,
             UNIVERSITY_INBOX_PORT,
             PaymentSagaOrchestrator,
+            SagaCommandDispatcher,
           ],
         },
         PaymentStatusHandler,

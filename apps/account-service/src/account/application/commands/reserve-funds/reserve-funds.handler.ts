@@ -6,6 +6,7 @@ import type {
   AccountRepositoryPort,
   AccountUnitOfWorkPort,
   FundReservationRepositoryPort,
+  TransactionHandle,
 } from '../../ports/account.ports';
 
 export interface ReserveFundsCommand {
@@ -30,10 +31,10 @@ export class ReserveFundsHandler {
     private readonly outbox: AccountOutboxPort,
   ) {}
 
-  async execute(command: ReserveFundsCommand): Promise<ReserveFundsResult> {
+  async execute(command: ReserveFundsCommand, tx?: TransactionHandle): Promise<ReserveFundsResult> {
     const amount = parseNonNegativeInt64(command.amountVnd, 'amountVnd');
 
-    return this.uow.transaction(async (client) => {
+    const work = async (client: TransactionHandle) => {
       // 1. Idempotency Check: reservation already exists?
       const existingReservation = await this.reservations.findById(command.paymentId, client);
       if (existingReservation) {
@@ -114,6 +115,11 @@ export class ReserveFundsHandler {
         reservationId: reservation.id,
         resultingAvailableVnd: account.availableBalanceVnd,
       };
-    });
+    };
+
+    if (tx) {
+      return work(tx);
+    }
+    return this.uow.transaction(work);
   }
 }
