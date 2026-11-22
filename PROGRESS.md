@@ -79,6 +79,17 @@ All 6 approved audit and implementation documents have been persisted in `docs/a
 
 ## Task log
 
+### 2026-11-22 — UI Hardening & Real Fault-Injection Durability Integration Tests
+
+- **UI Hardening (`apps/web`)**:
+  - Removed public "Admin Console" link from customer-facing web footer (`apps/web/src/app.tsx`). Admin console remains strictly accessible via internal gateway (`:8081/admin.html`) or direct web port (`:3100/admin.html`), protected by `ADMIN_API_TOKEN`.
+- **Fault-Injection Durability Suite (`tests/university-fault-injection.test.mjs`, `pnpm test:fault-injection`)**:
+  - Implemented real network-level fault injection using proxy harnesses against live Docker Compose containers and PostgreSQL databases.
+  - Scenario 1A & 1B: University commits `ACCEPTED`, drops PUT/GET HTTP responses, and drops async callback; verified Banking preserves holds (`ACTIVE`), recovers via `AWAIT_UNIVERSITY` inquiry to `SUCCEEDED`, and tolerates delayed duplicate callbacks idempotently.
+  - Scenario 2A & 2B: Prolonged University outage within vs. past `acceptUntil`; verified no premature compensation while ambiguous, clean `/closure` execution past deadline, terminal `FAILED` compensation, and safe handling of late arriving callbacks.
+- **Verification**:
+  - `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test:unit` (130 files, 463 tests), and `pnpm test:fault-injection` (4/4 tests) all passing.
+
 ### 2026-11-22 — Phase 5 (`WS-10` & `WS-11`): Internal gRPC Auth, Architecture Boundaries & Legacy Monolith Retirement
 
 - **WS-10 (Lightweight Internal gRPC Auth, Rate Limiting & Architecture Fitness)**:

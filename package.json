@@ -18,6 +18,7 @@
     "test": "vitest run",
     "test:integration:db": "vitest run -c vitest.integration.config.ts",
     "test:integration": "node --test tests/microservices-compose.test.mjs",
+    "test:fault-injection": "node --test tests/university-fault-injection.test.mjs",
     "test:e2e": "node --test tests/e2e-app.test.mjs",
     "ops:rebuild-read-model": "node dist/apps/history-projection-service/src/rebuild-read-model.js",
     "diagrams:build": "node tools/diagrams/generate.mjs",

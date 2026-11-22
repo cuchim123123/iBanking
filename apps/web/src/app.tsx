@@ -99,11 +99,6 @@ export function App() {
       <footer className="app-footer">
         <div className="app-footer__inner">
           <span>iBanking Tuition Settlement Service</span>
-          <span>
-            <a href="/admin.html" className="footer-link">
-              Admin Console
-            </a>
-          </span>
         </div>
       </footer>
     </div>
