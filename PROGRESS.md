@@ -1614,3 +1614,18 @@ All 6 approved audit and implementation documents have been persisted in `docs/a
   - `pnpm test:unit`: 130/130 test files passed (463/463 tests).
   - `pnpm build`: 100% successful.
   - Live Docker Compose testing: verified live addition of new tuition obligation for `DEMO001`, successful banking query, initiation, OTP delivery via Mailpit, verification, and transition to `SUCCEEDED` with 5,500,000 VND debit and settlement recording.
+
+### 2026-11-22 — Separated Durability Lab Dashboard (`tools/durability-lab`, `:8082`)
+
+- **Zero Changes to Existing Applications**:
+  - Added a completely separated Durability & Failure Testing Lab (`tools/durability-lab/`) served independently at `http://127.0.0.1:8082` via overlay compose file [`compose.durability.yaml`](compose.durability.yaml) and [`Dockerfile.durability`](Dockerfile.durability), with zero modifications to `apps/web`, `apps/university-web`, `docker/gateway/nginx.conf`, `compose.microservices.yaml`, or any of the 9 active microservices.
+- **Microservices Failure Scenarios & Interactive Lab Capabilities**:
+  - Updated scenarios (`F01`–`F12`) in [`tools/durability-lab/scenarios.mjs`](tools/durability-lab/scenarios.mjs) for Kafka-orchestrated Sagas, per-service outbox relays, MongoDB fallback, University HTTP drop recovery, ledger PONR forward-recovery, callback conflict quarantine, and concurrent double-payment races.
+  - Implemented cross-service inspector ([`tools/durability-lab/inspector.mjs`](tools/durability-lab/inspector.mjs)) and HTTP API ([`tools/durability-lab/server.mjs`](tools/durability-lab/server.mjs)) guarded by timing-safe `ADMIN_API_TOKEN` auth and Zod schemas across all 10 datasets (`payments`, `balances`, `holds`, `work`, `journals`, `university`, `outbox_events`, `notifications`, `mongo`, `inbox_quarantine`).
+  - Added interactive crash barrier (`LOCK TABLE journal_entries | fund_reservations IN SHARE MODE` with 5–25s auto-expiry), duplicate/tampered callback replay, and manual re-drive for stalled Sagas or quarantined outbox events.
+  - Added minimal compact frontend (`tools/durability-lab/public/{index.html,styles.css,app.js}`) preserving the minimal layout from before.
+- **Verification & Quality Gates**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 TypeScript errors across all workspace packages and services.
+  - `pnpm test:unit`: **131/131** test files passed (**467/467** tests, including [`tests/durability-lab.spec.ts`](tests/durability-lab.spec.ts)).
+  - Live Docker smoke test (`docker compose -f compose.microservices.yaml -f compose.durability.yaml up -d --build durability-lab`): verified `/health/ready`, `/`, all 10 live datasets (`200`), crash barrier hold/release, duplicate callback (`204`), and tampered callback (`409`).

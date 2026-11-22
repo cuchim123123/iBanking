@@ -1,0 +1,29 @@
+ARG NODE_IMAGE=node:22-alpine
+FROM ${NODE_IMAGE} AS deps
+WORKDIR /workspace
+RUN corepack enable
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY packages/contracts/package.json packages/contracts/package.json
+COPY packages/runtime/package.json packages/runtime/package.json
+COPY apps/tuition/package.json apps/tuition/package.json
+COPY apps/student-management/package.json apps/student-management/package.json
+COPY apps/account-service/package.json apps/account-service/package.json
+COPY apps/verification-service/package.json apps/verification-service/package.json
+COPY apps/ledger-service/package.json apps/ledger-service/package.json
+COPY apps/payment-service/package.json apps/payment-service/package.json
+COPY apps/notification-service/package.json apps/notification-service/package.json
+COPY apps/history-projection-service/package.json apps/history-projection-service/package.json
+COPY apps/reconciliation-service/package.json apps/reconciliation-service/package.json
+COPY apps/web/package.json apps/web/package.json
+COPY apps/university-web/package.json apps/university-web/package.json
+RUN CI=true pnpm install --prod --frozen-lockfile --ignore-scripts
+
+FROM ${NODE_IMAGE} AS runtime
+WORKDIR /workspace
+ENV NODE_ENV=production
+COPY --from=deps /workspace/node_modules ./node_modules
+COPY package.json ./
+COPY tools/durability-lab ./tools/durability-lab
+USER node
+EXPOSE 8082
+CMD ["node", "tools/durability-lab/server.mjs"]

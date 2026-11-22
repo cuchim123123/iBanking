@@ -1,0 +1,36 @@
+services:
+  durability-lab:
+    build:
+      context: .
+      dockerfile: Dockerfile.durability
+      args:
+        NODE_IMAGE: node:22-alpine
+    restart: unless-stopped
+    environment:
+      HTTP_PORT: 8082
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-dev_admin_api_token_for_local_compose_only}
+      PAYMENT_DB_URL: postgresql://payment_user:payment_password@banking-db:5432/payment_db
+      ACCOUNT_DB_URL: postgresql://account_user:account_password@banking-db:5432/account_db
+      LEDGER_DB_URL: postgresql://ledger_user:ledger_password@banking-db:5432/ledger_db
+      VERIFICATION_DB_URL: postgresql://verification_user:verification_password@banking-db:5432/verification_db
+      NOTIFICATION_DB_URL: postgresql://notification_user:notification_password@banking-db:5432/notification_db
+      RECONCILIATION_DB_URL: postgresql://reconciliation_user:reconciliation_password@banking-db:5432/reconciliation_db
+      MONGO_READ_URI: mongodb://banking-read-mongo:27017/banking_read?replicaSet=rs0
+      MONGO_READ_DB_NAME: banking_read
+      TUITION_BASE_URL: http://tuition:3102
+      PAYMENT_SERVICE_BASE_URL: http://payment-service:3101
+      PARTNER_BANK_ID: ${PARTNER_BANK_ID:-test-bank}
+      TUITION_CALLBACK_TOKEN: ${TUITION_CALLBACK_TOKEN:-dev_tuition_callback_token_for_local_only}
+      DATABASE_TIMEOUT_MS: 5000
+    ports:
+      - '127.0.0.1:${DURABILITY_LAB_PORT:-8082}:8082'
+    networks:
+      - banking-data
+      - banking-read-data
+      - partner
+      - edge
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q --spider "http://127.0.0.1:8082/health/ready"']
+      interval: 5s
+      timeout: 3s
+      retries: 15
