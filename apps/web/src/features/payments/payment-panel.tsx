@@ -357,7 +357,7 @@ export function PaymentPanel({
 
               <div className="otp-helper">
                 <span>Enter the 6-digit single-use code sent to your account email.</span>
-                <a href="/mailpit/" target="_blank" rel="noopener noreferrer">
+                <a href="http://localhost:8025/" target="_blank" rel="noopener noreferrer">
                   Open local Mailpit inbox
                 </a>
               </div>
