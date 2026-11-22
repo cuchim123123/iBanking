@@ -483,6 +483,16 @@ function renderWorkspace() {
                       },
                       'Lock fund_reservations (20s)',
                     ),
+                    el(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'btn btn--secondary btn--xs',
+                        disabled: state.barrier.active,
+                        onClick: () => void triggerHoldBarrier('university_inbox'),
+                      },
+                      'Lock university_inbox (20s)',
+                    ),
                     state.barrier.active
                       ? el(
                           'button',

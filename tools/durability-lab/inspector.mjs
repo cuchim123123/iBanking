@@ -98,11 +98,17 @@ export function createDurabilityInspector(config, deps = {}) {
 
     const clampedSeconds = Math.min(Math.max(Number(durationSeconds) || 20, 5), 25);
     const expiresAt = new Date(Date.now() + clampedSeconds * 1000).toISOString();
-    const targetPool = target === 'journal_entries' ? pools.ledger : pools.account;
-    const lockSql =
-      target === 'journal_entries'
-        ? 'LOCK TABLE journal_entries IN SHARE MODE'
-        : 'LOCK TABLE fund_reservations IN SHARE MODE';
+    const barrierTargets = {
+      journal_entries: { pool: pools.ledger, sql: 'LOCK TABLE journal_entries IN SHARE MODE' },
+      fund_reservations: { pool: pools.account, sql: 'LOCK TABLE fund_reservations IN SHARE MODE' },
+      university_inbox: { pool: pools.payment, sql: 'LOCK TABLE university_inbox IN SHARE MODE' },
+    };
+    const barrierTarget = barrierTargets[target];
+    if (!barrierTarget) {
+      throw new Error(`Unsupported barrier target: ${target}`);
+    }
+    const targetPool = barrierTarget.pool;
+    const lockSql = barrierTarget.sql;
 
     let releaseFn = () => {};
     const releaseSignal = new Promise((resolve) => {

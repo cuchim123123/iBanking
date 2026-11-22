@@ -59,13 +59,16 @@ export const DURABILITY_SCENARIOS = [
   {
     id: 'F03',
     name: 'University Commits ACCEPTED, Response Lost',
-    container: 'tuition (automated fault-injection suite)',
+    container: 'payment-service, tuition',
     datasets: ['payments', 'work', 'holds', 'university', 'journals'],
+    supportsBarrier: true,
     steps: [
-      'Automated proof: run `pnpm test:fault-injection` (`tests/university-fault-injection.test.mjs`).',
-      'In Scenario 1, a fault proxy allows University (`tuition`) to commit `ACCEPTED` + settlement row, then drops the HTTP response before `payment-service` receives it.',
-      'Paste the generated `paymentId` into the filter above and inspect `Payments & Sagas`, `University State`, and `Holds & Guards`.',
-      'Confirm Banking kept the hold (`RESERVED` -> `CAPTURED`), resolved via authoritative inquiry without releasing funds or double-capturing.',
+      'Open Payer Portal (http://localhost:8080), initiate a payment for DEMO001, and read the OTP in Mailpit (http://localhost:8025).',
+      'Click `Lock university_inbox (20s)` below to block incoming University callbacks (simulating a dropped response/callback).',
+      'Submit the OTP in Payer Portal, wait ~1s for University to commit `ACCEPTED`, then kill `payment-service` (`docker kill ibanking-microservices-payment-service-1`).',
+      'Click `Release Lock`, then inspect `Payments & Sagas` (`AWAITING_UNIVERSITY`), `Holds & Guards` (`ACTIVE`), and `University State` (`ACCEPTED` / `PAID`).',
+      'Start `payment-service` (`docker compose -f compose.microservices.yaml start payment-service`).',
+      'Refresh `Payments & Sagas`, `Holds & Guards`, and `Journals & Ledger` to observe authoritative inquiry recovery (`CAPTURED` -> `SUCCEEDED` with 1 balanced journal).',
     ],
   },
   {
@@ -193,7 +196,9 @@ export const inspectQuerySchema = z.object({
 export const crashBarrierBodySchema = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('hold'),
-    target: z.enum(['journal_entries', 'fund_reservations']).default('journal_entries'),
+    target: z
+      .enum(['journal_entries', 'fund_reservations', 'university_inbox'])
+      .default('journal_entries'),
     durationSeconds: z.coerce.number().int().min(5).max(25).default(20),
   }),
   z.strictObject({
