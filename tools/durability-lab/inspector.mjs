@@ -182,7 +182,7 @@ export function createDurabilityInspector(config, deps = {}) {
       FROM payments p
       LEFT JOIN payment_sagas s ON s.id = p.id
       ${whereClause}
-      ORDER BY p.created_at DESC
+      ORDER BY p.created_at DESC, p.id DESC
       LIMIT 30
       `,
       params,
@@ -227,7 +227,7 @@ export function createDurabilityInspector(config, deps = {}) {
       FROM accounts a
       JOIN customers c ON c.id = a.customer_id
       ${whereClause}
-      ORDER BY a.updated_at DESC
+      ORDER BY a.updated_at DESC, a.created_at DESC, a.id DESC
       LIMIT 30
       `,
       params,
@@ -302,7 +302,11 @@ export function createDurabilityInspector(config, deps = {}) {
       }
     }
 
-    return toTableResult('holds', queriedAt, columns, merged);
+    merged.sort(
+      (a, b) => new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime(),
+    );
+
+    return toTableResult('holds', queriedAt, columns, merged.slice(0, 30));
   }
 
   async function inspectWork(queriedAt, paymentId) {
@@ -338,7 +342,7 @@ export function createDurabilityInspector(config, deps = {}) {
       FROM payment_sagas s
       LEFT JOIN payment_saga_steps st ON st.saga_id = s.id
       ${whereClause}
-      ORDER BY s.updated_at DESC, st.executed_at DESC NULLS LAST
+      ORDER BY s.created_at DESC, st.executed_at DESC NULLS LAST, s.id DESC
       LIMIT 40
       `,
       params,
@@ -369,7 +373,7 @@ export function createDurabilityInspector(config, deps = {}) {
       FROM journals j
       LEFT JOIN journal_entries e ON e.journal_id = j.id
       ${whereClause}
-      ORDER BY j.posted_at DESC, e.signed_amount_vnd ASC
+      ORDER BY j.posted_at DESC, j.id DESC, e.signed_amount_vnd ASC
       LIMIT 40
       `,
       params,
@@ -410,7 +414,16 @@ export function createDurabilityInspector(config, deps = {}) {
         );
       }
       const data = await res.json();
-      return toTableResult('university', queriedAt, columns, data.items ?? []);
+      const items = [...(data.items ?? [])].sort((a, b) => {
+        const aQueued = a.confirmation_outcome === 'QUEUED' ? 1 : 0;
+        const bQueued = b.confirmation_outcome === 'QUEUED' ? 1 : 0;
+        if (aQueued !== bQueued) return bQueued - aQueued;
+        const aExp = a.export_position ? Number(a.export_position) : -1;
+        const bExp = b.export_position ? Number(b.export_position) : -1;
+        if (aExp !== bExp) return bExp - aExp;
+        return new Date(b.accepted_at ?? 0).getTime() - new Date(a.accepted_at ?? 0).getTime();
+      });
+      return toTableResult('university', queriedAt, columns, items);
     } catch (err) {
       return toTableResult(
         'university',
@@ -573,7 +586,11 @@ export function createDurabilityInspector(config, deps = {}) {
       }
     }
 
-    return toTableResult('notifications', queriedAt, columns, rows);
+    rows.sort(
+      (a, b) => new Date(b.updated_at ?? 0).getTime() - new Date(a.updated_at ?? 0).getTime(),
+    );
+
+    return toTableResult('notifications', queriedAt, columns, rows.slice(0, 30));
   }
 
   async function inspectMongo(queriedAt, paymentId) {
@@ -595,7 +612,7 @@ export function createDurabilityInspector(config, deps = {}) {
       const cases = await db
         .collection('payment_history_cases')
         .find(filter, { readConcern: ReadConcern.MAJORITY, readPreference: ReadPreference.PRIMARY })
-        .sort({ sortAtIso: -1 })
+        .sort({ sortAtIso: -1, createdAtIso: -1, _id: -1 })
         .limit(25)
         .toArray();
       const payerIds = [...new Set(cases.map((c) => c.payerId).filter(Boolean))];
