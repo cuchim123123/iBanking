@@ -26,7 +26,7 @@ export class PrismaObligationAdminDao implements ObligationAdminReadPort {
 
   async listStudentObligations(): Promise<ObligationAdminView[]> {
     const rows = await this.prisma.$queryRaw<SnapshotWithObligationRow[]>`
-      SELECT
+      SELECT DISTINCT ON (COALESCE(s.mssv, o.mssv))
         COALESCE(s.mssv, o.mssv) AS mssv,
         COALESCE(s.full_name, o.mssv) AS "fullName",
         COALESCE(s.faculty, 'General Studies') AS faculty,
@@ -37,7 +37,7 @@ export class PrismaObligationAdminDao implements ObligationAdminReadPort {
         o.status AS status
       FROM student_snapshots s
       FULL OUTER JOIN obligations o ON o.mssv = s.mssv
-      ORDER BY COALESCE(s.mssv, o.mssv) ASC
+      ORDER BY COALESCE(s.mssv, o.mssv) ASC, CASE WHEN o.status = 'OPEN' THEN 0 ELSE 1 END, o.updated_at DESC NULLS LAST
     `;
 
     return rows.map((row) => {

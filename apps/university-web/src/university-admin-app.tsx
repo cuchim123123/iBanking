@@ -233,7 +233,7 @@ function StudentRow({
                     ? 'Set open tuition'
                     : 'Add obligation'}
             </button>
-            {obligation && (
+            {obligation && !isPaid && (
               <button
                 type="button"
                 className="btn btn--secondary btn--sm"

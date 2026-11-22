@@ -1596,3 +1596,21 @@ All 6 approved audit and implementation documents have been persisted in `docs/a
   - `pnpm typecheck`: 0 TypeScript errors across all 12 projects.
   - `pnpm test:unit`: 100% passing (**157** test files / **503** tests).
   - `tests/architecture-boundaries.spec.ts`: 5/5 passed.
+
+### 2026-11-22 — University Obligation Lifecycle & Admin Immutability Protection
+
+- **Root Cause Resolution for HTTP 500 on `PUT /v1/admin/students/:mssv/obligation`**:
+  - Identified conflict between migration `0005_protect_terminal_deletes.sql` trigger `prevent_settlement_mutation()` and legacy `PrismaObligationAdminUnitOfWork` executing `DELETE FROM settlements WHERE obligation_id = currentRow.id::uuid` when setting a new obligation for a student whose previous obligation was `PAID`.
+  - Added migration `apps/tuition/migrations/0006_allow_multiple_settled_obligations.sql`: dropped table-wide unique constraint `obligations_mssv_key` and installed partial unique index `obligations_open_mssv` on `(mssv) WHERE status = 'OPEN'`, allowing students to retain historical settled tuition records while guaranteeing at most one active unpaid obligation.
+  - Refactored `PrismaObligationAdminUnitOfWork.upsertOpenObligation`: when issuing a new obligation on a settled student, cleanly `INSERT`s a new open obligation row without mutating or deleting existing settlements, fully honoring `INV-002` ("Published University settlements are immutable").
+  - Refactored `deleteObligation`, `deleteStudent`, and `clearAllStudents` in `PrismaObligationAdminUnitOfWork` to never execute `DELETE FROM settlements`, safely isolating modifications to uncommitted/open obligations and guarding students with settled records.
+  - Updated `PrismaObligationAdminDao.listStudentObligations`: added `DISTINCT ON (COALESCE(s.mssv, o.mssv))` prioritizing `status = 'OPEN'` to avoid duplicate UI entries across semesters.
+  - Updated `PrismaObligationDao.lookup`: orders by `status = 'OPEN'` first, returning open obligations when present.
+  - Updated `university-admin-app.tsx`: hid "Remove obligation" button when `isPaid` is true.
+  - Updated `scripts/seed-local.mjs`: aligned `ON CONFLICT (id)` constraint for idempotent local seeding.
+- **Verification & Quality Gates**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 TypeScript errors across all workspace packages and services.
+  - `pnpm test:unit`: 130/130 test files passed (463/463 tests).
+  - `pnpm build`: 100% successful.
+  - Live Docker Compose testing: verified live addition of new tuition obligation for `DEMO001`, successful banking query, initiation, OTP delivery via Mailpit, verification, and transition to `SUCCEEDED` with 5,500,000 VND debit and settlement recording.

@@ -72,6 +72,7 @@ export class PrismaObligationDao implements ObligationReadPort {
       FROM obligations o
       LEFT JOIN student_snapshots s ON s.mssv = o.mssv
       WHERE o.mssv = ${normalizedId}
+      ORDER BY CASE WHEN o.status = 'OPEN' THEN 0 ELSE 1 END, o.updated_at DESC
       LIMIT 1
     `;
     const row = rows[0];

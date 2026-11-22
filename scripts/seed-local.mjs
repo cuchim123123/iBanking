@@ -86,7 +86,7 @@ WHERE export_position IS NULL
   );
 INSERT INTO obligations (id, mssv, amount_vnd, version, status, tuition_version)
 VALUES ('fbf6a0bf-33ad-460a-938a-f348ae5f56f5', 'DEMO001', 800000, '1', 'OPEN', 1)
-ON CONFLICT (mssv) DO UPDATE
+ON CONFLICT (id) DO UPDATE
   SET status = 'OPEN', tuition_version = 1, amount_vnd = 800000, version = '1'
   WHERE obligations.status = 'OPEN';
 COMMIT;
