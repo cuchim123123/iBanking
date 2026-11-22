@@ -423,9 +423,6 @@ export function AdminApp() {
               <ShieldCheckIcon size={15} />
               <span>Admin Console</span>
             </div>
-            <a href="/" className="btn btn--secondary btn--sm">
-              Payer Portal
-            </a>
             {token && (
               <>
                 <button
@@ -655,9 +652,6 @@ export function AdminApp() {
       <footer className="app-footer">
         <div className="app-footer__inner">
           <span>iBanking Admin Console</span>
-          <a href="/" className="footer-link">
-            Return to Payer Portal
-          </a>
         </div>
       </footer>
     </div>
