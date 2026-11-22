@@ -899,6 +899,169 @@ export function createDurabilityInspector(config, deps = {}) {
     };
   }
 
+  async function gatewayJson(pathname, options = {}) {
+    const baseUrl = config.GATEWAY_BASE_URL ?? 'http://gateway:80';
+    const url = new URL(pathname, baseUrl).toString();
+    const response = await fetchImpl(url, {
+      ...options,
+      signal: AbortSignal.timeout(8000),
+    });
+    const body = await response.json().catch(() => null);
+    return { status: response.status, ok: response.ok, body };
+  }
+
+  async function loginGatewayCustomer(username, password) {
+    const res = await gatewayJson('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    if (!res.ok || !res.body?.accessToken) {
+      throw Object.assign(
+        new Error(
+          res.body?.error?.message ??
+            `Customer login failed for "${username}" (HTTP ${res.status})`,
+        ),
+        {
+          status: res.status >= 400 && res.status < 500 ? res.status : 502,
+          code: 'RACE_LOGIN_FAILED',
+        },
+      );
+    }
+    const token = String(res.body.accessToken);
+    const meRes = await gatewayJson('/api/v1/me', {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    return {
+      username,
+      token,
+      email: meRes.ok && meRes.body?.email ? String(meRes.body.email) : null,
+    };
+  }
+
+  async function initiateConcurrentRace({ studentId, payer1, payer2 }) {
+    const normalizedStudentId = String(studentId || 'DEMO001')
+      .trim()
+      .toUpperCase();
+    const [auth1, auth2] = await Promise.all([
+      loginGatewayCustomer(payer1.username, payer1.password),
+      loginGatewayCustomer(payer2.username, payer2.password),
+    ]);
+
+    const tuitionRes = await gatewayJson(
+      `/api/v1/students/${encodeURIComponent(normalizedStudentId)}/tuition`,
+      { headers: { authorization: `Bearer ${auth1.token}` } },
+    );
+    if (!tuitionRes.ok || !tuitionRes.body) {
+      throw Object.assign(
+        new Error(
+          tuitionRes.body?.error?.message ??
+            `Tuition lookup failed for ${normalizedStudentId} (HTTP ${tuitionRes.status})`,
+        ),
+        {
+          status: tuitionRes.status >= 400 && tuitionRes.status < 500 ? tuitionRes.status : 502,
+          code: 'RACE_TUITION_LOOKUP_FAILED',
+        },
+      );
+    }
+
+    const invoiceId = tuitionRes.body.invoice?.invoiceId ?? tuitionRes.body.obligationId;
+    const invoiceStatus = tuitionRes.body.invoice?.status ?? tuitionRes.body.status;
+    const amountVnd = tuitionRes.body.invoice?.amountVnd ?? tuitionRes.body.amountVnd ?? null;
+    if (!invoiceId || invoiceStatus === 'PAID') {
+      throw Object.assign(
+        new Error(
+          invoiceStatus === 'PAID'
+            ? `Student ${normalizedStudentId} tuition is already PAID.`
+            : `Missing invoiceId in tuition lookup response for ${normalizedStudentId}`,
+        ),
+        { status: 409, code: 'RACE_INVOICE_NOT_OPEN' },
+      );
+    }
+
+    const initiateOne = async (auth) => {
+      const res = await gatewayJson('/api/v1/payments', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${auth.token}`,
+          'content-type': 'application/json',
+          'idempotency-key': randomUUID(),
+        },
+        body: JSON.stringify({
+          invoiceId,
+          studentId: normalizedStudentId,
+          acceptedTermsVersion: '2026.1',
+        }),
+      });
+      if (!res.ok || !res.body?.paymentId) {
+        throw Object.assign(
+          new Error(
+            `${auth.username}: ` +
+              (res.body?.error?.message ?? `Payment initiation failed (HTTP ${res.status})`),
+          ),
+          {
+            status: res.status >= 400 && res.status < 500 ? res.status : 502,
+            code: res.body?.error?.code ?? 'RACE_INITIATE_FAILED',
+          },
+        );
+      }
+      return {
+        username: auth.username,
+        email: auth.email,
+        paymentId: String(res.body.paymentId),
+        status: String(res.body.status ?? 'PENDING_OTP'),
+      };
+    };
+
+    const p1 = await initiateOne(auth1);
+    const p2 = await initiateOne(auth2);
+
+    return {
+      studentId: normalizedStudentId,
+      invoiceId: String(invoiceId),
+      amountVnd: amountVnd !== null ? String(amountVnd) : null,
+      payer1: p1,
+      payer2: p2,
+    };
+  }
+
+  async function fireConcurrentRace({ payer1, payer2 }) {
+    const [auth1, auth2] = await Promise.all([
+      loginGatewayCustomer(payer1.username, payer1.password),
+      loginGatewayCustomer(payer2.username, payer2.password),
+    ]);
+
+    const verifyOne = (auth, target) =>
+      gatewayJson(`/api/v1/payments/${encodeURIComponent(target.paymentId)}/verify-otp`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${auth.token}`,
+          'content-type': 'application/json',
+          'idempotency-key': randomUUID(),
+        },
+        body: JSON.stringify({ otp: target.otp }),
+      });
+
+    const firedAt = new Date().toISOString();
+    const [res1, res2] = await Promise.all([verifyOne(auth1, payer1), verifyOne(auth2, payer2)]);
+
+    return {
+      firedAt,
+      payer1: {
+        username: payer1.username,
+        paymentId: payer1.paymentId,
+        httpStatus: res1.status,
+        body: res1.body,
+      },
+      payer2: {
+        username: payer2.username,
+        paymentId: payer2.paymentId,
+        httpStatus: res2.status,
+        body: res2.body,
+      },
+    };
+  }
+
   async function close() {
     await releaseBarrier();
     await Promise.all([
@@ -914,6 +1077,8 @@ export function createDurabilityInspector(config, deps = {}) {
     getBarrierStatus,
     redriveWork,
     replayCallback,
+    initiateConcurrentRace,
+    fireConcurrentRace,
     close,
   };
 }

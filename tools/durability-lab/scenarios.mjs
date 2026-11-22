@@ -90,13 +90,14 @@ export const DURABILITY_SCENARIOS = [
     id: 'F05',
     name: 'Ledger Service Outage Post-Capture (PONR)',
     container: 'ledger-service',
-    datasets: ['payments', 'work', 'balances', 'journals', 'inbox_quarantine'],
+    datasets: ['payments', 'work', 'holds', 'balances', 'journals'],
     steps: [
-      'Stop container `ledger-service` right after initiating or authorizing a payment.',
-      'Observe University accept & `account-service` capture funds (`CAPTURED`, `reserved_vnd = 0`).',
-      'Inspect `Payments & Sagas` (`POST_LEDGER` / `AWAITING_LEDGER_REPLY`), confirming forward-only retry (never `COMPENSATE_RELEASE`).',
-      'Trigger `POST http://localhost:8081/api/v1/reconciliation/audit/accounting-lag` to observe `ACCOUNTING_LAG_ALERT` in `Inbox & Quarantine`.',
-      'Start `ledger-service` and inspect `Journals & Ledger` + `Payments & Sagas` for convergence to `SUCCEEDED`.',
+      'Open Payer Portal (http://localhost:8080), initiate a payment for DEMO001, and read the 6-digit OTP in Mailpit (http://localhost:8025).',
+      'Stop container `ledger-service` (`docker compose -f compose.microservices.yaml stop ledger-service`) BEFORE submitting the OTP.',
+      'Submit the OTP in Payer Portal (`:8080`).',
+      'Inspect `Payments & Sagas` (`PROCESSING` / `AWAITING_LEDGER_REPLY`), `Balances` (`reserved_vnd = 0` after capture), `Holds & Guards` (`CAPTURED`), `Saga Steps & Work` (forward-only `POST_LEDGER` retries — never `COMPENSATE_RELEASE`), and `Journals & Ledger` (0 rows).',
+      'Start `ledger-service` (`docker compose -f compose.microservices.yaml start ledger-service`).',
+      'Refresh `Payments & Sagas` and `Journals & Ledger` to confirm convergence to `SUCCEEDED` with 1 balanced double-entry journal (`INV-003`).',
     ],
   },
   {
@@ -145,7 +146,7 @@ export const DURABILITY_SCENARIOS = [
     datasets: ['payments', 'holds', 'notifications'],
     steps: [
       'Initiate a payment in Payer Portal and read the OTP in Mailpit.',
-      'Inspect `Payments & Sagas` (`PENDING_OTP`), `Holds & Guards` (`obligation_guards`), and `OTP & Email / DLQ` (`ACTIVE`).',
+      'Inspect `Payments & Sagas` (`PENDING_OTP`) and `OTP & Email / DLQ` (`ACTIVE`). Note: `obligation_guards` remains unclaimed until OTP submission starts the Saga.',
       'Restart `payment-service` and `verification-service` in Docker Desktop.',
       'Inspect `Payments & Sagas` again to verify durable pre-OTP state, then submit the OTP in Payer Portal to complete `SUCCEEDED`.',
     ],
@@ -177,11 +178,13 @@ export const DURABILITY_SCENARIOS = [
     id: 'F12',
     name: 'Concurrent Double-Payment Race (`INV-002`)',
     container: 'payment-service, tuition',
-    datasets: ['holds', 'payments', 'university', 'journals'],
+    datasets: ['holds', 'payments', 'balances', 'university', 'journals'],
+    supportsConcurrentRace: true,
     steps: [
-      'Create two customer accounts in Admin Console (http://localhost:8081) with sufficient balance, both targeting `DEMO001`.',
-      'Submit OTP verifications concurrently for the same open obligation (`POST /api/v1/payments/:id/verify-otp`).',
-      'Inspect `Holds & Guards`, `Payments & Sagas`, and `University State`: `obligation_guards` + `tuition_db` locking enforce strictly 1 `SUCCEEDED` settlement and 0 debit on the losing payer.',
+      'In Admin Console (http://localhost:8081), ensure two customer accounts (e.g. `demo` and a second customer) each have sufficient balance (>= 1,200,000 VND) and distinct emails.',
+      "Under `Concurrent Race (F12)` below, enter both accounts' username + password and click `1. Initiate Both Payments` for `DEMO001`.",
+      'Open Mailpit (http://localhost:8025), read both 6-digit OTPs, enter them into OTP 1 & OTP 2 below, and click `2. Fire Concurrent Verify-OTP`.',
+      'Inspect the HTTP race output plus `Holds & Guards`, `Payments & Sagas`, `Balances`, and `University State`: `obligation_guards` + `tuition_db` locking enforce strictly 1 `SUCCEEDED` settlement (`INV-002`) and 0 net debit on the losing payer.',
     ],
   },
 ];
@@ -224,4 +227,30 @@ export const redriveBodySchema = z.strictObject({
 export const replayCallbackBodySchema = z.strictObject({
   paymentId: uuidFilterSchema,
   mode: z.enum(['duplicate', 'tampered']),
+});
+
+const raceCredSchema = z.strictObject({
+  username: z.string().trim().min(1).max(64),
+  password: z.string().min(1).max(200),
+});
+
+export const initiateRaceBodySchema = z.strictObject({
+  studentId: z.string().trim().min(1).max(32).default('DEMO001'),
+  payer1: raceCredSchema,
+  payer2: raceCredSchema,
+});
+
+const raceVerifyTargetSchema = z.strictObject({
+  username: z.string().trim().min(1).max(64),
+  password: z.string().min(1).max(200),
+  paymentId: uuidFilterSchema,
+  otp: z
+    .string()
+    .trim()
+    .regex(/^[0-9]{6}$/, 'OTP must be 6 digits'),
+});
+
+export const fireRaceBodySchema = z.strictObject({
+  payer1: raceVerifyTargetSchema,
+  payer2: raceVerifyTargetSchema,
 });

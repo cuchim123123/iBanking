@@ -473,3 +473,29 @@ body {
 .durability-modal__steps li + li {
   margin-top: 0.35rem;
 }
+
+.durability-race-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  width: 100%;
+}
+
+.durability-race-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.durability-input--xs {
+  width: 6.75rem;
+}
+
+.durability-input--sm {
+  width: 8.5rem;
+}
+
+.durability-input--uuid {
+  width: 17.5rem;
+}

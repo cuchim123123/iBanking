@@ -113,6 +113,38 @@ describe('Durability Lab (Separated Tool)', () => {
         paymentId: SAMPLE_UUID,
         responseBody: null,
       }),
+      initiateConcurrentRace: vi.fn().mockResolvedValue({
+        studentId: 'DEMO001',
+        invoiceId: SAMPLE_UUID,
+        amountVnd: '1200000',
+        payer1: {
+          username: 'demo',
+          email: 'payer@example.test',
+          paymentId: SAMPLE_UUID,
+          status: 'PENDING_OTP',
+        },
+        payer2: {
+          username: 'payer2',
+          email: 'payer2@example.test',
+          paymentId: SAMPLE_UUID,
+          status: 'PENDING_OTP',
+        },
+      }),
+      fireConcurrentRace: vi.fn().mockResolvedValue({
+        firedAt: '2026-11-22T10:00:05.000Z',
+        payer1: {
+          username: 'demo',
+          paymentId: SAMPLE_UUID,
+          httpStatus: 202,
+          body: { status: 'PROCESSING' },
+        },
+        payer2: {
+          username: 'payer2',
+          paymentId: SAMPLE_UUID,
+          httpStatus: 202,
+          body: { status: 'PROCESSING' },
+        },
+      }),
       close: vi.fn().mockResolvedValue(undefined),
     };
 
@@ -173,6 +205,48 @@ describe('Durability Lab (Separated Tool)', () => {
     });
     expect(replayOk.status).toBe(200);
     expect(stubInspector.replayCallback).toHaveBeenCalledWith(SAMPLE_UUID, 'duplicate');
+
+    const badRaceFire = await fetch(`${baseUrl}/api/durability/race/fire`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${TEST_TOKEN}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        payer1: { username: 'demo', password: 'pw1', paymentId: SAMPLE_UUID, otp: 'abc' },
+        payer2: { username: 'payer2', password: 'pw2', paymentId: SAMPLE_UUID, otp: '123456' },
+      }),
+    });
+    expect(badRaceFire.status).toBe(400);
+
+    const raceInitOk = await fetch(`${baseUrl}/api/durability/race/initiate`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${TEST_TOKEN}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        studentId: 'DEMO001',
+        payer1: { username: 'demo', password: 'pw1' },
+        payer2: { username: 'payer2', password: 'pw2' },
+      }),
+    });
+    expect(raceInitOk.status).toBe(200);
+    expect(stubInspector.initiateConcurrentRace).toHaveBeenCalledTimes(1);
+
+    const raceFireOk = await fetch(`${baseUrl}/api/durability/race/fire`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${TEST_TOKEN}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        payer1: { username: 'demo', password: 'pw1', paymentId: SAMPLE_UUID, otp: '111111' },
+        payer2: { username: 'payer2', password: 'pw2', paymentId: SAMPLE_UUID, otp: '222222' },
+      }),
+    });
+    expect(raceFireOk.status).toBe(200);
+    expect(stubInspector.fireConcurrentRace).toHaveBeenCalledTimes(1);
   });
 
   it('reschedules stalled sagas/outbox safely and gracefully reports unreachable dependencies', async () => {
@@ -241,6 +315,85 @@ describe('Durability Lab (Separated Tool)', () => {
     const sentBody = JSON.parse(fetchMock.mock.calls[1][1].body as string);
     expect(sentBody.result.outcome).toBe('REJECTED');
     expect(sentBody.result.requestFingerprint).not.toBe('a'.repeat(64));
+
+    await inspector.close();
+  });
+
+  it('initiates two PENDING_OTP payments and fires verify-otp concurrently for F12', async () => {
+    const pools = makeStubPools();
+    const calls: Array<{ url: string; body?: string }> = [];
+    const secondUuid = '01a202aa-3977-7465-b7e6-d668dc73dc97';
+    let initiateCount = 0;
+
+    const fetchMock = vi.fn(async (url: string, init?: { body?: string }) => {
+      calls.push({ url, body: init?.body });
+      if (url.endsWith('/api/v1/auth/login')) {
+        const parsed = JSON.parse(init?.body ?? '{}');
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ accessToken: `jwt-${parsed.username}` }),
+        };
+      }
+      if (url.endsWith('/api/v1/me')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ email: 'payer@example.test' }),
+        };
+      }
+      if (url.endsWith('/api/v1/students/DEMO001/tuition')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            student: { studentId: 'DEMO001', fullName: 'Demo Student' },
+            invoice: { invoiceId: SAMPLE_UUID, amountVnd: '1200000', status: 'UNPAID' },
+          }),
+        };
+      }
+      if (url.endsWith('/api/v1/payments')) {
+        initiateCount += 1;
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            paymentId: initiateCount === 1 ? SAMPLE_UUID : secondUuid,
+            status: 'PENDING_OTP',
+          }),
+        };
+      }
+      if (url.includes('/verify-otp')) {
+        return {
+          ok: url.includes(SAMPLE_UUID),
+          status: url.includes(SAMPLE_UUID) ? 202 : 409,
+          json: async () =>
+            url.includes(SAMPLE_UUID)
+              ? { paymentId: SAMPLE_UUID, status: 'PROCESSING' }
+              : { error: { code: 'PAYMENT_ALREADY_FINALIZED' } },
+        };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const inspector = createDurabilityInspector(BASE_CONFIG, { pools, fetchImpl: fetchMock });
+
+    const initOut = await inspector.initiateConcurrentRace({
+      studentId: 'demo001',
+      payer1: { username: 'demo', password: 'pw1' },
+      payer2: { username: 'payer2', password: 'pw2' },
+    });
+    expect(initOut.invoiceId).toBe(SAMPLE_UUID);
+    expect(initOut.payer1.paymentId).toBe(SAMPLE_UUID);
+    expect(initOut.payer2.paymentId).toBe(secondUuid);
+
+    const fireOut = await inspector.fireConcurrentRace({
+      payer1: { username: 'demo', password: 'pw1', paymentId: SAMPLE_UUID, otp: '111111' },
+      payer2: { username: 'payer2', password: 'pw2', paymentId: secondUuid, otp: '222222' },
+    });
+    expect(fireOut.payer1.httpStatus).toBe(202);
+    expect(fireOut.payer2.httpStatus).toBe(409);
+    expect(calls.filter((c) => c.url.includes('/verify-otp'))).toHaveLength(2);
 
     await inspector.close();
   });

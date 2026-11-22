@@ -19,6 +19,7 @@ services:
       MONGO_READ_DB_NAME: banking_read
       TUITION_BASE_URL: http://tuition:3102
       PAYMENT_SERVICE_BASE_URL: http://payment-service:3101
+      GATEWAY_BASE_URL: http://gateway:80
       PARTNER_BANK_ID: ${PARTNER_BANK_ID:-test-bank}
       TUITION_CALLBACK_TOKEN: ${TUITION_CALLBACK_TOKEN:-dev_tuition_callback_token_for_local_only}
       DATABASE_TIMEOUT_MS: 5000

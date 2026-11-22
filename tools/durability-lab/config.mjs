@@ -14,6 +14,7 @@ const durabilityLabEnvSchema = z.object({
   MONGO_READ_DB_NAME: z.string().trim().min(1).default('banking_read'),
   TUITION_BASE_URL: z.string().url(),
   PAYMENT_SERVICE_BASE_URL: z.string().url(),
+  GATEWAY_BASE_URL: z.string().url().default('http://gateway:80'),
   PARTNER_BANK_ID: z.string().trim().min(1).default('test-bank'),
   TUITION_CALLBACK_TOKEN: z.string().trim().min(16),
   DATABASE_TIMEOUT_MS: z.coerce.number().int().min(500).max(30000).default(5000),

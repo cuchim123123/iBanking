@@ -10,6 +10,8 @@ import {
   DATASET_LABELS,
   DURABILITY_DATASETS,
   DURABILITY_SCENARIOS,
+  fireRaceBodySchema,
+  initiateRaceBodySchema,
   inspectQuerySchema,
   redriveBodySchema,
   replayCallbackBodySchema,
@@ -162,6 +164,30 @@ export function createDurabilityLabServer(config, inspector) {
             return;
           }
           const result = await inspector.replayCallback(parsed.data.paymentId, parsed.data.mode);
+          sendJson(res, 200, result);
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/durability/race/initiate') {
+          const body = await readJsonBody(req);
+          const parsed = initiateRaceBodySchema.safeParse(body);
+          if (!parsed.success) {
+            sendError(res, 400, 'VALIDATION_ERROR', 'Invalid concurrent race initiation request');
+            return;
+          }
+          const result = await inspector.initiateConcurrentRace(parsed.data);
+          sendJson(res, 200, result);
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/durability/race/fire') {
+          const body = await readJsonBody(req);
+          const parsed = fireRaceBodySchema.safeParse(body);
+          if (!parsed.success) {
+            sendError(res, 400, 'VALIDATION_ERROR', 'Invalid concurrent race verify-otp request');
+            return;
+          }
+          const result = await inspector.fireConcurrentRace(parsed.data);
           sendJson(res, 200, result);
           return;
         }

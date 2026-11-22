@@ -20,6 +20,12 @@ const state = {
   loadingQuery: false,
   result: null,
   barrier: { active: false, target: null, expiresAt: null },
+  race: {
+    studentId: 'DEMO001',
+    payer1: { username: 'demo', password: '', paymentId: '', otp: '', email: '' },
+    payer2: { username: '', password: '', paymentId: '', otp: '', email: '' },
+    busy: false,
+  },
 };
 
 function el(tag, attrs = {}, children = []) {
@@ -225,6 +231,97 @@ async function triggerRedrive(kind, targetId) {
     await runInspection(state.token, state.activeDataset);
   } catch (err) {
     handleApiError(err, true);
+    render();
+  }
+}
+
+async function triggerRaceInitiate() {
+  const { studentId, payer1, payer2 } = state.race;
+  if (
+    !payer1.username.trim() ||
+    !payer1.password ||
+    !payer2.username.trim() ||
+    !payer2.password
+  ) {
+    state.error = 'Enter username and password for both Payer 1 and Payer 2.';
+    render();
+    return;
+  }
+  state.error = '';
+  state.race.busy = true;
+  state.actionStatus = `Initiating two PENDING_OTP payments for ${studentId || 'DEMO001'}...`;
+  render();
+  try {
+    const res = await apiRequest('/api/durability/race/initiate', state.token, {
+      method: 'POST',
+      body: JSON.stringify({
+        studentId: studentId.trim() || 'DEMO001',
+        payer1: { username: payer1.username.trim(), password: payer1.password },
+        payer2: { username: payer2.username.trim(), password: payer2.password },
+      }),
+    });
+    state.race.payer1.paymentId = res.payer1.paymentId;
+    state.race.payer1.email = res.payer1.email ?? '';
+    state.race.payer2.paymentId = res.payer2.paymentId;
+    state.race.payer2.email = res.payer2.email ?? '';
+    state.actionStatus = `Initiated P1 (${res.payer1.username}: ${res.payer1.paymentId}${res.payer1.email ? `, OTP -> ${res.payer1.email}` : ''}) & P2 (${res.payer2.username}: ${res.payer2.paymentId}${res.payer2.email ? `, OTP -> ${res.payer2.email}` : ''}). Read OTPs in Mailpit (:8025).`;
+    await runInspection(state.token, 'payments');
+  } catch (err) {
+    handleApiError(err, true);
+  } finally {
+    state.race.busy = false;
+    render();
+  }
+}
+
+async function triggerRaceFire() {
+  const { payer1, payer2 } = state.race;
+  if (
+    !payer1.username.trim() ||
+    !payer1.password ||
+    !payer1.paymentId.trim() ||
+    !payer1.otp.trim() ||
+    !payer2.username.trim() ||
+    !payer2.password ||
+    !payer2.paymentId.trim() ||
+    !payer2.otp.trim()
+  ) {
+    state.error = 'Both payers require username, password, paymentId, and 6-digit OTP.';
+    render();
+    return;
+  }
+  state.error = '';
+  state.race.busy = true;
+  state.actionStatus = 'Firing concurrent verify-otp requests (Promise.all)...';
+  render();
+  try {
+    const res = await apiRequest('/api/durability/race/fire', state.token, {
+      method: 'POST',
+      body: JSON.stringify({
+        payer1: {
+          username: payer1.username.trim(),
+          password: payer1.password,
+          paymentId: payer1.paymentId.trim(),
+          otp: payer1.otp.trim(),
+        },
+        payer2: {
+          username: payer2.username.trim(),
+          password: payer2.password,
+          paymentId: payer2.paymentId.trim(),
+          otp: payer2.otp.trim(),
+        },
+      }),
+    });
+    const describe = (p) => {
+      const tag = p.body?.error?.code ?? p.body?.status ?? '';
+      return `${p.username} (${p.paymentId.slice(0, 8)}): HTTP ${p.httpStatus}${tag ? ` [${tag}]` : ''}`;
+    };
+    state.actionStatus = `Race result -> ${describe(res.payer1)} | ${describe(res.payer2)}`;
+    await runInspection(state.token, state.activeDataset);
+  } catch (err) {
+    handleApiError(err, true);
+  } finally {
+    state.race.busy = false;
     render();
   }
 }
@@ -459,7 +556,9 @@ function renderWorkspace() {
           ),
         ),
 
-        selectedScenario?.supportsBarrier || selectedScenario?.supportsCallbackReplay
+        selectedScenario?.supportsBarrier ||
+        selectedScenario?.supportsCallbackReplay ||
+        selectedScenario?.supportsConcurrentRace
           ? el('div', { className: 'durability-auxiliary-bar' }, [
               selectedScenario?.supportsBarrier
                 ? el('div', { style: 'display:flex;gap:0.35rem;flex-wrap:wrap' }, [
@@ -525,6 +624,83 @@ function renderWorkspace() {
                         onClick: () => void triggerReplay('tampered'),
                       },
                       'Replay Tampered Callback',
+                    ),
+                  ])
+                : null,
+              selectedScenario?.supportsConcurrentRace
+                ? el('div', { className: 'durability-race-box' }, [
+                    el('div', { className: 'durability-race-row' }, [
+                      el('span', { className: 'durability-filter-label' }, 'Student'),
+                      el('input', {
+                        className: 'input input--compact mono durability-input--xs',
+                        placeholder: 'DEMO001',
+                        value: state.race.studentId,
+                        onInput: (e) => {
+                          state.race.studentId = e.target.value;
+                        },
+                      }),
+                      el(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'btn btn--secondary btn--xs',
+                          disabled: state.race.busy,
+                          onClick: () => void triggerRaceInitiate(),
+                        },
+                        '1. Initiate Both Payments',
+                      ),
+                      el(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'btn btn--primary btn--xs',
+                          disabled: state.race.busy,
+                          onClick: () => void triggerRaceFire(),
+                        },
+                        '2. Fire Concurrent Verify-OTP',
+                      ),
+                    ]),
+                    ...[
+                      { label: 'Payer 1', data: state.race.payer1 },
+                      { label: 'Payer 2', data: state.race.payer2 },
+                    ].map(({ label, data }) =>
+                      el('div', { className: 'durability-race-row' }, [
+                        el('span', { className: 'durability-filter-label' }, label),
+                        el('input', {
+                          className: 'input input--compact mono durability-input--sm',
+                          placeholder: 'username',
+                          value: data.username,
+                          onInput: (e) => {
+                            data.username = e.target.value;
+                          },
+                        }),
+                        el('input', {
+                          className: 'input input--compact mono durability-input--sm',
+                          type: 'password',
+                          placeholder: 'password',
+                          value: data.password,
+                          onInput: (e) => {
+                            data.password = e.target.value;
+                          },
+                        }),
+                        el('input', {
+                          className: 'input input--compact mono durability-input--uuid',
+                          placeholder: 'paymentId (auto after step 1)',
+                          value: data.paymentId,
+                          onInput: (e) => {
+                            data.paymentId = e.target.value;
+                          },
+                        }),
+                        el('input', {
+                          className: 'input input--compact mono durability-input--xs',
+                          placeholder: '6-digit OTP',
+                          maxlength: '6',
+                          value: data.otp,
+                          onInput: (e) => {
+                            data.otp = e.target.value;
+                          },
+                        }),
+                      ]),
                     ),
                   ])
                 : null,
