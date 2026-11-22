@@ -51,7 +51,7 @@ export const balanceSchema = z.object({
   postedBalanceVnd: nonNegativeVndAmountSchema,
   availableBalanceVnd: nonNegativeVndAmountSchema,
 });
-export const tuitionSchema = z.object({
+const nestedTuitionSchema = z.object({
   student: z.object({ studentId: studentIdSchema, fullName: z.string().trim().min(1) }),
   invoice: z.object({
     invoiceId: z.uuid(),
@@ -59,6 +59,23 @@ export const tuitionSchema = z.object({
     status: z.enum(['UNPAID', 'PAID']),
   }),
 });
+const flatTuitionSchema = z
+  .object({
+    studentId: studentIdSchema,
+    fullName: z.string().trim().min(1),
+    obligationId: z.uuid(),
+    amountVnd: positiveVndAmountSchema,
+    status: z.enum(['OPEN', 'UNPAID', 'PAID']),
+  })
+  .transform((raw) => ({
+    student: { studentId: raw.studentId, fullName: raw.fullName },
+    invoice: {
+      invoiceId: raw.obligationId,
+      amountVnd: raw.amountVnd,
+      status: (raw.status === 'PAID' ? 'PAID' : 'UNPAID') as 'UNPAID' | 'PAID',
+    },
+  }));
+export const tuitionSchema = z.union([nestedTuitionSchema, flatTuitionSchema]);
 const tokenSchema = z.object({ accessToken: z.string().min(1) });
 export const errorSchema = z.object({
   error: z.object({
@@ -121,19 +138,60 @@ export function lookupTuition(token: string, studentId: string) {
   });
 }
 
-const pendingSchema = z.object({
-  paymentId: z.uuid(),
-  status: z.literal('PENDING_OTP'),
-  otpExpiresAt: z.iso.datetime(),
-});
+const pendingSchema = z
+  .object({
+    paymentId: z.uuid(),
+    status: z.literal('PENDING_OTP'),
+    otpExpiresAt: z.iso.datetime().optional(),
+    expiresAt: z.iso.datetime().optional(),
+  })
+  .refine((d) => Boolean(d.otpExpiresAt ?? d.expiresAt), {
+    message: 'Missing OTP expiration timestamp',
+  })
+  .transform((d) => ({
+    paymentId: d.paymentId,
+    status: d.status,
+    otpExpiresAt: (d.otpExpiresAt ?? d.expiresAt)!,
+  }));
 const authorizationSchema = z.object({ paymentId: z.uuid(), status: z.literal('PROCESSING') });
-export const paymentSchema = z.object({
-  status: z.enum(['PENDING_OTP', 'PROCESSING', 'SUCCEEDED', 'FAILED', 'EXPIRED']),
-  deliveryStatus: z.enum(['REQUESTED', 'ACCEPTED_BY_SMTP', 'FAILED', 'UNKNOWN']),
-  failureCode: z.string().optional(),
-  otpExpiresAt: z.iso.datetime().optional(),
-  completedAt: z.iso.datetime().optional(),
-});
+export const paymentSchema = z
+  .object({
+    status: z.enum([
+      'PENDING_OTP',
+      'PROCESSING',
+      'AWAITING_UNIVERSITY',
+      'SUCCEEDED',
+      'FAILED',
+      'EXPIRED',
+    ]),
+    deliveryStatus: z
+      .enum(['REQUESTED', 'ACCEPTED_BY_SMTP', 'FAILED', 'UNKNOWN', 'SKIPPED_EXPIRED', 'DLQ'])
+      .optional()
+      .default('UNKNOWN'),
+    failureCode: z.string().nullable().optional(),
+    otpExpiresAt: z.iso.datetime().nullable().optional(),
+    completedAt: z.iso.datetime().nullable().optional(),
+  })
+  .transform(
+    (
+      d,
+    ): {
+      status: 'PENDING_OTP' | 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'EXPIRED';
+      deliveryStatus: 'REQUESTED' | 'ACCEPTED_BY_SMTP' | 'FAILED' | 'UNKNOWN';
+      failureCode?: string;
+      otpExpiresAt?: string;
+      completedAt?: string;
+    } => ({
+      status: d.status === 'AWAITING_UNIVERSITY' ? 'PROCESSING' : d.status,
+      deliveryStatus:
+        d.deliveryStatus === 'SKIPPED_EXPIRED' || d.deliveryStatus === 'DLQ'
+          ? 'FAILED'
+          : d.deliveryStatus,
+      ...(d.failureCode ? { failureCode: d.failureCode } : {}),
+      ...(d.otpExpiresAt ? { otpExpiresAt: d.otpExpiresAt } : {}),
+      ...(d.completedAt ? { completedAt: d.completedAt } : {}),
+    }),
+  );
 const historySchema = z.object({
   items: z.array(consolidatedHistoryEntrySchema),
   nextCursor: z.string().nullable(),
