@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { SsePaymentUpdatedPayload } from '@ibanking/contracts/sse';
 import type { PaymentTimelineResponse } from '@ibanking/contracts/events';
 import {
@@ -12,7 +12,7 @@ import {
 } from '../api/banking';
 import { paymentTimeline } from '../api/banking-timeline';
 import { CopyButton } from '../components/copy-button';
-import { LogOutIcon, SearchIcon } from '../components/icons';
+import { CheckIcon, LogOutIcon, SearchIcon } from '../components/icons';
 import { StatusBadge, type BadgeTone } from '../components/status-badge';
 import { WalletCards } from '../components/wallet-cards';
 import type { Session } from '../features/auth/sign-in';
@@ -82,8 +82,13 @@ export function Dashboard({
   const [showDetailsModal, setShowDetailsModal] = useState(false);
   const [showRecentModal, setShowRecentModal] = useState(false);
   const [viewMode, setViewMode] = useState<'main' | 'history'>('main');
+  const [successToast, setSuccessToast] = useState<{
+    paymentId: string;
+    amountVnd: string;
+  } | null>(null);
 
   const syncedSucceededInvoicesRef = useRef<Set<string>>(new Set());
+  const toastedPaymentIdsRef = useRef<Set<string>>(new Set());
   const notifyExpired = () => onLogout('Your session has expired. Please sign in again.');
 
   const {
@@ -102,6 +107,23 @@ export function Dashboard({
     load: loadHistory,
   } = usePaymentHistory(session.token, notifyExpired);
 
+  useEffect(() => {
+    if (!history) return;
+    for (const entry of history.items) {
+      if (entry.status === 'SUCCEEDED') {
+        toastedPaymentIdsRef.current.add(entry.paymentId);
+      }
+    }
+  }, [history]);
+
+  useEffect(() => {
+    if (!successToast) return;
+    const timer = setTimeout(() => {
+      setSuccessToast(null);
+    }, 5_000);
+    return () => clearTimeout(timer);
+  }, [successToast]);
+
   const { streamMode, paymentUpdatesById } = useBankingEvents({
     token: session.token,
     onSessionExpired: (message) => onLogout(message),
@@ -113,6 +135,13 @@ export function Dashboard({
     },
     onPaymentUpdated: (payload) => {
       if (payload.status !== 'SUCCEEDED') return;
+      if (!toastedPaymentIdsRef.current.has(payload.paymentId)) {
+        toastedPaymentIdsRef.current.add(payload.paymentId);
+        setSuccessToast({
+          paymentId: payload.paymentId,
+          amountVnd: payload.amountVnd,
+        });
+      }
       if (syncedSucceededInvoicesRef.current.has(payload.invoiceId)) return;
       syncedSucceededInvoicesRef.current.add(payload.invoiceId);
       if (
@@ -378,6 +407,18 @@ export function Dashboard({
 
   return (
     <div className="dashboard">
+      {successToast && (
+        <div className="toast-top-center" role="status" aria-live="polite">
+          <span className="toast-top-center__icon" aria-hidden="true">
+            <CheckIcon size={15} />
+          </span>
+          <span>
+            Payment succeeded ·{' '}
+            <strong className="tabular">{formatVnd(successToast.amountVnd)}</strong>
+          </span>
+        </div>
+      )}
+
       <section aria-label="Account" className="account-section" data-stream-mode={streamMode}>
         <div className="account-banner">
           <div className="account-identity">

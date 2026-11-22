@@ -284,4 +284,58 @@ describe('<Dashboard /> component', () => {
     expect(screen.getAllByText(/Available balance:/)[0]).toHaveTextContent(/4\.200\.000/);
     expect(fetchMock.mock.calls.some(([u]) => String(u) === '/api/v1/wallet')).toBe(false);
   });
+
+  it('displays a deduplicated top-center success toast on SSE SUCCEEDED and auto-dismisses after 5 seconds', async () => {
+    let pushSse: ((chunk: string) => void) | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/v1/events/stream') {
+        return createMockSseResponse(init?.signal, (push) => {
+          pushSse = push;
+        });
+      }
+      throw new Error('Unexpected URL: ' + url);
+    });
+
+    render(<Dashboard session={baseSession} onLogout={vi.fn()} />);
+    await waitFor(() =>
+      expect(screen.getByRole('region', { name: 'Account' })).toHaveAttribute(
+        'data-stream-mode',
+        'live',
+      ),
+    );
+
+    const paymentId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const invoiceId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+    // Non-terminal PROCESSING must not show success toast
+    pushSse?.(
+      `id: 10\nevent: payment.updated\ndata: {"paymentId":"${paymentId}","invoiceId":"${invoiceId}","status":"PROCESSING","deliveryStatus":"ACCEPTED_BY_SMTP","amountVnd":"800000","payerSeq":"10"}\n\n`,
+    );
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    // Terminal SUCCEEDED shows minimal top-center toast
+    pushSse?.(
+      `id: 11\nevent: payment.updated\ndata: {"paymentId":"${paymentId}","invoiceId":"${invoiceId}","status":"SUCCEEDED","deliveryStatus":"ACCEPTED_BY_SMTP","amountVnd":"800000","payerSeq":"11"}\n\n`,
+    );
+    const toast = await screen.findByRole('status');
+    expect(toast).toHaveClass('toast-top-center');
+    expect(toast).toHaveTextContent(/Payment succeeded/i);
+    expect(toast).toHaveTextContent(/800\.000/);
+
+    // Auto-dismisses after 5 seconds
+    await waitFor(
+      () => {
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      },
+      { timeout: 6000 },
+    );
+
+    // Duplicate delivery for same paymentId (e.g. reconnect catch-up) does not re-toast
+    pushSse?.(
+      `id: 12\nevent: payment.updated\ndata: {"paymentId":"${paymentId}","invoiceId":"${invoiceId}","status":"SUCCEEDED","deliveryStatus":"ACCEPTED_BY_SMTP","amountVnd":"800000","payerSeq":"12"}\n\n`,
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  }, 10_000);
 });

@@ -1615,6 +1615,17 @@ All 6 approved audit and implementation documents have been persisted in `docs/a
   - `pnpm build`: 100% successful.
   - Live Docker Compose testing: verified live addition of new tuition obligation for `DEMO001`, successful banking query, initiation, OTP delivery via Mailpit, verification, and transition to `SUCCEEDED` with 5,500,000 VND debit and settlement recording.
 
+### 2026-11-22 — Top-Center Payment Success Toast via Existing SSE Pipeline
+
+- **Minimal UI & Deduplicated Toast Notification (`apps/web/src/pages/dashboard.tsx`, `apps/web/src/styles/app.css`)**:
+  - Reused the existing `banking.payment.captured.v1` → `SseKafkaConsumerRunner` → `MongoSseCatchupDao` → `SseBrokerService` → `useBankingEvents` (`payment.updated`) pipeline with zero new events or services.
+  - Added a minimal fixed top-center success toast (`role="status"`, `.toast-top-center`) in `Dashboard` triggered strictly on `payload.status === 'SUCCEEDED'`, auto-dismissing after 5 seconds.
+  - Deduplicated notifications across Kafka retries and SSE reconnects via `toastedPaymentIdsRef` (pre-seeded from settled history entries alongside existing `payerSeq` guards in `SseBrokerService` and `useBankingEvents`), while preserving existing real-time balance and payment status updates.
+- **Verification**:
+  - Added Vitest RTL spec in `apps/web/src/pages/dashboard.spec.tsx` verifying non-terminal suppression, top-center rendering, 5s auto-dismiss, and reconnect deduplication.
+  - `pnpm lint` (0 errors), `pnpm --filter @ibanking/web typecheck` (0 errors), `pnpm vitest run apps/web apps/history-projection-service` (**28/28** files, **81/81** tests passed).
+  - Live headless browser E2E (`http://localhost:8080`): verified live SSE payment completion renders `Payment succeeded · 1.200.000 ₫` top-center toast and auto-dismisses after 5 seconds.
+
 ### 2026-11-22 — Separated Durability Lab Dashboard (`tools/durability-lab`, `:8082`)
 
 - **Zero Changes to Existing Applications**:
