@@ -113,4 +113,34 @@ describe('CqrsReadRouters', () => {
     expect(result).toBe(fallbackTimeline);
     expect(mockFallbackDao.findTimeline).toHaveBeenCalledWith(PAYER_ID, PAYMENT_ID);
   });
+
+  it('honors authoritative_fallback_only strategy and records observability route telemetry', async () => {
+    const fallbackStatus: PaymentStatusView = {
+      paymentId: PAYMENT_ID,
+      invoiceId: 'inv-1',
+      amountVnd: '1000000',
+      status: 'SUCCEEDED',
+      createdAt: new Date(),
+      deliveryStatus: 'ACCEPTED_BY_SMTP',
+      otpExpiresAt: new Date(Date.now() + 300_000),
+    };
+    const mockReadDao: PaymentStatusReadPort = { find: vi.fn() };
+    const mockFallbackDao: PaymentStatusReadPort = { find: vi.fn(async () => fallbackStatus) };
+    const recordReadRoute = vi.fn();
+
+    const router = new CqrsPaymentStatusRouter(mockReadDao, mockFallbackDao, {
+      mode: 'authoritative_fallback_only',
+      readWatermarks: { isAvailable: () => true, findWatermark: vi.fn() },
+      observability: { recordReadRoute, recordShadowDrift: vi.fn() },
+    });
+
+    const result = await router.find(PAYER_ID, PAYMENT_ID);
+    expect(result).toBe(fallbackStatus);
+    expect(mockReadDao.find).not.toHaveBeenCalled();
+    expect(recordReadRoute).toHaveBeenCalledWith(
+      'status',
+      'authoritative-grpc-fallback',
+      'authoritative_fallback_only',
+    );
+  });
 });

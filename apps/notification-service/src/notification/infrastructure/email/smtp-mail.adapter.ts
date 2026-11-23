@@ -1,7 +1,6 @@
 import { Injectable, type OnApplicationShutdown } from '@nestjs/common';
 import { createTransport, type Transporter } from 'nodemailer';
-import type { DeliveryStatus } from '../../domain/entities/email-delivery.entity';
-import type { MailSenderPort } from '../../application/ports/mail-sender.port';
+import type { MailSenderPort, MailSendOutcome } from '../../application/ports/mail-sender.port';
 
 export interface SmtpMailOptions {
   host: string;
@@ -36,10 +35,7 @@ export class SmtpMailAdapter implements MailSenderPort, OnApplicationShutdown {
     });
   }
 
-  async sendOtp(
-    recipient: string,
-    otp: string,
-  ): Promise<'ACCEPTED_BY_SMTP' | 'FAILED' | 'UNKNOWN'> {
+  async sendOtp(recipient: string, otp: string): Promise<MailSendOutcome> {
     try {
       const result = await this.transport.sendMail({
         from: this.from,
@@ -57,7 +53,7 @@ export class SmtpMailAdapter implements MailSenderPort, OnApplicationShutdown {
     recipient: string,
     paymentId: string,
     amountVnd: string,
-  ): Promise<DeliveryStatus> {
+  ): Promise<MailSendOutcome> {
     try {
       const response = await this.transport.sendMail({
         from: this.from,

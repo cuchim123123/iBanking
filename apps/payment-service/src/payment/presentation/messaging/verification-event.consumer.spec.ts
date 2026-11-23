@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { ProcessVerificationEventHandler } from '../../application/commands/process-verification-event/process-verification-event.handler';
 import { VerificationEventConsumer } from './verification-event.consumer';
 import { Payment, PaymentSaga } from '../../domain';
 import type { VerificationEventEnvelope } from '@ibanking/contracts';
@@ -62,11 +63,13 @@ describe('VerificationEventConsumer', () => {
     };
 
     consumer = new VerificationEventConsumer(
-      mockPaymentRepo,
-      mockSagaRepo,
-      mockOutbox,
-      mockUow,
-      mockInbox,
+      new ProcessVerificationEventHandler(
+        mockPaymentRepo,
+        mockSagaRepo,
+        mockOutbox,
+        mockUow,
+        mockInbox,
+      ),
     );
   });
 

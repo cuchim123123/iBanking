@@ -13,18 +13,28 @@ import type {
   ReserveFundsRequest,
   ReserveFundsResponse,
 } from '@ibanking/contracts';
+import { CustomerDomainViolation } from '../../domain';
 import { CaptureReservationHandler } from '../../application/commands/capture-reservation/capture-reservation.handler';
 import { ReleaseReservationHandler } from '../../application/commands/release-reservation/release-reservation.handler';
 import { ReserveFundsHandler } from '../../application/commands/reserve-funds/reserve-funds.handler';
 import { GetReservationHandler } from '../../application/queries/get-reservation/get-reservation.handler';
 import { GetWalletHandler } from '../../application/queries/get-wallet/get-wallet.handler';
 
-function internalGrpcError(message = 'Internal account service error'): grpc.ServiceError {
+function mapGrpcError(err: unknown, fallbackMessage: string): grpc.ServiceError {
+  if (err instanceof CustomerDomainViolation) {
+    return {
+      name: 'ServiceError',
+      message: err.message,
+      code: grpc.status.INVALID_ARGUMENT,
+      details: err.message,
+      metadata: new grpc.Metadata(),
+    };
+  }
   return {
     name: 'ServiceError',
-    message,
+    message: fallbackMessage,
     code: grpc.status.INTERNAL,
-    details: message,
+    details: fallbackMessage,
     metadata: new grpc.Metadata(),
   };
 }
@@ -79,7 +89,7 @@ export class AccountGrpcController {
       });
     } catch (err) {
       this.logger.error(`Error in getWallet: ${(err as Error).message}`, (err as Error).stack);
-      callback(internalGrpcError(), null);
+      callback(mapGrpcError(err, 'Internal account service error'), null);
     }
   }
 
@@ -102,7 +112,7 @@ export class AccountGrpcController {
       });
     } catch (err) {
       this.logger.error(`Error in reserveFunds: ${(err as Error).message}`, (err as Error).stack);
-      callback(internalGrpcError(), null);
+      callback(mapGrpcError(err, 'Internal account service error'), null);
     }
   }
 
@@ -127,7 +137,7 @@ export class AccountGrpcController {
         `Error in captureReservation: ${(err as Error).message}`,
         (err as Error).stack,
       );
-      callback(internalGrpcError(), null);
+      callback(mapGrpcError(err, 'Internal account service error'), null);
     }
   }
 
@@ -150,7 +160,7 @@ export class AccountGrpcController {
         `Error in releaseReservation: ${(err as Error).message}`,
         (err as Error).stack,
       );
-      callback(internalGrpcError(), null);
+      callback(mapGrpcError(err, 'Internal account service error'), null);
     }
   }
 
@@ -176,7 +186,7 @@ export class AccountGrpcController {
       });
     } catch (err) {
       this.logger.error(`Error in getReservation: ${(err as Error).message}`, (err as Error).stack);
-      callback(internalGrpcError(), null);
+      callback(mapGrpcError(err, 'Internal account service error'), null);
     }
   }
 }

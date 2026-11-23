@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { UniversitySettlementDecision } from '../models/university-settlement-decision.model';
+import type { UniversitySettlementDecision } from '../../../../application/ports/university-gateway.port';
 
 export class UniversitySettlementTranslator {
   static translate(externalOutcome: {

@@ -6,7 +6,7 @@ import { type VerificationUnitOfWorkPort } from '../ports/verification-unit-of-w
 export interface VerifyChallengeCommand {
   paymentId: string;
   otpCode: string;
-  otpKey: string;
+  otpKey?: string;
   verifyIdempotencyKey?: string;
   maxAttempts?: number;
 }
@@ -17,12 +17,20 @@ export interface VerifyChallengeOutput {
 }
 
 export class VerifyChallengeHandler {
-  constructor(private readonly uow: VerificationUnitOfWorkPort) {}
+  constructor(
+    private readonly uow: VerificationUnitOfWorkPort,
+    private readonly defaultOtpKey?: string,
+    private readonly defaultMaxAttempts: number = 3,
+  ) {}
 
   async execute(command: VerifyChallengeCommand): Promise<VerifyChallengeOutput> {
     const normalizedPaymentId = command.paymentId.toLowerCase();
-    const maxAttempts = command.maxAttempts ?? 3;
-    const candidateFingerprint = computeOtpFingerprint(command.otpKey, command.otpCode);
+    const otpKey = command.otpKey ?? this.defaultOtpKey;
+    if (!otpKey) {
+      throw new Error('OTP HMAC key is required for VerifyChallengeHandler');
+    }
+    const maxAttempts = command.maxAttempts ?? this.defaultMaxAttempts;
+    const candidateFingerprint = computeOtpFingerprint(otpKey, command.otpCode);
 
     return this.uow.execute(async ({ otpRepo, outbox, payloads }) => {
       // 1. Idempotency Check: if already verified, return SUCCESS ONLY when codeHash (& key if stored) match (F-20 / B3)

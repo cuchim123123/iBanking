@@ -183,6 +183,29 @@ All 6 approved audit and implementation documents have been persisted in `docs/a
   - `pnpm typecheck`: 0 TypeScript errors across all workspace packages and apps.
   - `pnpm test:unit`: 176 test files passed (614/614 tests).
 
+### 2026-11-23 — Codebase-Wide Clean Architecture, DDD, CQRS & Design-Pattern Refactoring
+
+- **Account & Ledger Services (`apps/account-service`, `apps/ledger-service`)**:
+  - Introduced `Money` (`bigint` VND VO) and `AccountOutboxEventFactory`; pushed reservation/capture/release/journal-conflict invariants into `Account`, `FundReservation`, and `Journal` ("Tell, Don't Ask").
+  - Extracted `ProcessAccountSagaCommandHandler` (with `Map<string, AccountCommandExecutor>` command registry) and `ProcessLedgerSagaCommandHandler` (UoW + inbox + cached-reply outbox replay) from thin 21-line `AccountCommandConsumer` / `LedgerCommandConsumer`.
+  - Extracted `LoginRateLimiter` out of `CustomerController`; moved production clear-accounts guard into `ClearCustomerAccountsHandler`; mapped domain/amount errors to `INVALID_ARGUMENT` / `FAILED_PRECONDITION` in gRPC controllers; deleted unused Prisma stub services.
+- **Payment Service (`apps/payment-service`)**:
+  - Applied **State Pattern** on `Payment` (`PendingOtpPaymentState`, `ProcessingPaymentState`, `AwaitingUniversityPaymentState`, `TerminalPaymentState`) and `Money` VO, enforcing legal lifecycle transitions and preventing `FAILED -> FAILED` overwrite or stale mutation.
+  - Replaced multi-branch switches with declarative registries (`PaymentSagaOrchestrator` `stepRegistry`, `ProcessSagaReplyHandler` reply registry) and descriptor-driven `SagaCommandDispatcher`; extracted `PaymentOutboxEventFactory` and unified `VerifyOtpHandler` / `VerificationEventConsumer` through `PaymentOtpTransitionService`.
+  - Thinned `TuitionLookupController`, `PaymentGrpcController`, `PaymentSagaReplyConsumer`, and `VerificationEventConsumer`; removed dead `PaymentPrismaService` and redundant ACL re-exports.
+- **Verification, Notification & Reconciliation Services (`apps/verification-service`, `apps/notification-service`, `apps/reconciliation-service`)**:
+  - Guarded `OtpChallenge` transitions, fixed `ON CONFLICT` fingerprint/timestamp refresh in `PostgresOtpChallengeRepository.save`, injected OTP HMAC/attempt policy via application handlers, validated `amount_vnd` in `VerificationGrpcController`.
+  - Decoupled `MailSenderPort` / `SmtpMailAdapter` from domain `DeliveryStatus`, guarded `PostgresEmailDeliveryRepository.save` against overwriting terminal states, extracted `EmailDispatchStrategy` in `ProcessEmailJobHandler` and `EmailRetryAndDlqPolicy` from `NotificationKafkaRunner`.
+  - Extracted pure `reconciliation.policies.ts`, added `Discrepancy.resolveIfOpen()`, moved scheduled cursor orchestration to `ReconcileTerminalsHandler.runScheduledCycle`, thinned `ReconciliationRunner`, and enforced `ZodValidationPipe` across `ReconciliationController`.
+- **Tuition, Student Management, History Projection & Runtime (`apps/tuition`, `apps/student-management`, `apps/history-projection-service`, `packages/runtime`)**:
+  - Applied **State Pattern** on `ConfirmationOperation` (`QueuedConfirmationState` vs `TerminalConfirmationState`); moved `exportResults` cursor encoding into `confirmation.dto.ts`; invoked `TuitionObligation.markPaid()` inside `PrismaObligationAdminUnitOfWork.markObligationPaid`.
+  - Moved `listStudentsQuerySchema` into `dto/student.dto.ts` and simplified `StudentUnitOfWork.updateStudent` signature.
+  - Extracted pure registry-driven `payment-case-projection.mapper.ts` from `MongoPaymentProjectionRepository`; unified `CqrsReadRouters` with `READ_ROUTING_STRATEGIES` honoring `ReadModelMode` and `ReadModelObservabilityPort`; extracted `SseHttpStreamSession` from `SseController`; wired `ProjectorRunner.isReady()` into `HEALTH_READINESS_CHECK` and removed unused `ACCOUNT_CLIENT_PORT`.
+  - Added `.unref()` on timers in `TransactionalOutboxRelay`, shutdown cancellation guards on `TransactionalKafkaConsumer`, and reused `configureHttpServerTimeouts` in `packages/runtime/bootstrap.ts`.
+- **Docs, Diagrams & Fitness/Regression Verification**:
+  - Synced `docs/diagrams/02-erd.dbml` (`tuition.obligations` partial unique index `obligations_open_mssv`) and rebuilt SVGs; documented State/Strategy/Registry architecture in `docs/04-ddd-and-cqrs-model.md`.
+  - Expanded `tests/architecture-boundaries.spec.ts` (blocking `presentation/` imports of `UnitOfWork`, persistence adapters, or `computeInboxPayloadHash`) and added regression specs (`payment-state.spec.ts`, `confirmation-operation.state.spec.ts`, `payment-case-projection.mapper.spec.ts`, `cqrs-read-routers.spec.ts`).
+
 ### 2026-11-22 — Phase 0 (`WS-1`): Immediate Safety Brakes, Config Hardening, Migration Tracking, Health Probes & Gateway Isolation
 
 - **Immediate Financial & Security Guardrails**:

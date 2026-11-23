@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import type { PoolClient } from 'pg';
 import { UniversityDispatchRunner } from './university-dispatch.runner';
 import { Payment, PaymentSaga } from '../../domain';
-import type { UniversityGatewayPort } from '../../infrastructure/acl/university/ports/university-gateway.port';
+import type { UniversityGatewayPort } from '../ports/university-gateway.port';
 import type {
   PaymentRepositoryPort,
   PaymentSagaRepositoryPort,

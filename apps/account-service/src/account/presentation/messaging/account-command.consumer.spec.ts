@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { AccountCommandConsumer } from './account-command.consumer';
+import { ProcessAccountSagaCommandHandler } from '../../application/commands/process-saga-command/process-account-saga-command.handler';
 import {
   ReservationResult,
   CaptureResult,
@@ -25,6 +26,7 @@ describe('AccountCommandConsumer', () => {
   let mockReserveHandler: ReserveFundsHandler;
   let mockCaptureHandler: CaptureReservationHandler;
   let mockReleaseHandler: ReleaseReservationHandler;
+  let processor: ProcessAccountSagaCommandHandler;
   let consumer: AccountCommandConsumer;
 
   beforeEach(() => {
@@ -54,7 +56,7 @@ describe('AccountCommandConsumer', () => {
       execute: vi.fn(),
     } as unknown as ReleaseReservationHandler;
 
-    consumer = new AccountCommandConsumer(
+    processor = new ProcessAccountSagaCommandHandler(
       mockUow,
       mockOutbox,
       mockInbox,
@@ -62,6 +64,7 @@ describe('AccountCommandConsumer', () => {
       mockCaptureHandler,
       mockReleaseHandler,
     );
+    consumer = new AccountCommandConsumer(processor);
   });
 
   it('handles reserve command and appends reply to outbox', async () => {

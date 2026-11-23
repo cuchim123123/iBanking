@@ -12,6 +12,7 @@ import { Account, FundReservation } from '../apps/account-service/src/account/do
 import { ReserveFundsHandler } from '../apps/account-service/src/account/application/commands/reserve-funds/reserve-funds.handler';
 import { CaptureReservationHandler } from '../apps/account-service/src/account/application/commands/capture-reservation/capture-reservation.handler';
 import { ReleaseReservationHandler } from '../apps/account-service/src/account/application/commands/release-reservation/release-reservation.handler';
+import { ProcessAccountSagaCommandHandler } from '../apps/account-service/src/account/application/commands/process-saga-command/process-account-saga-command.handler';
 import { AccountCommandConsumer } from '../apps/account-service/src/account/presentation/messaging/account-command.consumer';
 import type {
   AccountOperationRepositoryPort,
@@ -23,6 +24,7 @@ import type {
 } from '../apps/account-service/src/account/application/ports/account.ports';
 import { Payment, PaymentSaga } from '../apps/payment-service/src/payment/domain';
 import { SagaCommandDispatcher } from '../apps/payment-service/src/payment/application/saga/saga-command.dispatcher';
+import { ProcessSagaReplyHandler } from '../apps/payment-service/src/payment/application/commands/process-saga-reply/process-saga-reply.handler';
 import { PaymentSagaReplyConsumer } from '../apps/payment-service/src/payment/presentation/messaging/payment-saga-reply.consumer';
 import { PaymentSagaOrchestrator } from '../apps/payment-service/src/payment/application/saga/payment-saga.orchestrator';
 import { ReceiveUniversityOutcomeHandler } from '../apps/payment-service/src/payment/application/commands/receive-university-outcome/receive-university-outcome.handler';
@@ -160,12 +162,14 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       );
 
       const consumer = new AccountCommandConsumer(
-        uow,
-        outboxRepo,
-        inboxRepo,
-        reserveHandler,
-        captureHandler,
-        releaseHandler,
+        new ProcessAccountSagaCommandHandler(
+          uow,
+          outboxRepo,
+          inboxRepo,
+          reserveHandler,
+          captureHandler,
+          releaseHandler,
+        ),
       );
 
       const command: SagaCommandEnvelope = {
@@ -284,12 +288,14 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       } as unknown as ReserveFundsHandler;
 
       const consumer = new AccountCommandConsumer(
-        mockUow,
-        mockOutbox,
-        mockInbox,
-        mockReserveHandler,
-        {} as never,
-        {} as never,
+        new ProcessAccountSagaCommandHandler(
+          mockUow,
+          mockOutbox,
+          mockInbox,
+          mockReserveHandler,
+          {} as never,
+          {} as never,
+        ),
       );
 
       const command: SagaCommandEnvelope = {
@@ -541,12 +547,14 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       } as unknown as ReserveFundsHandler;
 
       const consumer = new AccountCommandConsumer(
-        mockUow,
-        mockOutbox,
-        mockInbox,
-        mockReserveHandler,
-        {} as never,
-        {} as never,
+        new ProcessAccountSagaCommandHandler(
+          mockUow,
+          mockOutbox,
+          mockInbox,
+          mockReserveHandler,
+          {} as never,
+          {} as never,
+        ),
       );
 
       const command: SagaCommandEnvelope = {
@@ -685,13 +693,15 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       };
 
       const consumer = new PaymentSagaReplyConsumer(
-        paymentRepo,
-        sagaRepo,
-        guardRepo,
-        outboxRepo,
-        uow,
-        inboxRepo,
-        {} as SagaCommandDispatcher,
+        new ProcessSagaReplyHandler(
+          paymentRepo,
+          sagaRepo,
+          guardRepo,
+          outboxRepo,
+          uow,
+          inboxRepo,
+          {} as SagaCommandDispatcher,
+        ),
       );
 
       // Account Service replies with FAILED (e.g. temporary database lock error)
@@ -1036,13 +1046,15 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       };
 
       const consumer = new PaymentSagaReplyConsumer(
-        paymentRepo,
-        sagaRepo,
-        {} as ObligationGuardRepositoryPort,
-        {} as PaymentOutboxPort,
-        { transaction: vi.fn(async (w) => w(dummyTx)) } as unknown as PaymentUnitOfWorkPort,
-        { recordIfNew: vi.fn(async () => true) } as unknown as PaymentConsumerInboxPort,
-        {} as SagaCommandDispatcher,
+        new ProcessSagaReplyHandler(
+          paymentRepo,
+          sagaRepo,
+          {} as ObligationGuardRepositoryPort,
+          {} as PaymentOutboxPort,
+          { transaction: vi.fn(async (w) => w(dummyTx)) } as unknown as PaymentUnitOfWorkPort,
+          { recordIfNew: vi.fn(async () => true) } as unknown as PaymentConsumerInboxPort,
+          {} as SagaCommandDispatcher,
+        ),
       );
 
       // Delayed reserve reply arrives while saga is in POST_LEDGER
@@ -1109,13 +1121,15 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       };
 
       const consumer = new PaymentSagaReplyConsumer(
-        paymentRepo,
-        sagaRepo,
-        {} as ObligationGuardRepositoryPort,
-        {} as PaymentOutboxPort,
-        { transaction: vi.fn(async (w) => w(dummyTx)) } as unknown as PaymentUnitOfWorkPort,
-        { recordIfNew: vi.fn(async () => true) } as unknown as PaymentConsumerInboxPort,
-        {} as SagaCommandDispatcher,
+        new ProcessSagaReplyHandler(
+          paymentRepo,
+          sagaRepo,
+          {} as ObligationGuardRepositoryPort,
+          {} as PaymentOutboxPort,
+          { transaction: vi.fn(async (w) => w(dummyTx)) } as unknown as PaymentUnitOfWorkPort,
+          { recordIfNew: vi.fn(async () => true) } as unknown as PaymentConsumerInboxPort,
+          {} as SagaCommandDispatcher,
+        ),
       );
 
       // Reply references stale command ID

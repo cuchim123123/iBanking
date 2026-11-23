@@ -12,6 +12,7 @@ import { DeleteCustomerAccountHandler } from './application/commands/delete-cust
 import { LoginHandler } from './application/commands/login/login.handler';
 import { UpdateCustomerAccountHandler } from './application/commands/update-customer-account/update-customer-account.handler';
 import { CaptureReservationHandler } from './application/commands/capture-reservation/capture-reservation.handler';
+import { ProcessAccountSagaCommandHandler } from './application/commands/process-saga-command/process-account-saga-command.handler';
 import { ReleaseReservationHandler } from './application/commands/release-reservation/release-reservation.handler';
 import { ReserveFundsHandler } from './application/commands/reserve-funds/reserve-funds.handler';
 import {
@@ -42,6 +43,7 @@ import { AccountGrpcController } from './presentation/grpc/account-grpc.controll
 import { CustomerAdminController } from './presentation/http/customer-admin.controller';
 import { CustomerController } from './presentation/http/customer.controller';
 import { JwtAuthGuard } from './presentation/http/jwt-auth.guard';
+import { LoginRateLimiter } from './presentation/http/login-rate-limiter';
 import { AccountCommandConsumer } from './presentation/messaging/account-command.consumer';
 
 export interface AccountModuleOptions {
@@ -108,6 +110,7 @@ export class AccountModule {
         },
         JwtAuthGuard,
         AdminAuthGuard,
+        LoginRateLimiter,
         // Handlers
         {
           provide: ReserveFundsHandler,
@@ -191,8 +194,22 @@ export class AccountModule {
         },
         {
           provide: ClearCustomerAccountsHandler,
-          useFactory: (uow, customers) => new ClearCustomerAccountsHandler(uow, customers),
+          useFactory: (uow, customers) =>
+            new ClearCustomerAccountsHandler(uow, customers, options.config.NODE_ENV),
           inject: [ACCOUNT_UNIT_OF_WORK_PORT, CUSTOMER_REPOSITORY_PORT],
+        },
+        {
+          provide: ProcessAccountSagaCommandHandler,
+          useFactory: (uow, outbox, inbox, reserve, capture, release) =>
+            new ProcessAccountSagaCommandHandler(uow, outbox, inbox, reserve, capture, release),
+          inject: [
+            ACCOUNT_UNIT_OF_WORK_PORT,
+            ACCOUNT_OUTBOX_PORT,
+            CONSUMER_INBOX_PORT,
+            ReserveFundsHandler,
+            CaptureReservationHandler,
+            ReleaseReservationHandler,
+          ],
         },
         {
           provide: CustomerAdminQueries,
@@ -209,6 +226,7 @@ export class AccountModule {
       ],
       exports: [
         AccountCommandConsumer,
+        ProcessAccountSagaCommandHandler,
         ReserveFundsHandler,
         CaptureReservationHandler,
         ReleaseReservationHandler,

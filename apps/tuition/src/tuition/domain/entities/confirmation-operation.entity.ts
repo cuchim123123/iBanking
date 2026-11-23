@@ -35,10 +35,134 @@ export type SubmissionAssessment =
   | { readonly kind: 'TOO_EARLY' }
   | { readonly kind: 'QUEUED' };
 
+interface ConfirmationOperationState {
+  readonly isTerminal: boolean;
+  readonly result: TerminalDecision | null;
+  assessSubmission(now: Date, close: boolean): SubmissionAssessment;
+  closeElapsed(operation: ConfirmationOperation, now: Date): TerminalDecision;
+  decide(
+    operation: ConfirmationOperation,
+    obligation: TuitionObligation | null,
+    now: Date,
+    settlementIdGenerator: () => string,
+  ): DecisionOutcome;
+}
+
+class QueuedConfirmationState implements ConfirmationOperationState {
+  readonly isTerminal = false;
+  readonly result = null;
+
+  constructor(
+    private readonly acceptUntil: Date,
+    private readonly requestEnvelope: Submission,
+  ) {}
+
+  assessSubmission(now: Date, close: boolean): SubmissionAssessment {
+    if (now.getTime() >= this.acceptUntil.getTime()) {
+      return { kind: 'WINDOW_ELAPSED' };
+    }
+    if (close) {
+      return { kind: 'TOO_EARLY' };
+    }
+    return { kind: 'QUEUED' };
+  }
+
+  closeElapsed(operation: ConfirmationOperation, now: Date): TerminalDecision {
+    if (now.getTime() < this.acceptUntil.getTime()) {
+      throw new DomainInvariantViolation(
+        'Cannot close confirmation operation before acceptance window elapses',
+      );
+    }
+    const closedResult: TerminalDecision = {
+      outcome: 'CLOSED',
+      code: 'ACCEPTANCE_WINDOW_ELAPSED',
+    };
+    operation.transitionToTerminal(closedResult);
+    return closedResult;
+  }
+
+  decide(
+    operation: ConfirmationOperation,
+    obligation: TuitionObligation | null,
+    now: Date,
+    settlementIdGenerator: () => string,
+  ): DecisionOutcome {
+    if (now.getTime() >= this.acceptUntil.getTime()) {
+      const closedResult: TerminalDecision = {
+        outcome: 'CLOSED',
+        code: 'ACCEPTANCE_WINDOW_ELAPSED',
+      };
+      operation.transitionToTerminal(closedResult);
+      return { kind: 'DECIDED', result: closedResult };
+    }
+
+    if (!obligation) {
+      const rejectedResult: TerminalDecision = {
+        outcome: 'REJECTED',
+        code: 'OBLIGATION_NOT_FOUND',
+      };
+      operation.transitionToTerminal(rejectedResult);
+      return { kind: 'DECIDED', result: rejectedResult };
+    }
+
+    if (!obligation.isPayable()) {
+      const rejectedResult: TerminalDecision = {
+        outcome: 'REJECTED',
+        code: 'ALREADY_PAID',
+      };
+      operation.transitionToTerminal(rejectedResult);
+      return { kind: 'DECIDED', result: rejectedResult };
+    }
+
+    const expectedFee = TuitionFee.from(this.requestEnvelope.amountVnd);
+    if (!obligation.matches(this.requestEnvelope.expectedVersion, expectedFee)) {
+      const rejectedResult: TerminalDecision = {
+        outcome: 'REJECTED',
+        code: 'OBLIGATION_CHANGED',
+      };
+      operation.transitionToTerminal(rejectedResult);
+      return { kind: 'DECIDED', result: rejectedResult };
+    }
+
+    obligation.markPaid();
+    const acceptedResult: TerminalDecision = {
+      outcome: 'ACCEPTED',
+      settlementId: settlementIdGenerator(),
+    };
+    operation.transitionToTerminal(acceptedResult);
+    return { kind: 'DECIDED', result: acceptedResult };
+  }
+}
+
+class TerminalConfirmationState implements ConfirmationOperationState {
+  readonly isTerminal = true;
+  private readonly _result: TerminalDecision;
+
+  constructor(result: TerminalDecision) {
+    this._result = { ...result };
+  }
+
+  get result(): TerminalDecision {
+    return { ...this._result };
+  }
+
+  assessSubmission(): SubmissionAssessment {
+    return { kind: 'TERMINAL', result: { ...this._result } };
+  }
+
+  closeElapsed(): TerminalDecision {
+    return { ...this._result };
+  }
+
+  decide(): DecisionOutcome {
+    return { kind: 'ALREADY_TERMINAL', result: { ...this._result } };
+  }
+}
+
 /**
  * Rich Domain Aggregate Root for a University Settlement Confirmation Operation.
  * Encapsulates admission bounds, settlement window closure, idempotency fingerprint,
- * and "Tell, Don't Ask" decision logic.
+ * and State-Pattern "Tell, Don't Ask" decision logic.
  */
 export class ConfirmationOperation {
   private readonly _bankId: string;
@@ -46,7 +170,7 @@ export class ConfirmationOperation {
   private readonly _fingerprint: string;
   private readonly _acceptUntil: Date;
   private readonly _requestEnvelope: Submission;
-  private _result: TerminalDecision | null;
+  private _state: ConfirmationOperationState;
 
   private constructor(
     bankId: string,
@@ -71,7 +195,9 @@ export class ConfirmationOperation {
     this._fingerprint = fingerprint;
     this._acceptUntil = acceptUntil;
     this._requestEnvelope = { ...requestEnvelope };
-    this._result = result ? { ...result } : null;
+    this._state = result
+      ? new TerminalConfirmationState(result)
+      : new QueuedConfirmationState(this._acceptUntil, this._requestEnvelope);
   }
 
   public static reconstitute(props: ConfirmationOperationProps): ConfirmationOperation {
@@ -150,48 +276,31 @@ export class ConfirmationOperation {
   }
 
   get result(): TerminalDecision | null {
-    return this._result ? { ...this._result } : null;
+    return this._state.result;
   }
 
   get isTerminal(): boolean {
-    return this._result !== null;
+    return this._state.isTerminal;
+  }
+
+  /** @internal Transition hook invoked by active state objects. */
+  transitionToTerminal(result: TerminalDecision): void {
+    this._state = new TerminalConfirmationState(result);
   }
 
   public assessSubmission(fingerprint: string, now: Date, close: boolean): SubmissionAssessment {
     if (this._fingerprint !== fingerprint) {
       return { kind: 'IDEMPOTENCY_CONFLICT' };
     }
-    if (this._result !== null) {
-      return { kind: 'TERMINAL', result: { ...this._result } };
-    }
-    if (now.getTime() >= this._acceptUntil.getTime()) {
-      return { kind: 'WINDOW_ELAPSED' };
-    }
-    if (close) {
-      return { kind: 'TOO_EARLY' };
-    }
-    return { kind: 'QUEUED' };
+    return this._state.assessSubmission(now, close);
   }
 
   public closeElapsed(now: Date): TerminalDecision {
-    if (this._result !== null) {
-      return { ...this._result };
-    }
-    if (now.getTime() < this._acceptUntil.getTime()) {
-      throw new DomainInvariantViolation(
-        'Cannot close confirmation operation before acceptance window elapses',
-      );
-    }
-    const closedResult: TerminalDecision = {
-      outcome: 'CLOSED',
-      code: 'ACCEPTANCE_WINDOW_ELAPSED',
-    };
-    this._result = closedResult;
-    return closedResult;
+    return this._state.closeElapsed(this, now);
   }
 
   /**
-   * "Tell, Don't Ask" domain method to execute settlement decision.
+   * "Tell, Don't Ask" domain method to execute settlement decision via active state.
    * Enforces acceptance window cutoff, obligation existence, double-payment prevention (INV-002),
    * and agreement match (version and amount).
    */
@@ -200,54 +309,6 @@ export class ConfirmationOperation {
     now: Date,
     settlementIdGenerator: () => string,
   ): DecisionOutcome {
-    if (this._result !== null) {
-      return { kind: 'ALREADY_TERMINAL', result: { ...this._result } };
-    }
-
-    if (now.getTime() >= this._acceptUntil.getTime()) {
-      const closedResult: TerminalDecision = {
-        outcome: 'CLOSED',
-        code: 'ACCEPTANCE_WINDOW_ELAPSED',
-      };
-      this._result = closedResult;
-      return { kind: 'DECIDED', result: closedResult };
-    }
-
-    if (!obligation) {
-      const rejectedResult: TerminalDecision = {
-        outcome: 'REJECTED',
-        code: 'OBLIGATION_NOT_FOUND',
-      };
-      this._result = rejectedResult;
-      return { kind: 'DECIDED', result: rejectedResult };
-    }
-
-    if (!obligation.isPayable()) {
-      const rejectedResult: TerminalDecision = {
-        outcome: 'REJECTED',
-        code: 'ALREADY_PAID',
-      };
-      this._result = rejectedResult;
-      return { kind: 'DECIDED', result: rejectedResult };
-    }
-
-    const expectedFee = TuitionFee.from(this._requestEnvelope.amountVnd);
-    if (!obligation.matches(this._requestEnvelope.expectedVersion, expectedFee)) {
-      const rejectedResult: TerminalDecision = {
-        outcome: 'REJECTED',
-        code: 'OBLIGATION_CHANGED',
-      };
-      this._result = rejectedResult;
-      return { kind: 'DECIDED', result: rejectedResult };
-    }
-
-    obligation.markPaid();
-    const settlementId = settlementIdGenerator();
-    const acceptedResult: TerminalDecision = {
-      outcome: 'ACCEPTED',
-      settlementId,
-    };
-    this._result = acceptedResult;
-    return { kind: 'DECIDED', result: acceptedResult };
+    return this._state.decide(this, obligation, now, settlementIdGenerator);
   }
 }

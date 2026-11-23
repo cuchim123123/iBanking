@@ -11,7 +11,14 @@ export interface DiscrepancyProps {
 }
 
 export class Discrepancy {
-  private constructor(private readonly props: DiscrepancyProps) {}
+  private _resolved: boolean;
+
+  private constructor(
+    private readonly props: Omit<DiscrepancyProps, 'resolved'>,
+    resolved: boolean,
+  ) {
+    this._resolved = resolved;
+  }
 
   static create(input: {
     paymentId: string;
@@ -21,18 +28,21 @@ export class Discrepancy {
     if (!input.paymentId || input.paymentId.trim() === '') {
       throw new Error('paymentId is required for Discrepancy');
     }
-    return new Discrepancy({
-      id: uuidv7(),
-      paymentId: input.paymentId,
-      discrepancyType: input.discrepancyType,
-      details: input.details,
-      resolved: false,
-      detectedAt: new Date(),
-    });
+    return new Discrepancy(
+      {
+        id: uuidv7(),
+        paymentId: input.paymentId,
+        discrepancyType: input.discrepancyType,
+        details: input.details,
+        detectedAt: new Date(),
+      },
+      false,
+    );
   }
 
   static reconstitute(props: DiscrepancyProps): Discrepancy {
-    return new Discrepancy({ ...props });
+    const { resolved, ...rest } = props;
+    return new Discrepancy(rest, resolved);
   }
 
   get id(): string {
@@ -52,17 +62,22 @@ export class Discrepancy {
   }
 
   get resolved(): boolean {
-    return this.props.resolved;
+    return this._resolved;
   }
 
   get detectedAt(): Date {
     return new Date(this.props.detectedAt.getTime());
   }
 
-  resolve(): void {
-    if (this.props.resolved) {
-      return;
+  resolveIfOpen(): boolean {
+    if (this._resolved) {
+      return false;
     }
-    (this.props as { resolved: boolean }).resolved = true;
+    this._resolved = true;
+    return true;
+  }
+
+  resolve(): void {
+    this.resolveIfOpen();
   }
 }

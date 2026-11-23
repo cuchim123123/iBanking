@@ -71,8 +71,11 @@ export class PostgresOtpChallengeRepository implements OtpChallengeRepositoryPor
         id, payment_id, payer_id, fingerprint, status, failed_attempts, created_at, expires_at
       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       ON CONFLICT (id) DO UPDATE SET
+        fingerprint = EXCLUDED.fingerprint,
         status = EXCLUDED.status,
-        failed_attempts = EXCLUDED.failed_attempts`,
+        failed_attempts = EXCLUDED.failed_attempts,
+        created_at = EXCLUDED.created_at,
+        expires_at = EXCLUDED.expires_at`,
       [
         snapshot.id,
         snapshot.paymentId,

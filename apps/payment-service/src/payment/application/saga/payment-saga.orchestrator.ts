@@ -8,16 +8,15 @@ import {
   type PaymentRepositoryPort,
   type PaymentSagaRepositoryPort,
   type PaymentUnitOfWorkPort,
+  type TransactionHandle,
   type UniversityClientPort,
 } from '../ports/payment.ports';
-import type { PaymentSaga } from '../../domain';
-import {
-  CaptureResult,
-  formatUtcMicrosecondIso,
-  KAFKA_TOPICS,
-  ReservationResult,
-} from '@ibanking/contracts';
+import type { Payment, PaymentSaga, SagaStepName } from '../../domain';
+import { CaptureResult, ReservationResult } from '@ibanking/contracts';
+import { PaymentOutboxEventFactory } from '../events/payment-outbox-event.factory';
 import { SagaCommandDispatcher } from './saga-command.dispatcher';
+
+type SagaStepHandler = (saga: PaymentSaga) => Promise<boolean>;
 
 export class PaymentSagaOrchestrator {
   private readonly logger = {
@@ -27,6 +26,8 @@ export class PaymentSagaOrchestrator {
     error: (msg: string, stack?: string) =>
       console.error(`[PaymentSagaOrchestrator] ${msg}${stack ? `\n${stack}` : ''}`),
   };
+
+  private readonly stepRegistry: ReadonlyMap<SagaStepName, SagaStepHandler>;
 
   constructor(
     private readonly paymentRepository: PaymentRepositoryPort,
@@ -40,11 +41,54 @@ export class PaymentSagaOrchestrator {
     private readonly partnerBankId: string,
     private readonly tuitionWindowSeconds: number = 900,
     private readonly commandDispatcher?: SagaCommandDispatcher,
-  ) {}
+  ) {
+    this.stepRegistry = new Map<SagaStepName, SagaStepHandler>([
+      ['REVALIDATE', (saga) => this.stepRevalidate(saga)],
+      [
+        'AWAITING_RESERVE_REPLY',
+        (saga) =>
+          this.retryDispatchedCommand(saga, (p, s, tx) =>
+            this.commandDispatcher!.dispatchReserveFunds(p, s, tx, this.tuitionWindowSeconds),
+          ),
+      ],
+      ['DISPATCH_UNIVERSITY', (saga) => this.stepDispatchUniversity(saga)],
+      ['AWAIT_UNIVERSITY', (saga) => this.stepAwaitUniversity(saga)],
+      ['CAPTURE_ACCOUNT', (saga) => this.stepCaptureAccount(saga)],
+      [
+        'AWAITING_CAPTURE_REPLY',
+        (saga) =>
+          this.retryDispatchedCommand(saga, (p, s, tx) =>
+            this.commandDispatcher!.dispatchCaptureFunds(p, s, tx),
+          ),
+      ],
+      ['POST_LEDGER', (saga) => this.stepPostLedger(saga)],
+      [
+        'AWAITING_LEDGER_REPLY',
+        (saga) =>
+          this.retryDispatchedCommand(saga, (p, s, tx) =>
+            this.commandDispatcher!.dispatchPostJournal(p, s, tx),
+          ),
+      ],
+      ['FINALIZATION', (saga) => this.stepFinalization(saga)],
+      ['COMPENSATE_RELEASE', (saga) => this.stepCompensateRelease(saga)],
+      [
+        'AWAITING_RELEASE_REPLY',
+        (saga) =>
+          this.retryDispatchedCommand(saga, (p, s, tx) =>
+            this.commandDispatcher!.dispatchReleaseFunds(
+              p,
+              s,
+              (s.payload.reason as string) ?? 'SETTLEMENT_REJECTED',
+              tx,
+            ),
+          ),
+      ],
+    ]);
+  }
 
   async executeStep(sagaId: string): Promise<boolean> {
     const saga = await this.sagaRepository.findById(sagaId);
-    if (!saga || (saga.status !== 'RUNNING' && saga.status !== 'COMPENSATING')) {
+    if (!saga || !saga.isRunnable()) {
       return false;
     }
     if (saga.leaseUntil && saga.leaseUntil.getTime() > Date.now()) {
@@ -58,33 +102,12 @@ export class PaymentSagaOrchestrator {
       `Executing saga ${saga.id} step: ${saga.currentStep} (status: ${saga.status})`,
     );
     try {
-      switch (saga.currentStep) {
-        case 'REVALIDATE':
-          return await this.stepRevalidate(saga);
-        case 'AWAITING_RESERVE_REPLY':
-          return await this.stepRetryReserve(saga);
-        case 'DISPATCH_UNIVERSITY':
-          return await this.stepDispatchUniversity(saga);
-        case 'AWAIT_UNIVERSITY':
-          return await this.stepAwaitUniversity(saga);
-        case 'CAPTURE_ACCOUNT':
-          return await this.stepCaptureAccount(saga);
-        case 'AWAITING_CAPTURE_REPLY':
-          return await this.stepRetryCapture(saga);
-        case 'POST_LEDGER':
-          return await this.stepPostLedger(saga);
-        case 'AWAITING_LEDGER_REPLY':
-          return await this.stepRetryPostLedger(saga);
-        case 'FINALIZATION':
-          return await this.stepFinalization(saga);
-        case 'COMPENSATE_RELEASE':
-          return await this.stepCompensateRelease(saga);
-        case 'AWAITING_RELEASE_REPLY':
-          return await this.stepRetryRelease(saga);
-        default:
-          this.logger.warn(`Unknown saga step: ${saga.currentStep}`);
-          return false;
+      const stepHandler = this.stepRegistry.get(saga.currentStep);
+      if (!stepHandler) {
+        this.logger.warn(`Unknown saga step: ${saga.currentStep}`);
+        return false;
       }
+      return await stepHandler(saga);
     } catch (err) {
       this.logger.error(
         `Error executing saga ${saga.id} step ${saga.currentStep}: ${(err as Error).message}`,
@@ -100,58 +123,41 @@ export class PaymentSagaOrchestrator {
     }
   }
 
-  private async stepRetryReserve(saga: PaymentSaga): Promise<boolean> {
+  private async retryDispatchedCommand(
+    saga: PaymentSaga,
+    dispatchFn: (payment: Payment, saga: PaymentSaga, tx: TransactionHandle) => Promise<string>,
+  ): Promise<boolean> {
     if (!this.commandDispatcher) return false;
     const payment = await this.paymentRepository.findById(saga.id);
     if (!payment) return false;
 
     await this.uow.transaction(async (client) => {
-      await this.commandDispatcher!.dispatchReserveFunds(
-        payment,
-        saga,
+      await dispatchFn(payment, saga, client);
+      await this.sagaRepository.update(saga, client);
+    });
+    return true;
+  }
+
+  private async failAndEmit(
+    payment: Payment,
+    saga: PaymentSaga,
+    failureCode: string,
+    releasedHold: boolean,
+  ): Promise<void> {
+    const now = new Date();
+    await this.uow.transaction(async (client) => {
+      if (releasedHold) {
+        await this.obligationGuardRepository.release(payment.id, client);
+      }
+      payment.markFailed(failureCode, now);
+      await this.paymentRepository.update(payment, client);
+      saga.fail(failureCode, now);
+      await this.sagaRepository.update(saga, client);
+      await this.outbox.append(
+        PaymentOutboxEventFactory.failed(payment, failureCode, releasedHold, now),
         client,
-        this.tuitionWindowSeconds,
       );
-      await this.sagaRepository.update(saga, client);
     });
-    return true;
-  }
-
-  private async stepRetryCapture(saga: PaymentSaga): Promise<boolean> {
-    if (!this.commandDispatcher) return false;
-    const payment = await this.paymentRepository.findById(saga.id);
-    if (!payment) return false;
-
-    await this.uow.transaction(async (client) => {
-      await this.commandDispatcher!.dispatchCaptureFunds(payment, saga, client);
-      await this.sagaRepository.update(saga, client);
-    });
-    return true;
-  }
-
-  private async stepRetryPostLedger(saga: PaymentSaga): Promise<boolean> {
-    if (!this.commandDispatcher) return false;
-    const payment = await this.paymentRepository.findById(saga.id);
-    if (!payment) return false;
-
-    await this.uow.transaction(async (client) => {
-      await this.commandDispatcher!.dispatchPostJournal(payment, saga, client);
-      await this.sagaRepository.update(saga, client);
-    });
-    return true;
-  }
-
-  private async stepRetryRelease(saga: PaymentSaga): Promise<boolean> {
-    if (!this.commandDispatcher) return false;
-    const payment = await this.paymentRepository.findById(saga.id);
-    if (!payment) return false;
-
-    const reason = (saga.payload.reason as string) ?? 'SETTLEMENT_REJECTED';
-    await this.uow.transaction(async (client) => {
-      await this.commandDispatcher!.dispatchReleaseFunds(payment, saga, reason, client);
-      await this.sagaRepository.update(saga, client);
-    });
-    return true;
   }
 
   private async stepRevalidate(saga: PaymentSaga): Promise<boolean> {
@@ -181,68 +187,13 @@ export class PaymentSagaOrchestrator {
     }
 
     if (obligationRes.kind === 'missing') {
-      const reason = 'INVOICE_NOT_FOUND';
-      await this.uow.transaction(async (client) => {
-        payment.markFailed(reason);
-        await this.paymentRepository.update(payment, client);
-        saga.fail(reason);
-        await this.sagaRepository.update(saga, client);
-        await this.outbox.append(
-          {
-            aggregateType: 'Payment',
-            aggregateId: payment.id,
-            aggregateVersion: payment.version,
-            payerId: payment.payerId,
-            eventType: 'banking.payment.failed.v1',
-            topic: KAFKA_TOPICS.PAYMENT_EVENTS,
-            partitionKey: payment.payerId,
-            payload: {
-              paymentId: payment.id,
-              payerId: payment.payerId,
-              obligationId: payment.obligationId,
-              amountVnd: payment.amountVnd.toString(),
-              status: 'FAILED',
-              failureCode: reason,
-              releasedHold: false,
-              completedAt: formatUtcMicrosecondIso(new Date()),
-            },
-          },
-          client,
-        );
-      });
+      await this.failAndEmit(payment, saga, 'INVOICE_NOT_FOUND', false);
       return false;
     }
 
     const eligible = payment.revalidateTuition(obligationRes.obligation);
     if (eligible !== 'ELIGIBLE') {
-      await this.uow.transaction(async (client) => {
-        payment.markFailed(eligible);
-        await this.paymentRepository.update(payment, client);
-        saga.fail(eligible);
-        await this.sagaRepository.update(saga, client);
-        await this.outbox.append(
-          {
-            aggregateType: 'Payment',
-            aggregateId: payment.id,
-            aggregateVersion: payment.version,
-            payerId: payment.payerId,
-            eventType: 'banking.payment.failed.v1',
-            topic: KAFKA_TOPICS.PAYMENT_EVENTS,
-            partitionKey: payment.payerId,
-            payload: {
-              paymentId: payment.id,
-              payerId: payment.payerId,
-              obligationId: payment.obligationId,
-              amountVnd: payment.amountVnd.toString(),
-              status: 'FAILED',
-              failureCode: eligible,
-              releasedHold: false,
-              completedAt: formatUtcMicrosecondIso(new Date()),
-            },
-          },
-          client,
-        );
-      });
+      await this.failAndEmit(payment, saga, eligible, false);
       return false;
     }
 
@@ -252,34 +203,7 @@ export class PaymentSagaOrchestrator {
     });
 
     if (!claimed) {
-      await this.uow.transaction(async (client) => {
-        payment.markFailed('INVOICE_ALREADY_PAID');
-        await this.paymentRepository.update(payment, client);
-        saga.fail('INVOICE_ALREADY_PAID');
-        await this.sagaRepository.update(saga, client);
-        await this.outbox.append(
-          {
-            aggregateType: 'Payment',
-            aggregateId: payment.id,
-            aggregateVersion: payment.version,
-            payerId: payment.payerId,
-            eventType: 'banking.payment.failed.v1',
-            topic: KAFKA_TOPICS.PAYMENT_EVENTS,
-            partitionKey: payment.payerId,
-            payload: {
-              paymentId: payment.id,
-              payerId: payment.payerId,
-              obligationId: payment.obligationId,
-              amountVnd: payment.amountVnd.toString(),
-              status: 'FAILED',
-              failureCode: 'INVOICE_ALREADY_PAID',
-              releasedHold: false,
-              completedAt: formatUtcMicrosecondIso(new Date()),
-            },
-          },
-          client,
-        );
-      });
+      await this.failAndEmit(payment, saga, 'INVOICE_ALREADY_PAID', false);
       return false;
     }
 
@@ -297,7 +221,7 @@ export class PaymentSagaOrchestrator {
       return true;
     }
 
-    // Call Account Service gRPC to reserve funds
+    // Synchronous gRPC fallback mode (used in unit/fault-injection harnesses without Kafka)
     let reservationRes;
     try {
       reservationRes = await this.accountClient.reserveFunds({
@@ -323,33 +247,16 @@ export class PaymentSagaOrchestrator {
       (reservationRes.result as unknown) === 'RESERVATION_RESULT_ALREADY_RESERVED';
 
     if (!reservationOk) {
+      const reason = 'INSUFFICIENT_FUNDS';
+      const now = new Date();
       await this.uow.transaction(async (client) => {
         await this.obligationGuardRepository.release(payment.id, client);
-        const reason = 'INSUFFICIENT_FUNDS';
-        payment.markFailed(reason);
+        payment.markFailed(reason, now);
         await this.paymentRepository.update(payment, client);
-        saga.fail(reason);
+        saga.fail(reason, now);
         await this.sagaRepository.update(saga, client);
         await this.outbox.append(
-          {
-            aggregateType: 'Payment',
-            aggregateId: payment.id,
-            aggregateVersion: payment.version,
-            payerId: payment.payerId,
-            eventType: 'banking.payment.failed.v1',
-            topic: KAFKA_TOPICS.PAYMENT_EVENTS,
-            partitionKey: payment.payerId,
-            payload: {
-              paymentId: payment.id,
-              payerId: payment.payerId,
-              obligationId: payment.obligationId,
-              amountVnd: payment.amountVnd.toString(),
-              status: 'FAILED',
-              failureCode: reason,
-              releasedHold: false,
-              completedAt: formatUtcMicrosecondIso(new Date()),
-            },
-          },
+          PaymentOutboxEventFactory.failed(payment, reason, false, now),
           client,
         );
       });
@@ -371,26 +278,7 @@ export class PaymentSagaOrchestrator {
       await this.paymentRepository.update(payment, client);
       saga.transitionTo('DISPATCH_UNIVERSITY', { envelope: envelopeBody, fingerprint });
       await this.sagaRepository.update(saga, client);
-      await this.outbox.append(
-        {
-          aggregateType: 'Payment',
-          aggregateId: payment.id,
-          aggregateVersion: payment.version,
-          payerId: payment.payerId,
-          eventType: 'banking.payment.hold-placed.v1',
-          topic: KAFKA_TOPICS.PAYMENT_EVENTS,
-          partitionKey: payment.payerId,
-          payload: {
-            paymentId: payment.id,
-            payerId: payment.payerId,
-            obligationId: payment.obligationId,
-            amountVnd: payment.amountVnd.toString(),
-            status: 'AWAITING_UNIVERSITY',
-            acceptUntil: formatUtcMicrosecondIso(deadline),
-          },
-        },
-        client,
-      );
+      await this.outbox.append(PaymentOutboxEventFactory.holdPlaced(payment, deadline), client);
     });
 
     return true;
@@ -433,7 +321,6 @@ export class PaymentSagaOrchestrator {
       return true;
     }
 
-    // Status is QUEUED
     await this.uow.transaction(async (client) => {
       saga.transitionTo('AWAIT_UNIVERSITY', { outcome: submitOutcome });
       saga.scheduleRetry(2000);
@@ -459,8 +346,7 @@ export class PaymentSagaOrchestrator {
     }
 
     if (!inquiry || inquiry.outcome === 'QUEUED') {
-      const isDue = payment.acceptUntil && Date.now() >= payment.acceptUntil.getTime();
-      if (isDue) {
+      if (payment.isAcceptWindowExpired()) {
         try {
           const closureRes = await this.universityClient.closePayment({
             paymentId: payment.id,
@@ -594,14 +480,15 @@ export class PaymentSagaOrchestrator {
   }
 
   private async stepFinalization(saga: PaymentSaga): Promise<boolean> {
+    const now = new Date();
     await this.uow.transaction(async (client) => {
       const payment = await this.paymentRepository.findByIdForUpdate(saga.id, client);
       if (!payment) return;
 
-      payment.markSucceeded(saga.payload);
+      payment.markSucceeded(saga.payload, now);
       await this.paymentRepository.update(payment, client);
       await this.obligationGuardRepository.release(payment.id, client);
-      saga.complete();
+      saga.complete(now);
       await this.sagaRepository.update(saga, client);
 
       const journalId =
@@ -610,50 +497,8 @@ export class PaymentSagaOrchestrator {
         (saga.payload.journalId as string) ||
         payment.id;
 
-      await this.outbox.append(
-        {
-          aggregateType: 'Payment',
-          aggregateId: payment.id,
-          aggregateVersion: payment.version,
-          payerId: payment.payerId,
-          eventType: 'banking.payment.captured.v1',
-          topic: KAFKA_TOPICS.PAYMENT_EVENTS,
-          partitionKey: payment.payerId,
-          payload: {
-            paymentId: payment.id,
-            payerId: payment.payerId,
-            accountId: payment.accountId,
-            obligationId: payment.obligationId,
-            ...(payment.studentId ? { mssv: payment.studentId } : {}),
-            amountVnd: payment.amountVnd.toString(),
-            recipientEmail: payment.recipientEmail,
-            journalId,
-            completedAt: formatUtcMicrosecondIso(new Date()),
-          },
-        },
-        client,
-      );
-
-      await this.outbox.append(
-        {
-          aggregateType: 'Payment',
-          aggregateId: payment.id,
-          aggregateVersion: payment.version,
-          payerId: payment.payerId,
-          eventType: 'banking.email.receipt-requested.v1',
-          topic: KAFKA_TOPICS.EMAIL_REQUESTS,
-          partitionKey: payment.payerId,
-          payload: {
-            kind: 'RECEIPT_EMAIL',
-            paymentId: payment.id,
-            payerId: payment.payerId,
-            recipientEmail: payment.recipientEmail,
-            amountVnd: payment.amountVnd.toString(),
-            completedAt: formatUtcMicrosecondIso(new Date()),
-          },
-        },
-        client,
-      );
+      await this.outbox.append(PaymentOutboxEventFactory.captured(payment, journalId, now), client);
+      await this.outbox.append(PaymentOutboxEventFactory.receiptRequested(payment, now), client);
     });
 
     return true;
@@ -688,38 +533,7 @@ export class PaymentSagaOrchestrator {
       return false;
     }
 
-    await this.uow.transaction(async (client) => {
-      const reason = (saga.payload.reason as string) ?? 'SETTLEMENT_REJECTED';
-      payment.markFailed(reason);
-      await this.paymentRepository.update(payment, client);
-      await this.obligationGuardRepository.release(payment.id, client);
-      saga.fail(reason);
-      await this.sagaRepository.update(saga, client);
-
-      await this.outbox.append(
-        {
-          aggregateType: 'Payment',
-          aggregateId: payment.id,
-          aggregateVersion: payment.version,
-          payerId: payment.payerId,
-          eventType: 'banking.payment.failed.v1',
-          topic: KAFKA_TOPICS.PAYMENT_EVENTS,
-          partitionKey: payment.payerId,
-          payload: {
-            paymentId: payment.id,
-            payerId: payment.payerId,
-            obligationId: payment.obligationId,
-            amountVnd: payment.amountVnd.toString(),
-            status: 'FAILED',
-            failureCode: reason,
-            releasedHold: true,
-            completedAt: formatUtcMicrosecondIso(new Date()),
-          },
-        },
-        client,
-      );
-    });
-
+    await this.failAndEmit(payment, saga, reason, true);
     return true;
   }
 }

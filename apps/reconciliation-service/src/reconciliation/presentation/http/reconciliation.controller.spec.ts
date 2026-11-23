@@ -75,7 +75,7 @@ describe('ReconciliationController', () => {
     const orphanRes = await controller.auditOrphanHolds({ paymentIds: ['p-1'] });
     expect(orphanRes.auditedCount).toBe(1);
 
-    const listRes = await controller.listDiscrepancies('10');
+    const listRes = await controller.listDiscrepancies({ limit: 10 });
     expect(listRes).toEqual([]);
   });
 });

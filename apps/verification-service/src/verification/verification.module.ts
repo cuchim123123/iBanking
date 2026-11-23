@@ -45,17 +45,20 @@ export class VerificationModule {
         },
         {
           provide: CreateChallengeHandler,
-          useFactory: (uow: VerificationUnitOfWorkPort) => new CreateChallengeHandler(uow),
+          useFactory: (uow: VerificationUnitOfWorkPort) =>
+            new CreateChallengeHandler(uow, options.otpKey),
           inject: [VERIFICATION_UNIT_OF_WORK_PORT],
         },
         {
           provide: VerifyChallengeHandler,
-          useFactory: (uow: VerificationUnitOfWorkPort) => new VerifyChallengeHandler(uow),
+          useFactory: (uow: VerificationUnitOfWorkPort) =>
+            new VerifyChallengeHandler(uow, options.otpKey, options.config?.OTP_ATTEMPT_LIMIT ?? 3),
           inject: [VERIFICATION_UNIT_OF_WORK_PORT],
         },
         {
           provide: ClaimOtpDeliveryHandler,
-          useFactory: (uow: VerificationUnitOfWorkPort) => new ClaimOtpDeliveryHandler(uow),
+          useFactory: (uow: VerificationUnitOfWorkPort) =>
+            new ClaimOtpDeliveryHandler(uow, options.otpKey),
           inject: [VERIFICATION_UNIT_OF_WORK_PORT],
         },
         {
@@ -65,13 +68,7 @@ export class VerificationModule {
             verifyHandler: VerifyChallengeHandler,
             claimHandler: ClaimOtpDeliveryHandler,
           ) => {
-            return new VerificationGrpcController(
-              createHandler,
-              verifyHandler,
-              claimHandler,
-              options.otpKey,
-              options.config?.OTP_ATTEMPT_LIMIT ?? 3,
-            );
+            return new VerificationGrpcController(createHandler, verifyHandler, claimHandler);
           },
           inject: [CreateChallengeHandler, VerifyChallengeHandler, ClaimOtpDeliveryHandler],
         },

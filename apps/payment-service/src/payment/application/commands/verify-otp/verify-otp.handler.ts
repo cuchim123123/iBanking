@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
-import { formatUtcMicrosecondIso, KAFKA_TOPICS, VerifyChallengeResult } from '@ibanking/contracts';
+import { VerifyChallengeResult } from '@ibanking/contracts';
+import type { Payment } from '../../../domain';
 import {
   type PaymentOperationsRepositoryPort,
   type PaymentOutboxPort,
@@ -9,19 +10,51 @@ import {
   type VerificationClientPort,
 } from '../../ports/payment.ports';
 import { PaymentSagaOrchestrator } from '../../saga/payment-saga.orchestrator';
+import {
+  PaymentOtpTransitionService,
+  type OtpTransitionOutcome,
+} from '../shared/payment-otp-transition.service';
 import type { AuthorizationResult, VerifyOtpCommand } from './verify-otp.command';
 
+const VERIFY_OUTCOME_MAP: Partial<
+  Record<
+    VerifyChallengeResult,
+    { outcome: OtpTransitionOutcome; response: (paymentId: string) => AuthorizationResult }
+  >
+> = {
+  [VerifyChallengeResult.SUCCESS]: {
+    outcome: 'VERIFIED',
+    response: (paymentId) => ({ paymentId, status: 'PROCESSING' }),
+  },
+  [VerifyChallengeResult.EXPIRED]: {
+    outcome: 'EXPIRED',
+    response: () => ({ error: 'OTP_EXPIRED' }),
+  },
+  [VerifyChallengeResult.LOCKED]: {
+    outcome: 'LOCKED',
+    response: () => ({ error: 'OTP_ATTEMPTS_EXCEEDED' }),
+  },
+};
+
 export class VerifyOtpHandler {
+  private readonly otpTransitions: PaymentOtpTransitionService;
+
   constructor(
     private readonly paymentRepository: PaymentRepositoryPort,
-    private readonly sagaRepository: PaymentSagaRepositoryPort,
+    sagaRepository: PaymentSagaRepositoryPort,
     private readonly operationsRepository: PaymentOperationsRepositoryPort,
-    private readonly outbox: PaymentOutboxPort,
+    outbox: PaymentOutboxPort,
     private readonly uow: PaymentUnitOfWorkPort,
     private readonly verificationClient: VerificationClientPort,
     private readonly orchestrator: PaymentSagaOrchestrator,
     private readonly otpKey: string,
-  ) {}
+  ) {
+    this.otpTransitions = new PaymentOtpTransitionService(
+      paymentRepository,
+      sagaRepository,
+      outbox,
+    );
+  }
 
   async execute({ data: input }: VerifyOtpCommand): Promise<AuthorizationResult> {
     const paymentId = input.paymentId.toLowerCase();
@@ -34,10 +67,9 @@ export class VerifyOtpHandler {
 
     const replay = await this.operationsRepository.findOperation(input.payerId, 'VERIFY', key);
     if (replay) {
-      if (fingerprint.equals(replay.fingerprint)) {
-        return replay.response as AuthorizationResult;
-      }
-      return { error: 'IDEMPOTENCY_KEY_CONFLICT' };
+      return fingerprint.equals(replay.fingerprint)
+        ? (replay.response as AuthorizationResult)
+        : { error: 'IDEMPOTENCY_KEY_CONFLICT' };
     }
 
     const payment = await this.paymentRepository.findById(paymentId);
@@ -61,108 +93,21 @@ export class VerifyOtpHandler {
       return { error: 'DEPENDENCY_UNAVAILABLE' };
     }
 
-    if (verificationRes.result === VerifyChallengeResult.SUCCESS) {
-      const result = { paymentId, status: 'PROCESSING' };
-      await this.uow.transaction(async (client) => {
-        const lockedPayment =
-          (await this.paymentRepository.findByIdForUpdate(paymentId, client)) ?? payment;
-
-        if (lockedPayment.status === 'PENDING_OTP') {
-          lockedPayment.markProcessing();
-          await this.paymentRepository.update(lockedPayment, client);
-
-          const saga = await this.sagaRepository.findById(paymentId, client);
-          if (saga) {
-            saga.activateFromOtp();
-            await this.sagaRepository.update(saga, client);
-          }
-
-          await this.outbox.append(
-            {
-              aggregateType: 'Payment',
-              aggregateId: lockedPayment.id,
-              aggregateVersion: lockedPayment.version,
-              payerId: lockedPayment.payerId,
-              eventType: 'banking.payment.otp-verified.v1',
-              topic: KAFKA_TOPICS.PAYMENT_EVENTS,
-              partitionKey: lockedPayment.payerId,
-              payload: {
-                paymentId,
-                payerId: input.payerId,
-                status: 'PROCESSING',
-                verifiedAt: formatUtcMicrosecondIso(new Date()),
-              },
-            },
-            client,
-          );
-        }
-
-        await this.operationsRepository.saveOperation(
-          input.payerId,
-          'VERIFY',
-          key,
-          fingerprint,
-          result,
-          client,
-        );
-      });
-
-      // Eagerly advance step in background without blocking response
-      void this.orchestrator.executeStep(paymentId).catch(() => {});
-
-      return result;
-    }
-
-    if (verificationRes.result === VerifyChallengeResult.EXPIRED) {
-      const failure: AuthorizationResult = { error: 'OTP_EXPIRED' };
-      await this.uow.transaction(async (client) => {
-        const lockedPayment =
-          (await this.paymentRepository.findByIdForUpdate(paymentId, client)) ?? payment;
-        if (lockedPayment.status === 'PENDING_OTP') {
-          lockedPayment.markExpired();
-          await this.paymentRepository.update(lockedPayment, client);
-          const saga = await this.sagaRepository.findById(paymentId, client);
-          if (saga) {
-            saga.fail('OTP_EXPIRED');
-            await this.sagaRepository.update(saga, client);
-          }
-        }
-        await this.operationsRepository.saveOperation(
-          input.payerId,
-          'VERIFY',
-          key,
-          fingerprint,
-          failure,
-          client,
-        );
-      });
-      return failure;
-    }
-
-    if (verificationRes.result === VerifyChallengeResult.LOCKED) {
-      const failure: AuthorizationResult = { error: 'OTP_ATTEMPTS_EXCEEDED' };
-      await this.uow.transaction(async (client) => {
-        const lockedPayment =
-          (await this.paymentRepository.findByIdForUpdate(paymentId, client)) ?? payment;
-        if (lockedPayment.status === 'PENDING_OTP') {
-          lockedPayment.markFailed('OTP_ATTEMPTS_EXCEEDED');
-          await this.paymentRepository.update(lockedPayment, client);
-          const saga = await this.sagaRepository.findById(paymentId, client);
-          if (saga) {
-            saga.fail('OTP_ATTEMPTS_EXCEEDED');
-            await this.sagaRepository.update(saga, client);
-          }
-        }
-        await this.operationsRepository.saveOperation(
-          input.payerId,
-          'VERIFY',
-          key,
-          fingerprint,
-          failure,
-          client,
-        );
-      });
-      return failure;
+    const mapped = VERIFY_OUTCOME_MAP[verificationRes.result];
+    if (mapped) {
+      const response = mapped.response(paymentId);
+      await this.persistOutcomeAndOperation(
+        payment,
+        input.payerId,
+        key,
+        fingerprint,
+        mapped.outcome,
+        response,
+      );
+      if (mapped.outcome === 'VERIFIED') {
+        void this.orchestrator.executeStep(paymentId).catch(() => {});
+      }
+      return response;
     }
 
     if (verificationRes.result === VerifyChallengeResult.ALREADY_CONSUMED) {
@@ -181,5 +126,29 @@ export class VerifyOtpHandler {
       );
     });
     return invalidFailure;
+  }
+
+  private async persistOutcomeAndOperation(
+    fallbackPayment: Payment,
+    payerId: string,
+    key: string,
+    fingerprint: Buffer,
+    outcome: OtpTransitionOutcome,
+    response: AuthorizationResult,
+  ): Promise<void> {
+    await this.uow.transaction(async (client) => {
+      const lockedPayment =
+        (await this.paymentRepository.findByIdForUpdate(fallbackPayment.id, client)) ??
+        fallbackPayment;
+      await this.otpTransitions.applyIfPending(lockedPayment, outcome, client);
+      await this.operationsRepository.saveOperation(
+        payerId,
+        'VERIFY',
+        key,
+        fingerprint,
+        response,
+        client,
+      );
+    });
   }
 }

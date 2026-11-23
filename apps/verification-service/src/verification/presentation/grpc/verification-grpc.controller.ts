@@ -1,12 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import * as grpc from '@grpc/grpc-js';
-import type {
-  ClaimOtpDeliveryRequest,
-  ClaimOtpDeliveryResponse,
-  CreateChallengeRequest,
-  CreateChallengeResponse,
-  VerifyChallengeRequest,
-  VerifyChallengeResponse,
+import {
+  NON_NEGATIVE_VND_AMOUNT_REGEX,
+  type ClaimOtpDeliveryRequest,
+  type ClaimOtpDeliveryResponse,
+  type CreateChallengeRequest,
+  type CreateChallengeResponse,
+  type VerifyChallengeRequest,
+  type VerifyChallengeResponse,
 } from '@ibanking/contracts';
 import { ClaimOtpDeliveryHandler } from '../../application/commands/claim-otp-delivery.handler';
 import { CreateChallengeHandler } from '../../application/commands/create-challenge.handler';
@@ -18,8 +19,6 @@ export class VerificationGrpcController {
     private readonly createChallengeHandler: CreateChallengeHandler,
     private readonly verifyChallengeHandler: VerifyChallengeHandler,
     private readonly claimOtpDeliveryHandler: ClaimOtpDeliveryHandler,
-    private readonly otpKey: string,
-    private readonly maxAttempts: number = 3,
   ) {}
 
   async createChallenge(
@@ -28,13 +27,19 @@ export class VerificationGrpcController {
   ): Promise<void> {
     try {
       const { payment_id, payer_id, recipient_email, amount_vnd } = call.request;
+      if (!NON_NEGATIVE_VND_AMOUNT_REGEX.test(String(amount_vnd ?? ''))) {
+        callback({
+          code: grpc.status.INVALID_ARGUMENT,
+          message: 'amount_vnd must be a non-negative integer string',
+        });
+        return;
+      }
 
       const result = await this.createChallengeHandler.execute({
         paymentId: payment_id,
         payerId: payer_id,
         recipientEmail: recipient_email,
         amountVnd: BigInt(amount_vnd),
-        otpKey: this.otpKey,
       });
 
       callback(null, {
@@ -60,9 +65,7 @@ export class VerificationGrpcController {
       const output = await this.verifyChallengeHandler.execute({
         paymentId: payment_id,
         otpCode: otp_code,
-        otpKey: this.otpKey,
         ...(verify_idempotency_key ? { verifyIdempotencyKey: verify_idempotency_key } : {}),
-        maxAttempts: this.maxAttempts,
       });
 
       callback(null, {
@@ -86,7 +89,6 @@ export class VerificationGrpcController {
 
       const output = await this.claimOtpDeliveryHandler.execute({
         paymentId: payment_id,
-        otpKey: this.otpKey,
       });
 
       callback(null, {

@@ -4,7 +4,7 @@ import { type VerificationUnitOfWorkPort } from '../ports/verification-unit-of-w
 
 export interface ClaimOtpDeliveryCommand {
   paymentId: string;
-  otpKey: string;
+  otpKey?: string;
 }
 
 export interface ClaimOtpDeliveryOutput {
@@ -15,9 +15,17 @@ export interface ClaimOtpDeliveryOutput {
 }
 
 export class ClaimOtpDeliveryHandler {
-  constructor(private readonly uow: VerificationUnitOfWorkPort) {}
+  constructor(
+    private readonly uow: VerificationUnitOfWorkPort,
+    private readonly defaultOtpKey?: string,
+  ) {}
 
   async execute(command: ClaimOtpDeliveryCommand): Promise<ClaimOtpDeliveryOutput> {
+    const otpKey = command.otpKey ?? this.defaultOtpKey;
+    if (!otpKey) {
+      throw new Error('OTP HMAC key is required for ClaimOtpDeliveryHandler');
+    }
+
     return this.uow.execute(async ({ otpRepo, payloads }) => {
       const normalizedPaymentId = command.paymentId.toLowerCase();
       const challenge = await otpRepo.findByPaymentId(normalizedPaymentId);
@@ -30,7 +38,8 @@ export class ClaimOtpDeliveryHandler {
         };
       }
 
-      if (challenge.status === 'CONSUMED' || challenge.status === 'LOCKED') {
+      const deliveryEligibility = challenge.canDeliverOtp();
+      if (deliveryEligibility === 'ALREADY_CONSUMED') {
         return {
           result: ClaimOtpDeliveryResult.ALREADY_CONSUMED,
           otpCode: '',
@@ -39,7 +48,7 @@ export class ClaimOtpDeliveryHandler {
         };
       }
 
-      if (challenge.isExpired()) {
+      if (deliveryEligibility === 'EXPIRED') {
         return {
           result: ClaimOtpDeliveryResult.EXPIRED,
           otpCode: '',
@@ -60,7 +69,7 @@ export class ClaimOtpDeliveryHandler {
 
       let otpCode: string;
       try {
-        otpCode = openOtpEnvelope(command.otpKey, normalizedPaymentId, payload.encryptedOtp);
+        otpCode = openOtpEnvelope(otpKey, normalizedPaymentId, payload.encryptedOtp);
       } catch {
         return {
           result: ClaimOtpDeliveryResult.NOT_FOUND,

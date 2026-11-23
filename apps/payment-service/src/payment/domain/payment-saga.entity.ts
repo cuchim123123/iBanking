@@ -223,6 +223,31 @@ export class PaymentSaga {
     return this._stepHistory;
   }
 
+  isRunnable(): boolean {
+    return this._status === 'RUNNING' || this._status === 'COMPENSATING';
+  }
+
+  isTerminal(): boolean {
+    return this._status === 'COMPLETED' || this._status === 'FAILED';
+  }
+
+  canAcceptReply(
+    replyType: string,
+    commandId?: string,
+  ): 'OK' | 'TERMINAL' | 'COMPENSATING_DROP' | 'STALE_COMMAND' {
+    if (this.isTerminal()) {
+      return 'TERMINAL';
+    }
+    if (this._status === 'COMPENSATING' && replyType !== 'account.reply.release-funds.v1') {
+      return 'COMPENSATING_DROP';
+    }
+    const activeCmd = this.lastCommandId;
+    if (activeCmd && commandId && activeCmd !== commandId) {
+      return 'STALE_COMMAND';
+    }
+    return 'OK';
+  }
+
   isPostPointOfNoReturn(): boolean {
     return (
       this._currentStep === 'CAPTURE_ACCOUNT' ||

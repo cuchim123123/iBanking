@@ -10,7 +10,6 @@ import type { PaymentTimelineReadPort } from '../ports/payment-timeline.dao.port
 import type {
   ReadModelObservabilityPort,
   ReadModelQueryKind,
-  ReadModelSource,
   ReadProjectionWatermarkPort,
 } from '../ports/read-model-watermark.port';
 
@@ -23,9 +22,13 @@ export interface CqrsRouteConfig {
 }
 
 export class DefaultReadModelObservability implements ReadModelObservabilityPort {
-  recordReadRoute(query: ReadModelQueryKind, source: ReadModelSource, reason?: string): void {
+  recordReadRoute(
+    query: ReadModelQueryKind,
+    source: 'read-db' | 'authoritative-grpc-fallback',
+    reason?: string,
+  ): void {
     if (source === 'authoritative-grpc-fallback') {
-      console.debug(
+      console.warn(
         `[DefaultReadModelObservability] Routed ${query} to ${source}${reason ? `: ${reason}` : ''}`,
       );
     }
@@ -38,6 +41,82 @@ export class DefaultReadModelObservability implements ReadModelObservabilityPort
   }
 }
 
+interface CqrsReadExecution<T> {
+  readonly queryKind: ReadModelQueryKind;
+  readonly payerId: string;
+  readonly read: () => Promise<T>;
+  readonly fallback?: () => Promise<T>;
+  readonly isMissing: (result: T) => boolean;
+}
+
+type ReadRoutingStrategy = <T>(config: CqrsRouteConfig, exec: CqrsReadExecution<T>) => Promise<T>;
+
+const READ_ROUTING_STRATEGIES: Record<ReadModelMode, ReadRoutingStrategy> = {
+  authoritative_fallback_only: async <T>(
+    config: CqrsRouteConfig,
+    exec: CqrsReadExecution<T>,
+  ): Promise<T> => {
+    if (exec.fallback) {
+      config.observability?.recordReadRoute(
+        exec.queryKind,
+        'authoritative-grpc-fallback',
+        'authoritative_fallback_only',
+      );
+      return exec.fallback();
+    }
+    config.observability?.recordReadRoute(exec.queryKind, 'read-db', 'no_fallback_configured');
+    return exec.read();
+  },
+
+  read_with_watermark_fallback: async <T>(
+    config: CqrsRouteConfig,
+    exec: CqrsReadExecution<T>,
+  ): Promise<T> => {
+    if (!config.readWatermarks.isAvailable()) {
+      if (exec.fallback) {
+        config.observability?.recordReadRoute(
+          exec.queryKind,
+          'authoritative-grpc-fallback',
+          'read_db_unavailable',
+        );
+        return exec.fallback();
+      }
+      return exec.read();
+    }
+
+    try {
+      const readResult = await exec.read();
+      if (!exec.isMissing(readResult) || !exec.fallback) {
+        config.observability?.recordReadRoute(exec.queryKind, 'read-db');
+        return readResult;
+      }
+
+      const watermark = await config.readWatermarks.findWatermark(exec.payerId).catch(() => null);
+      const reason = watermark === null ? 'watermark_missing' : 'projection_lag';
+      config.observability?.recordReadRoute(exec.queryKind, 'authoritative-grpc-fallback', reason);
+      return exec.fallback();
+    } catch {
+      if (exec.fallback) {
+        config.observability?.recordReadRoute(
+          exec.queryKind,
+          'authoritative-grpc-fallback',
+          'read_db_error',
+        );
+        return exec.fallback();
+      }
+      throw new Error(`Read model failed for ${exec.queryKind} with no fallback configured`);
+    }
+  },
+};
+
+function routeCqrsQuery<T>(config: CqrsRouteConfig, exec: CqrsReadExecution<T>): Promise<T> {
+  const strategy = READ_ROUTING_STRATEGIES[config.mode];
+  return strategy(config, exec);
+}
+
+/**
+ * Strategy-driven CQRS Query Router for Payment Status (`GET /api/v1/payments/:paymentId`).
+ */
 export class CqrsPaymentStatusRouter implements PaymentStatusReadPort {
   constructor(
     private readonly readDao: PaymentStatusReadPort,
@@ -45,41 +124,20 @@ export class CqrsPaymentStatusRouter implements PaymentStatusReadPort {
     private readonly routeConfig: CqrsRouteConfig,
   ) {}
 
-  async find(payerId: string, paymentId: string): Promise<PaymentStatusView | null> {
-    if (!this.routeConfig.readWatermarks.isAvailable()) {
-      this.routeConfig.observability?.recordReadRoute(
-        'status',
-        'authoritative-grpc-fallback',
-        'read_db_unconfigured',
-      );
-      return this.fallbackDao.find(payerId, paymentId);
-    }
-
-    try {
-      const readResult = await this.readDao.find(payerId, paymentId);
-      if (readResult) {
-        this.routeConfig.observability?.recordReadRoute('status', 'read-db');
-        return readResult;
-      }
-      // If not yet materialized in read model, fall back to authoritative gRPC
-      this.routeConfig.observability?.recordReadRoute(
-        'status',
-        'authoritative-grpc-fallback',
-        'not_found_in_mongo',
-      );
-      return this.fallbackDao.find(payerId, paymentId);
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : 'read_db_error';
-      this.routeConfig.observability?.recordReadRoute(
-        'status',
-        'authoritative-grpc-fallback',
-        `error:${reason}`,
-      );
-      return this.fallbackDao.find(payerId, paymentId);
-    }
+  find(payerId: string, paymentId: string): Promise<PaymentStatusView | null> {
+    return routeCqrsQuery(this.routeConfig, {
+      queryKind: 'status',
+      payerId,
+      read: () => this.readDao.find(payerId, paymentId),
+      fallback: () => this.fallbackDao.find(payerId, paymentId),
+      isMissing: (result) => result === null,
+    });
   }
 }
 
+/**
+ * Strategy-driven CQRS Query Router for Consolidated Payment Timeline.
+ */
 export class CqrsPaymentTimelineRouter implements PaymentTimelineReadPort {
   constructor(
     private readonly readDao: PaymentTimelineReadPort,
@@ -87,40 +145,20 @@ export class CqrsPaymentTimelineRouter implements PaymentTimelineReadPort {
     private readonly routeConfig: CqrsRouteConfig,
   ) {}
 
-  async findTimeline(payerId: string, paymentId: string): Promise<PaymentTimelineResponse | null> {
-    if (!this.routeConfig.readWatermarks.isAvailable()) {
-      this.routeConfig.observability?.recordReadRoute(
-        'timeline',
-        'authoritative-grpc-fallback',
-        'read_db_unconfigured',
-      );
-      return this.fallbackDao.findTimeline(payerId, paymentId);
-    }
-
-    try {
-      const readResult = await this.readDao.findTimeline(payerId, paymentId);
-      if (readResult) {
-        this.routeConfig.observability?.recordReadRoute('timeline', 'read-db');
-        return readResult;
-      }
-      this.routeConfig.observability?.recordReadRoute(
-        'timeline',
-        'authoritative-grpc-fallback',
-        'not_found_in_mongo',
-      );
-      return this.fallbackDao.findTimeline(payerId, paymentId);
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : 'read_db_error';
-      this.routeConfig.observability?.recordReadRoute(
-        'timeline',
-        'authoritative-grpc-fallback',
-        `error:${reason}`,
-      );
-      return this.fallbackDao.findTimeline(payerId, paymentId);
-    }
+  findTimeline(payerId: string, paymentId: string): Promise<PaymentTimelineResponse | null> {
+    return routeCqrsQuery(this.routeConfig, {
+      queryKind: 'timeline',
+      payerId,
+      read: () => this.readDao.findTimeline(payerId, paymentId),
+      fallback: () => this.fallbackDao.findTimeline(payerId, paymentId),
+      isMissing: (result) => result === null,
+    });
   }
 }
 
+/**
+ * Strategy-driven CQRS Query Router for Paginated Payment History.
+ */
 export class CqrsPaymentHistoryRouter implements PaymentHistoryReadPort {
   constructor(
     private readonly readDao: PaymentHistoryReadPort,
@@ -128,39 +166,20 @@ export class CqrsPaymentHistoryRouter implements PaymentHistoryReadPort {
     private readonly fallbackDao?: PaymentHistoryReadPort,
   ) {}
 
-  async list(
+  list(
     payerId: string,
     cursor: HistoryCursor | null,
     limit: number,
     filters?: HistoryFilters,
   ): Promise<HistoryEntry[]> {
-    if (!this.routeConfig.readWatermarks.isAvailable()) {
-      if (this.fallbackDao) {
-        this.routeConfig.observability?.recordReadRoute(
-          'history',
-          'authoritative-grpc-fallback',
-          'read_db_unconfigured',
-        );
-        return this.fallbackDao.list(payerId, cursor, limit, filters);
-      }
-      throw new Error('History read store is unconfigured');
-    }
-    try {
-      const result = await this.readDao.list(payerId, cursor, limit, filters);
-      this.routeConfig.observability?.recordReadRoute('history', 'read-db');
-      return result;
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : 'read_db_error';
-      if (this.fallbackDao) {
-        this.routeConfig.observability?.recordReadRoute(
-          'history',
-          'authoritative-grpc-fallback',
-          `error:${reason}`,
-        );
-        return this.fallbackDao.list(payerId, cursor, limit, filters);
-      }
-      this.routeConfig.observability?.recordReadRoute('history', 'read-db', `error:${reason}`);
-      throw error;
-    }
+    return routeCqrsQuery(this.routeConfig, {
+      queryKind: 'history',
+      payerId,
+      read: () => this.readDao.list(payerId, cursor, limit, filters),
+      fallback: this.fallbackDao
+        ? () => this.fallbackDao!.list(payerId, cursor, limit, filters)
+        : undefined,
+      isMissing: () => false,
+    });
   }
 }

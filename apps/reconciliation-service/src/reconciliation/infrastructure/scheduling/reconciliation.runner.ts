@@ -6,15 +6,7 @@ import {
   type OnApplicationShutdown,
 } from '@nestjs/common';
 import { SERVICE_CONFIG, type ReconciliationConfig } from '@ibanking/runtime/config';
-import { ReconcileTerminalsCommand } from '../../application/commands/reconcile-terminals/reconcile-terminals.command';
-import {
-  ReconcileTerminalsHandler,
-  UNIVERSITY_TERMINAL_STREAM,
-} from '../../application/commands/reconcile-terminals/reconcile-terminals.handler';
-import {
-  RECONCILIATION_AUDIT_PORT,
-  type ReconciliationAuditRepositoryPort,
-} from '../../application/ports/repositories/reconciliation-audit.repository.port';
+import { ReconcileTerminalsHandler } from '../../application/commands/reconcile-terminals/reconcile-terminals.handler';
 
 @Injectable()
 export class ReconciliationRunner implements OnApplicationBootstrap, OnApplicationShutdown {
@@ -28,8 +20,6 @@ export class ReconciliationRunner implements OnApplicationBootstrap, OnApplicati
     @Inject(SERVICE_CONFIG)
     private readonly config: ReconciliationConfig,
     private readonly reconcileHandler: ReconcileTerminalsHandler,
-    @Inject(RECONCILIATION_AUDIT_PORT)
-    private readonly auditRepo: ReconciliationAuditRepositoryPort,
   ) {}
 
   onApplicationBootstrap() {
@@ -69,20 +59,12 @@ export class ReconciliationRunner implements OnApplicationBootstrap, OnApplicati
     this.isRunning = true;
     const cycle = (async () => {
       try {
-        const persistedCursor = await this.auditRepo.getCursor?.(UNIVERSITY_TERMINAL_STREAM);
-        let cursor = persistedCursor ?? this.lastKnownCursor;
-        if (cursor === null) {
-          const lastPage = await this.auditRepo.getLastPage();
-          cursor = lastPage?.nextCursor ?? lastPage?.inputCursor ?? null;
-        }
-
-        const summary = await this.reconcileHandler.execute(
-          new ReconcileTerminalsCommand('periodic-reconciliation-worker', cursor),
+        const summary = await this.reconcileHandler.runScheduledCycle(
+          'periodic-reconciliation-worker',
+          this.lastKnownCursor,
         );
         if (summary.nextCursor !== null) {
           this.lastKnownCursor = summary.nextCursor;
-        } else if (cursor !== null) {
-          this.lastKnownCursor = cursor;
         }
       } catch (err) {
         this.logger.warn(

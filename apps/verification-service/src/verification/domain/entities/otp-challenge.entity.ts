@@ -113,15 +113,43 @@ export class OtpChallenge {
     return this.props.status === 'EXPIRED' || now >= this.props.expiresAt;
   }
 
+  isActiveAndUnexpired(now = new Date()): boolean {
+    return this.props.status === 'ACTIVE' && now < this.props.expiresAt;
+  }
+
+  remainingTtlSeconds(now = new Date()): number {
+    return Math.max(1, Math.ceil((this.props.expiresAt.getTime() - now.getTime()) / 1000));
+  }
+
+  canDeliverOtp(now = new Date()): 'ACTIVE' | 'ALREADY_CONSUMED' | 'EXPIRED' {
+    if (this.props.status === 'CONSUMED' || this.props.status === 'LOCKED') {
+      return 'ALREADY_CONSUMED';
+    }
+    if (this.isExpired(now)) {
+      this.props.status = 'EXPIRED';
+      return 'EXPIRED';
+    }
+    return 'ACTIVE';
+  }
+
   consume(): void {
+    if (this.props.status !== 'ACTIVE') {
+      throw new Error(`Cannot consume OTP challenge from status ${this.props.status}`);
+    }
     this.props.status = 'CONSUMED';
   }
 
   lock(): void {
+    if (this.props.status !== 'ACTIVE') {
+      throw new Error(`Cannot lock OTP challenge from status ${this.props.status}`);
+    }
     this.props.status = 'LOCKED';
   }
 
   expire(): void {
+    if (this.props.status === 'CONSUMED' || this.props.status === 'LOCKED') {
+      return;
+    }
     this.props.status = 'EXPIRED';
   }
 

@@ -101,3 +101,17 @@ This arrow represents _code dependency_, not runtime control flow. Infrastructur
 - Persistence integration tests: real PostgreSQL transactions, lock/retry/constraint behavior.
 - API contract tests: validation/auth/status code.
 - E2E tests: actual networked services and database + email stub.
+
+## 10. Behavioral State, Strategy & Registry Patterns Across Services
+
+Following the 2026-11-23 codebase-wide Clean Architecture / DDD refactoring:
+
+- **Thin Inbound Adapters**: Kafka consumers (`AccountCommandConsumer`, `LedgerCommandConsumer`, `PaymentSagaReplyConsumer`, `VerificationEventConsumer`), gRPC controllers (`AccountGrpcController`, `LedgerGrpcController`, `PaymentGrpcController`, `VerificationGrpcController`), and HTTP controllers (`CustomerController`, `CustomerAdminController`, `ReconciliationController`, `SseController`, `ConfirmationController`) perform only transport parsing, auth/Zod validation, error mapping, and single-call Command/Query handler delegation. Transactional UoW, inbox deduplication, payload hash checks, cached-reply outbox replay, and rate limiting live inside application handlers/guards or transport writers (`SseHttpStreamSession`, `LoginRateLimiter`).
+- **State Pattern**:
+  - `Payment` (`apps/payment-service`): `resolvePaymentState` delegates lifecycle behavior across `PendingOtpPaymentState`, `ProcessingPaymentState`, `AwaitingUniversityPaymentState`, `SucceededPaymentState`, `FailedPaymentState`, and `ExpiredPaymentState`, preventing invalid or duplicate terminal transitions (`FAILED -> FAILED`, `EXPIRED -> FAILED`, mutations on `SUCCEEDED`) and recording `completedAt` deterministically in memory.
+  - `ConfirmationOperation` (`apps/tuition`): Delegates lifecycle decisions between `QueuedConfirmationState` and `TerminalConfirmationState`.
+- **Registries & Strategies**:
+  - `PaymentSagaOrchestrator` (`stepRegistry: ReadonlyMap<SagaStepName, SagaStepHandler>`), `ProcessAccountSagaCommandHandler`, and `ProcessSagaReplyHandler` replace large multi-branch switch dispatchers with declarative registries.
+  - `ProcessEmailJobHandler` separates 3-phase SMTP delivery orchestration by event kind via `EmailDispatchStrategy`, paired with `EmailRetryAndDlqPolicy`.
+  - `CqrsPaymentStatusRouter`, `CqrsPaymentTimelineRouter`, and `CqrsPaymentHistoryRouter` share `READ_ROUTING_STRATEGIES` keyed by `ReadModelMode` (`read_with_watermark_fallback` vs `authoritative_fallback_only`), and `MongoPaymentProjectionRepository` delegates pure Banking/Email state projection to `applyPaymentOrEmailEventToCase`.
+- **Pure Domain Policies & VOs**: `Money` (`bigint` VND) eliminates primitive obsession in both `account-service` and `payment-service`, while `reconciliation.policies.ts` isolates terminal matching, accounting lag, and orphan hold rules from RPC/persistence handlers.

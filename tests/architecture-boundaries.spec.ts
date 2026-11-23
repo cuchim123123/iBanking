@@ -179,4 +179,24 @@ describe('Clean / Hexagonal Architecture fitness boundaries', () => {
     );
     expect(legacyFiles.map(rel)).toEqual([]);
   });
+
+  it('prevents presentation adapters from importing UnitOfWork, persistence adapters, or inbox hashing directly', () => {
+    const presentationFiles = collectFiles(
+      path.join(repoRoot, 'apps'),
+      (file) =>
+        file.endsWith('.ts') && !file.endsWith('.spec.ts') && rel(file).includes('/presentation/'),
+    );
+    const violations: string[] = [];
+    const forbiddenImport =
+      /from\s+['"][^'"]*(?:infrastructure\/|UnitOfWork|@ibanking\/runtime\/postgres|computeInboxPayloadHash)/;
+    const forbiddenIdentifier = /\b(?:UnitOfWork|computeInboxPayloadHash|PrismaService|Postgres)\b/;
+
+    for (const file of presentationFiles) {
+      const content = fs.readFileSync(file, 'utf8');
+      if (forbiddenImport.test(content) || forbiddenIdentifier.test(content)) {
+        violations.push(rel(file));
+      }
+    }
+    expect(violations).toEqual([]);
+  });
 });

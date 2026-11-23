@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { LookupStudentTuitionHandler } from '../../application/queries/lookup-student-tuition/lookup-student-tuition.handler';
 import { TuitionLookupController } from './tuition-lookup.controller';
 import type { UniversityClientPort } from '../../application/ports/payment.ports';
 
@@ -15,7 +16,9 @@ describe('TuitionLookupController', () => {
       }),
     };
 
-    const controller = new TuitionLookupController(mockUnivClient as UniversityClientPort);
+    const controller = new TuitionLookupController(
+      new LookupStudentTuitionHandler(mockUnivClient as UniversityClientPort),
+    );
     const result = await controller.lookup('20240001');
 
     expect(result).toEqual({
@@ -33,7 +36,9 @@ describe('TuitionLookupController', () => {
       }),
     };
 
-    const controller = new TuitionLookupController(mockUnivClient as UniversityClientPort);
+    const controller = new TuitionLookupController(
+      new LookupStudentTuitionHandler(mockUnivClient as UniversityClientPort),
+    );
     await expect(controller.lookup('20240099')).rejects.toThrow();
   });
 });

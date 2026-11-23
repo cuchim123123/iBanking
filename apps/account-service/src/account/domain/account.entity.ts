@@ -113,6 +113,16 @@ export class Account {
     return amountVnd > 0n && this.availableBalanceVnd >= amountVnd;
   }
 
+  tryReserve(amountVnd: bigint, now: Date = new Date()): boolean {
+    if (amountVnd <= 0n || this.availableBalanceVnd < amountVnd) {
+      return false;
+    }
+    this._reservedVnd += amountVnd;
+    this._updatedAt = now;
+    this.assertInvariants();
+    return true;
+  }
+
   reserve(amountVnd: bigint): void {
     if (amountVnd <= 0n) {
       throw new CustomerDomainViolation('Reservation amount must be strictly positive');

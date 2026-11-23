@@ -1,35 +1,13 @@
-import { MAX_PG_BIGINT, NON_NEGATIVE_VND_AMOUNT_REGEX } from '@ibanking/contracts';
+import { AccountDomainViolation, Money } from './value-objects/money.vo';
 
 const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const USERNAME_REGEX = /^[A-Za-z0-9._-]{2,64}$/;
 
-export class CustomerDomainViolation extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'CustomerDomainViolation';
-    Object.setPrototypeOf(this, CustomerDomainViolation.prototype);
-  }
-}
+export const CustomerDomainViolation = AccountDomainViolation;
+export type CustomerDomainViolation = AccountDomainViolation;
 
 export function parseNonNegativeInt64(raw: bigint | string | number, field: string): bigint {
-  let value: bigint;
-  if (typeof raw === 'bigint') {
-    value = raw;
-  } else if (typeof raw === 'number') {
-    if (!Number.isInteger(raw) || raw < 0) {
-      throw new CustomerDomainViolation(`${field} must be a non-negative integer amount`);
-    }
-    value = BigInt(raw);
-  } else {
-    if (!NON_NEGATIVE_VND_AMOUNT_REGEX.test(raw)) {
-      throw new CustomerDomainViolation(`${field} must be a non-negative integer amount`);
-    }
-    value = BigInt(raw);
-  }
-  if (value < 0n || value > MAX_PG_BIGINT) {
-    throw new CustomerDomainViolation(`${field} must be within PostgreSQL signed bigint range`);
-  }
-  return value;
+  return Money.from(raw, field).toBigInt();
 }
 
 export class CustomerIdentity {

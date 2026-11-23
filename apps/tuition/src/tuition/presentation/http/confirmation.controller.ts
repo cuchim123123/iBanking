@@ -14,6 +14,7 @@ import { ConfirmationStatusHandler } from '../../application/queries/confirmatio
 import { TerminalExportHandler } from '../../application/queries/terminal-export.handler';
 import {
   decodeExportCursor,
+  encodeExportCursor,
   exportLimitQuerySchema,
   paymentIdParamSchema,
 } from './dto/confirmation.dto';
@@ -103,11 +104,9 @@ export class ConfirmationController {
   ) {
     const position = cursor === undefined ? null : decodeExportCursor(cursor, bankId);
     const { items, nextPosition } = await this.terminalExport.execute(bankId, position, limit);
-    const nextCursor = nextPosition
-      ? Buffer.from(JSON.stringify([1, bankId, nextPosition.upper, nextPosition.after])).toString(
-          'base64url',
-        )
-      : null;
-    return { items, nextCursor };
+    return {
+      items,
+      nextCursor: encodeExportCursor(bankId, nextPosition),
+    };
   }
 }

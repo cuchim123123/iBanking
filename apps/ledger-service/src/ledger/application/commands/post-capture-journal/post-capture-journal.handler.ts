@@ -1,5 +1,5 @@
 import { uuidv7 } from '@ibanking/contracts';
-import { Journal, JournalConflictError } from '../../../domain/entities/journal.entity';
+import { Journal } from '../../../domain/entities/journal.entity';
 import {
   type LedgerUnitOfWorkPort,
   type LedgerUnitOfWorkRepositories,
@@ -17,95 +17,70 @@ export interface PostCaptureJournalResult {
   readonly postedAtIso: string;
 }
 
-function assertMatchingCaptureJournal(
-  existing: Journal,
-  command: PostCaptureJournalCommand,
-  clearingAccountId?: string,
-): void {
-  if (existing.operation !== 'CAPTURE') {
-    throw new JournalConflictError(
-      `Journal conflict for payment ${command.paymentId}: existing operation is ${existing.operation}, expected CAPTURE`,
-    );
-  }
-
-  const debitEntry = existing.entries.find((e) => e.accountId === command.payerAccountId);
-  if (!debitEntry || debitEntry.signedAmountVnd !== -command.amountVnd) {
-    throw new JournalConflictError(
-      `Journal conflict for payment ${command.paymentId}: existing debit leg does not match payerAccountId=${command.payerAccountId} amount=${command.amountVnd.toString()}`,
-    );
-  }
-
-  if (clearingAccountId) {
-    const creditEntry = existing.entries.find((e) => e.accountId === clearingAccountId);
-    if (!creditEntry || creditEntry.signedAmountVnd !== command.amountVnd) {
-      throw new JournalConflictError(
-        `Journal conflict for payment ${command.paymentId}: existing credit leg does not match clearingAccountId=${clearingAccountId} amount=${command.amountVnd.toString()}`,
-      );
-    }
-  }
-}
-
 export class PostCaptureJournalHandler {
   constructor(private readonly uow: LedgerUnitOfWorkPort) {}
 
-  async execute(
+  async execute(command: PostCaptureJournalCommand): Promise<PostCaptureJournalResult> {
+    return this.uow.executeInTransaction((repos) => this.executeWithinTransaction(command, repos));
+  }
+
+  async executeWithinTransaction(
     command: PostCaptureJournalCommand,
-    repos?: Pick<LedgerUnitOfWorkRepositories, 'journals' | 'accounts'>,
+    { journals, accounts }: Pick<LedgerUnitOfWorkRepositories, 'journals' | 'accounts'>,
   ): Promise<PostCaptureJournalResult> {
-    const doWork = async ({
-      journals,
-      accounts,
-    }: Pick<LedgerUnitOfWorkRepositories, 'journals' | 'accounts'>) => {
-      const existing = await journals.findByPaymentId(command.paymentId);
-      if (existing) {
-        assertMatchingCaptureJournal(existing, command);
-        return {
-          journalId: existing.id,
-          alreadyPosted: true,
-          postedAtIso: existing.postedAt.toISOString(),
-        };
-      }
+    const existing = await journals.findByPaymentId(command.paymentId);
+    if (existing) {
+      existing.assertMatchesCapture({
+        paymentId: command.paymentId,
+        payerAccountId: command.payerAccountId,
+        amountVnd: command.amountVnd,
+      });
+      return {
+        journalId: existing.id,
+        alreadyPosted: true,
+        postedAtIso: existing.postedAt.toISOString(),
+      };
+    }
 
-      const clearingAccountId = await accounts.findClearingAccountId('TUITION_POSTING');
-      if (!clearingAccountId) {
-        throw new Error('TUITION_POSTING clearing account missing in ledger');
-      }
+    const clearingAccountId = await accounts.findClearingAccountId('TUITION_POSTING');
+    if (!clearingAccountId) {
+      throw new Error('TUITION_POSTING clearing account missing in ledger');
+    }
 
-      const journalId = uuidv7();
-      const journal = Journal.createCapture({
-        id: journalId,
+    const journalId = uuidv7();
+    const journal = Journal.createCapture({
+      id: journalId,
+      paymentId: command.paymentId,
+      payerAccountId: command.payerAccountId,
+      clearingAccountId,
+      amountVnd: command.amountVnd,
+    });
+
+    const saved = await journals.save(journal);
+    if (saved === false) {
+      const concurrentExisting = await journals.findByPaymentId(command.paymentId);
+      if (!concurrentExisting) {
+        throw new Error(
+          `Concurrent journal insert conflict for payment ${command.paymentId}, but existing journal could not be reloaded`,
+        );
+      }
+      concurrentExisting.assertMatchesCapture({
         paymentId: command.paymentId,
         payerAccountId: command.payerAccountId,
         clearingAccountId,
         amountVnd: command.amountVnd,
       });
-
-      const saved = await journals.save(journal);
-      if (saved === false) {
-        const concurrentExisting = await journals.findByPaymentId(command.paymentId);
-        if (!concurrentExisting) {
-          throw new Error(
-            `Concurrent journal insert conflict for payment ${command.paymentId}, but existing journal could not be reloaded`,
-          );
-        }
-        assertMatchingCaptureJournal(concurrentExisting, command, clearingAccountId);
-        return {
-          journalId: concurrentExisting.id,
-          alreadyPosted: true,
-          postedAtIso: concurrentExisting.postedAt.toISOString(),
-        };
-      }
-
       return {
-        journalId: journal.id,
-        alreadyPosted: false,
-        postedAtIso: journal.postedAt.toISOString(),
+        journalId: concurrentExisting.id,
+        alreadyPosted: true,
+        postedAtIso: concurrentExisting.postedAt.toISOString(),
       };
-    };
-
-    if (repos) {
-      return doWork(repos);
     }
-    return this.uow.executeInTransaction(doWork);
+
+    return {
+      journalId: journal.id,
+      alreadyPosted: false,
+      postedAtIso: journal.postedAt.toISOString(),
+    };
   }
 }

@@ -23,8 +23,12 @@ import {
   type PaymentStatusReadPort,
 } from './application/ports/payment.ports';
 import { InitiatePaymentHandler } from './application/commands/initiate-payment/initiate-payment.handler';
+import { ProcessSagaReplyHandler } from './application/commands/process-saga-reply/process-saga-reply.handler';
+import { ProcessVerificationEventHandler } from './application/commands/process-verification-event/process-verification-event.handler';
 import { VerifyOtpHandler } from './application/commands/verify-otp/verify-otp.handler';
 import { ReceiveUniversityOutcomeHandler } from './application/commands/receive-university-outcome/receive-university-outcome.handler';
+import { AuthoritativePaymentQueries } from './application/queries/authoritative-payment/authoritative-payment.queries';
+import { LookupStudentTuitionHandler } from './application/queries/lookup-student-tuition/lookup-student-tuition.handler';
 import { PaymentStatusHandler } from './application/queries/payment-status.handler';
 import { PaymentSagaOrchestrator } from './application/saga/payment-saga.orchestrator';
 import { PaymentSagaRunner } from './application/saga/payment-saga.runner';
@@ -41,7 +45,7 @@ import { GrpcAccountClientAdapter } from './infrastructure/clients/grpc-account-
 import { GrpcVerificationClientAdapter } from './infrastructure/clients/grpc-verification-client.adapter';
 import { GrpcLedgerClientAdapter } from './infrastructure/clients/grpc-ledger-client.adapter';
 import { HttpUniversityClientAdapter } from './infrastructure/clients/http-university-client.adapter';
-import { UNIVERSITY_GATEWAY_PORT } from './infrastructure/acl/university/ports/university-gateway.port';
+import { UNIVERSITY_GATEWAY_PORT } from './application/ports/university-gateway.port';
 import { HttpUniversityGatewayAdapter } from './infrastructure/acl/university/adapters/http-university-gateway.adapter';
 import { SagaCommandDispatcher } from './application/saga/saga-command.dispatcher';
 import { UniversityDispatchRunner } from './application/saga/university-dispatch.runner';
@@ -184,9 +188,9 @@ export class PaymentModule {
           ],
         },
         {
-          provide: PaymentSagaReplyConsumer,
+          provide: ProcessSagaReplyHandler,
           useFactory: (paymentRepo, sagaRepo, guardRepo, outbox, uow, inbox, dispatcher) =>
-            new PaymentSagaReplyConsumer(
+            new ProcessSagaReplyHandler(
               paymentRepo,
               sagaRepo,
               guardRepo,
@@ -206,6 +210,11 @@ export class PaymentModule {
             CONSUMER_INBOX_PORT,
             SagaCommandDispatcher,
           ],
+        },
+        {
+          provide: PaymentSagaReplyConsumer,
+          useFactory: (handler: ProcessSagaReplyHandler) => new PaymentSagaReplyConsumer(handler),
+          inject: [ProcessSagaReplyHandler],
         },
         JwtAuthGuard,
         UniversityCallbackGuard,
@@ -364,14 +373,52 @@ export class PaymentModule {
             new PaymentStatusHandler(statusReadDao),
           inject: [PAYMENT_STATUS_READ_PORT],
         },
+        {
+          provide: LookupStudentTuitionHandler,
+          useFactory: (univClient) => new LookupStudentTuitionHandler(univClient),
+          inject: [UNIVERSITY_CLIENT_PORT],
+        },
+        {
+          provide: AuthoritativePaymentQueries,
+          useFactory: (paymentRepo, sagaRepo) =>
+            new AuthoritativePaymentQueries(paymentRepo, sagaRepo),
+          inject: [PAYMENT_REPOSITORY_PORT, PAYMENT_SAGA_REPOSITORY_PORT],
+        },
+        {
+          provide: ProcessVerificationEventHandler,
+          useFactory: (paymentRepo, sagaRepo, outbox, uow, inbox, sagaRunner) =>
+            new ProcessVerificationEventHandler(
+              paymentRepo,
+              sagaRepo,
+              outbox,
+              uow,
+              inbox,
+              sagaRunner,
+            ),
+          inject: [
+            PAYMENT_REPOSITORY_PORT,
+            PAYMENT_SAGA_REPOSITORY_PORT,
+            PAYMENT_OUTBOX_PORT,
+            PAYMENT_UNIT_OF_WORK_PORT,
+            CONSUMER_INBOX_PORT,
+            PaymentSagaRunner,
+          ],
+        },
+        {
+          provide: VerificationEventConsumer,
+          useFactory: (handler: ProcessVerificationEventHandler) =>
+            new VerificationEventConsumer(handler),
+          inject: [ProcessVerificationEventHandler],
+        },
         PaymentGrpcController,
-        VerificationEventConsumer,
       ],
       exports: [
         UNIVERSITY_GATEWAY_PORT,
         SagaCommandDispatcher,
         UniversityDispatchRunner,
+        ProcessSagaReplyHandler,
         PaymentSagaReplyConsumer,
+        ProcessVerificationEventHandler,
         VerificationEventConsumer,
         PaymentSagaOrchestrator,
         PaymentSagaRunner,
@@ -379,6 +426,8 @@ export class PaymentModule {
         VerifyOtpHandler,
         ReceiveUniversityOutcomeHandler,
         PaymentStatusHandler,
+        LookupStudentTuitionHandler,
+        AuthoritativePaymentQueries,
         PaymentGrpcController,
       ],
     };

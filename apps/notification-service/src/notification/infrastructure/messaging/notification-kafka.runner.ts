@@ -7,7 +7,6 @@ import {
   KAFKA_TOPICS,
   type EmailDlqEnvelope,
   type EmailRequestEvent,
-  type EmailRetryEnvelope,
 } from '@ibanking/contracts';
 import {
   createKafkaClient,
@@ -23,6 +22,7 @@ import {
   type NotificationConfig,
 } from '@ibanking/runtime';
 import type { ProcessEmailJobHandler } from '../../application/commands/process-email-job/process-email-job.handler';
+import { EmailRetryAndDlqPolicy } from '../../application/policies/email-retry-dlq.policy';
 
 const RETRY_HEARTBEAT_SLICE_MS = 2_000;
 const TRANSIENT_DB_RETRY_DELAY_MS = 1_000;
@@ -65,16 +65,6 @@ function isEmailRequestEvent(value: unknown): value is EmailRequestEvent {
     parsed.data.eventType === 'banking.email.otp-requested.v1' ||
     parsed.data.eventType === 'banking.email.receipt-requested.v1'
   );
-}
-
-function computeTargetWakeMs(envelope: EmailRetryEnvelope): number {
-  if (envelope.originalEvent.eventType === 'banking.email.otp-requested.v1') {
-    const otpExpiresMs = Date.parse(envelope.originalEvent.payload.expiresAt);
-    if (!Number.isNaN(otpExpiresMs)) {
-      return Math.min(envelope.deliverAfterEpochMs, otpExpiresMs);
-    }
-  }
-  return envelope.deliverAfterEpochMs;
 }
 
 export class NotificationKafkaRunner implements OnApplicationBootstrap, OnApplicationShutdown {
@@ -260,12 +250,10 @@ export class NotificationKafkaRunner implements OnApplicationBootstrap, OnApplic
       case 'SKIPPED':
         return;
       case 'RETRY': {
-        const delayMs =
-          outcome.delayTier === '15s'
-            ? this.config.EMAIL_RETRY_15S_MS
-            : this.config.EMAIL_RETRY_60S_MS;
-        const targetTopic =
-          outcome.delayTier === '15s' ? KAFKA_TOPICS.EMAIL_RETRY_15S : KAFKA_TOPICS.EMAIL_RETRY_60S;
+        const { topic: targetTopic, delayMs } = EmailRetryAndDlqPolicy.resolveRetryTarget(
+          outcome.delayTier,
+          this.config,
+        );
 
         const retryEnvelope = emailRetryEnvelopeSchema.parse({
           schemaVersion: 1,
@@ -278,22 +266,7 @@ export class NotificationKafkaRunner implements OnApplicationBootstrap, OnApplic
         return;
       }
       case 'DLQ': {
-        const redactedEvent =
-          parsedInput.event.eventType === 'banking.email.otp-requested.v1'
-            ? {
-                ...parsedInput.event,
-                payload: {
-                  ...parsedInput.event.payload,
-                  recipientEmail: '***@redacted',
-                },
-              }
-            : {
-                ...parsedInput.event,
-                payload: {
-                  ...parsedInput.event.payload,
-                  recipientEmail: '***@redacted',
-                },
-              };
+        const redactedEvent = EmailRetryAndDlqPolicy.redactPiiForDlq(parsedInput.event);
         await this.publishDlq({
           sourceTopic: input.topic,
           reason: outcome.reason,
@@ -343,7 +316,7 @@ export class NotificationKafkaRunner implements OnApplicationBootstrap, OnApplic
       kind: 'valid',
       event: parsedRetry.data.originalEvent,
       attempt: parsedRetry.data.attempt,
-      deliverAfterEpochMs: computeTargetWakeMs(parsedRetry.data),
+      deliverAfterEpochMs: EmailRetryAndDlqPolicy.computeWakeEpochMs(parsedRetry.data),
     };
   }
 

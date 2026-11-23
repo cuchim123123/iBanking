@@ -10,14 +10,17 @@ import { Account, FundReservation } from '../apps/account-service/src/account/do
 import { ReserveFundsHandler } from '../apps/account-service/src/account/application/commands/reserve-funds/reserve-funds.handler';
 import { CaptureReservationHandler } from '../apps/account-service/src/account/application/commands/capture-reservation/capture-reservation.handler';
 import { ReleaseReservationHandler } from '../apps/account-service/src/account/application/commands/release-reservation/release-reservation.handler';
+import { ProcessAccountSagaCommandHandler } from '../apps/account-service/src/account/application/commands/process-saga-command/process-account-saga-command.handler';
 import { AccountCommandConsumer } from '../apps/account-service/src/account/presentation/messaging/account-command.consumer';
+import { ProcessLedgerSagaCommandHandler } from '../apps/ledger-service/src/ledger/application/commands/process-ledger-command/process-ledger-saga-command.handler';
 import { LedgerCommandConsumer } from '../apps/ledger-service/src/ledger/presentation/messaging/ledger-command.consumer';
 import { Payment, PaymentSaga } from '../apps/payment-service/src/payment/domain';
 import { SagaCommandDispatcher } from '../apps/payment-service/src/payment/application/saga/saga-command.dispatcher';
+import { ProcessSagaReplyHandler } from '../apps/payment-service/src/payment/application/commands/process-saga-reply/process-saga-reply.handler';
 import { PaymentSagaReplyConsumer } from '../apps/payment-service/src/payment/presentation/messaging/payment-saga-reply.consumer';
 import { UniversityDispatchRunner } from '../apps/payment-service/src/payment/application/saga/university-dispatch.runner';
 import { HttpUniversityGatewayAdapter } from '../apps/payment-service/src/payment/infrastructure/acl/university/adapters/http-university-gateway.adapter';
-import type { UniversityGatewayPort } from '../apps/payment-service/src/payment/infrastructure/acl/university/ports/university-gateway.port';
+import type { UniversityGatewayPort } from '../apps/payment-service/src/payment/application/ports/university-gateway.port';
 import type { UniversityClientPort } from '../apps/payment-service/src/payment/application/ports/payment.ports';
 import type {
   AccountOperationRepositoryPort,
@@ -157,12 +160,14 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       };
 
       const accountConsumer = new AccountCommandConsumer(
-        accountUow,
-        accountOutbox,
-        accountInboxPort,
-        reserveHandler,
-        captureHandler,
-        releaseHandler,
+        new ProcessAccountSagaCommandHandler(
+          accountUow,
+          accountOutbox,
+          accountInboxPort,
+          reserveHandler,
+          captureHandler,
+          releaseHandler,
+        ),
       );
 
       // 2. Ledger Service In-Memory Database Harness
@@ -205,7 +210,9 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         }),
       } as unknown as PostCaptureJournalHandler;
 
-      const ledgerConsumer = new LedgerCommandConsumer(ledgerUow, postCaptureJournalHandler);
+      const ledgerConsumer = new LedgerCommandConsumer(
+        new ProcessLedgerSagaCommandHandler(ledgerUow, postCaptureJournalHandler),
+      );
 
       // 3. Payment Service In-Memory Database Harness
       let currentPayment = Payment.reconstitute({
@@ -303,15 +310,17 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       };
 
       const replyConsumer = new PaymentSagaReplyConsumer(
-        paymentRepo,
-        sagaRepo,
-        guardRepo,
-        paymentOutbox,
-        paymentUow,
-        paymentInboxPort,
-        dispatcher,
-        'test-bank',
-        900,
+        new ProcessSagaReplyHandler(
+          paymentRepo,
+          sagaRepo,
+          guardRepo,
+          paymentOutbox,
+          paymentUow,
+          paymentInboxPort,
+          dispatcher,
+          'test-bank',
+          900,
+        ),
       );
 
       const mockUniversityGateway: UniversityGatewayPort = {
@@ -496,12 +505,14 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       };
 
       const consumer = new AccountCommandConsumer(
-        accountUow,
-        accountOutbox,
-        accountInboxPort,
-        reserveHandler,
-        null as unknown as CaptureReservationHandler,
-        null as unknown as ReleaseReservationHandler,
+        new ProcessAccountSagaCommandHandler(
+          accountUow,
+          accountOutbox,
+          accountInboxPort,
+          reserveHandler,
+          null as unknown as CaptureReservationHandler,
+          null as unknown as ReleaseReservationHandler,
+        ),
       );
 
       const command: SagaCommandEnvelope = {
@@ -592,13 +603,15 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       };
 
       const replyConsumer = new PaymentSagaReplyConsumer(
-        paymentRepo,
-        sagaRepo,
-        guardRepo,
-        outbox,
-        uow,
-        inbox,
-        dispatcher,
+        new ProcessSagaReplyHandler(
+          paymentRepo,
+          sagaRepo,
+          guardRepo,
+          outbox,
+          uow,
+          inbox,
+          dispatcher,
+        ),
       );
 
       const lateReserveReply: SagaReplyEnvelope = {
@@ -730,13 +743,15 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       };
 
       const replyConsumer = new PaymentSagaReplyConsumer(
-        paymentRepo,
-        sagaRepo,
-        guardRepo,
-        outbox,
-        uow,
-        paymentInboxPort,
-        dispatcher,
+        new ProcessSagaReplyHandler(
+          paymentRepo,
+          sagaRepo,
+          guardRepo,
+          outbox,
+          uow,
+          paymentInboxPort,
+          dispatcher,
+        ),
       );
 
       const releaseReply: SagaReplyEnvelope = {
@@ -831,13 +846,15 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         recordIfNew: vi.fn(async () => true),
       };
       const replyConsumer = new PaymentSagaReplyConsumer(
-        paymentRepo,
-        sagaRepo,
-        guardRepo,
-        outbox,
-        uow,
-        inbox,
-        dispatcher,
+        new ProcessSagaReplyHandler(
+          paymentRepo,
+          sagaRepo,
+          guardRepo,
+          outbox,
+          uow,
+          inbox,
+          dispatcher,
+        ),
       );
 
       // Account capture succeeded

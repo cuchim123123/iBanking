@@ -409,46 +409,55 @@ export class PrismaObligationAdminUnitOfWork implements ObligationAdminUnitOfWor
         }
 
         const currentRow = lockedObligations[0]!;
-        if (currentRow.status === 'PAID') {
+        const obligation = TuitionObligation.reconstitute({
+          id: currentRow.id,
+          studentId: currentRow.mssv,
+          amount: currentRow.amount_vnd.toString(),
+          version: currentRow.version,
+          status: currentRow.status === 'PAID' ? 'PAID' : 'OPEN',
+        });
+
+        if (!obligation.isPayable()) {
           return {
             kind: 'already_paid',
             student: {
-              mssv: StudentId.from(studentRow.mssv).value,
+              mssv: obligation.studentId.value,
               fullName: studentRow.fullName,
               faculty: studentRow.faculty,
               enrollmentStatus: studentRow.enrollmentStatus,
               obligation: {
-                obligationId: currentRow.id,
-                amountVnd: currentRow.amount_vnd.toString(),
-                version: currentRow.version,
-                status: 'PAID',
+                obligationId: obligation.id,
+                amountVnd: obligation.amountVnd,
+                version: obligation.version,
+                status: obligation.status,
               },
             },
           };
         }
 
+        obligation.markPaid();
         const nextTuitionVersion = Number(currentRow.tuition_version) + 1;
         await tx.$executeRaw`
           UPDATE obligations
           SET
-            status = 'PAID',
+            status = ${obligation.status},
             tuition_version = ${nextTuitionVersion},
             updated_at = clock_timestamp()
-          WHERE id = ${currentRow.id}::uuid
+          WHERE id = ${obligation.id}::uuid
         `;
 
         return {
           kind: 'updated',
           student: {
-            mssv: StudentId.from(studentRow.mssv).value,
+            mssv: obligation.studentId.value,
             fullName: studentRow.fullName,
             faculty: studentRow.faculty,
             enrollmentStatus: studentRow.enrollmentStatus,
             obligation: {
-              obligationId: currentRow.id,
-              amountVnd: currentRow.amount_vnd.toString(),
-              version: currentRow.version,
-              status: 'PAID',
+              obligationId: obligation.id,
+              amountVnd: obligation.amountVnd,
+              version: obligation.version,
+              status: obligation.status,
             },
           },
         };

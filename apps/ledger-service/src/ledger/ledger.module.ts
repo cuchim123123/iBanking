@@ -11,6 +11,7 @@ import {
 } from './application/ports/journal.repository.port';
 import { LEDGER_ACCOUNT_REPOSITORY_PORT } from './application/ports/ledger-account.repository.port';
 import { PostCaptureJournalHandler } from './application/commands/post-capture-journal/post-capture-journal.handler';
+import { ProcessLedgerSagaCommandHandler } from './application/commands/process-ledger-command/process-ledger-saga-command.handler';
 import { GetJournalHandler } from './application/queries/get-journal/get-journal.handler';
 import { PostgresJournalRepository } from './infrastructure/persistence/postgres-journal.repository';
 import { PostgresLedgerAccountRepository } from './infrastructure/persistence/postgres-ledger-account.repository';
@@ -59,6 +60,12 @@ export class LedgerModule {
           inject: [LEDGER_UOW_PORT],
         },
         {
+          provide: ProcessLedgerSagaCommandHandler,
+          useFactory: (uow: LedgerUnitOfWorkPort, postCapture: PostCaptureJournalHandler) =>
+            new ProcessLedgerSagaCommandHandler(uow, postCapture),
+          inject: [LEDGER_UOW_PORT, PostCaptureJournalHandler],
+        },
+        {
           provide: GetJournalHandler,
           useFactory: (journals: JournalRepositoryPort) => new GetJournalHandler(journals),
           inject: [JOURNAL_REPOSITORY_PORT],
@@ -68,6 +75,7 @@ export class LedgerModule {
       ],
       exports: [
         LedgerCommandConsumer,
+        ProcessLedgerSagaCommandHandler,
         PostCaptureJournalHandler,
         GetJournalHandler,
         LedgerGrpcController,

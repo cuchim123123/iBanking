@@ -1,12 +1,30 @@
-import { CustomerDomainViolation, parseNonNegativeInt64 } from './customer.entity';
+import { CustomerDomainViolation } from './customer.entity';
+import { Money } from './value-objects/money.vo';
 
 export type ReservationStatus = 'ACTIVE' | 'CAPTURED' | 'RELEASED';
+
+export type ReserveEvaluation =
+  | { kind: 'CONFLICT'; reservationId: string }
+  | { kind: 'ALREADY_CAPTURED'; reservationId: string }
+  | { kind: 'ALREADY_RELEASED'; reservationId: string }
+  | { kind: 'ALREADY_RESERVED'; reservationId: string };
+
+export type CaptureAttemptDecision =
+  | { kind: 'AMOUNT_MISMATCH' }
+  | { kind: 'ALREADY_CAPTURED'; capturedAmountVnd: bigint; capturedAtIso: string }
+  | { kind: 'RESERVATION_RELEASED' }
+  | { kind: 'CAPTURED'; capturedAmountVnd: bigint; capturedAtIso: string };
+
+export type ReleaseAttemptDecision =
+  | { kind: 'ALREADY_RELEASED'; releasedAtIso: string }
+  | { kind: 'ALREADY_CAPTURED' }
+  | { kind: 'RELEASED'; amountVnd: bigint; releasedAtIso: string };
 
 export class FundReservation {
   private constructor(
     private readonly _id: string,
     private readonly _accountId: string,
-    private readonly _amountVnd: bigint,
+    private readonly _amount: Money,
     private _status: ReservationStatus,
     private _reason: string | null,
     private readonly _createdAt: Date,
@@ -21,10 +39,7 @@ export class FundReservation {
     ttlSeconds?: number;
     now?: Date;
   }): FundReservation {
-    const amount = parseNonNegativeInt64(input.amountVnd, 'amountVnd');
-    if (amount <= 0n) {
-      throw new CustomerDomainViolation('Reservation amount must be strictly positive');
-    }
+    const amount = Money.positive(input.amountVnd, 'amountVnd');
     const now = input.now ?? new Date();
     const ttlSeconds = input.ttlSeconds ?? 900; // 15 minutes default
     const expiresAt = new Date(now.getTime() + ttlSeconds * 1000);
@@ -51,7 +66,7 @@ export class FundReservation {
     expiresAt: Date;
     resolvedAt: Date | null;
   }): FundReservation {
-    const amount = parseNonNegativeInt64(input.amountVnd, 'amountVnd');
+    const amount = Money.positive(input.amountVnd, 'amountVnd');
     return new FundReservation(
       input.id.toLowerCase(),
       input.accountId.toLowerCase(),
@@ -73,7 +88,11 @@ export class FundReservation {
   }
 
   get amountVnd(): bigint {
-    return this._amountVnd;
+    return this._amount.toBigInt();
+  }
+
+  get amount(): Money {
+    return this._amount;
   }
 
   get status(): ReservationStatus {
@@ -98,6 +117,65 @@ export class FundReservation {
 
   isExpired(now: Date = new Date()): boolean {
     return this._status === 'ACTIVE' && now.getTime() >= this._expiresAt.getTime();
+  }
+
+  evaluateDuplicateReserve(accountId: string, amount: Money): ReserveEvaluation {
+    if (this._accountId !== accountId.toLowerCase() || !this._amount.equals(amount)) {
+      return { kind: 'CONFLICT', reservationId: this._id };
+    }
+    switch (this._status) {
+      case 'CAPTURED':
+        return { kind: 'ALREADY_CAPTURED', reservationId: this._id };
+      case 'RELEASED':
+        return { kind: 'ALREADY_RELEASED', reservationId: this._id };
+      case 'ACTIVE':
+        return { kind: 'ALREADY_RESERVED', reservationId: this._id };
+    }
+  }
+
+  tryCapture(requestedAmount: Money, now: Date = new Date()): CaptureAttemptDecision {
+    if (!requestedAmount.equals(this._amount)) {
+      return { kind: 'AMOUNT_MISMATCH' };
+    }
+    switch (this._status) {
+      case 'CAPTURED':
+        return {
+          kind: 'ALREADY_CAPTURED',
+          capturedAmountVnd: this._amount.toBigInt(),
+          capturedAtIso: (this._resolvedAt ?? now).toISOString(),
+        };
+      case 'RELEASED':
+        return { kind: 'RESERVATION_RELEASED' };
+      case 'ACTIVE':
+        this._status = 'CAPTURED';
+        this._resolvedAt = now;
+        return {
+          kind: 'CAPTURED',
+          capturedAmountVnd: this._amount.toBigInt(),
+          capturedAtIso: now.toISOString(),
+        };
+    }
+  }
+
+  tryRelease(reason: string, now: Date = new Date()): ReleaseAttemptDecision {
+    switch (this._status) {
+      case 'RELEASED':
+        return {
+          kind: 'ALREADY_RELEASED',
+          releasedAtIso: (this._resolvedAt ?? now).toISOString(),
+        };
+      case 'CAPTURED':
+        return { kind: 'ALREADY_CAPTURED' };
+      case 'ACTIVE':
+        this._status = 'RELEASED';
+        this._reason = reason;
+        this._resolvedAt = now;
+        return {
+          kind: 'RELEASED',
+          amountVnd: this._amount.toBigInt(),
+          releasedAtIso: now.toISOString(),
+        };
+    }
   }
 
   capture(now: Date = new Date()): void {

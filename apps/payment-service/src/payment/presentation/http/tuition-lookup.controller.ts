@@ -1,30 +1,21 @@
-import { Controller, Get, Inject, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, UseGuards } from '@nestjs/common';
 import { apiError } from '@ibanking/runtime/http-errors';
 import { ZodValidationPipe } from '@ibanking/runtime/zod-validation.pipe';
 import { studentIdSchema } from '@ibanking/contracts/tuition';
 import { JwtAuthGuard } from './jwt-auth.guard';
-import {
-  UNIVERSITY_CLIENT_PORT,
-  type UniversityClientPort,
-} from '../../application/ports/payment.ports';
+import { LookupStudentTuitionHandler } from '../../application/queries/lookup-student-tuition/lookup-student-tuition.handler';
 
 @Controller('api/v1/students')
 @UseGuards(JwtAuthGuard)
 export class TuitionLookupController {
-  constructor(
-    @Inject(UNIVERSITY_CLIENT_PORT)
-    private readonly universityClient: UniversityClientPort,
-  ) {}
+  constructor(private readonly lookupHandler: LookupStudentTuitionHandler) {}
 
   @Get(':studentId/tuition')
   async lookup(
     @Param('studentId', new ZodValidationPipe(studentIdSchema, 'Enter a valid student ID'))
     studentId: string,
   ) {
-    if (!this.universityClient.lookupStudentTuition) {
-      throw apiError(503, 'DEPENDENCY_UNAVAILABLE', 'Tuition lookup not supported');
-    }
-    const result = await this.universityClient.lookupStudentTuition(studentId);
+    const result = await this.lookupHandler.execute(studentId);
     if (result.kind === 'unavailable') {
       throw apiError(503, 'DEPENDENCY_UNAVAILABLE', 'Tuition lookup is temporarily unavailable');
     }

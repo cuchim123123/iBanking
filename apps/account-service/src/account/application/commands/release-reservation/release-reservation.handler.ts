@@ -8,6 +8,7 @@ import type {
   FundReservationRepositoryPort,
   TransactionHandle,
 } from '../../ports/account.ports';
+import { AccountOutboxEventFactory } from '../shared/account-outbox-event.factory';
 
 export interface ReleaseReservationCommand {
   paymentId: string;
@@ -28,100 +29,77 @@ export class ReleaseReservationHandler {
     private readonly outbox: AccountOutboxPort,
   ) {}
 
-  async execute(
+  async execute(command: ReleaseReservationCommand): Promise<ReleaseReservationResult> {
+    return this.uow.transaction((client) => this.executeWithinTransaction(command, client));
+  }
+
+  async executeWithinTransaction(
     command: ReleaseReservationCommand,
-    tx?: TransactionHandle,
+    client: TransactionHandle,
   ): Promise<ReleaseReservationResult> {
-    const work = async (client: TransactionHandle) => {
-      // 1. Canonical Lock Order: read reservation target account, lock Account FIRST, then lock FundReservation
-      const initialReservation = await this.reservations.findById(command.paymentId, client);
-      if (!initialReservation) {
-        return {
-          result: ReleaseResult.RESERVATION_NOT_FOUND,
-          releasedAtIso: '',
-        };
-      }
-
-      const account = await this.accounts.findByIdForUpdate(initialReservation.accountId, client);
-      const reservation = await this.reservations.findByIdForUpdate(command.paymentId, client);
-      if (!reservation) {
-        return {
-          result: ReleaseResult.RESERVATION_NOT_FOUND,
-          releasedAtIso: '',
-        };
-      }
-
-      // 2. Idempotency Checks
-      if (reservation.status === 'RELEASED') {
-        return {
-          result: ReleaseResult.ALREADY_RELEASED,
-          releasedAtIso: reservation.resolvedAt?.toISOString() ?? new Date().toISOString(),
-        };
-      }
-
-      if (reservation.status === 'CAPTURED') {
-        return {
-          result: ReleaseResult.ALREADY_CAPTURED,
-          releasedAtIso: '',
-        };
-      }
-
-      if (!account) {
-        throw new Error(`Account ${reservation.accountId} not found for active reservation`);
-      }
-
-      // 3. Release funds in Account Aggregate (decreasing reserved balance)
-      account.release(reservation.amountVnd);
-      await this.accounts.update(account, client);
-
-      // 4. Update Reservation Aggregate
-      const now = new Date();
-      reservation.release(command.reason, now);
-      await this.reservations.update(reservation, client);
-
-      // 5. Record immutable AccountOperation audit
-      const operation = AccountOperation.create({
-        id: uuidv7(),
-        accountId: account.id,
-        paymentId: command.paymentId,
-        type: 'RELEASE',
-        amountVnd: reservation.amountVnd,
-        resultingPostedVnd: account.postedBalanceVnd,
-        resultingReservedVnd: account.reservedVnd,
-        recordedAt: now,
-      });
-      await this.operations.record(operation, client);
-
-      // 6. Append Outbox Event
-      await this.outbox.append(
-        {
-          aggregateType: 'Account',
-          aggregateId: account.id,
-          eventType: 'banking.account.funds-released.v1',
-          topic: 'banking.account.events.v1',
-          partitionKey: account.customerId,
-          payload: {
-            accountId: account.id,
-            customerId: account.customerId,
-            paymentId: command.paymentId,
-            amountVnd: reservation.amountVnd.toString(),
-            reason: command.reason,
-            resultingAvailableVnd: account.availableBalanceVnd.toString(),
-            releasedAt: now.toISOString(),
-          },
-        },
-        client,
-      );
-
+    // 1. Canonical Lock Order: read reservation target account, lock Account FIRST, then lock FundReservation
+    const initialReservation = await this.reservations.findById(command.paymentId, client);
+    if (!initialReservation) {
       return {
-        result: ReleaseResult.SUCCESS,
-        releasedAtIso: now.toISOString(),
+        result: ReleaseResult.RESERVATION_NOT_FOUND,
+        releasedAtIso: '',
       };
-    };
-
-    if (tx) {
-      return work(tx);
     }
-    return this.uow.transaction(work);
+
+    const account = await this.accounts.findByIdForUpdate(initialReservation.accountId, client);
+    const reservation = await this.reservations.findByIdForUpdate(command.paymentId, client);
+    if (!reservation) {
+      return {
+        result: ReleaseResult.RESERVATION_NOT_FOUND,
+        releasedAtIso: '',
+      };
+    }
+
+    // 2. Tell FundReservation aggregate to decide release transition
+    const now = new Date();
+    const decision = reservation.tryRelease(command.reason, now);
+    if (decision.kind === 'ALREADY_RELEASED') {
+      return { result: ReleaseResult.ALREADY_RELEASED, releasedAtIso: decision.releasedAtIso };
+    }
+    if (decision.kind === 'ALREADY_CAPTURED') {
+      return { result: ReleaseResult.ALREADY_CAPTURED, releasedAtIso: '' };
+    }
+
+    if (!account) {
+      throw new Error(`Account ${reservation.accountId} not found for active reservation`);
+    }
+
+    // 3. Release funds in Account Aggregate and persist state
+    account.release(decision.amountVnd);
+    await this.accounts.update(account, client);
+    await this.reservations.update(reservation, client);
+
+    // 4. Record immutable AccountOperation audit & append Outbox Event
+    const operation = AccountOperation.create({
+      id: uuidv7(),
+      accountId: account.id,
+      paymentId: command.paymentId,
+      type: 'RELEASE',
+      amountVnd: decision.amountVnd,
+      resultingPostedVnd: account.postedBalanceVnd,
+      resultingReservedVnd: account.reservedVnd,
+      recordedAt: now,
+    });
+    await this.operations.record(operation, client);
+    await this.outbox.append(
+      AccountOutboxEventFactory.fundsReleased(
+        account,
+        command.paymentId,
+        decision.amountVnd,
+        command.reason,
+        now,
+      ),
+      client,
+    );
+
+    return {
+      result: ReleaseResult.SUCCESS,
+      releasedAtIso: decision.releasedAtIso,
+    };
   }
 }

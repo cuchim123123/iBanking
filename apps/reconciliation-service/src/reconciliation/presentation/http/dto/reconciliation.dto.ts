@@ -9,8 +9,14 @@ export const reconcileTerminalsBodySchema = z.object({
 
 export type ReconcileTerminalsBodyDto = z.infer<typeof reconcileTerminalsBodySchema>;
 
+export const discrepancyIdSchema = z.string().trim().min(1).max(128);
+
 export const discrepancyIdParamSchema = z.object({
-  id: z.string().trim().min(1).max(128),
+  id: discrepancyIdSchema,
+});
+
+export const listDiscrepanciesQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).optional().default(50),
 });
 
 export const auditAccountingLagBodySchema = z.object({

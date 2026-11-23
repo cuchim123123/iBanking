@@ -53,7 +53,8 @@ export class PostgresEmailDeliveryRepository implements EmailDeliveryRepositoryP
       SET status = $5,
           attempts = $6,
           last_error = $7,
-          updated_at = $8`,
+          updated_at = $8
+      WHERE email_deliveries.status NOT IN ('ACCEPTED_BY_SMTP', 'SKIPPED_EXPIRED', 'DLQ')`,
       [
         delivery.dedupeKey,
         delivery.kind,

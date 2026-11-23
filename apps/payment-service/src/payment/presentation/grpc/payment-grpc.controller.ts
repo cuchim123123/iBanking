@@ -1,29 +1,18 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import * as grpc from '@grpc/grpc-js';
-import {
-  formatUtcMicrosecondIso,
-  type GetPaymentRequest,
-  type GetPaymentResponse,
-  type GetPaymentTimelineRequest,
-  type GetPaymentTimelineResponse,
+import type {
+  GetPaymentRequest,
+  GetPaymentResponse,
+  GetPaymentTimelineRequest,
+  GetPaymentTimelineResponse,
 } from '@ibanking/contracts';
-import {
-  PAYMENT_REPOSITORY_PORT,
-  PAYMENT_SAGA_REPOSITORY_PORT,
-  type PaymentRepositoryPort,
-  type PaymentSagaRepositoryPort,
-} from '../../application/ports/payment.ports';
+import { AuthoritativePaymentQueries } from '../../application/queries/authoritative-payment/authoritative-payment.queries';
 
 @Injectable()
 export class PaymentGrpcController {
   private readonly logger = new Logger(PaymentGrpcController.name);
 
-  constructor(
-    @Inject(PAYMENT_REPOSITORY_PORT)
-    private readonly paymentRepo: PaymentRepositoryPort,
-    @Inject(PAYMENT_SAGA_REPOSITORY_PORT)
-    private readonly sagaRepo: PaymentSagaRepositoryPort,
-  ) {}
+  constructor(private readonly authoritativeQueries: AuthoritativePaymentQueries) {}
 
   async getPayment(
     call: grpc.ServerUnaryCall<GetPaymentRequest, GetPaymentResponse>,
@@ -31,7 +20,7 @@ export class PaymentGrpcController {
   ): Promise<void> {
     try {
       const paymentId = call.request.payment_id;
-      const payment = await this.paymentRepo.findById(paymentId);
+      const payment = await this.authoritativeQueries.getPayment(paymentId);
       if (!payment) {
         callback({
           code: grpc.status.NOT_FOUND,
@@ -41,17 +30,17 @@ export class PaymentGrpcController {
       }
 
       callback(null, {
-        payment_id: payment.id,
+        payment_id: payment.paymentId,
         payer_id: payment.payerId,
         account_id: payment.accountId,
         obligation_id: payment.obligationId,
-        student_id: payment.studentId ?? '',
-        amount_vnd: payment.amountVnd.toString(),
+        student_id: payment.studentId,
+        amount_vnd: payment.amountVnd,
         status: payment.status,
-        failure_code: payment.failureCode ?? '',
+        failure_code: payment.failureCode,
         version: payment.version,
-        created_at_iso: formatUtcMicrosecondIso(payment.createdAt),
-        completed_at_iso: payment.completedAt ? formatUtcMicrosecondIso(payment.completedAt) : '',
+        created_at_iso: payment.createdAtIso,
+        completed_at_iso: payment.completedAtIso,
         terms_version: payment.termsVersion,
         recipient_email: payment.recipientEmail,
       });
@@ -70,8 +59,8 @@ export class PaymentGrpcController {
   ): Promise<void> {
     try {
       const paymentId = call.request.payment_id;
-      const payment = await this.paymentRepo.findById(paymentId);
-      if (!payment) {
+      const timeline = await this.authoritativeQueries.getPaymentTimeline(paymentId);
+      if (!timeline) {
         callback({
           code: grpc.status.NOT_FOUND,
           message: `Payment ${paymentId} not found`,
@@ -79,16 +68,13 @@ export class PaymentGrpcController {
         return;
       }
 
-      const saga = await this.sagaRepo.findById(paymentId);
-      const steps = saga ? saga.stepHistory : [];
-
       callback(null, {
-        payment_id: payment.id,
-        status: payment.status,
-        steps: steps.map((s) => ({
+        payment_id: timeline.paymentId,
+        status: timeline.status,
+        steps: timeline.steps.map((s) => ({
           step_name: s.stepName,
           status: s.status,
-          executed_at_iso: formatUtcMicrosecondIso(s.executedAt),
+          executed_at_iso: s.executedAtIso,
         })),
       });
     } catch (err) {

@@ -77,10 +77,7 @@ export class PrismaStudentUnitOfWork implements StudentUnitOfWork {
 
   async updateStudent(
     studentId: StudentId,
-    mutate: (student: Student) => {
-      changed: boolean;
-      eventType: 'student.profile-updated.v1' | 'student.status-changed.v1' | null;
-    },
+    mutate: (student: Student) => { readonly changed: boolean },
   ): Promise<{ kind: 'updated'; profile: StudentProfile } | { kind: 'not_found' }> {
     return runWithDeadlockRetry(() =>
       this.prisma.$transaction(async (tx) => {

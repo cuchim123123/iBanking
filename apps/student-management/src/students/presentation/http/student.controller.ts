@@ -3,15 +3,9 @@ import type { StudentListResponse, StudentProfile } from '@ibanking/contracts/st
 import { studentIdSchema } from '@ibanking/contracts/tuition';
 import { apiError } from '@ibanking/runtime/http-errors';
 import { ZodValidationPipe } from '@ibanking/runtime/zod-validation.pipe';
-import { z } from 'zod';
 import { StudentQueryHandler } from '../../application/queries/student-queries.handler';
+import { type ListStudentsQuery, listStudentsQuerySchema } from './dto/student.dto';
 import { PartnerAuthGuard } from './partner-auth.guard';
-
-const listStudentsQuerySchema = z.strictObject({
-  updatedAfter: z.iso.datetime({ offset: true }).optional(),
-});
-
-type ListStudentsQuery = z.infer<typeof listStudentsQuerySchema>;
 
 @Controller('v1/students')
 @UseGuards(PartnerAuthGuard)

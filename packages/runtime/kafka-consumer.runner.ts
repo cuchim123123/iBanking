@@ -61,6 +61,9 @@ export class TransactionalKafkaConsumer<T> {
   private healthy = false;
   private running = false;
 
+  private retryTimer: NodeJS.Timeout | null = null;
+  private retrySleepResolve: (() => void) | null = null;
+
   constructor(private readonly options: TransactionalKafkaConsumerOptions<T>) {
     this.maxRetries = options.maxRetries ?? 3;
     this.retryBackoffMs = options.retryBackoffMs ?? 150;
@@ -96,7 +99,30 @@ export class TransactionalKafkaConsumer<T> {
   async stop(): Promise<void> {
     this.running = false;
     this.healthy = false;
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    if (this.retrySleepResolve) {
+      this.retrySleepResolve();
+      this.retrySleepResolve = null;
+    }
     await this.options.consumer.disconnect().catch(() => {});
+  }
+
+  private waitForRetry(delayMs: number): Promise<void> {
+    if (delayMs <= 0) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      this.retrySleepResolve = resolve;
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        this.retrySleepResolve = null;
+        resolve();
+      }, delayMs);
+      this.retryTimer.unref?.();
+    });
   }
 
   async processMessage({
@@ -184,7 +210,11 @@ export class TransactionalKafkaConsumer<T> {
           `Transient error on ${topic}[${partition}]@${message.offset} (attempt ${attempt}/${this.maxRetries}), retrying: ${(err as Error).message}`,
         );
         await heartbeat().catch(() => {});
-        await new Promise((resolve) => setTimeout(resolve, this.retryBackoffMs * attempt));
+        await this.waitForRetry(this.retryBackoffMs * attempt);
+        if (!this.running && this.healthy) {
+          // Stopped while sleeping after start()
+          throw err;
+        }
         await heartbeat().catch(() => {});
       }
     }

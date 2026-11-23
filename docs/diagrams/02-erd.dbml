@@ -473,12 +473,15 @@ Table tuition.student_snapshots {
 
 Table tuition.obligations {
   id uuid [pk]
-  mssv text [not null, unique, note: 'Matches tuition.student_snapshots(mssv) with zero cross-DB FK']
+  mssv text [not null, note: 'Matches tuition.student_snapshots(mssv) with zero cross-DB FK']
   amount_vnd bigint [not null]
   version text [not null]
   status text [not null, note: 'OPEN | PAID']
   tuition_version bigint [not null, default: 1]
   updated_at timestamptz [not null]
+  indexes {
+    mssv [unique, name: 'obligations_open_mssv', note: "partial: WHERE status = 'OPEN'"]
+  }
 }
 
 Table tuition.confirmation_operations {

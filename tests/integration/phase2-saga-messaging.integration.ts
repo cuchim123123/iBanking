@@ -26,6 +26,7 @@ import { PostgresAccountOutboxRepository } from '../../apps/account-service/src/
 import { PostgresConsumerInboxRepository as PostgresAccountInboxRepository } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-consumer-inbox.repository';
 import { PostgresAccountUnitOfWork } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-account.unit-of-work';
 import { ScryptPasswordHasher } from '../../apps/account-service/src/account/infrastructure/security/scrypt-password-hasher';
+import { ProcessAccountSagaCommandHandler } from '../../apps/account-service/src/account/application/commands/process-saga-command/process-account-saga-command.handler';
 import { AccountCommandConsumer } from '../../apps/account-service/src/account/presentation/messaging/account-command.consumer';
 import { Account } from '../../apps/account-service/src/account/domain/account.entity';
 import { Customer } from '../../apps/account-service/src/account/domain/customer.entity';
@@ -42,6 +43,8 @@ import { PostgresObligationGuardRepository } from '../../apps/payment-service/sr
 import { PostgresConsumerInboxRepository as PostgresPaymentInboxRepository } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-consumer-inbox.repository';
 import { PostgresPaymentUnitOfWork } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-payment.unit-of-work';
 import { SagaCommandDispatcher } from '../../apps/payment-service/src/payment/application/saga/saga-command.dispatcher';
+import { ProcessSagaReplyHandler } from '../../apps/payment-service/src/payment/application/commands/process-saga-reply/process-saga-reply.handler';
+import { ProcessVerificationEventHandler } from '../../apps/payment-service/src/payment/application/commands/process-verification-event/process-verification-event.handler';
 import { PaymentSagaReplyConsumer } from '../../apps/payment-service/src/payment/presentation/messaging/payment-saga-reply.consumer';
 import { VerificationEventConsumer } from '../../apps/payment-service/src/payment/presentation/messaging/verification-event.consumer';
 import { VerifyOtpCommand } from '../../apps/payment-service/src/payment/application/commands/verify-otp/verify-otp.command';
@@ -144,12 +147,14 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
       operationRepo,
     );
     const consumer = new AccountCommandConsumer(
-      uow,
-      outboxRepo,
-      inboxRepo,
-      reserveHandler,
-      captureHandler,
-      releaseHandler,
+      new ProcessAccountSagaCommandHandler(
+        uow,
+        outboxRepo,
+        inboxRepo,
+        reserveHandler,
+        captureHandler,
+        releaseHandler,
+      ),
     );
 
     const command: SagaCommandEnvelope = {
@@ -216,13 +221,15 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     const uow = new PostgresPaymentUnitOfWork(paymentPool);
     const dispatcher = new SagaCommandDispatcher(outboxRepo);
     const replyConsumer = new PaymentSagaReplyConsumer(
-      paymentRepo,
-      sagaRepo,
-      guardRepo,
-      outboxRepo,
-      uow,
-      inboxRepo,
-      dispatcher,
+      new ProcessSagaReplyHandler(
+        paymentRepo,
+        sagaRepo,
+        guardRepo,
+        outboxRepo,
+        uow,
+        inboxRepo,
+        dispatcher,
+      ),
     );
 
     const paymentId = randomUUID();
@@ -322,11 +329,7 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     } as unknown as PaymentSagaOrchestrator;
 
     const asyncConsumer = new VerificationEventConsumer(
-      paymentRepo,
-      sagaRepo,
-      outboxRepo,
-      uow,
-      inboxRepo,
+      new ProcessVerificationEventHandler(paymentRepo, sagaRepo, outboxRepo, uow, inboxRepo),
     );
     const syncHandler = new VerifyOtpHandler(
       paymentRepo,

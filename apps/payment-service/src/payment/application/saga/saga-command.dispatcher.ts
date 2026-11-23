@@ -11,12 +11,18 @@ import {
 import { type PaymentOutboxPort, type TransactionHandle } from '../ports/payment.ports';
 import type { Payment, PaymentSaga } from '../../domain';
 
+interface CommandDescriptor {
+  label: string;
+  sagaStep: SagaCommandEnvelope['sagaStep'];
+  commandType: SagaCommandEnvelope['commandType'];
+  topic: string;
+  partitionKey: string;
+  payload: Record<string, unknown>;
+}
+
 export class SagaCommandDispatcher {
   private readonly logger = {
     debug: (msg: string) => console.debug(`[SagaCommandDispatcher] ${msg}`),
-    log: (msg: string) => console.info(`[SagaCommandDispatcher] ${msg}`),
-    warn: (msg: string) => console.warn(`[SagaCommandDispatcher] ${msg}`),
-    error: (msg: string) => console.error(`[SagaCommandDispatcher] ${msg}`),
   };
 
   constructor(private readonly outbox: PaymentOutboxPort) {}
@@ -27,45 +33,20 @@ export class SagaCommandDispatcher {
     tx: TransactionHandle,
     ttlSeconds: number = 900,
   ): Promise<string> {
-    const commandId = saga.activeCommandId ?? uuidv7();
-    const now = new Date();
-    saga.recordDispatchedCommand(commandId, now);
     const payload: ReserveFundsCommandPayload = {
       accountId: payment.accountId,
       paymentId: payment.id,
       amountVnd: payment.amountVnd.toString(),
       ttlSeconds,
     };
-
-    const envelope: SagaCommandEnvelope = {
-      commandId,
-      correlationId: payment.id,
-      sagaId: saga.id,
+    return this.dispatch(payment, saga, tx, {
+      label: 'ReserveFundsCommand',
       sagaStep: 'RESERVE',
       commandType: 'account.command.reserve-funds.v1',
-      timestamp: formatUtcMicrosecondIso(now),
+      topic: SAGA_COMMAND_TOPICS.ACCOUNT_COMMANDS,
+      partitionKey: payment.accountId,
       payload: payload as unknown as Record<string, unknown>,
-    };
-
-    await this.outbox.append(
-      {
-        aggregateType: 'PaymentSaga',
-        aggregateId: saga.id,
-        aggregateVersion: saga.version,
-        payerId: payment.payerId,
-        eventType: envelope.commandType,
-        topic: SAGA_COMMAND_TOPICS.ACCOUNT_COMMANDS,
-        partitionKey: payment.accountId,
-        correlationId: payment.id,
-        payload: envelope,
-      },
-      tx,
-    );
-
-    this.logger.debug(
-      `Dispatched ReserveFundsCommand ${commandId} for payment ${payment.id} to ${SAGA_COMMAND_TOPICS.ACCOUNT_COMMANDS}`,
-    );
-    return commandId;
+    });
   }
 
   async dispatchCaptureFunds(
@@ -73,44 +54,19 @@ export class SagaCommandDispatcher {
     saga: PaymentSaga,
     tx: TransactionHandle,
   ): Promise<string> {
-    const commandId = saga.activeCommandId ?? uuidv7();
-    const now = new Date();
-    saga.recordDispatchedCommand(commandId, now);
     const payload: CaptureFundsCommandPayload = {
       paymentId: payment.id,
       amountVnd: payment.amountVnd.toString(),
       operationReference: 'SAGA_CAPTURE',
     };
-
-    const envelope: SagaCommandEnvelope = {
-      commandId,
-      correlationId: payment.id,
-      sagaId: saga.id,
+    return this.dispatch(payment, saga, tx, {
+      label: 'CaptureFundsCommand',
       sagaStep: 'CAPTURE',
       commandType: 'account.command.capture-funds.v1',
-      timestamp: formatUtcMicrosecondIso(now),
+      topic: SAGA_COMMAND_TOPICS.ACCOUNT_COMMANDS,
+      partitionKey: payment.accountId,
       payload: payload as unknown as Record<string, unknown>,
-    };
-
-    await this.outbox.append(
-      {
-        aggregateType: 'PaymentSaga',
-        aggregateId: saga.id,
-        aggregateVersion: saga.version,
-        payerId: payment.payerId,
-        eventType: envelope.commandType,
-        topic: SAGA_COMMAND_TOPICS.ACCOUNT_COMMANDS,
-        partitionKey: payment.accountId,
-        correlationId: payment.id,
-        payload: envelope,
-      },
-      tx,
-    );
-
-    this.logger.debug(
-      `Dispatched CaptureFundsCommand ${commandId} for payment ${payment.id} to ${SAGA_COMMAND_TOPICS.ACCOUNT_COMMANDS}`,
-    );
-    return commandId;
+    });
   }
 
   async dispatchReleaseFunds(
@@ -119,43 +75,18 @@ export class SagaCommandDispatcher {
     reason: string,
     tx: TransactionHandle,
   ): Promise<string> {
-    const commandId = saga.activeCommandId ?? uuidv7();
-    const now = new Date();
-    saga.recordDispatchedCommand(commandId, now);
     const payload: ReleaseFundsCommandPayload = {
       paymentId: payment.id,
       reason,
     };
-
-    const envelope: SagaCommandEnvelope = {
-      commandId,
-      correlationId: payment.id,
-      sagaId: saga.id,
+    return this.dispatch(payment, saga, tx, {
+      label: 'ReleaseFundsCommand',
       sagaStep: 'RELEASE',
       commandType: 'account.command.release-funds.v1',
-      timestamp: formatUtcMicrosecondIso(now),
+      topic: SAGA_COMMAND_TOPICS.ACCOUNT_COMMANDS,
+      partitionKey: payment.accountId,
       payload: payload as unknown as Record<string, unknown>,
-    };
-
-    await this.outbox.append(
-      {
-        aggregateType: 'PaymentSaga',
-        aggregateId: saga.id,
-        aggregateVersion: saga.version,
-        payerId: payment.payerId,
-        eventType: envelope.commandType,
-        topic: SAGA_COMMAND_TOPICS.ACCOUNT_COMMANDS,
-        partitionKey: payment.accountId,
-        correlationId: payment.id,
-        payload: envelope,
-      },
-      tx,
-    );
-
-    this.logger.debug(
-      `Dispatched ReleaseFundsCommand ${commandId} for payment ${payment.id} to ${SAGA_COMMAND_TOPICS.ACCOUNT_COMMANDS}`,
-    );
-    return commandId;
+    });
   }
 
   async dispatchPostJournal(
@@ -163,23 +94,39 @@ export class SagaCommandDispatcher {
     saga: PaymentSaga,
     tx: TransactionHandle,
   ): Promise<string> {
-    const commandId = saga.activeCommandId ?? uuidv7();
-    const now = new Date();
-    saga.recordDispatchedCommand(commandId, now);
     const payload: PostJournalCommandPayload = {
       paymentId: payment.id,
       payerAccountId: payment.accountId,
       amountVnd: payment.amountVnd.toString(),
     };
+    return this.dispatch(payment, saga, tx, {
+      label: 'PostJournalCommand',
+      sagaStep: 'POST_LEDGER',
+      commandType: 'ledger.command.post-journal.v1',
+      topic: SAGA_COMMAND_TOPICS.LEDGER_COMMANDS,
+      partitionKey: payment.id,
+      payload: payload as unknown as Record<string, unknown>,
+    });
+  }
+
+  private async dispatch(
+    payment: Payment,
+    saga: PaymentSaga,
+    tx: TransactionHandle,
+    spec: CommandDescriptor,
+  ): Promise<string> {
+    const commandId = saga.activeCommandId ?? uuidv7();
+    const now = new Date();
+    saga.recordDispatchedCommand(commandId, now);
 
     const envelope: SagaCommandEnvelope = {
       commandId,
       correlationId: payment.id,
       sagaId: saga.id,
-      sagaStep: 'POST_LEDGER',
-      commandType: 'ledger.command.post-journal.v1',
+      sagaStep: spec.sagaStep,
+      commandType: spec.commandType,
       timestamp: formatUtcMicrosecondIso(now),
-      payload: payload as unknown as Record<string, unknown>,
+      payload: spec.payload,
     };
 
     await this.outbox.append(
@@ -189,8 +136,8 @@ export class SagaCommandDispatcher {
         aggregateVersion: saga.version,
         payerId: payment.payerId,
         eventType: envelope.commandType,
-        topic: SAGA_COMMAND_TOPICS.LEDGER_COMMANDS,
-        partitionKey: payment.id,
+        topic: spec.topic,
+        partitionKey: spec.partitionKey,
         correlationId: payment.id,
         payload: envelope,
       },
@@ -198,7 +145,7 @@ export class SagaCommandDispatcher {
     );
 
     this.logger.debug(
-      `Dispatched PostJournalCommand ${commandId} for payment ${payment.id} to ${SAGA_COMMAND_TOPICS.LEDGER_COMMANDS}`,
+      `Dispatched ${spec.label} ${commandId} for payment ${payment.id} to ${spec.topic}`,
     );
     return commandId;
   }

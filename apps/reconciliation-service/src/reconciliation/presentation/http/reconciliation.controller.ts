@@ -30,6 +30,8 @@ import { ListDiscrepanciesHandler } from '../../application/queries/list-discrep
 import {
   auditAccountingLagBodySchema,
   auditOrphanHoldsBodySchema,
+  discrepancyIdSchema,
+  listDiscrepanciesQuerySchema,
   reconcileTerminalsBodySchema,
   redriveWorkBodySchema,
   type ReconcileTerminalsBodyDto,
@@ -65,22 +67,23 @@ export class ReconciliationController {
   }
 
   @Get('discrepancies')
-  async listDiscrepancies(@Query('limit') limitStr?: string) {
-    const limit = limitStr !== undefined ? Number.parseInt(limitStr, 10) : 50;
-    if (Number.isNaN(limit) || limit < 1 || limit > 200) {
-      throw apiError(400, 'INVALID_REQUEST', 'limit must be an integer between 1 and 200.');
-    }
-    return this.listDiscrepanciesHandler.execute(new ListDiscrepanciesQuery(limit));
+  async listDiscrepancies(
+    @Query(new ZodValidationPipe(listDiscrepanciesQuerySchema))
+    query: {
+      limit: number;
+    },
+  ) {
+    return this.listDiscrepanciesHandler.execute(new ListDiscrepanciesQuery(query.limit));
   }
 
   @Post('discrepancies/:id/resolve')
   @HttpCode(HttpStatus.OK)
-  async resolveDiscrepancy(@Param('id') id: string) {
-    if (!id || id.trim().length === 0) {
-      throw apiError(400, 'INVALID_REQUEST', 'Discrepancy id is required.');
-    }
+  async resolveDiscrepancy(
+    @Param('id', new ZodValidationPipe(discrepancyIdSchema))
+    id: string,
+  ) {
     try {
-      return await this.resolveDiscrepancyHandler.execute(new ResolveDiscrepancyCommand(id.trim()));
+      return await this.resolveDiscrepancyHandler.execute(new ResolveDiscrepancyCommand(id));
     } catch (error) {
       if (error instanceof DiscrepancyNotFoundError) {
         throw apiError(404, 'NOT_FOUND', error.message);

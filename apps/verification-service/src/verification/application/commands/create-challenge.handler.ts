@@ -11,7 +11,7 @@ export interface CreateChallengeCommand {
   payerId: string;
   recipientEmail: string;
   amountVnd: bigint;
-  otpKey: string;
+  otpKey?: string;
 }
 
 export interface CreateChallengeResult {
@@ -30,23 +30,27 @@ function isPgUniqueViolation(err: unknown): boolean {
 }
 
 export class CreateChallengeHandler {
-  constructor(private readonly uow: VerificationUnitOfWorkPort) {}
+  constructor(
+    private readonly uow: VerificationUnitOfWorkPort,
+    private readonly defaultOtpKey?: string,
+  ) {}
 
   async execute(command: CreateChallengeCommand): Promise<CreateChallengeResult> {
     const normalizedPaymentId = command.paymentId.toLowerCase();
+    const otpKey = command.otpKey ?? this.defaultOtpKey;
+    if (!otpKey) {
+      throw new Error('OTP HMAC key is required for CreateChallengeHandler');
+    }
 
     return this.uow.execute(async ({ otpRepo, outbox, payloads }) => {
       // 1. Idempotency on payment_id: return existing ACTIVE unexpired challenge without sending duplicate email
       const existing = await otpRepo.findByPaymentId(normalizedPaymentId);
-      if (existing && existing.status === 'ACTIVE' && !existing.isExpired()) {
-        const remainingTtl = Math.max(
-          1,
-          Math.ceil((existing.expiresAt.getTime() - Date.now()) / 1000),
-        );
+      const now = new Date();
+      if (existing && existing.isActiveAndUnexpired(now)) {
         return {
           challengeId: existing.id,
           expiresAtIso: existing.expiresAt.toISOString(),
-          ttlSeconds: remainingTtl,
+          ttlSeconds: existing.remainingTtlSeconds(now),
         };
       }
 
@@ -56,7 +60,7 @@ export class CreateChallengeHandler {
 
       for (let attempt = 1; attempt <= MAX_COLLISION_RETRIES; attempt++) {
         const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
-        const fingerprint = computeOtpFingerprint(command.otpKey, code);
+        const fingerprint = computeOtpFingerprint(otpKey, code);
         const challengeId = existing?.id ?? randomUUID();
 
         await otpRepo.expireStaleActiveByFingerprint?.(fingerprint);
@@ -72,7 +76,7 @@ export class CreateChallengeHandler {
         try {
           await otpRepo.save(candidate);
           challenge = candidate;
-          sealedEnvelope = sealOtpEnvelope(command.otpKey, normalizedPaymentId, code);
+          sealedEnvelope = sealOtpEnvelope(otpKey, normalizedPaymentId, code);
           break;
         } catch (err) {
           if (isPgUniqueViolation(err) && attempt < MAX_COLLISION_RETRIES) {

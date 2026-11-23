@@ -2,7 +2,6 @@ import { Inject, Injectable } from '@nestjs/common';
 import type {
   ConsolidatedProjectionEvent,
   StudentDomainEvent,
-  TuitionCaseStatus,
   TuitionDomainEvent,
 } from '@ibanking/contracts';
 import { Long, type ClientSession, type Db } from 'mongodb';
@@ -15,7 +14,6 @@ import {
   type PayerProjectionWatermarkDocument,
   type PaymentHistoryCaseDocument,
   type ProcessedEventDocument,
-  type ReceiptDeliveryState,
   type StudentSnapshotDocument,
   type TuitionSnapshotDocument,
 } from './mongo-read.service';
@@ -24,6 +22,11 @@ import type {
   ProjectedTimelineStep,
   ProjectionApplyResult,
 } from '../../application/ports/payment-projection-store.port';
+import {
+  applyPaymentOrEmailEventToCase,
+  resolveInitialObligationId,
+  tuitionStatusFromEvent,
+} from '../../application/commands/project-domain-event/payment-case-projection.mapper';
 
 type BankingEvent = Extract<ConsolidatedProjectionEvent, { payerSeq: string }>;
 type CustomerEvent = Extract<
@@ -131,45 +134,6 @@ function mergeTimelineStep(
     if (versionCmp !== 0) return versionCmp;
     return a.eventId.localeCompare(b.eventId);
   });
-}
-
-function tuitionStatusFromEvent(event: TuitionDomainEvent): {
-  caseStatus: TuitionCaseStatus;
-  settlementId: string | null;
-  rejectionCode: string | null;
-} {
-  switch (event.eventType) {
-    case 'tuition.obligation.issued.v1':
-      return {
-        caseStatus: event.payload.status === 'PAID' ? 'PAID' : 'OPEN',
-        settlementId: null,
-        rejectionCode: null,
-      };
-    case 'tuition.confirmation.queued.v1':
-      return {
-        caseStatus: 'CONFIRMING',
-        settlementId: null,
-        rejectionCode: null,
-      };
-    case 'tuition.obligation.settled.v1':
-      return {
-        caseStatus: 'PAID',
-        settlementId: event.payload.settlementId,
-        rejectionCode: null,
-      };
-    case 'tuition.confirmation.rejected.v1':
-      return {
-        caseStatus: 'REJECTED',
-        settlementId: null,
-        rejectionCode: event.payload.code,
-      };
-    case 'tuition.confirmation.closed.v1':
-      return {
-        caseStatus: 'CLOSED',
-        settlementId: null,
-        rejectionCode: event.payload.code,
-      };
-  }
 }
 
 /**
@@ -521,174 +485,13 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
     );
     const existing = await casesCol.findOne({ _id: paymentId }, { session });
 
-    const initialObligationId =
-      event.eventType === 'banking.payment.initiated.v1' ||
-      event.eventType === 'banking.payment.hold-placed.v1' ||
-      event.eventType === 'banking.payment.failed.v1' ||
-      event.eventType === 'banking.payment.captured.v1'
-        ? (event.payload as { obligationId: string }).obligationId
-        : (existing?.obligationId ?? '');
+    const initialObligationId = resolveInitialObligationId(event, existing?.obligationId);
 
     const doc: PaymentHistoryCaseDocument = existing
       ? structuredCloneCase(existing)
       : createEmptyCaseDocument(paymentId, event.payerId, initialObligationId);
 
-    switch (event.eventType) {
-      case 'banking.payment.initiated.v1': {
-        doc.payerId = event.payload.payerId;
-        doc.payer.customerId = event.payload.payerId;
-        doc.obligationId = event.payload.obligationId;
-        doc.tuition.obligationId = event.payload.obligationId;
-        doc.tuition.obligationVersion = event.payload.obligationVersion;
-        if (doc.tuition.status === null) {
-          doc.tuition.status = 'OPEN';
-        }
-        doc.mssv = doc.mssv ?? event.payload.mssv ?? null;
-        doc.student.mssv = doc.student.mssv ?? doc.mssv;
-        if (event.payload.studentName) {
-          doc.student.beneficiaryNameAtPayment =
-            doc.student.beneficiaryNameAtPayment ?? event.payload.studentName;
-          doc.student.currentFullName = doc.student.currentFullName ?? event.payload.studentName;
-        }
-        doc.amountVnd = toBsonLong(event.payload.amountVnd);
-        doc.amountVndText = event.payload.amountVnd;
-        doc.otpExpiresAt = new Date(event.payload.otpExpiresAt);
-        doc.createdAt = new Date(event.payload.createdAt);
-        doc.createdAtIso = event.payload.createdAt;
-        doc.receipt.recipientEmail = doc.receipt.recipientEmail ?? event.payload.recipientEmail;
-        if (doc._sources.lastOtpVersion === 0) {
-          doc.otpDeliveryStatus = event.payload.otpDeliveryStatus;
-        }
-        if (doc._sources.lastPaymentVersion < event.aggregateVersion) {
-          doc.status = 'PENDING_OTP';
-          doc._sources.lastPaymentVersion = event.aggregateVersion;
-        }
-        break;
-      }
-
-      case 'banking.payment.otp-verified.v1': {
-        if (doc._sources.lastPaymentVersion < event.aggregateVersion) {
-          doc.status = 'PROCESSING';
-          doc._sources.lastPaymentVersion = event.aggregateVersion;
-        }
-        break;
-      }
-
-      case 'banking.payment.hold-placed.v1': {
-        doc.obligationId = doc.obligationId || event.payload.obligationId;
-        doc.tuition.obligationId = doc.obligationId;
-        if (doc.tuition.status === null || doc.tuition.status === 'OPEN') {
-          doc.tuition.status = 'CONFIRMING';
-        }
-        doc.amountVnd = doc.amountVnd ?? toBsonLong(event.payload.amountVnd);
-        doc.amountVndText = doc.amountVndText ?? event.payload.amountVnd;
-        if (doc._sources.lastPaymentVersion < event.aggregateVersion) {
-          doc.status = 'AWAITING_UNIVERSITY';
-          doc._sources.lastPaymentVersion = event.aggregateVersion;
-        }
-        break;
-      }
-
-      case 'banking.payment.failed.v1': {
-        doc.obligationId = doc.obligationId || event.payload.obligationId;
-        doc.tuition.obligationId = doc.obligationId;
-        doc.amountVnd = doc.amountVnd ?? toBsonLong(event.payload.amountVnd);
-        doc.amountVndText = doc.amountVndText ?? event.payload.amountVnd;
-        if (doc.tuition.status !== 'PAID') {
-          doc.tuition.status = 'REJECTED';
-          doc.tuition.rejectionCode = event.payload.failureCode;
-        }
-        if (doc._sources.lastPaymentVersion < event.aggregateVersion) {
-          doc.status = 'FAILED';
-          doc.failureCode = event.payload.failureCode;
-          doc.completedAt = new Date(event.payload.completedAt);
-          doc.completedAtIso = event.payload.completedAt;
-          doc._sources.lastPaymentVersion = event.aggregateVersion;
-        }
-        break;
-      }
-
-      case 'banking.payment.expired.v1': {
-        if (doc._sources.lastPaymentVersion < event.aggregateVersion) {
-          doc.status = 'EXPIRED';
-          doc.completedAt = new Date(event.payload.completedAt);
-          doc.completedAtIso = event.payload.completedAt;
-          doc._sources.lastPaymentVersion = event.aggregateVersion;
-        }
-        break;
-      }
-
-      case 'banking.payment.captured.v1': {
-        doc.payerId = event.payload.payerId;
-        doc.payer.customerId = event.payload.payerId;
-        doc.obligationId = event.payload.obligationId;
-        doc.tuition.obligationId = event.payload.obligationId;
-        doc.tuition.status = 'PAID';
-        doc.tuition.rejectionCode = null;
-        doc.mssv = doc.mssv ?? event.payload.mssv ?? null;
-        doc.student.mssv = doc.student.mssv ?? doc.mssv;
-        doc.amountVnd = toBsonLong(event.payload.amountVnd);
-        doc.amountVndText = event.payload.amountVnd;
-        doc.journalId = event.payload.journalId;
-        doc.receipt.recipientEmail = doc.receipt.recipientEmail ?? event.payload.recipientEmail;
-        if (doc._sources.lastPaymentVersion < event.aggregateVersion) {
-          doc.status = 'SUCCEEDED';
-          doc.failureCode = null;
-          doc.completedAt = new Date(event.payload.completedAt);
-          doc.completedAtIso = event.payload.completedAt;
-          doc.postedAt = new Date(event.payload.completedAt);
-          doc.postedAtIso = event.payload.completedAt;
-          doc._sources.lastPaymentVersion = event.aggregateVersion;
-        }
-        if (doc._sources.lastReceiptVersion === 0) {
-          const queued: ReceiptDeliveryState = 'QUEUED';
-          doc.receiptDeliveryStatus = queued;
-          doc.receipt.deliveryStatus = queued;
-        }
-        break;
-      }
-
-      case 'banking.email.otp-requested.v1': {
-        doc.receipt.recipientEmail = doc.receipt.recipientEmail ?? event.payload.recipientEmail;
-        if (doc._sources.lastOtpVersion === 0) {
-          doc.otpDeliveryStatus = 'REQUESTED';
-        }
-        break;
-      }
-
-      case 'banking.email.receipt-requested.v1': {
-        doc.receipt.recipientEmail = doc.receipt.recipientEmail ?? event.payload.recipientEmail;
-        if (doc._sources.lastReceiptVersion === 0) {
-          doc.receiptDeliveryStatus = 'QUEUED';
-          doc.receipt.deliveryStatus = 'QUEUED';
-        }
-        break;
-      }
-
-      case 'banking.email.delivery-recorded.v1': {
-        if (event.payload.kind === 'OTP_EMAIL') {
-          if (
-            doc._sources.lastOtpVersion < event.payload.deliveryVersion &&
-            doc.otpDeliveryStatus !== 'ACCEPTED_BY_SMTP'
-          ) {
-            doc.otpDeliveryStatus = event.payload.status;
-            doc._sources.lastOtpVersion = event.payload.deliveryVersion;
-          }
-        } else if (
-          doc._sources.lastReceiptVersion < event.payload.deliveryVersion &&
-          doc.receiptDeliveryStatus !== 'ACCEPTED_BY_SMTP'
-        ) {
-          doc.receiptDeliveryStatus = event.payload.status;
-          doc.receipt.deliveryStatus = event.payload.status;
-          doc.receipt.lastError =
-            event.payload.status === 'ACCEPTED_BY_SMTP'
-              ? null
-              : (event.payload.errorReason ?? null);
-          doc._sources.lastReceiptVersion = event.payload.deliveryVersion;
-        }
-        break;
-      }
-    }
+    applyPaymentOrEmailEventToCase(doc, event, toBsonLong);
 
     await this.enrichFromSnapshots(db, session, doc);
     doc.sortAtIso = doc.postedAtIso ?? doc.completedAtIso ?? doc.createdAtIso ?? event.occurredAtUs;

@@ -152,6 +152,7 @@ export class TransactionalOutboxRelay {
       }
       this.scheduleNext(hasMore ? 0 : this.pollIntervalMs);
     }, delayMs);
+    this.timer.unref?.();
   }
 
   async relayBatch(): Promise<boolean> {

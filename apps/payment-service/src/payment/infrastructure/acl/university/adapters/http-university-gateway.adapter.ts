@@ -6,9 +6,11 @@ import {
   type UniversityClientPort,
 } from '../../../../application/ports/payment.ports';
 import type { PayableTuition } from '../../../../domain';
-import type { UniversitySettlementDecision } from '../models/university-settlement-decision.model';
+import type {
+  UniversityGatewayPort,
+  UniversitySettlementDecision,
+} from '../../../../application/ports/university-gateway.port';
 import { UniversitySettlementTranslator } from '../mappers/university-settlement.translator';
-import type { UniversityGatewayPort } from '../ports/university-gateway.port';
 
 @Injectable()
 export class HttpUniversityGatewayAdapter implements UniversityGatewayPort {

@@ -63,15 +63,10 @@ describe('VerificationGrpcController', () => {
       execute: async (fn) => fn({ otpRepo: mockRepo, outbox: mockOutbox, payloads: mockPayloads }),
     };
 
-    const createHandler = new CreateChallengeHandler(mockUow);
-    const verifyHandler = new VerifyChallengeHandler(mockUow);
-    const claimHandler = new ClaimOtpDeliveryHandler(mockUow);
-    const controller = new VerificationGrpcController(
-      createHandler,
-      verifyHandler,
-      claimHandler,
-      otpKey,
-    );
+    const createHandler = new CreateChallengeHandler(mockUow, otpKey);
+    const verifyHandler = new VerifyChallengeHandler(mockUow, otpKey);
+    const claimHandler = new ClaimOtpDeliveryHandler(mockUow, otpKey);
+    const controller = new VerificationGrpcController(createHandler, verifyHandler, claimHandler);
 
     // 1. Create Challenge via gRPC Call
     const createCall = {
@@ -164,15 +159,10 @@ describe('VerificationGrpcController', () => {
         }),
     };
 
-    const createHandler = new CreateChallengeHandler(mockUow);
-    const verifyHandler = new VerifyChallengeHandler(mockUow);
-    const claimHandler = new ClaimOtpDeliveryHandler(mockUow);
-    const controller = new VerificationGrpcController(
-      createHandler,
-      verifyHandler,
-      claimHandler,
-      otpKey,
-    );
+    const createHandler = new CreateChallengeHandler(mockUow, otpKey);
+    const verifyHandler = new VerifyChallengeHandler(mockUow, otpKey);
+    const claimHandler = new ClaimOtpDeliveryHandler(mockUow, otpKey);
+    const controller = new VerificationGrpcController(createHandler, verifyHandler, claimHandler);
 
     // Create challenge
     const createCall = {

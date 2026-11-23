@@ -45,14 +45,14 @@ export class ReceiveUniversityOutcomeHandler {
         return false;
       }
 
-      if (payment.requestFingerprint && result.requestFingerprint !== payment.requestFingerprint) {
+      if (!payment.matchesRequestFingerprint(result.requestFingerprint)) {
         this.logger.warn(
           `University callback rejected: fingerprint mismatch for Payment ${paymentId}`,
         );
         return false;
       }
 
-      if (payment.status === 'PENDING_OTP' || payment.status === 'EXPIRED') {
+      if (!payment.canReceiveUniversityCallback()) {
         this.logger.warn(
           `University callback rejected: Payment ${paymentId} is in pre-dispatch status ${payment.status}`,
         );
@@ -66,7 +66,7 @@ export class ReceiveUniversityOutcomeHandler {
         return true;
       }
 
-      if (payment.status === 'SUCCEEDED' || payment.status === 'FAILED') {
+      if (payment.isTerminal()) {
         return true;
       }
 

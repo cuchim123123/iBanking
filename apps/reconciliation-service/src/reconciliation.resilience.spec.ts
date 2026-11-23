@@ -163,7 +163,7 @@ describe('Reconciliation Service Resilience & Distributed Drift Audit', () => {
       discrepancyRepo,
     );
 
-    const runner = new ReconciliationRunner(mockResilienceConfig, handler, auditRepo);
+    const runner = new ReconciliationRunner(mockResilienceConfig, handler);
 
     await runner.runCycle();
     expect(university.read).toHaveBeenCalledWith(null);

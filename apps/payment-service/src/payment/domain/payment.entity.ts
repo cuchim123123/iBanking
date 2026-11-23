@@ -1,3 +1,11 @@
+import {
+  resolvePaymentState,
+  type PaymentState,
+  type PaymentStateContext,
+  type TuitionRevalidationOutcome,
+} from './states/payment-state';
+import { Money } from './value-objects/money.vo';
+
 export type PaymentStatus =
   'PENDING_OTP' | 'PROCESSING' | 'AWAITING_UNIVERSITY' | 'SUCCEEDED' | 'FAILED' | 'EXPIRED';
 
@@ -37,6 +45,8 @@ export interface PayableTuition {
 
 export class Payment {
   private _persistedVersion: number;
+  private _state: PaymentState;
+  private readonly _money: Money;
 
   private constructor(
     private readonly _id: string,
@@ -58,9 +68,8 @@ export class Payment {
     private readonly _createdAt: Date = new Date(),
     private _completedAt: Date | null = null,
   ) {
-    if (this._amountVnd <= 0n) {
-      throw new DomainInvariantViolation('Payment amount must be strictly positive');
-    }
+    this._money = Money.positive(_amountVnd);
+    this._state = resolvePaymentState(_status);
     this._persistedVersion = _version;
   }
 
@@ -213,73 +222,93 @@ export class Payment {
     return this._requestFingerprint;
   }
 
+  get money(): Money {
+    return this._money;
+  }
+
   get outcomeEvidence(): unknown {
     return this._outcomeEvidence;
   }
 
-  markProcessing(): void {
-    if (this._status !== 'PENDING_OTP') {
-      throw new DomainInvariantViolation(
-        `Cannot transition to PROCESSING from current status ${this._status}`,
-      );
-    }
-    this._status = 'PROCESSING';
-    this._version += 1;
+  isTerminal(): boolean {
+    return this._state.isTerminal;
   }
 
-  revalidateTuition(
-    current: PayableTuition | null,
-  ): 'ELIGIBLE' | 'INVOICE_NOT_FOUND' | 'INVOICE_ALREADY_PAID' | 'OBLIGATION_CHANGED' {
-    if (this._status !== 'PROCESSING') {
-      throw new DomainInvariantViolation('Only a PROCESSING payment can revalidate tuition');
-    }
-    if (!current) return 'INVOICE_NOT_FOUND';
-    if (current.status === 'PAID') return 'INVOICE_ALREADY_PAID';
+  canReceiveUniversityCallback(): boolean {
+    return this._state.canReceiveUniversityCallback;
+  }
 
-    const matches =
-      current.obligationId.toLowerCase() === this._obligationId.toLowerCase() &&
-      BigInt(current.amountVnd) === this._amountVnd &&
-      current.version === this._obligationVersion;
+  matchesRequestFingerprint(fingerprint?: string | null): boolean {
+    if (!this._requestFingerprint) return true;
+    return this._requestFingerprint === fingerprint;
+  }
 
-    return matches ? 'ELIGIBLE' : 'OBLIGATION_CHANGED';
+  isAcceptWindowExpired(now: Date = new Date()): boolean {
+    return Boolean(this._acceptUntil && now.getTime() >= this._acceptUntil.getTime());
+  }
+
+  private get stateContext(): PaymentStateContext {
+    return {
+      obligationId: this._obligationId,
+      obligationVersion: this._obligationVersion,
+      amountVnd: this._amountVnd,
+      transitionToProcessing: () => {
+        this._status = 'PROCESSING';
+        this._state = resolvePaymentState('PROCESSING');
+        this._version += 1;
+      },
+      transitionToAwaitingUniversity: (deadline, envelope, fingerprint) => {
+        this._status = 'AWAITING_UNIVERSITY';
+        this._state = resolvePaymentState('AWAITING_UNIVERSITY');
+        this._acceptUntil = deadline;
+        this._requestEnvelope = envelope;
+        this._requestFingerprint = fingerprint;
+        this._version += 1;
+      },
+      transitionToFailed: (failureCode, completedAt) => {
+        this._status = 'FAILED';
+        this._state = resolvePaymentState('FAILED');
+        this._failureCode = failureCode;
+        this._completedAt = completedAt;
+        this._version += 1;
+      },
+      transitionToExpired: (completedAt) => {
+        this._status = 'EXPIRED';
+        this._state = resolvePaymentState('EXPIRED');
+        this._completedAt = completedAt;
+        this._version += 1;
+      },
+      transitionToSucceeded: (evidence, completedAt) => {
+        this._status = 'SUCCEEDED';
+        this._state = resolvePaymentState('SUCCEEDED');
+        this._outcomeEvidence = evidence;
+        this._completedAt = completedAt;
+        this._version += 1;
+      },
+    };
+  }
+
+  markProcessing(): void {
+    this._state.markProcessing(this.stateContext);
+  }
+
+  revalidateTuition(current: PayableTuition | null): TuitionRevalidationOutcome {
+    return this._state.revalidateTuition(this.stateContext, current);
   }
 
   placeHold(deadline: Date, envelope: unknown, fingerprint: string): void {
-    if (this._status !== 'PROCESSING') {
-      throw new DomainInvariantViolation('Only a PROCESSING payment can place a hold');
-    }
-    this._status = 'AWAITING_UNIVERSITY';
-    this._acceptUntil = deadline;
-    this._requestEnvelope = envelope;
-    this._requestFingerprint = fingerprint;
-    this._version += 1;
+    this._state.placeHold(this.stateContext, deadline, envelope, fingerprint);
   }
 
-  markFailed(failureCode: string): void {
-    if (this._status === 'SUCCEEDED' || this._status === 'EXPIRED') {
-      throw new DomainInvariantViolation(`Cannot fail an already ${this._status} payment`);
-    }
-    this._status = 'FAILED';
-    this._failureCode = failureCode;
-    this._version += 1;
+  markFailed(failureCode: string, now: Date = new Date()): void {
+    this._state.markFailed(this.stateContext, failureCode, now);
   }
 
-  markExpired(): void {
-    if (this._status !== 'PENDING_OTP') {
-      throw new DomainInvariantViolation('Only a PENDING_OTP payment can expire');
-    }
-    this._status = 'EXPIRED';
-    this._version += 1;
+  markExpired(now: Date = new Date()): void {
+    this._state.markExpired(this.stateContext, now);
   }
 
-  markSucceeded(evidence: unknown): void {
-    if (this._status !== 'AWAITING_UNIVERSITY' && this._status !== 'PROCESSING') {
-      throw new DomainInvariantViolation(
-        `Cannot succeed payment from current status ${this._status}`,
-      );
-    }
-    this._status = 'SUCCEEDED';
-    this._outcomeEvidence = evidence;
-    this._version += 1;
+  markSucceeded(evidence: unknown, now: Date = new Date()): void {
+    this._state.markSucceeded(this.stateContext, evidence, now);
   }
 }

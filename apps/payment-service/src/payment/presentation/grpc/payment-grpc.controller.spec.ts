@@ -11,6 +11,7 @@ import type {
   PaymentRepositoryPort,
   PaymentSagaRepositoryPort,
 } from '../../application/ports/payment.ports';
+import { AuthoritativePaymentQueries } from '../../application/queries/authoritative-payment/authoritative-payment.queries';
 import { PaymentGrpcController } from './payment-grpc.controller';
 
 describe('PaymentGrpcController', () => {
@@ -73,7 +74,9 @@ describe('PaymentGrpcController', () => {
     claimNextRunnable: vi.fn(async () => null),
   };
 
-  const controller = new PaymentGrpcController(mockPaymentRepo, mockSagaRepo);
+  const controller = new PaymentGrpcController(
+    new AuthoritativePaymentQueries(mockPaymentRepo, mockSagaRepo),
+  );
 
   it('returns payment details on getPayment when found', async () => {
     const call = {

@@ -4,15 +4,16 @@ import {
   type PaymentSagaRepositoryPort,
   type PaymentUnitOfWorkPort,
 } from '../ports/payment.ports';
-import { type UniversityGatewayPort } from '../ports/university-gateway.port';
+import {
+  type UniversityGatewayPort,
+  type UniversitySettlementDecision,
+} from '../ports/university-gateway.port';
 import { SagaCommandDispatcher } from './saga-command.dispatcher';
-import { StaleWorkerError, type PaymentSaga } from '../../domain';
+import { StaleWorkerError, type Payment, type PaymentSaga } from '../../domain';
 
 export class UniversityDispatchRunner {
   private readonly logger = {
-    log: (msg: string) => console.info(`[UniversityDispatchRunner] ${msg}`),
     warn: (msg: string) => console.warn(`[UniversityDispatchRunner] ${msg}`),
-    error: (msg: string) => console.error(`[UniversityDispatchRunner] ${msg}`),
   };
 
   constructor(
@@ -52,7 +53,7 @@ export class UniversityDispatchRunner {
       payment.acceptUntil ?? new Date(Date.now() + this.tuitionWindowSeconds * 1000);
     const persistedEnvelope = payment.requestEnvelope as Submission | null;
 
-    let decision;
+    let decision: UniversitySettlementDecision;
     try {
       decision = await this.universityGateway.submitTuitionSettlement({
         paymentId: payment.id,
@@ -74,32 +75,16 @@ export class UniversityDispatchRunner {
       return false;
     }
 
-    if (decision.outcome === 'CONFIRMED') {
+    if (decision.outcome === 'PENDING_ASYNC') {
       await this.uow.transaction(async (client) => {
-        saga.transitionTo('CAPTURE_ACCOUNT', { decision });
-        await this.commandDispatcher.dispatchCaptureFunds(payment, saga, client);
+        saga.transitionTo('AWAIT_UNIVERSITY', { decision });
+        saga.scheduleRetry(2000);
         await this.sagaRepository.update(saga, client);
       });
       return true;
     }
 
-    if (decision.outcome === 'DEFINITIVELY_DECLINED') {
-      await this.uow.transaction(async (client) => {
-        const reason = decision.code ?? decision.declineReason ?? 'UNIVERSITY_DECLINED';
-        saga.markCompensating(reason);
-        await this.commandDispatcher.dispatchReleaseFunds(payment, saga, reason, client);
-        await this.sagaRepository.update(saga, client);
-      });
-      return true;
-    }
-
-    // PENDING_ASYNC (QUEUED)
-    await this.uow.transaction(async (client) => {
-      saga.transitionTo('AWAIT_UNIVERSITY', { decision });
-      saga.scheduleRetry(2000);
-      await this.sagaRepository.update(saga, client);
-    });
-    return true;
+    return this.applyTerminalDecision(payment, saga, decision, 'UNIVERSITY_DECLINED');
   }
 
   private async executeAwait(saga: PaymentSaga): Promise<boolean> {
@@ -108,7 +93,7 @@ export class UniversityDispatchRunner {
 
     const persistedEnvelope = payment.requestEnvelope as Submission | null;
 
-    let decision;
+    let decision: UniversitySettlementDecision | null;
     try {
       decision = await this.universityGateway.inquireTuitionSettlement(payment.id);
     } catch (err) {
@@ -122,7 +107,7 @@ export class UniversityDispatchRunner {
       return false;
     }
 
-    const isDue = Boolean(payment.acceptUntil && Date.now() >= payment.acceptUntil.getTime());
+    const isDue = payment.isAcceptWindowExpired();
 
     // If University returned 404 (!decision) before acceptUntil (e.g. initial submit timed out before reaching University),
     // resubmit the exact persisted immutable requestEnvelope rather than idling until window expiry (F-11 / D3).
@@ -156,24 +141,8 @@ export class UniversityDispatchRunner {
             ...(persistedEnvelope ? { requestEnvelope: persistedEnvelope } : {}),
           });
 
-          if (closureDecision.outcome === 'CONFIRMED') {
-            await this.uow.transaction(async (client) => {
-              saga.transitionTo('CAPTURE_ACCOUNT', { decision: closureDecision });
-              await this.commandDispatcher.dispatchCaptureFunds(payment, saga, client);
-              await this.sagaRepository.update(saga, client);
-            });
-            return true;
-          }
-
-          if (closureDecision.outcome === 'DEFINITIVELY_DECLINED') {
-            await this.uow.transaction(async (client) => {
-              const reason =
-                closureDecision.code ?? closureDecision.declineReason ?? 'SETTLEMENT_CLOSED';
-              saga.markCompensating(reason);
-              await this.commandDispatcher.dispatchReleaseFunds(payment, saga, reason, client);
-              await this.sagaRepository.update(saga, client);
-            });
-            return true;
+          if (closureDecision.outcome !== 'PENDING_ASYNC') {
+            return this.applyTerminalDecision(payment, saga, closureDecision, 'SETTLEMENT_CLOSED');
           }
         } catch (err) {
           this.logger.warn(`University closure error: ${(err as Error).message}`);
@@ -187,6 +156,15 @@ export class UniversityDispatchRunner {
       return false;
     }
 
+    return this.applyTerminalDecision(payment, saga, decision, 'UNIVERSITY_DECLINED');
+  }
+
+  private async applyTerminalDecision(
+    payment: Payment,
+    saga: PaymentSaga,
+    decision: UniversitySettlementDecision,
+    declineFallback: string,
+  ): Promise<boolean> {
     if (decision.outcome === 'CONFIRMED') {
       await this.uow.transaction(async (client) => {
         saga.transitionTo('CAPTURE_ACCOUNT', { decision });
@@ -198,7 +176,7 @@ export class UniversityDispatchRunner {
 
     if (decision.outcome === 'DEFINITIVELY_DECLINED') {
       await this.uow.transaction(async (client) => {
-        const reason = decision.code ?? decision.declineReason ?? 'UNIVERSITY_DECLINED';
+        const reason = decision.code ?? decision.declineReason ?? declineFallback;
         saga.markCompensating(reason);
         await this.commandDispatcher.dispatchReleaseFunds(payment, saga, reason, client);
         await this.sagaRepository.update(saga, client);

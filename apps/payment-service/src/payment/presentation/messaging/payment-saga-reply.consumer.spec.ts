@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { ProcessSagaReplyHandler } from '../../application/commands/process-saga-reply/process-saga-reply.handler';
 import { PaymentSagaReplyConsumer } from './payment-saga-reply.consumer';
 import { Payment, PaymentSaga } from '../../domain';
 import type { SagaReplyEnvelope } from '@ibanking/contracts';
@@ -80,15 +81,17 @@ describe('PaymentSagaReplyConsumer', () => {
     } as unknown as SagaCommandDispatcher;
 
     consumer = new PaymentSagaReplyConsumer(
-      mockPaymentRepo,
-      mockSagaRepo,
-      mockGuardRepo,
-      mockOutbox,
-      mockUow,
-      mockInbox,
-      mockDispatcher,
-      'test-bank',
-      900,
+      new ProcessSagaReplyHandler(
+        mockPaymentRepo,
+        mockSagaRepo,
+        mockGuardRepo,
+        mockOutbox,
+        mockUow,
+        mockInbox,
+        mockDispatcher,
+        'test-bank',
+        900,
+      ),
     );
   });
 

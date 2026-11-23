@@ -3,11 +3,12 @@ import { uuidv7 } from '@ibanking/contracts';
 import { type ReconciliationConfig } from '@ibanking/runtime/config';
 import { Discrepancy } from '../../../domain/entities/discrepancy.entity';
 import { ReconciliationPage } from '../../../domain/entities/reconciliation-page.entity';
+import { evaluateTerminalSettlementMatch } from '../../../domain/policies/reconciliation.policies';
 import { type DiscrepancyRepositoryPort } from '../../ports/repositories/discrepancy.repository.port';
 import { type ReconciliationAuditRepositoryPort } from '../../ports/repositories/reconciliation-audit.repository.port';
 import { type UniversityTerminalExportPort } from '../../ports/clients/university-terminal-export.port';
 import { type PaymentClientPort } from '../../ports/clients/payment-client.port';
-import type { ReconcileTerminalsCommand } from './reconcile-terminals.command';
+import { ReconcileTerminalsCommand } from './reconcile-terminals.command';
 
 export const UNIVERSITY_TERMINAL_STREAM = 'university-terminal-export';
 
@@ -32,68 +33,46 @@ export class ReconcileTerminalsHandler {
     private readonly discrepancyRepo: DiscrepancyRepositoryPort,
   ) {}
 
+  async runScheduledCycle(
+    actor: string,
+    fallbackCursor: string | null = null,
+  ): Promise<ReconcileTerminalsSummary> {
+    const persistedCursor = await this.auditRepo.getCursor?.(UNIVERSITY_TERMINAL_STREAM);
+    let cursor = persistedCursor ?? fallbackCursor;
+    if (cursor === null) {
+      const lastPage = await this.auditRepo.getLastPage();
+      cursor = lastPage?.nextCursor ?? lastPage?.inputCursor ?? null;
+    }
+    return this.execute(new ReconcileTerminalsCommand(actor, cursor));
+  }
+
   async execute(command: ReconcileTerminalsCommand): Promise<ReconcileTerminalsSummary> {
     const page = await this.university.read(command.cursor);
     let matched = 0;
     let quarantined = 0;
 
     for (const item of page.items) {
-      if (item.bankId !== this.config.PARTNER_BANK_ID) {
-        quarantined++;
-        await this.handleQuarantine({
-          paymentId: item.paymentId,
-          source: 'UNIVERSITY_EXPORT',
-          reason: 'BANK_ID_MISMATCH',
-          payload: { terminal: item, expectedBankId: this.config.PARTNER_BANK_ID },
-          discrepancyType: 'UNRESOLVED_SETTLEMENT_MISMATCH',
-        });
-        continue;
-      }
+      const payment =
+        item.bankId === this.config.PARTNER_BANK_ID
+          ? await this.paymentClient.getPayment(item.paymentId)
+          : null;
 
-      const payment = await this.paymentClient.getPayment(item.paymentId);
-
-      if (!payment) {
-        quarantined++;
-        await this.handleQuarantine({
-          paymentId: item.paymentId,
-          source: 'UNIVERSITY_EXPORT',
-          reason: 'PAYMENT_RECORD_NOT_FOUND',
-          payload: { terminal: item },
-          discrepancyType: 'UNRESOLVED_SETTLEMENT_MISMATCH',
-        });
-        continue;
-      }
-
-      if (item.outcome === 'ACCEPTED') {
-        if (payment.status === 'SUCCEEDED') {
-          matched++;
-        } else if (payment.status === 'FAILED' || payment.status === 'EXPIRED') {
-          quarantined++;
-          await this.handleQuarantine({
-            paymentId: item.paymentId,
-            source: 'UNIVERSITY_EXPORT',
-            reason: 'PAYMENT_STATUS_CONFLICT_UNIVERSITY_ACCEPTED',
-            payload: { paymentStatus: payment.status, terminal: item },
-            discrepancyType: 'UNRESOLVED_SETTLEMENT_MISMATCH',
-          });
-        } else {
-          // In progress (AWAITING_UNIVERSITY or PROCESSING)
-          matched++;
-        }
+      const evaluation = evaluateTerminalSettlementMatch(
+        item,
+        this.config.PARTNER_BANK_ID,
+        payment,
+      );
+      if (evaluation.kind === 'MATCHED') {
+        matched++;
       } else {
-        // REJECTED or CLOSED
-        if (payment.status === 'SUCCEEDED') {
-          quarantined++;
-          await this.handleQuarantine({
-            paymentId: item.paymentId,
-            source: 'UNIVERSITY_EXPORT',
-            reason: 'PAYMENT_STATUS_CONFLICT_UNIVERSITY_REJECTED',
-            payload: { paymentStatus: payment.status, terminal: item },
-            discrepancyType: 'UNRESOLVED_SETTLEMENT_MISMATCH',
-          });
-        } else {
-          matched++;
-        }
+        quarantined++;
+        await this.handleQuarantine({
+          paymentId: item.paymentId,
+          source: 'UNIVERSITY_EXPORT',
+          reason: evaluation.reason,
+          payload: evaluation.payload,
+          discrepancyType: 'UNRESOLVED_SETTLEMENT_MISMATCH',
+        });
       }
     }
 

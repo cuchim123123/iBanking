@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { LedgerCommandConsumer } from './ledger-command.consumer';
+import { ProcessLedgerSagaCommandHandler } from '../../application/commands/process-ledger-command/process-ledger-saga-command.handler';
 import type { SagaCommandEnvelope } from '@ibanking/contracts';
 import type { PostCaptureJournalHandler } from '../../application/commands/post-capture-journal/post-capture-journal.handler';
 import type {
@@ -35,7 +36,9 @@ describe('LedgerCommandConsumer', () => {
       execute: vi.fn(),
     } as unknown as PostCaptureJournalHandler;
 
-    consumer = new LedgerCommandConsumer(mockUow, mockPostCaptureHandler);
+    consumer = new LedgerCommandConsumer(
+      new ProcessLedgerSagaCommandHandler(mockUow, mockPostCaptureHandler),
+    );
   });
 
   it('handles post-journal command and records reply in ledger_outbox_events via clean ports', async () => {

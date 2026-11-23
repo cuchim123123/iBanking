@@ -32,3 +32,10 @@ export function decodeExportCursor(value: unknown, bankId: string): ExportPositi
   }
   throw apiError(400, 'VALIDATION_ERROR', 'Invalid export cursor');
 }
+
+export function encodeExportCursor(bankId: string, position: ExportPosition | null): string | null {
+  if (!position) return null;
+  return Buffer.from(JSON.stringify([1, bankId, position.upper, position.after])).toString(
+    'base64url',
+  );
+}

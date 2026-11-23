@@ -128,4 +128,35 @@ export class Journal {
     const sum = this.props.entries.reduce((acc, entry) => acc + entry.signedAmountVnd, 0n);
     return sum === 0n;
   }
+
+  assertMatchesCapture(expected: {
+    paymentId: string;
+    payerAccountId: string;
+    clearingAccountId?: string;
+    amountVnd: bigint;
+  }): void {
+    if (this.props.operation !== 'CAPTURE') {
+      throw new JournalConflictError(
+        `Journal conflict for payment ${expected.paymentId}: existing operation is ${this.props.operation}, expected CAPTURE`,
+      );
+    }
+
+    const debitEntry = this.props.entries.find((e) => e.accountId === expected.payerAccountId);
+    if (!debitEntry || debitEntry.signedAmountVnd !== -expected.amountVnd) {
+      throw new JournalConflictError(
+        `Journal conflict for payment ${expected.paymentId}: existing debit leg does not match payerAccountId=${expected.payerAccountId} amount=${expected.amountVnd.toString()}`,
+      );
+    }
+
+    if (expected.clearingAccountId) {
+      const creditEntry = this.props.entries.find(
+        (e) => e.accountId === expected.clearingAccountId,
+      );
+      if (!creditEntry || creditEntry.signedAmountVnd !== expected.amountVnd) {
+        throw new JournalConflictError(
+          `Journal conflict for payment ${expected.paymentId}: existing credit leg does not match clearingAccountId=${expected.clearingAccountId} amount=${expected.amountVnd.toString()}`,
+        );
+      }
+    }
+  }
 }
