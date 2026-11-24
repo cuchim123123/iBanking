@@ -474,6 +474,24 @@ body {
   margin-top: 0.35rem;
 }
 
+.durability-lock-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.durability-lock-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.durability-lock-item__meta {
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+}
+
 .durability-race-box {
   display: flex;
   flex-direction: column;

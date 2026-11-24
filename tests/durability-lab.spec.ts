@@ -172,6 +172,28 @@ describe('Durability Lab (Separated Tool)', () => {
     });
     expect(badDatasetRes.status).toBe(400);
 
+    const holdConfOpsRes = await fetch(`${baseUrl}/api/durability/barrier`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${TEST_TOKEN}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        action: 'hold',
+        target: 'confirmation_operations',
+        durationSeconds: 20,
+      }),
+    });
+    expect(holdConfOpsRes.status).toBe(200);
+    expect(stubInspector.holdBarrier).toHaveBeenCalledWith('confirmation_operations', 20);
+
+    const appJsRes = await fetch(`${baseUrl}/app.js`);
+    expect(appJsRes.status).toBe(200);
+    const appJsText = await appJsRes.text();
+    expect(appJsText).toContain('Table Locks');
+    expect(appJsText).toContain('confirmation_operations');
+    expect(appJsText).toContain('Release ${target}');
+
     const badUuidRes = await fetch(
       `${baseUrl}/api/durability/inspect?dataset=payments&paymentId=not-uuid`,
       { headers: { authorization: `Bearer ${TEST_TOKEN}` } },
@@ -394,6 +416,36 @@ describe('Durability Lab (Separated Tool)', () => {
     expect(fireOut.payer1.httpStatus).toBe(202);
     expect(fireOut.payer2.httpStatus).toBe(409);
     expect(calls.filter((c) => c.url.includes('/otp/verify'))).toHaveLength(2);
+
+    await inspector.close();
+  });
+
+  it('holds and releases SHARE lock on confirmation_operations in tuition DB', async () => {
+    const client = {
+      query: vi.fn().mockResolvedValue({ rows: [] }),
+      release: vi.fn(),
+    };
+    const pools = {
+      ...makeStubPools(),
+      tuition: {
+        query: vi.fn().mockResolvedValue({ rows: [] }),
+        connect: vi.fn().mockResolvedValue(client),
+        end: vi.fn().mockResolvedValue(undefined),
+      },
+    };
+    const inspector = createDurabilityInspector(
+      { ...BASE_CONFIG, TUITION_DB_URL: 'postgresql://u:p@localhost:5432/tuition_db' },
+      { pools },
+    );
+
+    const held = await inspector.holdBarrier('confirmation_operations', 20);
+    expect(held.active).toBe(true);
+    expect(held.target).toBe('confirmation_operations');
+    expect(pools.tuition.connect).toHaveBeenCalledTimes(1);
+    expect(client.query).toHaveBeenCalledWith('LOCK TABLE confirmation_operations IN SHARE MODE');
+
+    const released = await inspector.releaseBarrier();
+    expect(released).toEqual({ active: false, target: null, expiresAt: null });
 
     await inspector.close();
   });

@@ -50,9 +50,9 @@ export const DURABILITY_SCENARIOS = [
     supportsRedrive: true,
     steps: [
       'Initiate a payment in Payer Portal and read the OTP in Mailpit (http://localhost:8025).',
-      'Click `Lock journal_entries (20s)` (or `Lock fund_reservations (20s)`) below.',
+      'Click `Table Locks` -> `Lock journal_entries (20s)` (or `Lock fund_reservations (20s)`).',
       'Submit the OTP in Payer Portal so the Saga blocks inside capture/ledger posting.',
-      'Kill or restart `payment-service` (or `ledger-service`) while locked, then click `Release Lock`.',
+      'Kill or restart `payment-service` (or `ledger-service`) while locked, then click `Release [lock type]`.',
       'Inspect `Payments & Sagas`, `Balances`, and `Journals & Ledger` to verify lease fencing + `active_command_id` yield single capture and one balanced journal (`INV-001`, `INV-003`).',
     ],
   },
@@ -64,9 +64,9 @@ export const DURABILITY_SCENARIOS = [
     supportsBarrier: true,
     steps: [
       'Open Payer Portal (http://localhost:8080), initiate a payment for DEMO001, and read the OTP in Mailpit (http://localhost:8025).',
-      'Click `Lock university_inbox (20s)` below to block incoming University callbacks (simulating a dropped response/callback).',
+      'Click `Table Locks` -> `Lock university_inbox (20s)` to block incoming University callbacks (simulating a dropped response/callback).',
       'Submit the OTP in Payer Portal, wait ~1s for University to commit `ACCEPTED`, then kill `payment-service` (`docker kill ibanking-microservices-payment-service-1`).',
-      'Click `Release Lock`, then inspect `Payments & Sagas` (`AWAITING_UNIVERSITY`), `Holds & Guards` (`ACTIVE`), and `University State` (`ACCEPTED` / `PAID`).',
+      'Click `Release university_inbox`, then inspect `Payments & Sagas` (`AWAITING_UNIVERSITY`), `Holds & Guards` (`ACTIVE`), and `University State` (`ACCEPTED` / `PAID`).',
       'Start `payment-service` (`docker compose -f compose.microservices.yaml start payment-service`).',
       'Refresh `Payments & Sagas`, `Holds & Guards`, and `Journals & Ledger` to observe authoritative inquiry recovery (`CAPTURED` -> `SUCCEEDED` with 1 balanced journal).',
     ],
@@ -212,7 +212,7 @@ export const crashBarrierBodySchema = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('hold'),
     target: z
-      .enum(['journal_entries', 'fund_reservations', 'university_inbox'])
+      .enum(['journal_entries', 'fund_reservations', 'university_inbox', 'confirmation_operations'])
       .default('journal_entries'),
     durationSeconds: z.coerce.number().int().min(5).max(25).default(20),
   }),

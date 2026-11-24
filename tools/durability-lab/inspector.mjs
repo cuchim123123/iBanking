@@ -54,6 +54,9 @@ export function createDurabilityInspector(config, deps = {}) {
       config.DATABASE_TIMEOUT_MS,
       'reconciliation',
     ),
+    ...(config.TUITION_DB_URL
+      ? { tuition: makePool(config.TUITION_DB_URL, config.DATABASE_TIMEOUT_MS, 'tuition') }
+      : {}),
   };
 
   let mongoClient = deps.mongoClient ?? null;
@@ -163,10 +166,17 @@ export function createDurabilityInspector(config, deps = {}) {
       journal_entries: { pool: pools.ledger, sql: 'LOCK TABLE journal_entries IN SHARE MODE' },
       fund_reservations: { pool: pools.account, sql: 'LOCK TABLE fund_reservations IN SHARE MODE' },
       university_inbox: { pool: pools.payment, sql: 'LOCK TABLE university_inbox IN SHARE MODE' },
+      confirmation_operations: {
+        pool: pools.tuition,
+        sql: 'LOCK TABLE confirmation_operations IN SHARE MODE',
+      },
     };
     const barrierTarget = barrierTargets[target];
     if (!barrierTarget) {
       throw new Error(`Unsupported barrier target: ${target}`);
+    }
+    if (!barrierTarget.pool) {
+      throw new Error(`Barrier target pool is not configured for: ${target}`);
     }
     const targetPool = barrierTarget.pool;
     const lockSql = barrierTarget.sql;

@@ -1,5 +1,13 @@
-/* global document, localStorage, fetch, AbortSignal, URLSearchParams */
+/* global document, localStorage, fetch, AbortSignal, URLSearchParams, setTimeout, clearTimeout */
 const STORAGE_KEY = 'ibanking_durability_token';
+const BARRIER_TARGETS = [
+  { target: 'journal_entries', dbLabel: 'ledger_db' },
+  { target: 'fund_reservations', dbLabel: 'account_db' },
+  { target: 'university_inbox', dbLabel: 'payment_db' },
+  { target: 'confirmation_operations', dbLabel: 'tuition_db' },
+];
+
+let barrierExpiryTimer = null;
 
 const state = {
   token: null,
@@ -13,6 +21,7 @@ const state = {
   datasetLabels: {},
   selectedScenarioId: 'F01',
   modalScenario: null,
+  showLockModal: false,
   showAllDatasets: false,
   paymentIdFilter: '',
   knownPaymentIds: [],
@@ -20,6 +29,7 @@ const state = {
   loadingQuery: false,
   result: null,
   barrier: { active: false, target: null, expiresAt: null },
+  barrierBusy: false,
   race: {
     studentId: 'DEMO001',
     payer1: { username: 'demo', password: '', paymentId: '', otp: '', email: '' },
@@ -78,14 +88,52 @@ async function apiRequest(url, token, options = {}) {
   return body;
 }
 
+function clearBarrierExpiryTimer() {
+  if (barrierExpiryTimer !== null) {
+    clearTimeout(barrierExpiryTimer);
+    barrierExpiryTimer = null;
+  }
+}
+
+function scheduleBarrierExpirySync(barrier) {
+  clearBarrierExpiryTimer();
+  if (!barrier?.active || !barrier?.expiresAt) {
+    return;
+  }
+  const expiresMs = new Date(barrier.expiresAt).getTime();
+  const delayMs = Number.isFinite(expiresMs) ? Math.max(0, expiresMs - Date.now()) + 200 : 20200;
+  barrierExpiryTimer = setTimeout(async () => {
+    barrierExpiryTimer = null;
+    if (!state.token) {
+      state.barrier = { active: false, target: null, expiresAt: null };
+      render();
+      return;
+    }
+    try {
+      const latest = await apiRequest('/api/durability/barrier', state.token);
+      state.barrier = latest;
+      if (!latest.active) {
+        state.actionStatus = 'Table lock timeout expired and was automatically released.';
+      } else {
+        scheduleBarrierExpirySync(latest);
+      }
+    } catch {
+      state.barrier = { active: false, target: null, expiresAt: null };
+    }
+    render();
+  }, delayMs);
+}
+
 function handleApiError(err, whileUnlocked) {
   if (whileUnlocked && (err.status === 401 || err.status === 403)) {
+    clearBarrierExpiryTimer();
     try {
       localStorage.removeItem(STORAGE_KEY);
     } catch {
       // ignore
     }
     state.token = null;
+    state.showLockModal = false;
     state.result = null;
     state.actionStatus = '';
   }
@@ -98,6 +146,7 @@ async function loadMetadataAndInitial(token) {
   state.datasets = meta.datasets ?? [];
   state.datasetLabels = meta.datasetLabels ?? {};
   state.barrier = await apiRequest('/api/durability/barrier', token);
+  scheduleBarrierExpirySync(state.barrier);
   await runInspection(token, state.activeDataset, state.paymentIdFilter);
 }
 
@@ -153,12 +202,15 @@ async function handleUnlock(e) {
 }
 
 function handleLock() {
+  clearBarrierExpiryTimer();
   try {
     localStorage.removeItem(STORAGE_KEY);
   } catch {
     // ignore
   }
   state.token = null;
+  state.showLockModal = false;
+  state.barrier = { active: false, target: null, expiresAt: null };
   state.result = null;
   state.actionStatus = '';
   state.error = '';
@@ -167,6 +219,7 @@ function handleLock() {
 
 async function triggerHoldBarrier(target) {
   state.error = '';
+  state.barrierBusy = true;
   state.actionStatus = `Acquiring lock on ${target}...`;
   render();
   try {
@@ -174,23 +227,34 @@ async function triggerHoldBarrier(target) {
       method: 'POST',
       body: JSON.stringify({ action: 'hold', target, durationSeconds: 20 }),
     });
+    scheduleBarrierExpirySync(state.barrier);
     state.actionStatus = `Held SHARE lock on ${target} until ${state.barrier.expiresAt}`;
   } catch (err) {
     handleApiError(err, true);
+  } finally {
+    state.barrierBusy = false;
   }
   render();
 }
 
 async function triggerReleaseBarrier() {
+  const releasedTarget = state.barrier.target;
+  clearBarrierExpiryTimer();
   state.error = '';
+  state.barrierBusy = true;
+  render();
   try {
     state.barrier = await apiRequest('/api/durability/barrier', state.token, {
       method: 'POST',
       body: JSON.stringify({ action: 'release' }),
     });
-    state.actionStatus = 'Crash barrier released.';
+    state.actionStatus = releasedTarget
+      ? `Released ${releasedTarget} lock.`
+      : 'Table lock released.';
   } catch (err) {
     handleApiError(err, true);
+  } finally {
+    state.barrierBusy = false;
   }
   render();
 }
@@ -520,6 +584,18 @@ function renderWorkspace() {
             },
             state.loadingQuery ? 'Loading...' : 'Refresh',
           ),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: `btn btn--xs ${state.barrier.active ? 'btn--danger' : 'btn--secondary'}`,
+              onClick: () => {
+                state.showLockModal = true;
+                render();
+              },
+            },
+            state.barrier.active ? `Table Locks (${state.barrier.target})` : 'Table Locks',
+          ),
         ]),
 
         el(
@@ -541,55 +617,8 @@ function renderWorkspace() {
           ),
         ),
 
-        selectedScenario?.supportsBarrier ||
-        selectedScenario?.supportsCallbackReplay ||
-        selectedScenario?.supportsConcurrentRace
+        selectedScenario?.supportsCallbackReplay || selectedScenario?.supportsConcurrentRace
           ? el('div', { className: 'durability-auxiliary-bar' }, [
-              selectedScenario?.supportsBarrier
-                ? el('div', { style: 'display:flex;gap:0.35rem;flex-wrap:wrap' }, [
-                    el(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'btn btn--secondary btn--xs',
-                        disabled: state.barrier.active,
-                        onClick: () => void triggerHoldBarrier('journal_entries'),
-                      },
-                      'Lock journal_entries (20s)',
-                    ),
-                    el(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'btn btn--secondary btn--xs',
-                        disabled: state.barrier.active,
-                        onClick: () => void triggerHoldBarrier('fund_reservations'),
-                      },
-                      'Lock fund_reservations (20s)',
-                    ),
-                    el(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'btn btn--secondary btn--xs',
-                        disabled: state.barrier.active,
-                        onClick: () => void triggerHoldBarrier('university_inbox'),
-                      },
-                      'Lock university_inbox (20s)',
-                    ),
-                    state.barrier.active
-                      ? el(
-                          'button',
-                          {
-                            type: 'button',
-                            className: 'btn btn--danger btn--xs',
-                            onClick: () => void triggerReleaseBarrier(),
-                          },
-                          `Release Lock (${state.barrier.target})`,
-                        )
-                      : null,
-                  ])
-                : null,
               selectedScenario?.supportsCallbackReplay
                 ? el('div', { style: 'display:flex;gap:0.35rem;flex-wrap:wrap' }, [
                     el(
@@ -821,6 +850,81 @@ function renderModal() {
   );
 }
 
+function renderLockModal() {
+  if (!state.showLockModal) return null;
+  return el(
+    'div',
+    {
+      className: 'durability-modal-backdrop',
+      role: 'dialog',
+      'aria-modal': 'true',
+      onClick: () => {
+        state.showLockModal = false;
+        render();
+      },
+    },
+    [
+      el(
+        'div',
+        {
+          className: 'durability-modal',
+          onClick: (e) => e.stopPropagation(),
+        },
+        [
+          el('div', { className: 'durability-modal__head' }, [
+            el('div', {}, [
+              el('h3', { className: 'durability-modal__title' }, 'Table Locks (20s)'),
+              el(
+                'div',
+                { className: 'durability-modal__sub mono' },
+                state.barrier.active
+                  ? `Active: ${state.barrier.target} until ${state.barrier.expiresAt}`
+                  : 'No active SHARE lock',
+              ),
+            ]),
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn--ghost btn--xs',
+                onClick: () => {
+                  state.showLockModal = false;
+                  render();
+                },
+              },
+              'Close',
+            ),
+          ]),
+          el(
+            'div',
+            { className: 'durability-lock-grid' },
+            BARRIER_TARGETS.map(({ target, dbLabel }) => {
+              const isThisActive = Boolean(state.barrier.active && state.barrier.target === target);
+              const isOtherActive = Boolean(
+                state.barrier.active && state.barrier.target !== target,
+              );
+              return el('div', { className: 'durability-lock-item' }, [
+                el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: `btn btn--xs ${isThisActive ? 'btn--danger' : 'btn--secondary'}`,
+                    disabled: state.barrierBusy || isOtherActive,
+                    onClick: () =>
+                      void (isThisActive ? triggerReleaseBarrier() : triggerHoldBarrier(target)),
+                  },
+                  isThisActive ? `Release ${target}` : `Lock ${target} (20s)`,
+                ),
+                el('span', { className: 'durability-lock-item__meta mono' }, dbLabel),
+              ]);
+            }),
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
 function render() {
   const root = document.getElementById('root');
   if (!root) return;
@@ -861,6 +965,7 @@ function render() {
         state.token ? renderWorkspace() : renderUnlockCard(),
       ),
       renderModal(),
+      renderLockModal(),
     ]),
   );
 }
