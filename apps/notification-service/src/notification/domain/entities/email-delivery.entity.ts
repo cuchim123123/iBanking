@@ -129,11 +129,16 @@ export class EmailDelivery {
     this._updatedAt = updatedAt;
   }
 
-  recordFailure(reason: string, isExhausted: boolean, updatedAt = new Date()): void {
+  recordFailure(
+    reason: string,
+    isExhausted: boolean,
+    status: 'FAILED' | 'UNKNOWN' = 'FAILED',
+    updatedAt = new Date(),
+  ): void {
     if (this.isTerminal()) {
       return;
     }
-    this._status = isExhausted ? 'DLQ' : 'FAILED';
+    this._status = isExhausted ? 'DLQ' : status;
     this._lastError = reason.slice(0, 512);
     this._updatedAt = updatedAt;
   }

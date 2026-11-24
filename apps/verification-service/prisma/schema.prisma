@@ -53,6 +53,7 @@ model OtpDeliveryPayload {
   encryptedOtp   Bytes?    @map("encrypted_otp")
   expiresAt      DateTime  @map("expires_at") @db.Timestamptz
   claimedAt      DateTime? @map("claimed_at") @db.Timestamptz
+  leaseUntil     DateTime? @map("lease_until") @db.Timestamptz
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
 
   @@map("otp_delivery_payloads")

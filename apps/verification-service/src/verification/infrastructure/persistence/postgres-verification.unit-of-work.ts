@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { Pool } from 'pg';
-import { runPoolTransaction } from '@ibanking/runtime';
+import { runPoolTransaction, runWithDeadlockRetry } from '@ibanking/runtime';
 import type {
   VerificationUnitOfWorkContext,
   VerificationUnitOfWorkPort,
@@ -14,11 +14,24 @@ export class PostgresVerificationUnitOfWork implements VerificationUnitOfWorkPor
   constructor(private readonly pool: Pool) {}
 
   async execute<T>(fn: (ctx: VerificationUnitOfWorkContext) => Promise<T>): Promise<T> {
-    return runPoolTransaction(this.pool, async (client) => {
-      const otpRepo = new PostgresOtpChallengeRepository(client);
-      const outbox = new PostgresOtpOutboxAdapter(client);
-      const payloads = new PostgresOtpDeliveryPayloadAdapter(client);
-      return fn({ otpRepo, outbox, payloads });
-    });
+    return runWithDeadlockRetry(() =>
+      runPoolTransaction(this.pool, async (client) => {
+        const otpRepo = new PostgresOtpChallengeRepository(client);
+        const outbox = new PostgresOtpOutboxAdapter(client);
+        const payloads = new PostgresOtpDeliveryPayloadAdapter(client);
+        const withSavepoint = async <R>(work: () => Promise<R>): Promise<R> => {
+          await client.query('SAVEPOINT otp_attempt');
+          try {
+            const result = await work();
+            await client.query('RELEASE SAVEPOINT otp_attempt');
+            return result;
+          } catch (err) {
+            await client.query('ROLLBACK TO SAVEPOINT otp_attempt').catch(() => {});
+            throw err;
+          }
+        };
+        return fn({ otpRepo, outbox, payloads, withSavepoint });
+      }),
+    );
   }
 }

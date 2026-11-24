@@ -64,7 +64,6 @@ describe('ProcessEmailJobHandler', () => {
       executeInTransaction: vi.fn(async (fn) =>
         fn({
           deliveries: mockRepo,
-          inbox: { isProcessed: vi.fn(), markProcessed: vi.fn() },
         }),
       ),
     };
@@ -104,7 +103,6 @@ describe('ProcessEmailJobHandler', () => {
       executeInTransaction: vi.fn(async (fn) =>
         fn({
           deliveries: mockRepo,
-          inbox: { isProcessed: vi.fn(), markProcessed: vi.fn() },
         }),
       ),
     };
@@ -144,7 +142,6 @@ describe('ProcessEmailJobHandler', () => {
       executeInTransaction: vi.fn(async (fn) =>
         fn({
           deliveries: mockRepo,
-          inbox: { isProcessed: vi.fn(), markProcessed: vi.fn() },
         }),
       ),
     };
@@ -187,7 +184,6 @@ describe('ProcessEmailJobHandler', () => {
       executeInTransaction: vi.fn(async (fn) =>
         fn({
           deliveries: mockRepo,
-          inbox: { isProcessed: vi.fn(), markProcessed: vi.fn() },
         }),
       ),
     };
@@ -229,7 +225,6 @@ describe('ProcessEmailJobHandler', () => {
       executeInTransaction: vi.fn(async (fn) =>
         fn({
           deliveries: mockRepo,
-          inbox: { isProcessed: vi.fn(), markProcessed: vi.fn() },
         }),
       ),
     };
@@ -263,7 +258,6 @@ describe('ProcessEmailJobHandler', () => {
       executeInTransaction: vi.fn(async (fn) =>
         fn({
           deliveries: mockRepo,
-          inbox: { isProcessed: vi.fn(), markProcessed: vi.fn() },
         }),
       ),
     };
@@ -283,5 +277,73 @@ describe('ProcessEmailJobHandler', () => {
     expect(outcome).toEqual({ outcome: 'SENT' });
     expect(mockMail.sendReceipt).toHaveBeenCalledWith(recipientEmail, paymentId, '1000000');
     expect(savedDelivery?.status).toBe('ACCEPTED_BY_SMTP');
+  });
+
+  it('records ambiguous UNKNOWN SMTP errors without assuming delivery and succeeds on retry reclaim', async () => {
+    let savedDelivery: EmailDelivery | null = null;
+    const getSaved = () => savedDelivery;
+    const publishedStatuses: string[] = [];
+    const mockRepo: EmailDeliveryRepositoryPort = {
+      findByDedupeKey: vi.fn(async () => savedDelivery),
+      save: vi.fn(async (d: EmailDelivery) => {
+        savedDelivery = d;
+      }),
+    };
+
+    const mockUow: NotificationUnitOfWorkPort = {
+      executeInTransaction: vi.fn(async (fn) =>
+        fn({
+          deliveries: mockRepo,
+          outbox: {
+            publishDeliveryRecorded: vi.fn(async (e) => {
+              publishedStatuses.push(e.status);
+            }),
+          },
+        }),
+      ),
+    };
+
+    const mockMail: MailSenderPort = {
+      sendOtp: vi
+        .fn()
+        .mockRejectedValueOnce(new Error('ETIMEDOUT after DATA'))
+        .mockResolvedValueOnce('ACCEPTED_BY_SMTP'),
+      sendReceipt: vi.fn(),
+    };
+
+    const mockVerification: VerificationClientPort = {
+      claimOtpDelivery: vi
+        .fn()
+        .mockResolvedValueOnce({
+          result: ClaimOtpDeliveryResult.SUCCESS,
+          otp_code: '654321',
+          recipient_email: recipientEmail,
+          expires_at_iso: '',
+        })
+        .mockResolvedValueOnce({
+          result: ClaimOtpDeliveryResult.SUCCESS,
+          otp_code: '654321',
+          recipient_email: recipientEmail,
+          expires_at_iso: '',
+        }),
+    };
+
+    const handler = new ProcessEmailJobHandler(mockUow, mockMail, mockVerification);
+
+    // Attempt 1: SMTP timeout throws -> ambiguous UNKNOWN, non-terminal RETRY scheduled
+    const attempt1 = await handler.execute({ event: otpEvent, attempt: 1, maxAttempts: 3 });
+    expect(attempt1).toEqual({
+      outcome: 'RETRY',
+      delayTier: '15s',
+      reason: 'OTP SMTP error: ETIMEDOUT after DATA',
+    });
+    expect(getSaved()?.status).toBe('UNKNOWN');
+    expect(publishedStatuses).toEqual(['UNKNOWN']);
+
+    // Attempt 2: Reclaims OTP after lease expiry and completes ACCEPTED_BY_SMTP
+    const attempt2 = await handler.execute({ event: otpEvent, attempt: 2, maxAttempts: 3 });
+    expect(attempt2).toEqual({ outcome: 'SENT' });
+    expect(getSaved()?.status).toBe('ACCEPTED_BY_SMTP');
+    expect(publishedStatuses).toEqual(['UNKNOWN', 'ACCEPTED_BY_SMTP']);
   });
 });

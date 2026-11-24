@@ -10,7 +10,10 @@ import {
   type VerifyChallengeResponse,
 } from '@ibanking/contracts';
 import { ClaimOtpDeliveryHandler } from '../../application/commands/claim-otp-delivery.handler';
-import { CreateChallengeHandler } from '../../application/commands/create-challenge.handler';
+import {
+  ChallengeAlreadyFinalizedError,
+  CreateChallengeHandler,
+} from '../../application/commands/create-challenge.handler';
 import { VerifyChallengeHandler } from '../../application/commands/verify-challenge.handler';
 
 @Injectable()
@@ -47,7 +50,14 @@ export class VerificationGrpcController {
         expires_at_iso: result.expiresAtIso,
         ttl_seconds: result.ttlSeconds,
       });
-    } catch {
+    } catch (err) {
+      if (err instanceof ChallengeAlreadyFinalizedError) {
+        callback({
+          code: grpc.status.FAILED_PRECONDITION,
+          message: err.message,
+        });
+        return;
+      }
       callback({
         code: grpc.status.INTERNAL,
         message: 'Internal gRPC error in createChallenge',

@@ -58,7 +58,11 @@ export class VerificationModule {
         {
           provide: ClaimOtpDeliveryHandler,
           useFactory: (uow: VerificationUnitOfWorkPort) =>
-            new ClaimOtpDeliveryHandler(uow, options.otpKey),
+            new ClaimOtpDeliveryHandler(
+              uow,
+              options.otpKey,
+              options.config?.OTP_CLAIM_LEASE_MS ?? 10_000,
+            ),
           inject: [VERIFICATION_UNIT_OF_WORK_PORT],
         },
         {

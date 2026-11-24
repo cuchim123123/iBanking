@@ -8,6 +8,7 @@ export interface VerificationUnitOfWorkContext {
   otpRepo: OtpChallengeRepositoryPort;
   outbox: OtpOutboxPort;
   payloads: OtpDeliveryPayloadPort;
+  withSavepoint?<T>(fn: () => Promise<T>): Promise<T>;
 }
 
 export interface VerificationUnitOfWorkPort {

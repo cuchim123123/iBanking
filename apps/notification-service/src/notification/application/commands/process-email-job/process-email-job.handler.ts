@@ -175,7 +175,11 @@ export class ProcessEmailJobHandler {
         claim.otp_code,
       );
     } catch (err) {
-      return { kind: 'failed', reason: `OTP SMTP error: ${(err as Error).message}` };
+      return {
+        kind: 'failed',
+        reason: `OTP SMTP error: ${(err as Error).message}`,
+        recordedStatus: 'UNKNOWN',
+      };
     }
 
     if (sendStatus === 'ACCEPTED_BY_SMTP') {
@@ -197,7 +201,11 @@ export class ProcessEmailJobHandler {
     try {
       sendStatus = await this.mailSender.sendReceipt(recipientEmail, paymentId, amountVnd);
     } catch (err) {
-      return { kind: 'failed', reason: `Receipt SMTP error: ${(err as Error).message}` };
+      return {
+        kind: 'failed',
+        reason: `Receipt SMTP error: ${(err as Error).message}`,
+        recordedStatus: 'UNKNOWN',
+      };
     }
 
     if (sendStatus === 'ACCEPTED_BY_SMTP') {
@@ -219,15 +227,16 @@ export class ProcessEmailJobHandler {
     recordedStatus?: 'FAILED' | 'UNKNOWN';
   }): Promise<ProcessEmailJobOutcome> {
     const isExhausted = input.attempt >= input.maxAttempts;
+    const failureStatus = input.recordedStatus ?? 'FAILED';
     await this.uow.executeInTransaction(async ({ deliveries, outbox }) => {
-      input.delivery.recordFailure(input.reason, isExhausted);
+      input.delivery.recordFailure(input.reason, isExhausted, failureStatus);
       await deliveries.save(input.delivery);
       await outbox?.publishDeliveryRecorded({
         kind: input.delivery.kind,
         paymentId: input.delivery.paymentId,
         payerId: input.payerId,
         deliveryVersion: input.delivery.attempts,
-        status: input.recordedStatus ?? 'FAILED',
+        status: failureStatus,
         errorReason: input.reason,
       });
     });

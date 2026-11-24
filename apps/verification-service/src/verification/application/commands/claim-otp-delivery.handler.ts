@@ -2,9 +2,12 @@ import { ClaimOtpDeliveryResult } from '@ibanking/contracts';
 import { openOtpEnvelope } from '@ibanking/runtime';
 import { type VerificationUnitOfWorkPort } from '../ports/verification-unit-of-work.port';
 
+const DEFAULT_OTP_CLAIM_LEASE_MS = 10_000;
+
 export interface ClaimOtpDeliveryCommand {
   paymentId: string;
   otpKey?: string;
+  leaseDurationMs?: number;
 }
 
 export interface ClaimOtpDeliveryOutput {
@@ -18,6 +21,7 @@ export class ClaimOtpDeliveryHandler {
   constructor(
     private readonly uow: VerificationUnitOfWorkPort,
     private readonly defaultOtpKey?: string,
+    private readonly defaultLeaseMs: number = DEFAULT_OTP_CLAIM_LEASE_MS,
   ) {}
 
   async execute(command: ClaimOtpDeliveryCommand): Promise<ClaimOtpDeliveryOutput> {
@@ -49,6 +53,8 @@ export class ClaimOtpDeliveryHandler {
       }
 
       if (deliveryEligibility === 'EXPIRED') {
+        await otpRepo.save(challenge);
+        await payloads.scrubDeliveryPayload?.(normalizedPaymentId);
         return {
           result: ClaimOtpDeliveryResult.EXPIRED,
           otpCode: '',
@@ -57,7 +63,8 @@ export class ClaimOtpDeliveryHandler {
         };
       }
 
-      const payload = await payloads.claimDeliveryPayload(normalizedPaymentId);
+      const leaseDurationMs = command.leaseDurationMs ?? this.defaultLeaseMs;
+      const payload = await payloads.claimDeliveryPayload(normalizedPaymentId, leaseDurationMs);
       if (!payload) {
         return {
           result: ClaimOtpDeliveryResult.NOT_FOUND,

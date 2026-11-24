@@ -14,6 +14,9 @@ export interface OtpDeliveryPayloadPort {
     expiresAt: Date,
   ): Promise<void>;
 
-  claimDeliveryPayload(paymentId: string): Promise<StoredDeliveryPayload | null>;
+  claimDeliveryPayload(
+    paymentId: string,
+    leaseDurationMs?: number,
+  ): Promise<StoredDeliveryPayload | null>;
   scrubDeliveryPayload?(paymentId: string): Promise<void>;
 }

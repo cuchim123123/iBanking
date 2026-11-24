@@ -33,7 +33,10 @@ export class VerifyChallengeHandler {
     const candidateFingerprint = computeOtpFingerprint(otpKey, command.otpCode);
 
     return this.uow.execute(async ({ otpRepo, outbox, payloads }) => {
-      // 1. Idempotency Check: if already verified, return SUCCESS ONLY when codeHash (& key if stored) match (F-20 / B3)
+      // 1. Acquire row lock on active challenge FIRST so concurrent retries serialize before reading verification history
+      const challenge = await otpRepo.findByPaymentId(normalizedPaymentId);
+
+      // 2. Idempotency Check: if already verified, return SUCCESS ONLY when codeHash (& key if stored) match (F-20 / B3)
       const previousVerification = await otpRepo.getVerification(normalizedPaymentId);
       if (previousVerification) {
         const hashMatches =
@@ -57,8 +60,6 @@ export class VerifyChallengeHandler {
         };
       }
 
-      // 2. Load active challenge by paymentId
-      const challenge = await otpRepo.findByPaymentId(normalizedPaymentId);
       if (!challenge) {
         return {
           result: VerifyChallengeResult.NOT_FOUND,
@@ -90,8 +91,10 @@ export class VerifyChallengeHandler {
           mappedResult = VerifyChallengeResult.UNSPECIFIED;
       }
 
-      // 4. Persist updated challenge state
-      await otpRepo.save(challenge);
+      // 4. Persist updated challenge state only when transition occurred
+      if (decision !== 'ALREADY_CONSUMED') {
+        await otpRepo.save(challenge);
+      }
 
       // 5. If terminal success, record verification, scrub ciphertext, and emit outbox event (F-19 / B2)
       if (mappedResult === VerifyChallengeResult.SUCCESS) {
