@@ -1,11 +1,10 @@
 import { CaptureResult, uuidv7 } from '@ibanking/contracts';
-import { AccountOperation, Money } from '../../../domain';
+import { Money } from '../../../domain';
 import type {
   AccountOperationRepositoryPort,
   AccountOutboxPort,
-  AccountRepositoryPort,
+  AccountReservationPort,
   AccountUnitOfWorkPort,
-  FundReservationRepositoryPort,
   TransactionHandle,
 } from '../../ports/account.ports';
 import { AccountOutboxEventFactory } from '../shared/account-outbox-event.factory';
@@ -25,8 +24,7 @@ export interface CaptureReservationResult {
 export class CaptureReservationHandler {
   constructor(
     private readonly uow: AccountUnitOfWorkPort,
-    private readonly accounts: AccountRepositoryPort,
-    private readonly reservations: FundReservationRepositoryPort,
+    private readonly accounts: AccountReservationPort,
     private readonly operations: AccountOperationRepositoryPort,
     private readonly outbox: AccountOutboxPort,
   ) {}
@@ -48,9 +46,8 @@ export class CaptureReservationHandler {
       };
     }
 
-    // 1. Canonical Lock Order: read reservation target account, lock Account FIRST, then lock FundReservation
-    const initialReservation = await this.reservations.findById(command.paymentId, client);
-    if (!initialReservation) {
+    const scope = await this.accounts.findByReservationIdForUpdate(command.paymentId, client);
+    if (!scope) {
       return {
         result: CaptureResult.RESERVATION_NOT_FOUND,
         capturedAmountVnd: 0n,
@@ -58,30 +55,26 @@ export class CaptureReservationHandler {
       };
     }
 
-    const account = await this.accounts.findByIdForUpdate(initialReservation.accountId, client);
-    const reservation = await this.reservations.findByIdForUpdate(command.paymentId, client);
-    if (!reservation) {
-      return {
-        result: CaptureResult.RESERVATION_NOT_FOUND,
-        capturedAmountVnd: 0n,
-        capturedAtIso: '',
-      };
-    }
-
-    // 2. Tell FundReservation aggregate to decide capture transition
+    const { account, reservation } = scope;
     const now = new Date();
-    const decision = reservation.tryCapture(requestedAmount, now);
-    if (decision.kind === 'AMOUNT_MISMATCH') {
+    const outcome = account.captureForPayment({
+      reservation,
+      requestedAmount,
+      operationId: uuidv7(),
+      now,
+    });
+
+    if (outcome.kind === 'AMOUNT_MISMATCH') {
       return { result: CaptureResult.AMOUNT_MISMATCH, capturedAmountVnd: 0n, capturedAtIso: '' };
     }
-    if (decision.kind === 'ALREADY_CAPTURED') {
+    if (outcome.kind === 'ALREADY_CAPTURED') {
       return {
         result: CaptureResult.ALREADY_CAPTURED,
-        capturedAmountVnd: decision.capturedAmountVnd,
-        capturedAtIso: decision.capturedAtIso,
+        capturedAmountVnd: outcome.capturedAmountVnd,
+        capturedAtIso: outcome.capturedAtIso,
       };
     }
-    if (decision.kind === 'RESERVATION_RELEASED') {
+    if (outcome.kind === 'RESERVATION_RELEASED') {
       return {
         result: CaptureResult.RESERVATION_RELEASED,
         capturedAmountVnd: 0n,
@@ -89,32 +82,14 @@ export class CaptureReservationHandler {
       };
     }
 
-    if (!account) {
-      throw new Error(`Account ${reservation.accountId} not found for active reservation`);
-    }
-
-    // 3. Capture funds from Account Aggregate and persist state
-    account.capture(decision.capturedAmountVnd);
     await this.accounts.update(account, client);
-    await this.reservations.update(reservation, client);
-
-    // 4. Record immutable AccountOperation audit & append Outbox Event
-    const operation = AccountOperation.create({
-      id: uuidv7(),
-      accountId: account.id,
-      paymentId: command.paymentId,
-      type: 'CAPTURE',
-      amountVnd: decision.capturedAmountVnd,
-      resultingPostedVnd: account.postedBalanceVnd,
-      resultingReservedVnd: account.reservedVnd,
-      recordedAt: now,
-    });
-    await this.operations.record(operation, client);
+    await this.accounts.updateReservation(reservation, client);
+    await this.operations.record(outcome.operation, client);
     await this.outbox.append(
       AccountOutboxEventFactory.fundsCaptured(
         account,
         command.paymentId,
-        decision.capturedAmountVnd,
+        outcome.capturedAmountVnd,
         now,
       ),
       client,
@@ -122,8 +97,8 @@ export class CaptureReservationHandler {
 
     return {
       result: CaptureResult.SUCCESS,
-      capturedAmountVnd: decision.capturedAmountVnd,
-      capturedAtIso: decision.capturedAtIso,
+      capturedAmountVnd: outcome.capturedAmountVnd,
+      capturedAtIso: outcome.capturedAtIso,
     };
   }
 }

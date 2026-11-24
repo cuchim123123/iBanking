@@ -1,4 +1,4 @@
-import type { FundReservationRepositoryPort } from '../../ports/account.ports';
+import type { ReservationReadPort } from '../../ports/account.ports';
 
 export interface GetReservationResult {
   reservationId: string;
@@ -8,17 +8,17 @@ export interface GetReservationResult {
 }
 
 export class GetReservationHandler {
-  constructor(private readonly reservations: FundReservationRepositoryPort) {}
+  constructor(private readonly reservations: ReservationReadPort) {}
 
   async execute(paymentId: string): Promise<GetReservationResult | null> {
-    const reservation = await this.reservations.findById(paymentId);
+    const reservation = await this.reservations.findByPaymentId(paymentId);
     if (!reservation) return null;
 
     return {
-      reservationId: reservation.id,
+      reservationId: reservation.reservationId,
       status: reservation.status,
       amountVnd: reservation.amountVnd,
-      createdAtIso: reservation.createdAt.toISOString(),
+      createdAtIso: reservation.createdAtIso,
     };
   }
 }

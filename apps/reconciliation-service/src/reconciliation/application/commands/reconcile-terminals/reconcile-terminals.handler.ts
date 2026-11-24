@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { uuidv7 } from '@ibanking/contracts';
 import { type ReconciliationConfig } from '@ibanking/runtime/config';
 import { Discrepancy } from '../../../domain/entities/discrepancy.entity';
-import { ReconciliationPage } from '../../../domain/entities/reconciliation-page.entity';
+import { ReconciliationPageRecord } from '../../records/reconciliation-page.record';
 import { evaluateTerminalSettlementMatch } from '../../../domain/policies/reconciliation.policies';
 import { type DiscrepancyRepositoryPort } from '../../ports/repositories/discrepancy.repository.port';
 import { type ReconciliationAuditRepositoryPort } from '../../ports/repositories/reconciliation-audit.repository.port';
@@ -77,7 +77,7 @@ export class ReconcileTerminalsHandler {
     }
 
     const highWatermark = page.nextCursor ?? command.cursor;
-    const reconciliationPage = ReconciliationPage.create({
+    const reconciliationPage = ReconciliationPageRecord.create({
       actor: command.actor,
       inputCursor: command.cursor,
       nextCursor: page.nextCursor,

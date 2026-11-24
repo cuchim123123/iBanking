@@ -4,9 +4,8 @@ import { Account, FundReservation } from '../../../domain';
 import type {
   AccountOperationRepositoryPort,
   AccountOutboxPort,
-  AccountRepositoryPort,
+  AccountReservationPort,
   AccountUnitOfWorkPort,
-  FundReservationRepositoryPort,
 } from '../../ports/account.ports';
 import { CaptureReservationHandler } from './capture-reservation.handler';
 
@@ -15,21 +14,22 @@ describe('CaptureReservationHandler', () => {
     transaction: vi.fn(async (work) => work({})),
   };
 
-  const createMockAccounts = (account: Account | null): AccountRepositoryPort => ({
-    findById: vi.fn(async () => account),
+  const createMockAccounts = (
+    account: Account | null,
+    reservation: FundReservation | null = null,
+  ): AccountReservationPort => ({
     findByCustomerId: vi.fn(async () => account),
     findByIdForUpdate: vi.fn(async () => account),
+    findByCustomerIdForUpdate: vi.fn(async () => account),
+    findByIdWithReservationForUpdate: vi.fn(async () => ({ account, reservation })),
+    findByReservationIdForUpdate: vi.fn(async () =>
+      account && reservation ? { account, reservation } : null,
+    ),
     save: vi.fn(async () => {}),
     update: vi.fn(async () => {}),
-  });
-
-  const createMockReservations = (
-    res: FundReservation | null = null,
-  ): FundReservationRepositoryPort => ({
-    findById: vi.fn(async () => res),
-    findByIdForUpdate: vi.fn(async () => res),
-    save: vi.fn(async () => {}),
-    update: vi.fn(async () => {}),
+    updatePostedBalance: vi.fn(async () => true),
+    saveReservation: vi.fn(async () => true),
+    updateReservation: vi.fn(async () => {}),
   });
 
   const mockOperations: AccountOperationRepositoryPort = {
@@ -55,16 +55,9 @@ describe('CaptureReservationHandler', () => {
       amountVnd: 2_000_000n,
     });
 
-    const accounts = createMockAccounts(account);
-    const reservations = createMockReservations(reservation);
+    const accounts = createMockAccounts(account, reservation);
 
-    const handler = new CaptureReservationHandler(
-      mockUow,
-      accounts,
-      reservations,
-      mockOperations,
-      mockOutbox,
-    );
+    const handler = new CaptureReservationHandler(mockUow, accounts, mockOperations, mockOutbox);
 
     const result = await handler.execute({
       paymentId: 'pay-1',
@@ -76,12 +69,18 @@ describe('CaptureReservationHandler', () => {
     expect(account.postedBalanceVnd).toBe(3_000_000n);
     expect(account.reservedVnd).toBe(0n);
     expect(reservation.status).toBe('CAPTURED');
-    expect(reservations.update).toHaveBeenCalled();
+    expect(accounts.updateReservation).toHaveBeenCalled();
     expect(mockOperations.record).toHaveBeenCalled();
     expect(mockOutbox.append).toHaveBeenCalled();
   });
 
   it('returns ALREADY_CAPTURED if reservation was previously captured (idempotent)', async () => {
+    const account = Account.create({
+      id: 'acc-1',
+      customerId: 'cust-1',
+      accountNumber: 'ACC-100',
+      postedBalanceVnd: 5_000_000n,
+    });
     const reservation = FundReservation.create({
       id: 'pay-1',
       accountId: 'acc-1',
@@ -89,16 +88,8 @@ describe('CaptureReservationHandler', () => {
     });
     reservation.capture();
 
-    const accounts = createMockAccounts(null);
-    const reservations = createMockReservations(reservation);
-
-    const handler = new CaptureReservationHandler(
-      mockUow,
-      accounts,
-      reservations,
-      mockOperations,
-      mockOutbox,
-    );
+    const accounts = createMockAccounts(account, reservation);
+    const handler = new CaptureReservationHandler(mockUow, accounts, mockOperations, mockOutbox);
 
     const result = await handler.execute({
       paymentId: 'pay-1',
@@ -111,6 +102,12 @@ describe('CaptureReservationHandler', () => {
   });
 
   it('returns AMOUNT_MISMATCH or INVALID_AMOUNT when capture amount differs or is zero (F-24 / C4)', async () => {
+    const account = Account.create({
+      id: 'acc-1',
+      customerId: 'cust-1',
+      accountNumber: 'ACC-100',
+      postedBalanceVnd: 5_000_000n,
+    });
     const reservation = FundReservation.create({
       id: 'pay-1',
       accountId: 'acc-1',
@@ -119,8 +116,7 @@ describe('CaptureReservationHandler', () => {
 
     const handler = new CaptureReservationHandler(
       mockUow,
-      createMockAccounts(null),
-      createMockReservations(reservation),
+      createMockAccounts(account, reservation),
       mockOperations,
       mockOutbox,
     );
@@ -139,16 +135,8 @@ describe('CaptureReservationHandler', () => {
   });
 
   it('returns RESERVATION_NOT_FOUND when reservation does not exist', async () => {
-    const accounts = createMockAccounts(null);
-    const reservations = createMockReservations(null);
-
-    const handler = new CaptureReservationHandler(
-      mockUow,
-      accounts,
-      reservations,
-      mockOperations,
-      mockOutbox,
-    );
+    const accounts = createMockAccounts(null, null);
+    const handler = new CaptureReservationHandler(mockUow, accounts, mockOperations, mockOutbox);
 
     const result = await handler.execute({
       paymentId: 'pay-unknown',

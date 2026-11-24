@@ -1,6 +1,12 @@
 import type { Pool, PoolClient } from 'pg';
-import { Account, type AccountRole } from '../../domain';
-import type { AccountRepositoryPort } from '../../application/ports/account.ports';
+import { Account, FundReservation, type AccountRole, type ReservationStatus } from '../../domain';
+import type {
+  AccountReservationLockResult,
+  AccountReservationPort,
+  AccountReservationScope,
+  ReservationReadPort,
+  ReservationReadView,
+} from '../../application/ports/account.ports';
 
 interface AccountRow {
   id: string;
@@ -14,10 +20,21 @@ interface AccountRow {
   updated_at: Date;
 }
 
-export class PostgresAccountRepository implements AccountRepositoryPort {
+interface FundReservationRow {
+  id: string;
+  account_id: string;
+  amount_vnd: string;
+  status: ReservationStatus;
+  reason: string | null;
+  created_at: Date;
+  expires_at: Date;
+  resolved_at: Date | null;
+}
+
+export class PostgresAccountRepository implements AccountReservationPort, ReservationReadPort {
   constructor(private readonly pool: Pool) {}
 
-  private mapRow(row: AccountRow): Account {
+  private mapAccountRow(row: AccountRow): Account {
     return Account.reconstitute({
       id: row.id,
       customerId: row.customer_id,
@@ -31,16 +48,51 @@ export class PostgresAccountRepository implements AccountRepositoryPort {
     });
   }
 
-  async findById(id: string, client?: PoolClient): Promise<Account | null> {
-    const db = client ?? this.pool;
-    const res = await db.query<AccountRow>(
-      `SELECT id, customer_id, account_number, role, currency,
-              posted_balance_vnd::text, reserved_vnd::text, created_at, updated_at
-       FROM accounts WHERE id = $1`,
-      [id],
+  private mapReservationRow(row: FundReservationRow): FundReservation {
+    return FundReservation.reconstitute({
+      id: row.id,
+      accountId: row.account_id,
+      amountVnd: row.amount_vnd,
+      status: row.status,
+      reason: row.reason,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+      resolvedAt: row.resolved_at,
+    });
+  }
+
+  private async findReservationForUpdate(
+    reservationId: string,
+    client: PoolClient,
+  ): Promise<FundReservation | null> {
+    const res = await client.query<FundReservationRow>(
+      `SELECT id, account_id, amount_vnd::text, status, reason, created_at, expires_at, resolved_at
+       FROM fund_reservations WHERE id = $1 FOR UPDATE`,
+      [reservationId],
     );
     if (res.rows.length === 0) return null;
-    return this.mapRow(res.rows[0]);
+    return this.mapReservationRow(res.rows[0]!);
+  }
+
+  async findByPaymentId(
+    paymentId: string,
+    client?: PoolClient,
+  ): Promise<ReservationReadView | null> {
+    const db = client ?? this.pool;
+    const res = await db.query<FundReservationRow>(
+      `SELECT id, account_id, amount_vnd::text, status, reason, created_at, expires_at, resolved_at
+       FROM fund_reservations WHERE id = $1`,
+      [paymentId],
+    );
+    if (res.rows.length === 0) return null;
+    const row = res.rows[0]!;
+    return {
+      reservationId: row.id,
+      accountId: row.account_id,
+      status: row.status,
+      amountVnd: BigInt(row.amount_vnd),
+      createdAtIso: row.created_at.toISOString(),
+    };
   }
 
   async findByCustomerId(customerId: string, client?: PoolClient): Promise<Account | null> {
@@ -52,7 +104,7 @@ export class PostgresAccountRepository implements AccountRepositoryPort {
       [customerId],
     );
     if (res.rows.length === 0) return null;
-    return this.mapRow(res.rows[0]);
+    return this.mapAccountRow(res.rows[0]!);
   }
 
   async findByIdForUpdate(id: string, client: PoolClient): Promise<Account | null> {
@@ -63,7 +115,7 @@ export class PostgresAccountRepository implements AccountRepositoryPort {
       [id],
     );
     if (res.rows.length === 0) return null;
-    return this.mapRow(res.rows[0]);
+    return this.mapAccountRow(res.rows[0]!);
   }
 
   async findByCustomerIdForUpdate(customerId: string, client: PoolClient): Promise<Account | null> {
@@ -74,7 +126,46 @@ export class PostgresAccountRepository implements AccountRepositoryPort {
       [customerId],
     );
     if (res.rows.length === 0) return null;
-    return this.mapRow(res.rows[0]);
+    return this.mapAccountRow(res.rows[0]!);
+  }
+
+  /**
+   * Preserves canonical lock order inside persistence: locks `accounts` row FIRST,
+   * then locks the target `fund_reservations` row SECOND.
+   */
+  async findByIdWithReservationForUpdate(
+    accountId: string,
+    reservationId: string,
+    client: PoolClient,
+  ): Promise<AccountReservationLockResult> {
+    const account = await this.findByIdForUpdate(accountId, client);
+    const reservation = await this.findReservationForUpdate(reservationId, client);
+    return { account, reservation };
+  }
+
+  /**
+   * Looks up the owning `account_id`, then enforces canonical lock order (`accounts FOR UPDATE`
+   * followed by `fund_reservations FOR UPDATE`) inside the transaction.
+   */
+  async findByReservationIdForUpdate(
+    reservationId: string,
+    client: PoolClient,
+  ): Promise<AccountReservationScope | null> {
+    const ownerRes = await client.query<{ account_id: string }>(
+      `SELECT account_id FROM fund_reservations WHERE id = $1`,
+      [reservationId],
+    );
+    if (ownerRes.rows.length === 0) return null;
+
+    const account = await this.findByIdForUpdate(ownerRes.rows[0]!.account_id, client);
+    const reservation = await this.findReservationForUpdate(reservationId, client);
+    if (!reservation) return null;
+    if (!account) {
+      throw new Error(
+        `Account ${reservation.accountId} not found for reservation ${reservation.id}`,
+      );
+    }
+    return { account, reservation };
   }
 
   async save(account: Account, client: PoolClient): Promise<void> {
@@ -96,9 +187,9 @@ export class PostgresAccountRepository implements AccountRepositoryPort {
   }
 
   async update(account: Account, client: PoolClient): Promise<void> {
-    await client.query(
+    const res = await client.query(
       `UPDATE accounts
-       SET posted_balance_vnd = $2, reserved_vnd = $3, updated_at = $4
+       SET posted_balance_vnd = $2, reserved_vnd = $3, updated_at = $4, version = version + 1
        WHERE id = $1`,
       [
         account.id,
@@ -107,6 +198,43 @@ export class PostgresAccountRepository implements AccountRepositoryPort {
         account.updatedAt,
       ],
     );
+    if ((res.rowCount ?? 0) === 0) {
+      throw new Error(`Account ${account.id} not found during update`);
+    }
+  }
+
+  async saveReservation(reservation: FundReservation, client: PoolClient): Promise<boolean> {
+    const res = await client.query<{ id: string }>(
+      `INSERT INTO fund_reservations (id, account_id, amount_vnd, status, reason, created_at, expires_at, resolved_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (id) DO NOTHING
+       RETURNING id`,
+      [
+        reservation.id,
+        reservation.accountId,
+        reservation.amountVnd.toString(),
+        reservation.status,
+        reservation.reason,
+        reservation.createdAt,
+        reservation.expiresAt,
+        reservation.resolvedAt,
+      ],
+    );
+    return res.rows.length > 0;
+  }
+
+  async updateReservation(reservation: FundReservation, client: PoolClient): Promise<void> {
+    const res = await client.query(
+      `UPDATE fund_reservations
+       SET status = $2, reason = $3, resolved_at = $4
+       WHERE id = $1 AND status = 'ACTIVE'`,
+      [reservation.id, reservation.status, reservation.reason, reservation.resolvedAt],
+    );
+    if ((res.rowCount ?? 0) === 0) {
+      throw new Error(
+        `FundReservation ${reservation.id} is missing or no longer ACTIVE during update`,
+      );
+    }
   }
 
   async updatePostedBalance(
@@ -118,7 +246,8 @@ export class PostgresAccountRepository implements AccountRepositoryPort {
     const res = await client.query(
       `UPDATE accounts
        SET posted_balance_vnd = $2,
-           updated_at = $3
+           updated_at = $3,
+           version = version + 1
        WHERE id = $1
          AND $2::bigint >= reserved_vnd`,
       [id, postedBalanceVnd.toString(), updatedAt],

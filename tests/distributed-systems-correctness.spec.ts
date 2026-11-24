@@ -17,10 +17,9 @@ import { AccountCommandConsumer } from '../apps/account-service/src/account/pres
 import type {
   AccountOperationRepositoryPort,
   AccountOutboxPort,
-  AccountRepositoryPort,
+  AccountReservationPort,
   AccountUnitOfWorkPort,
   ConsumerInboxPort as AccountConsumerInboxPort,
-  FundReservationRepositoryPort,
 } from '../apps/account-service/src/account/application/ports/account.ports';
 import { Payment, PaymentSaga } from '../apps/payment-service/src/payment/domain';
 import { SagaCommandDispatcher } from '../apps/payment-service/src/payment/application/saga/saga-command.dispatcher';
@@ -89,27 +88,33 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       const inboxEvents = new Set<string>();
       const outboxEvents: OutboxRecord[] = [];
 
-      const accountRepo: AccountRepositoryPort = {
-        findById: vi.fn(async () => currentAccount),
+      const accountRepo: AccountReservationPort = {
         findByIdForUpdate: vi.fn(async () => currentAccount),
         findByCustomerId: vi.fn(async () => currentAccount),
+        findByCustomerIdForUpdate: vi.fn(async () => currentAccount),
+        findByIdWithReservationForUpdate: vi.fn(async (_id, pid) => ({
+          account: currentAccount,
+          reservation: reservations.get(pid.toLowerCase()) ?? null,
+        })),
+        findByReservationIdForUpdate: vi.fn(async (pid) => {
+          const reservation = reservations.get(pid.toLowerCase()) ?? null;
+          return reservation ? { account: currentAccount, reservation } : null;
+        }),
         save: vi.fn(async (acc) => {
           currentAccount = acc;
         }),
         update: vi.fn(async (acc) => {
           currentAccount = acc;
         }),
-      };
-
-      const reservationRepo: FundReservationRepositoryPort = {
-        save: vi.fn(async (res) => {
+        updatePostedBalance: vi.fn(async () => true),
+        saveReservation: vi.fn(async (res) => {
+          if (reservations.has(res.id)) return false;
+          reservations.set(res.id, res);
+          return true;
+        }),
+        updateReservation: vi.fn(async (res) => {
           reservations.set(res.id, res);
         }),
-        update: vi.fn(async (res) => {
-          reservations.set(res.id, res);
-        }),
-        findById: vi.fn(async (pid) => reservations.get(pid.toLowerCase()) ?? null),
-        findByIdForUpdate: vi.fn(async (pid) => reservations.get(pid.toLowerCase()) ?? null),
       };
 
       const opRepo: AccountOperationRepositoryPort = {
@@ -139,27 +144,9 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         transaction: vi.fn(async (work) => work({} as never)),
       };
 
-      const reserveHandler = new ReserveFundsHandler(
-        uow,
-        accountRepo,
-        reservationRepo,
-        opRepo,
-        outboxRepo,
-      );
-      const captureHandler = new CaptureReservationHandler(
-        uow,
-        accountRepo,
-        reservationRepo,
-        opRepo,
-        outboxRepo,
-      );
-      const releaseHandler = new ReleaseReservationHandler(
-        uow,
-        accountRepo,
-        reservationRepo,
-        opRepo,
-        outboxRepo,
-      );
+      const reserveHandler = new ReserveFundsHandler(uow, accountRepo, opRepo, outboxRepo);
+      const captureHandler = new CaptureReservationHandler(uow, accountRepo, opRepo, outboxRepo);
+      const releaseHandler = new ReleaseReservationHandler(uow, accountRepo, opRepo, outboxRepo);
 
       const consumer = new AccountCommandConsumer(
         new ProcessAccountSagaCommandHandler(
@@ -779,27 +766,33 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       const reservations = new Map<string, FundReservation>();
       let lockChain: Promise<void> = Promise.resolve();
 
-      const accountRepo: AccountRepositoryPort = {
-        findById: vi.fn(async () => account),
+      const accountRepo: AccountReservationPort = {
         findByIdForUpdate: vi.fn(async () => account),
         findByCustomerId: vi.fn(async () => account),
+        findByCustomerIdForUpdate: vi.fn(async () => account),
+        findByIdWithReservationForUpdate: vi.fn(async (_id, pid) => ({
+          account,
+          reservation: reservations.get(pid.toLowerCase()) ?? null,
+        })),
+        findByReservationIdForUpdate: vi.fn(async (pid) => {
+          const reservation = reservations.get(pid.toLowerCase()) ?? null;
+          return reservation ? { account, reservation } : null;
+        }),
         save: vi.fn(async (a) => {
           account = a;
         }),
         update: vi.fn(async (a) => {
           account = a;
         }),
-      };
-
-      const reservationRepo: FundReservationRepositoryPort = {
-        save: vi.fn(async (r) => {
-          reservations.set(r.paymentId, r);
+        updatePostedBalance: vi.fn(async () => true),
+        saveReservation: vi.fn(async (r) => {
+          if (reservations.has(r.id)) return false;
+          reservations.set(r.id, r);
+          return true;
         }),
-        update: vi.fn(async (r) => {
-          reservations.set(r.paymentId, r);
+        updateReservation: vi.fn(async (r) => {
+          reservations.set(r.id, r);
         }),
-        findById: vi.fn(async (pid) => reservations.get(pid) ?? null),
-        findByIdForUpdate: vi.fn(async (pid) => reservations.get(pid) ?? null),
       };
 
       const opRepo: AccountOperationRepositoryPort = { record: vi.fn() };
@@ -821,13 +814,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       };
 
       const mockOutbox: AccountOutboxPort = { append: vi.fn() };
-      const handler = new ReserveFundsHandler(
-        uow,
-        accountRepo,
-        reservationRepo,
-        opRepo,
-        mockOutbox,
-      );
+      const handler = new ReserveFundsHandler(uow, accountRepo, opRepo, mockOutbox);
 
       // 4 concurrent reservation requests of 2,000,000 VND each against a 5,000,000 VND balance
       const attempts = Array.from({ length: 4 }, () =>
@@ -875,27 +862,26 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
 
       let lockChain: Promise<void> = Promise.resolve();
 
-      const accountRepo: AccountRepositoryPort = {
-        findById: vi.fn(async () => account),
+      const accountRepo: AccountReservationPort = {
         findByIdForUpdate: vi.fn(async () => account),
         findByCustomerId: vi.fn(async () => account),
+        findByCustomerIdForUpdate: vi.fn(async () => account),
+        findByIdWithReservationForUpdate: vi.fn(async () => ({ account, reservation })),
+        findByReservationIdForUpdate: vi.fn(async () => ({ account, reservation })),
         save: vi.fn(async (a) => {
           account = a;
         }),
         update: vi.fn(async (a) => {
           account = a;
         }),
-      };
-
-      const reservationRepo: FundReservationRepositoryPort = {
-        save: vi.fn(async (r) => {
+        updatePostedBalance: vi.fn(async () => true),
+        saveReservation: vi.fn(async (r) => {
+          reservation = r;
+          return true;
+        }),
+        updateReservation: vi.fn(async (r) => {
           reservation = r;
         }),
-        update: vi.fn(async (r) => {
-          reservation = r;
-        }),
-        findById: vi.fn(async () => reservation),
-        findByIdForUpdate: vi.fn(async () => reservation),
       };
 
       const opRepo: AccountOperationRepositoryPort = { record: vi.fn() };
@@ -917,20 +903,8 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       };
 
       const mockOutbox: AccountOutboxPort = { append: vi.fn() };
-      const captureHandler = new CaptureReservationHandler(
-        uow,
-        accountRepo,
-        reservationRepo,
-        opRepo,
-        mockOutbox,
-      );
-      const releaseHandler = new ReleaseReservationHandler(
-        uow,
-        accountRepo,
-        reservationRepo,
-        opRepo,
-        mockOutbox,
-      );
+      const captureHandler = new CaptureReservationHandler(uow, accountRepo, opRepo, mockOutbox);
+      const releaseHandler = new ReleaseReservationHandler(uow, accountRepo, opRepo, mockOutbox);
 
       // Race capture vs release
       const [captureRes, releaseRes] = await Promise.all([

@@ -211,7 +211,7 @@ describe('ConfirmationOperation Aggregate Root', () => {
       expect(obligation.status).toBe('OPEN');
     });
 
-    it('accepts payment, marks obligation PAID, and records settlementId when all conditions match', () => {
+    it('accepts payment and records settlementId when all conditions match without mutating sibling aggregate', () => {
       const op = ConfirmationOperation.start({
         bankId,
         paymentId,
@@ -230,7 +230,7 @@ describe('ConfirmationOperation Aggregate Root', () => {
       });
       expect(op.isTerminal).toBe(true);
       expect(op.result?.outcome).toBe('ACCEPTED');
-      expect(obligation.status).toBe('PAID');
+      expect(obligation.status).toBe('OPEN');
     });
   });
 

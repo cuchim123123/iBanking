@@ -31,8 +31,29 @@ interface StepRow {
   executed_at: Date;
 }
 
+interface StepJsonRow {
+  step_name: SagaStepName;
+  status: 'PENDING' | 'EXECUTED' | 'COMPENSATED' | 'FAILED';
+  result: unknown;
+  executed_at: string | Date;
+}
+
+interface ClaimedSagaRow extends SagaRow {
+  steps: StepJsonRow[] | null;
+}
+
 export class PostgresPaymentSagaRepository implements PaymentSagaRepositoryPort {
   constructor(private readonly pool: Pool) {}
+
+  private mapSteps(rows: readonly StepJsonRow[] | null | undefined): SagaStepRecord[] {
+    if (!rows || rows.length === 0) return [];
+    return rows.map((row) => ({
+      stepName: row.step_name,
+      status: row.status,
+      result: row.result,
+      executedAt: row.executed_at instanceof Date ? row.executed_at : new Date(row.executed_at),
+    }));
+  }
 
   private async fetchSteps(sagaId: string, client?: PoolClient): Promise<SagaStepRecord[]> {
     const db = client ?? this.pool;
@@ -77,6 +98,19 @@ export class PostgresPaymentSagaRepository implements PaymentSagaRepositoryPort 
               attempts, next_attempt_at, payload, version,
               active_command_id, command_dispatched_at, created_at, updated_at
        FROM payment_sagas WHERE id = $1`,
+      [id],
+    );
+    if (res.rows.length === 0) return null;
+    const steps = await this.fetchSteps(id, client);
+    return this.mapRow(res.rows[0]!, steps);
+  }
+
+  async findByIdForUpdate(id: string, client: PoolClient): Promise<PaymentSaga | null> {
+    const res = await client.query<SagaRow>(
+      `SELECT id, current_step, status, claim_token, lease_until,
+              attempts, next_attempt_at, payload, version,
+              active_command_id, command_dispatched_at, created_at, updated_at
+       FROM payment_sagas WHERE id = $1 FOR UPDATE`,
       [id],
     );
     if (res.rows.length === 0) return null;
@@ -142,8 +176,8 @@ export class PostgresPaymentSagaRepository implements PaymentSagaRepositoryPort 
       throw new StaleWorkerError(saga.id);
     }
 
-    saga.commitVersion();
     await this.persistSteps(saga, client);
+    saga.commitVersion();
   }
 
   private async persistSteps(saga: PaymentSaga, client: PoolClient): Promise<void> {
@@ -169,38 +203,102 @@ export class PostgresPaymentSagaRepository implements PaymentSagaRepositoryPort 
   async claimNextRunnable(
     claimToken: string,
     leaseDurationMs: number,
-    client: PoolClient,
+    client?: PoolClient,
   ): Promise<PaymentSaga | null> {
-    const candidateRes = await client.query<{ id: string }>(
-      `SELECT id
-       FROM payment_sagas
-       WHERE status IN ('RUNNING', 'COMPENSATING')
-         AND next_attempt_at <= clock_timestamp()
-         AND (lease_until IS NULL OR lease_until < clock_timestamp())
-       ORDER BY next_attempt_at ASC
-       LIMIT 1
-       FOR UPDATE SKIP LOCKED`,
+    const db = client ?? this.pool;
+    const res = await db.query<ClaimedSagaRow>(
+      `WITH candidate AS (
+         SELECT id
+         FROM payment_sagas
+         WHERE status IN ('RUNNING', 'COMPENSATING')
+           AND next_attempt_at <= clock_timestamp()
+           AND (lease_until IS NULL OR lease_until < clock_timestamp())
+         ORDER BY next_attempt_at ASC, id ASC
+         LIMIT 1
+         FOR UPDATE SKIP LOCKED
+       ),
+       updated AS (
+         UPDATE payment_sagas s
+         SET claim_token = $1,
+             lease_until = clock_timestamp() + ($2 || ' milliseconds')::interval,
+             attempts = attempts + 1,
+             version = version + 1,
+             updated_at = clock_timestamp()
+         FROM candidate
+         WHERE s.id = candidate.id
+         RETURNING s.id, s.current_step, s.status, s.claim_token, s.lease_until,
+                   s.attempts, s.next_attempt_at, s.payload, s.version,
+                   s.active_command_id, s.command_dispatched_at, s.created_at, s.updated_at
+       )
+       SELECT u.*,
+              COALESCE(
+                (SELECT json_agg(json_build_object(
+                   'step_name', st.step_name,
+                   'status', st.status,
+                   'result', st.result,
+                   'executed_at', st.executed_at
+                 ) ORDER BY st.executed_at ASC)
+                 FROM payment_saga_steps st
+                 WHERE st.saga_id = u.id),
+                '[]'::json
+              ) AS steps
+       FROM updated u`,
+      [claimToken, leaseDurationMs.toString()],
     );
 
-    if (candidateRes.rows.length === 0) return null;
-    const targetId = candidateRes.rows[0]!.id;
+    if (res.rows.length === 0) return null;
+    const row = res.rows[0]!;
+    return this.mapRow(row, this.mapSteps(row.steps));
+  }
 
-    const updateRes = await client.query<SagaRow>(
-      `UPDATE payment_sagas
-       SET claim_token = $1,
-           lease_until = clock_timestamp() + ($2 || ' milliseconds')::interval,
-           attempts = attempts + 1,
-           version = version + 1,
-           updated_at = clock_timestamp()
-       WHERE id = $3
-       RETURNING id, current_step, status, claim_token, lease_until,
-                 attempts, next_attempt_at, payload, version,
-                 active_command_id, command_dispatched_at, created_at, updated_at`,
-      [claimToken, leaseDurationMs.toString(), targetId],
+  async tryClaimById(
+    id: string,
+    claimToken: string,
+    leaseDurationMs: number,
+    client?: PoolClient,
+  ): Promise<PaymentSaga | null> {
+    const db = client ?? this.pool;
+    const res = await db.query<ClaimedSagaRow>(
+      `WITH candidate AS (
+         SELECT id
+         FROM payment_sagas
+         WHERE id = $1
+           AND status IN ('RUNNING', 'COMPENSATING')
+           AND next_attempt_at <= clock_timestamp()
+           AND (lease_until IS NULL OR lease_until < clock_timestamp())
+         FOR UPDATE SKIP LOCKED
+       ),
+       updated AS (
+         UPDATE payment_sagas s
+         SET claim_token = $2,
+             lease_until = clock_timestamp() + ($3 || ' milliseconds')::interval,
+             attempts = attempts + 1,
+             version = version + 1,
+             updated_at = clock_timestamp()
+         FROM candidate
+         WHERE s.id = candidate.id
+         RETURNING s.id, s.current_step, s.status, s.claim_token, s.lease_until,
+                   s.attempts, s.next_attempt_at, s.payload, s.version,
+                   s.active_command_id, s.command_dispatched_at, s.created_at, s.updated_at
+       )
+       SELECT u.*,
+              COALESCE(
+                (SELECT json_agg(json_build_object(
+                   'step_name', st.step_name,
+                   'status', st.status,
+                   'result', st.result,
+                   'executed_at', st.executed_at
+                 ) ORDER BY st.executed_at ASC)
+                 FROM payment_saga_steps st
+                 WHERE st.saga_id = u.id),
+                '[]'::json
+              ) AS steps
+       FROM updated u`,
+      [id, claimToken, leaseDurationMs.toString()],
     );
 
-    if (updateRes.rows.length === 0) return null;
-    const steps = await this.fetchSteps(targetId, client);
-    return this.mapRow(updateRes.rows[0]!, steps);
+    if (res.rows.length === 0) return null;
+    const row = res.rows[0]!;
+    return this.mapRow(row, this.mapSteps(row.steps));
   }
 }

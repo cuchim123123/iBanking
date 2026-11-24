@@ -1,6 +1,6 @@
 import { uuidv7 } from '@ibanking/contracts';
 
-export interface ReconciliationPageProps {
+export interface ReconciliationPageRecordProps {
   id: string;
   actor: string;
   inputCursor: string | null;
@@ -10,8 +10,13 @@ export interface ReconciliationPageProps {
   recordedAt: Date;
 }
 
-export class ReconciliationPage {
-  private constructor(private readonly props: ReconciliationPageProps) {}
+/**
+ * Technical audit checkpoint record tracking each scanned page of the
+ * University terminal export stream (cursor high-watermark + page summary).
+ * Moved out of the domain layer because it carries no business lifecycle invariants.
+ */
+export class ReconciliationPageRecord {
+  private constructor(private readonly props: ReconciliationPageRecordProps) {}
 
   static create(input: {
     actor: string;
@@ -19,14 +24,14 @@ export class ReconciliationPage {
     nextCursor: string | null;
     matched: number;
     quarantined: number;
-  }): ReconciliationPage {
+  }): ReconciliationPageRecord {
     if (!input.actor || input.actor.trim() === '') {
-      throw new Error('actor is required for ReconciliationPage');
+      throw new Error('actor is required for ReconciliationPageRecord');
     }
     if (input.matched < 0 || input.quarantined < 0) {
       throw new Error('matched and quarantined counts cannot be negative');
     }
-    return new ReconciliationPage({
+    return new ReconciliationPageRecord({
       id: uuidv7(),
       actor: input.actor,
       inputCursor: input.inputCursor,
@@ -37,8 +42,8 @@ export class ReconciliationPage {
     });
   }
 
-  static reconstitute(props: ReconciliationPageProps): ReconciliationPage {
-    return new ReconciliationPage({ ...props });
+  static reconstitute(props: ReconciliationPageRecordProps): ReconciliationPageRecord {
+    return new ReconciliationPageRecord({ ...props });
   }
 
   get id(): string {

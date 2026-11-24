@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
-import { Account, Customer, type AccountRole } from '../../domain';
+import { Customer } from '../../domain';
 import type { CustomerRepositoryPort } from '../../application/ports/account.ports';
 
 interface CustomerRow {
@@ -10,17 +10,6 @@ interface CustomerRow {
   email: string;
   phone: string;
   created_at: Date;
-}
-
-interface CustomerWithAccountRow extends CustomerRow {
-  account_id: string;
-  account_number: string;
-  role: AccountRole;
-  currency: string;
-  posted_balance_vnd: string;
-  reserved_vnd: string;
-  account_created_at: Date;
-  account_updated_at: Date;
 }
 
 export class PostgresCustomerRepository implements CustomerRepositoryPort {
@@ -49,6 +38,16 @@ export class PostgresCustomerRepository implements CustomerRepositoryPort {
     return this.mapRow(res.rows[0]);
   }
 
+  async findByIdForUpdate(id: string, client: PoolClient): Promise<Customer | null> {
+    const res = await client.query<CustomerRow>(
+      `SELECT id, username, password_hash, full_name, email, phone, created_at
+       FROM customers WHERE id = $1 FOR UPDATE`,
+      [id],
+    );
+    if (res.rows.length === 0) return null;
+    return this.mapRow(res.rows[0]);
+  }
+
   async findByUsername(username: string, client?: PoolClient): Promise<Customer | null> {
     const db = client ?? this.pool;
     const res = await db.query<CustomerRow>(
@@ -60,10 +59,12 @@ export class PostgresCustomerRepository implements CustomerRepositoryPort {
     return this.mapRow(res.rows[0]);
   }
 
-  async save(customer: Customer, client: PoolClient): Promise<void> {
-    await client.query(
+  async save(customer: Customer, client: PoolClient): Promise<boolean> {
+    const res = await client.query<{ id: string }>(
       `INSERT INTO customers (id, username, password_hash, full_name, email, phone, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (username) DO NOTHING
+       RETURNING id`,
       [
         customer.id,
         customer.username,
@@ -74,15 +75,19 @@ export class PostgresCustomerRepository implements CustomerRepositoryPort {
         customer.createdAt,
       ],
     );
+    return res.rows.length > 0;
   }
 
   async update(customer: Customer, client: PoolClient): Promise<void> {
-    await client.query(
+    const res = await client.query(
       `UPDATE customers
-       SET full_name = $2, email = $3, phone = $4
+       SET full_name = $2, email = $3, phone = $4, updated_at = clock_timestamp(), version = version + 1
        WHERE id = $1`,
       [customer.id, customer.fullName, customer.email, customer.phone],
     );
+    if ((res.rowCount ?? 0) === 0) {
+      throw new Error(`Customer ${customer.id} not found during update`);
+    }
   }
 
   async delete(id: string, client: PoolClient): Promise<boolean> {
@@ -93,40 +98,5 @@ export class PostgresCustomerRepository implements CustomerRepositoryPort {
   async deleteAll(client: PoolClient): Promise<number> {
     const res = await client.query('DELETE FROM customers');
     return res.rowCount ?? 0;
-  }
-
-  async listAll(): Promise<Array<{ customer: Customer; account: Account }>> {
-    const res = await this.pool.query<CustomerWithAccountRow>(
-      `SELECT c.id, c.username, c.password_hash, c.full_name, c.email, c.phone, c.created_at,
-              a.id AS account_id, a.account_number, a.role, a.currency,
-              a.posted_balance_vnd::text, a.reserved_vnd::text,
-              a.created_at AS account_created_at, a.updated_at AS account_updated_at
-       FROM customers c
-       JOIN accounts a ON a.customer_id = c.id
-       ORDER BY c.username ASC`,
-    );
-
-    return res.rows.map((row) => ({
-      customer: Customer.reconstitute({
-        id: row.id,
-        username: row.username,
-        passwordHash: row.password_hash,
-        fullName: row.full_name,
-        email: row.email,
-        phone: row.phone,
-        createdAt: row.created_at,
-      }),
-      account: Account.reconstitute({
-        id: row.account_id,
-        customerId: row.id,
-        accountNumber: row.account_number,
-        role: row.role,
-        currency: row.currency,
-        postedBalanceVnd: row.posted_balance_vnd,
-        reservedVnd: row.reserved_vnd,
-        createdAt: row.account_created_at,
-        updatedAt: row.account_updated_at,
-      }),
-    }));
   }
 }

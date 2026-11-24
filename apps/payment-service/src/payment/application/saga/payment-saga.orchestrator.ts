@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { submissionFingerprint } from '@ibanking/runtime/partner-identity';
 import type { Submission } from '@ibanking/contracts/settlement';
 import {
@@ -87,11 +88,17 @@ export class PaymentSagaOrchestrator {
   }
 
   async executeStep(sagaId: string): Promise<boolean> {
-    const saga = await this.sagaRepository.findById(sagaId);
+    const saga = this.sagaRepository.tryClaimById
+      ? await this.sagaRepository.tryClaimById(sagaId, randomUUID(), 30_000)
+      : await this.sagaRepository.findById(sagaId);
     if (!saga || !saga.isRunnable()) {
       return false;
     }
-    if (saga.leaseUntil && saga.leaseUntil.getTime() > Date.now()) {
+    if (
+      !this.sagaRepository.tryClaimById &&
+      saga.leaseUntil &&
+      saga.leaseUntil.getTime() > Date.now()
+    ) {
       return false;
     }
     return this.executeStepWithSaga(saga);
@@ -113,7 +120,7 @@ export class PaymentSagaOrchestrator {
         `Error executing saga ${saga.id} step ${saga.currentStep}: ${(err as Error).message}`,
         (err as Error).stack,
       );
-      if (!(err as Error).message.includes('Stale worker')) {
+      if (!(err as Error).message.includes('Stale worker') && saga.isRunnable()) {
         await this.uow.transaction(async (client) => {
           saga.scheduleRetry(3000);
           await this.sagaRepository.update(saga, client);
@@ -197,7 +204,32 @@ export class PaymentSagaOrchestrator {
       return false;
     }
 
-    // Claim local obligation guard before calling Account reservation
+    if (this.commandDispatcher) {
+      const claimed = await this.uow.transaction(async (client) => {
+        const ok = await this.obligationGuardRepository.claim(
+          payment.obligationId,
+          payment.id,
+          client,
+        );
+        if (!ok) return false;
+        saga.transitionTo('AWAITING_RESERVE_REPLY');
+        await this.commandDispatcher!.dispatchReserveFunds(
+          payment,
+          saga,
+          client,
+          this.tuitionWindowSeconds,
+        );
+        await this.sagaRepository.update(saga, client);
+        return true;
+      });
+      if (!claimed) {
+        await this.failAndEmit(payment, saga, 'INVOICE_ALREADY_PAID', false);
+        return false;
+      }
+      return true;
+    }
+
+    // Synchronous gRPC fallback mode (used in unit/fault-injection harnesses without Kafka)
     const claimed = await this.uow.transaction(async (client) => {
       return this.obligationGuardRepository.claim(payment.obligationId, payment.id, client);
     });
@@ -207,21 +239,6 @@ export class PaymentSagaOrchestrator {
       return false;
     }
 
-    if (this.commandDispatcher) {
-      await this.uow.transaction(async (client) => {
-        saga.transitionTo('AWAITING_RESERVE_REPLY');
-        await this.commandDispatcher!.dispatchReserveFunds(
-          payment,
-          saga,
-          client,
-          this.tuitionWindowSeconds,
-        );
-        await this.sagaRepository.update(saga, client);
-      });
-      return true;
-    }
-
-    // Synchronous gRPC fallback mode (used in unit/fault-injection harnesses without Kafka)
     let reservationRes;
     try {
       reservationRes = await this.accountClient.reserveFunds({
@@ -232,8 +249,8 @@ export class PaymentSagaOrchestrator {
       });
     } catch (err) {
       this.logger.error(`Account reserveFunds RPC failed: ${(err as Error).message}`);
+      // Keep obligation_guards row held while payment remains RUNNING/PROCESSING for retry!
       await this.uow.transaction(async (client) => {
-        await this.obligationGuardRepository.release(payment.id, client);
         saga.scheduleRetry(3000);
         await this.sagaRepository.update(saga, client);
       });
@@ -397,6 +414,11 @@ export class PaymentSagaOrchestrator {
     if (!payment) return false;
 
     if (this.commandDispatcher) {
+      if (saga.activeCommandId) {
+        return this.retryDispatchedCommand(saga, (p, s, tx) =>
+          this.commandDispatcher!.dispatchCaptureFunds(p, s, tx),
+        );
+      }
       await this.uow.transaction(async (client) => {
         saga.transitionTo('AWAITING_CAPTURE_REPLY');
         await this.commandDispatcher!.dispatchCaptureFunds(payment, saga, client);
@@ -448,6 +470,11 @@ export class PaymentSagaOrchestrator {
     if (!payment) return false;
 
     if (this.commandDispatcher) {
+      if (saga.activeCommandId) {
+        return this.retryDispatchedCommand(saga, (p, s, tx) =>
+          this.commandDispatcher!.dispatchPostJournal(p, s, tx),
+        );
+      }
       await this.uow.transaction(async (client) => {
         saga.transitionTo('AWAITING_LEDGER_REPLY');
         await this.commandDispatcher!.dispatchPostJournal(payment, saga, client);
@@ -487,7 +514,7 @@ export class PaymentSagaOrchestrator {
 
       payment.markSucceeded(saga.payload, now);
       await this.paymentRepository.update(payment, client);
-      await this.obligationGuardRepository.release(payment.id, client);
+      // Keep obligation_guards row permanently on SUCCEEDED (INV-002).
       saga.complete(now);
       await this.sagaRepository.update(saga, client);
 
@@ -511,6 +538,11 @@ export class PaymentSagaOrchestrator {
     const reason = (saga.payload.reason as string) ?? 'SETTLEMENT_REJECTED';
 
     if (this.commandDispatcher) {
+      if (saga.activeCommandId) {
+        return this.retryDispatchedCommand(saga, (p, s, tx) =>
+          this.commandDispatcher!.dispatchReleaseFunds(p, s, reason, tx),
+        );
+      }
       await this.uow.transaction(async (client) => {
         saga.transitionTo('AWAITING_RELEASE_REPLY');
         await this.commandDispatcher!.dispatchReleaseFunds(payment, saga, reason, client);

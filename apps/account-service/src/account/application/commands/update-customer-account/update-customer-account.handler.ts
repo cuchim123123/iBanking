@@ -31,14 +31,13 @@ export class UpdateCustomerAccountHandler {
 
   async execute(command: UpdateCustomerAccountCommand): Promise<UpdateCustomerAccountResult> {
     return this.uow.transaction(async (client) => {
-      const customer = await this.customers.findById(command.customerId, client);
+      // Canonical lock order: customers FOR UPDATE -> accounts FOR UPDATE (matches DeleteCustomerAccount cascade)
+      const customer = await this.customers.findByIdForUpdate(command.customerId, client);
       if (!customer) {
         return { kind: 'not_found' };
       }
 
-      const account =
-        (await this.accounts.findByCustomerIdForUpdate?.(command.customerId, client)) ??
-        (await this.accounts.findByCustomerId(command.customerId, client));
+      const account = await this.accounts.findByCustomerIdForUpdate(command.customerId, client);
       if (!account) {
         return { kind: 'not_found' };
       }
@@ -59,20 +58,16 @@ export class UpdateCustomerAccountHandler {
         const previousPosted = account.postedBalanceVnd;
         account.setPostedBalance(command.postedBalanceVnd!);
 
-        if (this.accounts.updatePostedBalance) {
-          const updated = await this.accounts.updatePostedBalance(
-            account.id,
-            account.postedBalanceVnd,
-            account.updatedAt,
-            client,
+        const updated = await this.accounts.updatePostedBalance(
+          account.id,
+          account.postedBalanceVnd,
+          account.updatedAt,
+          client,
+        );
+        if (!updated) {
+          throw new CustomerDomainViolation(
+            'New posted balance cannot be lower than active fund reservations (INV-001 violation)',
           );
-          if (!updated) {
-            throw new CustomerDomainViolation(
-              'New posted balance cannot be lower than active fund reservations (INV-001 violation)',
-            );
-          }
-        } else {
-          await this.accounts.update(account, client);
         }
 
         const delta = account.postedBalanceVnd - previousPosted;

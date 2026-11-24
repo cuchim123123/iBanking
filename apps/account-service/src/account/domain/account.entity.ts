@@ -1,6 +1,30 @@
 import { CustomerDomainViolation, parseNonNegativeInt64 } from './customer.entity';
+import { AccountOperation } from './account-operation.entity';
+import { FundReservation, type ReserveEvaluation } from './fund-reservation.entity';
+import { Money } from './value-objects/money.vo';
 
 export type AccountRole = 'PAYER' | 'TUITION_POSTING';
+
+export type AccountReserveOutcome =
+  | { kind: 'DUPLICATE'; evaluation: ReserveEvaluation }
+  | { kind: 'INSUFFICIENT_FUNDS'; availableBalanceVnd: bigint }
+  | { kind: 'RESERVED'; reservation: FundReservation; operation: AccountOperation };
+
+export type AccountCaptureOutcome =
+  | { kind: 'AMOUNT_MISMATCH' }
+  | { kind: 'ALREADY_CAPTURED'; capturedAmountVnd: bigint; capturedAtIso: string }
+  | { kind: 'RESERVATION_RELEASED' }
+  | {
+      kind: 'CAPTURED';
+      capturedAmountVnd: bigint;
+      capturedAtIso: string;
+      operation: AccountOperation;
+    };
+
+export type AccountReleaseOutcome =
+  | { kind: 'ALREADY_RELEASED'; releasedAtIso: string }
+  | { kind: 'ALREADY_CAPTURED' }
+  | { kind: 'RELEASED'; amountVnd: bigint; releasedAtIso: string; operation: AccountOperation };
 
 export class Account {
   private constructor(
@@ -113,6 +137,144 @@ export class Account {
     return amountVnd > 0n && this.availableBalanceVnd >= amountVnd;
   }
 
+  /**
+   * Reserves funds for a specific payment under the Account aggregate boundary,
+   * creating the child `FundReservation` entity and immutable `AccountOperation` record atomically.
+   */
+  reserveForPayment(input: {
+    paymentId: string;
+    amount: Money;
+    existingReservation: FundReservation | null;
+    operationId: string;
+    ttlSeconds?: number;
+    now?: Date;
+  }): AccountReserveOutcome {
+    if (input.amount.isZero()) {
+      throw new CustomerDomainViolation('Reservation amount must be strictly positive');
+    }
+
+    if (input.existingReservation) {
+      return {
+        kind: 'DUPLICATE',
+        evaluation: input.existingReservation.evaluateDuplicateReserve(this._id, input.amount),
+      };
+    }
+
+    const now = input.now ?? new Date();
+    const amountVnd = input.amount.toBigInt();
+    if (!this.tryReserve(amountVnd, now)) {
+      return {
+        kind: 'INSUFFICIENT_FUNDS',
+        availableBalanceVnd: this.availableBalanceVnd,
+      };
+    }
+
+    const reservation = FundReservation.create({
+      id: input.paymentId,
+      accountId: this._id,
+      amountVnd,
+      ttlSeconds: input.ttlSeconds ?? 900,
+      now,
+    });
+
+    const operation = AccountOperation.create({
+      id: input.operationId,
+      accountId: this._id,
+      paymentId: input.paymentId,
+      type: 'RESERVE',
+      amountVnd,
+      resultingPostedVnd: this._postedBalanceVnd,
+      resultingReservedVnd: this._reservedVnd,
+      recordedAt: now,
+    });
+
+    return { kind: 'RESERVED', reservation, operation };
+  }
+
+  /**
+   * Captures a child `FundReservation` owned by this Account, atomically debiting
+   * both `postedBalanceVnd` and `reservedVnd` and emitting a `CAPTURE` audit record.
+   */
+  captureForPayment(input: {
+    reservation: FundReservation;
+    requestedAmount: Money;
+    operationId: string;
+    now?: Date;
+  }): AccountCaptureOutcome {
+    if (input.reservation.accountId !== this._id) {
+      throw new CustomerDomainViolation(
+        `Reservation ${input.reservation.id} does not belong to account ${this._id}`,
+      );
+    }
+
+    const now = input.now ?? new Date();
+    const decision = input.reservation.tryCapture(input.requestedAmount, now);
+    if (decision.kind !== 'CAPTURED') {
+      return decision;
+    }
+
+    this.capture(decision.capturedAmountVnd, now);
+    const operation = AccountOperation.create({
+      id: input.operationId,
+      accountId: this._id,
+      paymentId: input.reservation.id,
+      type: 'CAPTURE',
+      amountVnd: decision.capturedAmountVnd,
+      resultingPostedVnd: this._postedBalanceVnd,
+      resultingReservedVnd: this._reservedVnd,
+      recordedAt: now,
+    });
+
+    return {
+      kind: 'CAPTURED',
+      capturedAmountVnd: decision.capturedAmountVnd,
+      capturedAtIso: decision.capturedAtIso,
+      operation,
+    };
+  }
+
+  /**
+   * Releases an active child `FundReservation` owned by this Account, restoring
+   * available balance without modifying posted balance and emitting a `RELEASE` audit record.
+   */
+  releaseForPayment(input: {
+    reservation: FundReservation;
+    reason: string;
+    operationId: string;
+    now?: Date;
+  }): AccountReleaseOutcome {
+    if (input.reservation.accountId !== this._id) {
+      throw new CustomerDomainViolation(
+        `Reservation ${input.reservation.id} does not belong to account ${this._id}`,
+      );
+    }
+
+    const now = input.now ?? new Date();
+    const decision = input.reservation.tryRelease(input.reason, now);
+    if (decision.kind !== 'RELEASED') {
+      return decision;
+    }
+
+    this.release(decision.amountVnd, now);
+    const operation = AccountOperation.create({
+      id: input.operationId,
+      accountId: this._id,
+      paymentId: input.reservation.id,
+      type: 'RELEASE',
+      amountVnd: decision.amountVnd,
+      resultingPostedVnd: this._postedBalanceVnd,
+      resultingReservedVnd: this._reservedVnd,
+      recordedAt: now,
+    });
+
+    return {
+      kind: 'RELEASED',
+      amountVnd: decision.amountVnd,
+      releasedAtIso: decision.releasedAtIso,
+      operation,
+    };
+  }
+
   tryReserve(amountVnd: bigint, now: Date = new Date()): boolean {
     if (amountVnd <= 0n || this.availableBalanceVnd < amountVnd) {
       return false;
@@ -135,7 +297,7 @@ export class Account {
     this.assertInvariants();
   }
 
-  capture(amountVnd: bigint): void {
+  capture(amountVnd: bigint, now: Date = new Date()): void {
     if (amountVnd <= 0n) {
       throw new CustomerDomainViolation('Capture amount must be strictly positive');
     }
@@ -147,11 +309,11 @@ export class Account {
     }
     this._postedBalanceVnd -= amountVnd;
     this._reservedVnd -= amountVnd;
-    this._updatedAt = new Date();
+    this._updatedAt = now;
     this.assertInvariants();
   }
 
-  release(amountVnd: bigint): void {
+  release(amountVnd: bigint, now: Date = new Date()): void {
     if (amountVnd <= 0n) {
       throw new CustomerDomainViolation('Release amount must be strictly positive');
     }
@@ -159,7 +321,7 @@ export class Account {
       throw new CustomerDomainViolation('Release amount cannot exceed currently reserved funds');
     }
     this._reservedVnd -= amountVnd;
-    this._updatedAt = new Date();
+    this._updatedAt = now;
     this.assertInvariants();
   }
 

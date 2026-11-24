@@ -11,7 +11,7 @@ import type {
   ReconciliationAuditRepositoryPort,
 } from '../../ports/repositories/reconciliation-audit.repository.port';
 import type { DiscrepancyRepositoryPort } from '../../ports/repositories/discrepancy.repository.port';
-import type { ReconciliationPage } from '../../../domain/entities/reconciliation-page.entity';
+import type { ReconciliationPageRecord } from '../../records/reconciliation-page.record';
 import type { Discrepancy } from '../../../domain/entities/discrepancy.entity';
 
 const mockConfig = {
@@ -55,9 +55,9 @@ describe('ReconcileTerminalsHandler', () => {
     const paymentClient: PaymentClientPort = {
       getPayment: vi.fn().mockResolvedValue(mockPayment),
     };
-    const recordedPages: ReconciliationPage[] = [];
+    const recordedPages: ReconciliationPageRecord[] = [];
     const auditRepo: ReconciliationAuditRepositoryPort = {
-      record: vi.fn().mockImplementation((page: ReconciliationPage) => {
+      record: vi.fn().mockImplementation((page: ReconciliationPageRecord) => {
         recordedPages.push(page);
         return Promise.resolve();
       }),

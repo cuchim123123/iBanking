@@ -213,7 +213,7 @@ describe('PaymentSagaReplyConsumer', () => {
     expect(handled).toBe(true);
     expect(payment.status).toBe('SUCCEEDED');
     expect(saga.status).toBe('COMPLETED');
-    expect(mockGuardRepo.release).toHaveBeenCalledWith(payment.id, mockTx);
+    expect(mockGuardRepo.release).not.toHaveBeenCalled();
     expect(mockOutbox.append).toHaveBeenCalledWith(
       expect.objectContaining({ eventType: 'banking.payment.captured.v1' }),
       mockTx,

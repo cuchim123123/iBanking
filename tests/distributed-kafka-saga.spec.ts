@@ -25,10 +25,9 @@ import type { UniversityClientPort } from '../apps/payment-service/src/payment/a
 import type {
   AccountOperationRepositoryPort,
   AccountOutboxPort,
-  AccountRepositoryPort,
+  AccountReservationPort,
   AccountUnitOfWorkPort,
   ConsumerInboxPort as AccountConsumerInboxPort,
-  FundReservationRepositoryPort,
 } from '../apps/account-service/src/account/application/ports/account.ports';
 import type {
   ConsumerInboxPort as PaymentConsumerInboxPort,
@@ -98,25 +97,31 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         read: vi.fn(),
       };
 
-      const accountRepo: AccountRepositoryPort = {
-        findById: vi.fn(async (id: string) => (id === currentAccount.id ? currentAccount : null)),
+      const accountRepo: AccountReservationPort = {
         findByIdForUpdate: vi.fn(async (id: string) =>
           id === currentAccount.id ? currentAccount : null,
         ),
         findByCustomerId: vi.fn(async () => currentAccount),
+        findByCustomerIdForUpdate: vi.fn(async () => currentAccount),
+        findByIdWithReservationForUpdate: vi.fn(async (id: string, pid: string) => ({
+          account: id === currentAccount.id ? currentAccount : null,
+          reservation: reservations.get(pid.toLowerCase()) ?? null,
+        })),
+        findByReservationIdForUpdate: vi.fn(async (pid: string) => {
+          const reservation = reservations.get(pid.toLowerCase()) ?? null;
+          return reservation ? { account: currentAccount, reservation } : null;
+        }),
         save: vi.fn(),
         update: vi.fn(async (acc: Account) => {
           currentAccount = acc;
         }),
-      };
-
-      const reservationRepo: FundReservationRepositoryPort = {
-        findById: vi.fn(async (id: string) => reservations.get(id) ?? null),
-        findByIdForUpdate: vi.fn(async (id: string) => reservations.get(id) ?? null),
-        save: vi.fn(async (res: FundReservation) => {
+        updatePostedBalance: vi.fn(async () => true),
+        saveReservation: vi.fn(async (res: FundReservation) => {
+          if (reservations.has(res.id)) return false;
           reservations.set(res.id, res);
+          return true;
         }),
-        update: vi.fn(async (res: FundReservation) => {
+        updateReservation: vi.fn(async (res: FundReservation) => {
           reservations.set(res.id, res);
         }),
       };
@@ -136,21 +141,18 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       const reserveHandler = new ReserveFundsHandler(
         accountUow,
         accountRepo,
-        reservationRepo,
         accountOpsRepo,
         accountOutbox,
       );
       const captureHandler = new CaptureReservationHandler(
         accountUow,
         accountRepo,
-        reservationRepo,
         accountOpsRepo,
         accountOutbox,
       );
       const releaseHandler = new ReleaseReservationHandler(
         accountUow,
         accountRepo,
-        reservationRepo,
         accountOpsRepo,
         accountOutbox,
       );
@@ -412,7 +414,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       expect(handledLedgerReply).toBe(true);
       expect(currentPayment.status).toBe('SUCCEEDED');
       expect(currentSaga.status).toBe('COMPLETED');
-      expect(guardRepo.release).toHaveBeenCalledWith(paymentId, expect.anything());
+      expect(guardRepo.release).not.toHaveBeenCalled();
 
       // Public CQRS events emitted
       const capturedEvent = paymentOutboxEvents.find(
@@ -464,23 +466,29 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         read: vi.fn(),
       };
 
-      const accountRepo: AccountRepositoryPort = {
-        findById: vi.fn(async () => currentAccount),
+      const accountRepo: AccountReservationPort = {
         findByIdForUpdate: vi.fn(async () => currentAccount),
         findByCustomerId: vi.fn(async () => currentAccount),
+        findByCustomerIdForUpdate: vi.fn(async () => currentAccount),
+        findByIdWithReservationForUpdate: vi.fn(async (_id: string, pid: string) => ({
+          account: currentAccount,
+          reservation: reservations.get(pid.toLowerCase()) ?? null,
+        })),
+        findByReservationIdForUpdate: vi.fn(async (pid: string) => {
+          const reservation = reservations.get(pid.toLowerCase()) ?? null;
+          return reservation ? { account: currentAccount, reservation } : null;
+        }),
         save: vi.fn(),
         update: vi.fn(async (acc: Account) => {
           currentAccount = acc;
         }),
-      };
-
-      const reservationRepo: FundReservationRepositoryPort = {
-        findById: vi.fn(async (id: string) => reservations.get(id) ?? null),
-        findByIdForUpdate: vi.fn(async (id: string) => reservations.get(id) ?? null),
-        save: vi.fn(async (res: FundReservation) => {
+        updatePostedBalance: vi.fn(async () => true),
+        saveReservation: vi.fn(async (res: FundReservation) => {
+          if (reservations.has(res.id)) return false;
           reservations.set(res.id, res);
+          return true;
         }),
-        update: vi.fn(async (res: FundReservation) => {
+        updateReservation: vi.fn(async (res: FundReservation) => {
           reservations.set(res.id, res);
         }),
       };
@@ -491,7 +499,6 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       const reserveHandler = new ReserveFundsHandler(
         accountUow,
         accountRepo,
-        reservationRepo,
         accountOpsRepo,
         accountOutbox,
       );

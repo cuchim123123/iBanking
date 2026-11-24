@@ -21,7 +21,8 @@ model StudentSnapshot {
 
 model Obligation {
   id             String      @id @db.Uuid
-  mssv           String      @unique
+  // Uniqueness enforced via partial unique index `obligations_open_mssv` WHERE status = 'OPEN' (migration 0006).
+  mssv           String
   amountVnd      BigInt      @map("amount_vnd")
   version        String
   status         String

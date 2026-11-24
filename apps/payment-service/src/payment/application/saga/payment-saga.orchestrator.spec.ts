@@ -191,11 +191,11 @@ describe('PaymentSagaOrchestrator', () => {
     expect(saga.currentStep).toBe('FINALIZATION');
     expect(services.ledgerClient.postCaptureJournal).toHaveBeenCalled();
 
-    // Step 5: FINALIZATION -> COMPLETED (Releases obligation guard, marks payment SUCCEEDED)
+    // Step 5: FINALIZATION -> COMPLETED (Retains obligation guard permanently on SUCCEEDED per INV-002)
     const step5 = await services.orchestrator.executeStepWithSaga(saga);
     expect(step5).toBe(true);
     expect(saga.status).toBe('COMPLETED');
-    expect(services.guardRepo.release).toHaveBeenCalled();
+    expect(services.guardRepo.release).not.toHaveBeenCalled();
     expect(services.getPayment().status).toBe('SUCCEEDED');
     expect(services.outbox.append).toHaveBeenCalled();
   });

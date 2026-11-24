@@ -96,7 +96,7 @@ export class VerifyOtpHandler {
     const mapped = VERIFY_OUTCOME_MAP[verificationRes.result];
     if (mapped) {
       const response = mapped.response(paymentId);
-      await this.persistOutcomeAndOperation(
+      const persistState = await this.persistOutcomeAndOperation(
         payment,
         input.payerId,
         key,
@@ -104,7 +104,10 @@ export class VerifyOtpHandler {
         mapped.outcome,
         response,
       );
-      if (mapped.outcome === 'VERIFIED') {
+      if (persistState === 'FINALIZED') {
+        return { error: 'PAYMENT_ALREADY_FINALIZED' };
+      }
+      if (persistState === 'APPLIED' && mapped.outcome === 'VERIFIED') {
         void this.orchestrator.executeStep(paymentId).catch(() => {});
       }
       return response;
@@ -135,12 +138,31 @@ export class VerifyOtpHandler {
     fingerprint: Buffer,
     outcome: OtpTransitionOutcome,
     response: AuthorizationResult,
-  ): Promise<void> {
-    await this.uow.transaction(async (client) => {
+  ): Promise<'APPLIED' | 'ALREADY_ACTIVATED' | 'FINALIZED'> {
+    return this.uow.transaction(async (client) => {
       const lockedPayment =
         (await this.paymentRepository.findByIdForUpdate(fallbackPayment.id, client)) ??
         fallbackPayment;
-      await this.otpTransitions.applyIfPending(lockedPayment, outcome, client);
+      const applied = await this.otpTransitions.applyIfPending(lockedPayment, outcome, client);
+      if (!applied) {
+        const asyncActivatedSameOtp =
+          outcome === 'VERIFIED' &&
+          (lockedPayment.status === 'PROCESSING' ||
+            lockedPayment.status === 'AWAITING_UNIVERSITY' ||
+            lockedPayment.status === 'SUCCEEDED');
+        if (!asyncActivatedSameOtp) {
+          return 'FINALIZED';
+        }
+        await this.operationsRepository.saveOperation(
+          payerId,
+          'VERIFY',
+          key,
+          fingerprint,
+          response,
+          client,
+        );
+        return 'ALREADY_ACTIVATED';
+      }
       await this.operationsRepository.saveOperation(
         payerId,
         'VERIFY',
@@ -149,6 +171,7 @@ export class VerifyOtpHandler {
         response,
         client,
       );
+      return 'APPLIED';
     });
   }
 }

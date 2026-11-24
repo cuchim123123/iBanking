@@ -1,4 +1,4 @@
-import type { ReconciliationPage } from '../../../domain/entities/reconciliation-page.entity';
+import type { ReconciliationPageRecord } from '../../records/reconciliation-page.record';
 
 export const RECONCILIATION_AUDIT_PORT = Symbol('RECONCILIATION_AUDIT_PORT');
 
@@ -23,13 +23,13 @@ export interface RedriveItem {
 }
 
 export interface ReconciliationStatusSummary {
-  lastPage: ReconciliationPage | null;
+  lastPage: ReconciliationPageRecord | null;
   quarantineCount: number;
 }
 
 export interface ReconciliationAuditRepositoryPort {
-  record(page: ReconciliationPage): Promise<void>;
-  getLastPage(): Promise<ReconciliationPage | null>;
+  record(page: ReconciliationPageRecord): Promise<void>;
+  getLastPage(): Promise<ReconciliationPageRecord | null>;
   getCursor?(streamName: string): Promise<string | null>;
   saveCursor?(streamName: string, highWatermark: string | null): Promise<void>;
   recordQuarantine(quarantine: QuarantineItem): Promise<void>;

@@ -70,7 +70,9 @@ export class ReceiveUniversityOutcomeHandler {
         return true;
       }
 
-      const saga = await this.sagaRepository.findById(paymentId, tx);
+      const saga =
+        (await this.sagaRepository.findByIdForUpdate?.(paymentId, tx)) ??
+        (await this.sagaRepository.findById(paymentId, tx));
       if (!saga || saga.status === 'COMPLETED' || saga.status === 'FAILED') {
         return true;
       }

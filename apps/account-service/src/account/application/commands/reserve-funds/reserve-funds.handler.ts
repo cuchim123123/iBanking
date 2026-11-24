@@ -1,11 +1,10 @@
 import { ReservationResult, uuidv7 } from '@ibanking/contracts';
-import { AccountOperation, FundReservation, Money } from '../../../domain';
+import { FundReservation, Money } from '../../../domain';
 import type {
   AccountOperationRepositoryPort,
   AccountOutboxPort,
-  AccountRepositoryPort,
+  AccountReservationPort,
   AccountUnitOfWorkPort,
-  FundReservationRepositoryPort,
   TransactionHandle,
 } from '../../ports/account.ports';
 import { AccountOutboxEventFactory } from '../shared/account-outbox-event.factory';
@@ -36,8 +35,7 @@ const DUPLICATE_RESERVATION_RESULT: Record<
 export class ReserveFundsHandler {
   constructor(
     private readonly uow: AccountUnitOfWorkPort,
-    private readonly accounts: AccountRepositoryPort,
-    private readonly reservations: FundReservationRepositoryPort,
+    private readonly accounts: AccountReservationPort,
     private readonly operations: AccountOperationRepositoryPort,
     private readonly outbox: AccountOutboxPort,
   ) {}
@@ -60,25 +58,25 @@ export class ReserveFundsHandler {
     }
 
     const normalizedAccountId = command.accountId.toLowerCase();
-
-    // 1. Canonical Lock Order: Lock target account row FIRST (accounts -> fund_reservations)
-    const account = await this.accounts.findByIdForUpdate(normalizedAccountId, client);
-
-    // 2. Lock or check FundReservation row SECOND via domain aggregate
-    const existingReservation = await this.reservations.findByIdForUpdate(
-      command.paymentId,
-      client,
-    );
-    if (existingReservation) {
-      const evaluation = existingReservation.evaluateDuplicateReserve(normalizedAccountId, amount);
-      return {
-        result: DUPLICATE_RESERVATION_RESULT[evaluation.kind],
-        reservationId: evaluation.reservationId,
-        resultingAvailableVnd: account?.availableBalanceVnd ?? 0n,
-      };
-    }
+    const { account, reservation: existingReservation } =
+      await this.accounts.findByIdWithReservationForUpdate(
+        normalizedAccountId,
+        command.paymentId,
+        client,
+      );
 
     if (!account) {
+      if (existingReservation) {
+        const evaluation = existingReservation.evaluateDuplicateReserve(
+          normalizedAccountId,
+          amount,
+        );
+        return {
+          result: DUPLICATE_RESERVATION_RESULT[evaluation.kind],
+          reservationId: evaluation.reservationId,
+          resultingAvailableVnd: 0n,
+        };
+      }
       return {
         result: ReservationResult.ACCOUNT_NOT_FOUND,
         reservationId: '',
@@ -86,41 +84,51 @@ export class ReserveFundsHandler {
       };
     }
 
-    // 3. Tell Account Aggregate to reserve atomically (enforces INV-001)
-    if (!account.tryReserve(amount.toBigInt())) {
+    const outcome = account.reserveForPayment({
+      paymentId: command.paymentId,
+      amount,
+      existingReservation,
+      operationId: uuidv7(),
+      ttlSeconds: command.ttlSeconds ?? 900,
+    });
+
+    if (outcome.kind === 'DUPLICATE') {
       return {
-        result: ReservationResult.INSUFFICIENT_FUNDS,
-        reservationId: '',
+        result: DUPLICATE_RESERVATION_RESULT[outcome.evaluation.kind],
+        reservationId: outcome.evaluation.reservationId,
         resultingAvailableVnd: account.availableBalanceVnd,
       };
     }
+
+    if (outcome.kind === 'INSUFFICIENT_FUNDS') {
+      return {
+        result: ReservationResult.INSUFFICIENT_FUNDS,
+        reservationId: '',
+        resultingAvailableVnd: outcome.availableBalanceVnd,
+      };
+    }
+
+    // Persist reservation BEFORE mutating accounts so cross-account same-paymentId conflicts
+    // abort cleanly via ON CONFLICT DO NOTHING without modifying balance or consumer_inbox TX state.
+    const saved = await this.accounts.saveReservation(outcome.reservation, client);
+    if (!saved) {
+      return {
+        result: ReservationResult.CONFLICT,
+        reservationId: '',
+        resultingAvailableVnd: account.availableBalanceVnd + amount.toBigInt(),
+      };
+    }
+
     await this.accounts.update(account, client);
-
-    // 4. Create and persist FundReservation
-    const reservation = FundReservation.create({
-      id: command.paymentId,
-      accountId: account.id,
-      amountVnd: amount.toBigInt(),
-      ttlSeconds: command.ttlSeconds ?? 900,
-    });
-    await this.reservations.save(reservation, client);
-
-    // 5. Record immutable AccountOperation audit record & append Outbox Event
-    const operation = AccountOperation.create({
-      id: uuidv7(),
-      accountId: account.id,
-      paymentId: command.paymentId,
-      type: 'RESERVE',
-      amountVnd: amount.toBigInt(),
-      resultingPostedVnd: account.postedBalanceVnd,
-      resultingReservedVnd: account.reservedVnd,
-    });
-    await this.operations.record(operation, client);
-    await this.outbox.append(AccountOutboxEventFactory.fundsReserved(account, reservation), client);
+    await this.operations.record(outcome.operation, client);
+    await this.outbox.append(
+      AccountOutboxEventFactory.fundsReserved(account, outcome.reservation),
+      client,
+    );
 
     return {
       result: ReservationResult.SUCCESS,
-      reservationId: reservation.id,
+      reservationId: outcome.reservation.id,
       resultingAvailableVnd: account.availableBalanceVnd,
     };
   }

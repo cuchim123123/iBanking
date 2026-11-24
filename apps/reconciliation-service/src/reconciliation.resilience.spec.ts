@@ -18,7 +18,7 @@ import type {
   ReconciliationAuditRepositoryPort,
 } from './reconciliation/application/ports/repositories/reconciliation-audit.repository.port';
 import type { DiscrepancyRepositoryPort } from './reconciliation/application/ports/repositories/discrepancy.repository.port';
-import type { ReconciliationPage } from './reconciliation/domain/entities/reconciliation-page.entity';
+import type { ReconciliationPageRecord } from './reconciliation/application/records/reconciliation-page.record';
 import type { Discrepancy } from './reconciliation/domain/entities/discrepancy.entity';
 import type { ReconciliationConfig } from '@ibanking/runtime/config';
 
@@ -86,9 +86,9 @@ describe('Reconciliation Service Resilience & Distributed Drift Audit', () => {
     };
 
     const quarantined: QuarantineItem[] = [];
-    const recordedPages: ReconciliationPage[] = [];
+    const recordedPages: ReconciliationPageRecord[] = [];
     const auditRepo: ReconciliationAuditRepositoryPort = {
-      record: vi.fn().mockImplementation((page: ReconciliationPage) => {
+      record: vi.fn().mockImplementation((page: ReconciliationPageRecord) => {
         recordedPages.push(page);
         return Promise.resolve();
       }),

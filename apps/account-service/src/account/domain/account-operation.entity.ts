@@ -1,7 +1,13 @@
+import { Money } from './value-objects/money.vo';
 import { parseNonNegativeInt64 } from './customer.entity';
 
 export type AccountOperationType = 'RESERVE' | 'CAPTURE' | 'RELEASE' | 'CREDIT' | 'DEBIT';
 
+/**
+ * Immutable financial audit record capturing every balance/reservation mutation
+ * on an Account aggregate (`RESERVE` | `CAPTURE` | `RELEASE` | `CREDIT` | `DEBIT`).
+ * Not an independent aggregate root; emitted by `Account` domain methods.
+ */
 export class AccountOperation {
   private constructor(
     private readonly _id: string,
@@ -24,12 +30,13 @@ export class AccountOperation {
     resultingReservedVnd: bigint | string | number;
     recordedAt?: Date;
   }): AccountOperation {
+    const amount = Money.positive(input.amountVnd, 'amountVnd').toBigInt();
     return new AccountOperation(
       input.id.toLowerCase(),
       input.accountId.toLowerCase(),
       input.paymentId.toLowerCase(),
       input.type,
-      parseNonNegativeInt64(input.amountVnd, 'amountVnd'),
+      amount,
       parseNonNegativeInt64(input.resultingPostedVnd, 'resultingPostedVnd'),
       parseNonNegativeInt64(input.resultingReservedVnd, 'resultingReservedVnd'),
       input.recordedAt ?? new Date(),
@@ -46,12 +53,13 @@ export class AccountOperation {
     resultingReservedVnd: bigint | string | number;
     recordedAt: Date;
   }): AccountOperation {
+    const amount = Money.positive(input.amountVnd, 'amountVnd').toBigInt();
     return new AccountOperation(
       input.id.toLowerCase(),
       input.accountId.toLowerCase(),
       input.paymentId.toLowerCase(),
       input.type,
-      parseNonNegativeInt64(input.amountVnd, 'amountVnd'),
+      amount,
       parseNonNegativeInt64(input.resultingPostedVnd, 'resultingPostedVnd'),
       parseNonNegativeInt64(input.resultingReservedVnd, 'resultingReservedVnd'),
       input.recordedAt,

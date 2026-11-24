@@ -19,12 +19,12 @@ describe('LoginHandler', () => {
 
   const mockCustomers: CustomerRepositoryPort = {
     findById: vi.fn(async () => customer),
+    findByIdForUpdate: vi.fn(async () => customer),
     findByUsername: vi.fn(async (u) => (u === 'john.doe' ? customer : null)),
-    save: vi.fn(async () => {}),
+    save: vi.fn(async () => true),
     update: vi.fn(async () => {}),
     delete: vi.fn(async () => true),
     deleteAll: vi.fn(async () => 1),
-    listAll: vi.fn(async () => []),
   };
 
   const mockAuth: AuthenticationPort = {

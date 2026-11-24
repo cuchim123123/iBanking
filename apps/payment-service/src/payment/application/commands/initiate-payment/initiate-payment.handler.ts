@@ -40,56 +40,113 @@ export class InitiatePaymentHandler {
       .update(JSON.stringify([invoiceId, studentId, termsVersion]))
       .digest();
 
-    const replay = await this.operationsRepository.findOperation(
-      input.payerId,
-      'INITIATE',
-      input.key,
-    );
-    if (replay) {
-      if (fingerprint.equals(replay.fingerprint)) {
-        return replay.response as Pending;
+    let resumedPayment: Payment | null = null;
+    if (this.operationsRepository.tryBeginOperation) {
+      const begun = await this.operationsRepository.tryBeginOperation(
+        input.payerId,
+        'INITIATE',
+        input.key,
+        fingerprint,
+        15_000,
+      );
+      if (begun.kind === 'COMPLETED') {
+        return begun.response as Pending;
       }
-      return { error: 'IDEMPOTENCY_KEY_CONFLICT' };
+      if (begun.kind === 'CONFLICT') {
+        return { error: 'IDEMPOTENCY_KEY_CONFLICT' };
+      }
+      if (begun.kind === 'IN_PROGRESS') {
+        if (!begun.paymentId) {
+          return { error: 'IDEMPOTENCY_KEY_CONFLICT' };
+        }
+        resumedPayment = await this.paymentRepository.findById(begun.paymentId);
+        if (!resumedPayment) {
+          return { error: 'IDEMPOTENCY_KEY_CONFLICT' };
+        }
+      }
+    } else {
+      const replay = await this.operationsRepository.findOperation(
+        input.payerId,
+        'INITIATE',
+        input.key,
+      );
+      if (replay) {
+        if (fingerprint.equals(replay.fingerprint)) {
+          return replay.response as Pending;
+        }
+        return { error: 'IDEMPOTENCY_KEY_CONFLICT' };
+      }
+    }
+
+    const abortAcquisition = async (failure: Failure): Promise<Failure> => {
+      await this.operationsRepository.releaseInProgressOperation?.(
+        input.payerId,
+        'INITIATE',
+        input.key,
+        fingerprint,
+      );
+      return failure;
+    };
+
+    if (resumedPayment) {
+      let challenge;
+      try {
+        challenge = await this.verificationClient.createChallenge({
+          payment_id: resumedPayment.id,
+          payer_id: input.payerId,
+          recipient_email: resumedPayment.recipientEmail,
+          amount_vnd: resumedPayment.amountVnd.toString(),
+        });
+      } catch {
+        return abortAcquisition({ error: 'DEPENDENCY_UNAVAILABLE' });
+      }
+      return this.finalizeInitiation(
+        resumedPayment,
+        input.payerId,
+        input.key,
+        fingerprint,
+        challenge.expires_at_iso,
+      );
     }
 
     if (termsVersion !== this.expectedTermsVersion) {
-      return { error: 'INVALID_TERMS_VERSION' };
+      return abortAcquisition({ error: 'INVALID_TERMS_VERSION' });
     }
 
     const existingGuard = await this.obligationGuardRepository.findByObligationId(invoiceId);
     if (existingGuard) {
-      return { error: 'INVOICE_ALREADY_PAID' };
+      return abortAcquisition({ error: 'INVOICE_ALREADY_PAID' });
     }
 
     const obligationRes = await this.universityClient.lookupObligation(invoiceId);
     if (obligationRes.kind === 'unavailable') {
-      return { error: 'DEPENDENCY_UNAVAILABLE' };
+      return abortAcquisition({ error: 'DEPENDENCY_UNAVAILABLE' });
     }
     if (obligationRes.kind === 'missing') {
-      return { error: 'INVOICE_NOT_FOUND' };
+      return abortAcquisition({ error: 'INVOICE_NOT_FOUND' });
     }
 
     const { obligation } = obligationRes;
     if (obligation.studentId && normalizeStudentId(obligation.studentId) !== studentId) {
-      return { error: 'INVOICE_NOT_FOUND' };
+      return abortAcquisition({ error: 'INVOICE_NOT_FOUND' });
     }
     if (obligation.status !== 'OPEN') {
-      return { error: 'INVOICE_ALREADY_PAID' };
+      return abortAcquisition({ error: 'INVOICE_ALREADY_PAID' });
     }
 
     let wallet;
     try {
       wallet = await this.accountClient.getWallet(input.payerId);
     } catch {
-      return { error: 'DEPENDENCY_UNAVAILABLE' };
+      return abortAcquisition({ error: 'DEPENDENCY_UNAVAILABLE' });
     }
 
     if (!wallet || !wallet.account_id) {
-      return { error: 'WALLET_NOT_FOUND' };
+      return abortAcquisition({ error: 'WALLET_NOT_FOUND' });
     }
 
     if (BigInt(wallet.available_balance_vnd) < BigInt(obligation.amountVnd)) {
-      return { error: 'INSUFFICIENT_FUNDS' };
+      return abortAcquisition({ error: 'INSUFFICIENT_FUNDS' });
     }
 
     const recentIssuanceCount = await this.paymentRepository.countRecentIssuances(
@@ -97,7 +154,7 @@ export class InitiatePaymentHandler {
       this.otpIssuanceWindowSeconds,
     );
     if (recentIssuanceCount >= this.otpIssuanceLimit) {
-      return { error: 'RATE_LIMITED' };
+      return abortAcquisition({ error: 'RATE_LIMITED' });
     }
 
     const paymentId = uuidv7();
@@ -126,9 +183,16 @@ export class InitiatePaymentHandler {
           amountVnd: obligation.amountVnd.toString(),
         },
         initialStep: 'REVALIDATE',
+        initialStatus: 'AWAITING_OTP',
       });
-      saga.scheduleRetry(365 * 86400 * 1000);
       await this.sagaRepository.save(saga, client);
+      await this.operationsRepository.bindPaymentId?.(
+        input.payerId,
+        'INITIATE',
+        input.key,
+        paymentId,
+        client,
+      );
     });
 
     let challenge;
@@ -140,23 +204,39 @@ export class InitiatePaymentHandler {
         amount_vnd: obligation.amountVnd.toString(),
       });
     } catch {
-      return { error: 'DEPENDENCY_UNAVAILABLE' };
+      return abortAcquisition({ error: 'DEPENDENCY_UNAVAILABLE' });
     }
 
+    return this.finalizeInitiation(
+      payment,
+      input.payerId,
+      input.key,
+      fingerprint,
+      challenge.expires_at_iso,
+    );
+  }
+
+  private async finalizeInitiation(
+    payment: Payment,
+    payerId: string,
+    key: string,
+    fingerprint: Buffer,
+    expiresAtIso: string,
+  ): Promise<Pending> {
     const pending: Pending = {
-      paymentId,
+      paymentId: payment.id,
       status: 'PENDING_OTP',
-      amountVnd: obligation.amountVnd.toString(),
-      recipientEmail: wallet.customer_email,
-      expiresAt: challenge.expires_at_iso,
+      amountVnd: payment.amountVnd.toString(),
+      recipientEmail: payment.recipientEmail,
+      expiresAt: expiresAtIso,
     };
 
     // TX 2: Finalize idempotency operation record and emit initiated.v1 event
     await this.uow.transaction(async (client) => {
       await this.operationsRepository.saveOperation(
-        input.payerId,
+        payerId,
         'INITIATE',
-        input.key,
+        key,
         fingerprint,
         pending,
         client,
@@ -183,7 +263,7 @@ export class InitiatePaymentHandler {
             termsVersion: payment.termsVersion,
             otpDeliveryStatus: 'REQUESTED',
             status: 'PENDING_OTP',
-            otpExpiresAt: formatUtcMicrosecondIso(new Date(challenge.expires_at_iso)),
+            otpExpiresAt: formatUtcMicrosecondIso(new Date(expiresAtIso)),
             createdAt: formatUtcMicrosecondIso(new Date()),
           },
         },

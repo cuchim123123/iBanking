@@ -103,65 +103,67 @@ export class PostgresConfirmationUnitOfWork implements ConfirmationUnitOfWork {
     paymentId: string,
     work: (context: ConfirmationDecisionContext) => Promise<T>,
   ): Promise<T> {
-    return this.db.transaction(async (client) => {
-      let lockedRow: OperationRow | undefined;
+    return runWithDeadlockRetry(() =>
+      this.db.transaction(async (client) => {
+        let lockedRow: OperationRow | undefined;
 
-      const context: ConfirmationDecisionContext = {
-        now: () => this.now(client),
-        loadOperation: async () => {
-          lockedRow = await this.lock(client, bankId, paymentId);
-          if (!lockedRow) return null;
-          const terminalResult = parseTerminalResult(lockedRow.result);
-          return ConfirmationOperation.reconstitute({
-            bankId,
-            paymentId,
-            fingerprint: lockedRow.fingerprint,
-            acceptUntil: lockedRow.accept_until,
-            requestEnvelope: parseEnvelope(lockedRow.request_envelope),
-            result: terminalResult,
-          });
-        },
-        lockObligation: async (obligationId: string) => {
-          const {
-            rows: [invoice],
-          } = await client.query<ObligationRow>(
-            'SELECT mssv AS "studentId", amount_vnd::text AS amount, version, status FROM obligations WHERE id = $1 FOR UPDATE',
-            [obligationId],
-          );
-          if (!invoice) return null;
-          return TuitionObligation.reconstitute({
-            id: obligationId,
-            studentId: invoice.studentId,
-            amount: invoice.amount,
-            version: invoice.version,
-            status: invoice.status === 'PAID' ? 'PAID' : 'OPEN',
-          });
-        },
-        markObligationPaid: async (obligation, acceptedAt, settlementId) => {
-          const paid = await client.query(
-            `UPDATE obligations
-             SET status = 'PAID',
-                 tuition_version = tuition_version + 1,
-                 updated_at = clock_timestamp()
-             WHERE id = $1 AND status = 'OPEN' AND version = $2 AND amount_vnd = $3`,
-            [obligation.id, obligation.version, obligation.amountVnd],
-          );
-          if (paid.rowCount !== 1) throw new Error('Locked obligation changed');
-          await client.query(
-            'INSERT INTO settlements (id, obligation_id, bank_id, payment_id, accepted_at) VALUES ($1, $2, $3, $4, $5)',
-            [settlementId, obligation.id, bankId, paymentId, acceptedAt],
-          );
-        },
-        finish: (now: Date, decision: TerminalDecision) => {
-          if (!lockedRow) {
-            throw new Error('Confirmation operation must be locked before finishing');
-          }
-          return this.finish(client, bankId, paymentId, lockedRow.fingerprint, now, decision);
-        },
-      };
+        const context: ConfirmationDecisionContext = {
+          now: () => this.now(client),
+          loadOperation: async () => {
+            lockedRow = await this.lock(client, bankId, paymentId);
+            if (!lockedRow) return null;
+            const terminalResult = parseTerminalResult(lockedRow.result);
+            return ConfirmationOperation.reconstitute({
+              bankId,
+              paymentId,
+              fingerprint: lockedRow.fingerprint,
+              acceptUntil: lockedRow.accept_until,
+              requestEnvelope: parseEnvelope(lockedRow.request_envelope),
+              result: terminalResult,
+            });
+          },
+          lockObligation: async (obligationId: string) => {
+            const {
+              rows: [invoice],
+            } = await client.query<ObligationRow>(
+              'SELECT mssv AS "studentId", amount_vnd::text AS amount, version, status FROM obligations WHERE id = $1 FOR UPDATE',
+              [obligationId],
+            );
+            if (!invoice) return null;
+            return TuitionObligation.reconstitute({
+              id: obligationId,
+              studentId: invoice.studentId,
+              amount: invoice.amount,
+              version: invoice.version,
+              status: invoice.status === 'PAID' ? 'PAID' : 'OPEN',
+            });
+          },
+          markObligationPaid: async (obligation, acceptedAt, settlementId) => {
+            const paid = await client.query(
+              `UPDATE obligations
+               SET status = 'PAID',
+                   tuition_version = tuition_version + 1,
+                   updated_at = clock_timestamp()
+               WHERE id = $1 AND status = 'OPEN' AND version = $2 AND amount_vnd = $3`,
+              [obligation.id, obligation.version, obligation.amountVnd],
+            );
+            if (paid.rowCount !== 1) throw new Error('Locked obligation changed');
+            await client.query(
+              'INSERT INTO settlements (id, obligation_id, bank_id, payment_id, accepted_at) VALUES ($1, $2, $3, $4, $5)',
+              [settlementId, obligation.id, bankId, paymentId, acceptedAt],
+            );
+          },
+          finish: (now: Date, decision: TerminalDecision) => {
+            if (!lockedRow) {
+              throw new Error('Confirmation operation must be locked before finishing');
+            }
+            return this.finish(client, bankId, paymentId, lockedRow.fingerprint, now, decision);
+          },
+        };
 
-      return work(context);
-    });
+        return work(context);
+      }),
+    );
   }
 
   private async lock(client: PoolClient, bankId: string, paymentId: string) {

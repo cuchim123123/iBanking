@@ -17,12 +17,14 @@ export class PaymentSagaRunner {
 
   constructor(
     private readonly sagaRepository: PaymentSagaRepositoryPort,
-    private readonly uow: PaymentUnitOfWorkPort,
+    _uow: PaymentUnitOfWorkPort,
     private readonly orchestrator: PaymentSagaOrchestrator,
     private readonly universityDispatchRunner?: UniversityDispatchRunner,
     private readonly pollIntervalMs: number = 500,
     private readonly leaseDurationMs: number = 30000,
-  ) {}
+  ) {
+    void _uow;
+  }
 
   onModuleInit(): void {
     this.start();
@@ -60,13 +62,10 @@ export class PaymentSagaRunner {
   private async runLoop(): Promise<void> {
     while (this.running) {
       try {
-        const claimed = await this.uow.transaction(async (client) => {
-          return this.sagaRepository.claimNextRunnable(
-            this.claimToken,
-            this.leaseDurationMs,
-            client,
-          );
-        });
+        const claimed = await this.sagaRepository.claimNextRunnable(
+          this.claimToken,
+          this.leaseDurationMs,
+        );
 
         if (claimed) {
           if (

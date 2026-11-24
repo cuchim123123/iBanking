@@ -79,7 +79,9 @@ export class ProcessSagaReplyHandler {
         return false;
       }
 
-      const saga = await this.sagaRepository.findById(reply.correlationId, tx);
+      const saga =
+        (await this.sagaRepository.findByIdForUpdate?.(reply.correlationId, tx)) ??
+        (await this.sagaRepository.findById(reply.correlationId, tx));
       if (!saga) {
         this.logger.warn(
           `Saga ${reply.correlationId} not in runnable state for reply ${reply.replyId}`,
@@ -186,7 +188,8 @@ export class ProcessSagaReplyHandler {
       const now = new Date();
       payment.markSucceeded(saga.payload, now);
       await this.paymentRepository.update(payment, tx);
-      await this.obligationGuardRepository.release(payment.id, tx);
+      // Keep obligation_guards row permanently on SUCCEEDED so READ COMMITTED claim()
+      // cannot slip through concurrently with guard deletion (INV-002).
 
       saga.complete(now);
       await this.sagaRepository.update(saga, tx);

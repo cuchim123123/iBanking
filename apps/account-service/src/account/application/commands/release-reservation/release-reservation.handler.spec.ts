@@ -4,9 +4,8 @@ import { Account, FundReservation } from '../../../domain';
 import type {
   AccountOperationRepositoryPort,
   AccountOutboxPort,
-  AccountRepositoryPort,
+  AccountReservationPort,
   AccountUnitOfWorkPort,
-  FundReservationRepositoryPort,
 } from '../../ports/account.ports';
 import { ReleaseReservationHandler } from './release-reservation.handler';
 
@@ -15,21 +14,22 @@ describe('ReleaseReservationHandler', () => {
     transaction: vi.fn(async (work) => work({})),
   };
 
-  const createMockAccounts = (account: Account | null): AccountRepositoryPort => ({
-    findById: vi.fn(async () => account),
+  const createMockAccounts = (
+    account: Account | null,
+    reservation: FundReservation | null = null,
+  ): AccountReservationPort => ({
     findByCustomerId: vi.fn(async () => account),
     findByIdForUpdate: vi.fn(async () => account),
+    findByCustomerIdForUpdate: vi.fn(async () => account),
+    findByIdWithReservationForUpdate: vi.fn(async () => ({ account, reservation })),
+    findByReservationIdForUpdate: vi.fn(async () =>
+      account && reservation ? { account, reservation } : null,
+    ),
     save: vi.fn(async () => {}),
     update: vi.fn(async () => {}),
-  });
-
-  const createMockReservations = (
-    res: FundReservation | null = null,
-  ): FundReservationRepositoryPort => ({
-    findById: vi.fn(async () => res),
-    findByIdForUpdate: vi.fn(async () => res),
-    save: vi.fn(async () => {}),
-    update: vi.fn(async () => {}),
+    updatePostedBalance: vi.fn(async () => true),
+    saveReservation: vi.fn(async () => true),
+    updateReservation: vi.fn(async () => {}),
   });
 
   const mockOperations: AccountOperationRepositoryPort = {
@@ -55,16 +55,8 @@ describe('ReleaseReservationHandler', () => {
       amountVnd: 2_000_000n,
     });
 
-    const accounts = createMockAccounts(account);
-    const reservations = createMockReservations(reservation);
-
-    const handler = new ReleaseReservationHandler(
-      mockUow,
-      accounts,
-      reservations,
-      mockOperations,
-      mockOutbox,
-    );
+    const accounts = createMockAccounts(account, reservation);
+    const handler = new ReleaseReservationHandler(mockUow, accounts, mockOperations, mockOutbox);
 
     const result = await handler.execute({
       paymentId: 'pay-1',
@@ -77,12 +69,18 @@ describe('ReleaseReservationHandler', () => {
     expect(account.availableBalanceVnd).toBe(5_000_000n);
     expect(reservation.status).toBe('RELEASED');
     expect(reservation.reason).toBe('Tuition confirmation expired');
-    expect(reservations.update).toHaveBeenCalled();
+    expect(accounts.updateReservation).toHaveBeenCalled();
     expect(mockOperations.record).toHaveBeenCalled();
     expect(mockOutbox.append).toHaveBeenCalled();
   });
 
   it('returns ALREADY_RELEASED if previously released (idempotent)', async () => {
+    const account = Account.create({
+      id: 'acc-1',
+      customerId: 'cust-1',
+      accountNumber: 'ACC-100',
+      postedBalanceVnd: 5_000_000n,
+    });
     const reservation = FundReservation.create({
       id: 'pay-1',
       accountId: 'acc-1',
@@ -90,16 +88,8 @@ describe('ReleaseReservationHandler', () => {
     });
     reservation.release('Already cancelled');
 
-    const accounts = createMockAccounts(null);
-    const reservations = createMockReservations(reservation);
-
-    const handler = new ReleaseReservationHandler(
-      mockUow,
-      accounts,
-      reservations,
-      mockOperations,
-      mockOutbox,
-    );
+    const accounts = createMockAccounts(account, reservation);
+    const handler = new ReleaseReservationHandler(mockUow, accounts, mockOperations, mockOutbox);
 
     const result = await handler.execute({
       paymentId: 'pay-1',
@@ -110,6 +100,12 @@ describe('ReleaseReservationHandler', () => {
   });
 
   it('returns ALREADY_CAPTURED if reservation was captured (cannot release captured funds)', async () => {
+    const account = Account.create({
+      id: 'acc-1',
+      customerId: 'cust-1',
+      accountNumber: 'ACC-100',
+      postedBalanceVnd: 5_000_000n,
+    });
     const reservation = FundReservation.create({
       id: 'pay-1',
       accountId: 'acc-1',
@@ -117,16 +113,8 @@ describe('ReleaseReservationHandler', () => {
     });
     reservation.capture();
 
-    const accounts = createMockAccounts(null);
-    const reservations = createMockReservations(reservation);
-
-    const handler = new ReleaseReservationHandler(
-      mockUow,
-      accounts,
-      reservations,
-      mockOperations,
-      mockOutbox,
-    );
+    const accounts = createMockAccounts(account, reservation);
+    const handler = new ReleaseReservationHandler(mockUow, accounts, mockOperations, mockOutbox);
 
     const result = await handler.execute({
       paymentId: 'pay-1',

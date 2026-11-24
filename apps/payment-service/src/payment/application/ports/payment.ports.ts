@@ -43,12 +43,19 @@ export interface ObligationGuardRepositoryPort {
 
 export interface PaymentSagaRepositoryPort {
   findById(id: string, tx?: TransactionHandle): Promise<PaymentSaga | null>;
+  findByIdForUpdate?(id: string, tx: TransactionHandle): Promise<PaymentSaga | null>;
   save(saga: PaymentSaga, tx: TransactionHandle): Promise<void>;
   update(saga: PaymentSaga, tx: TransactionHandle): Promise<void>;
   claimNextRunnable(
     claimToken: string,
     leaseDurationMs: number,
-    tx: TransactionHandle,
+    tx?: TransactionHandle,
+  ): Promise<PaymentSaga | null>;
+  tryClaimById?(
+    id: string,
+    claimToken: string,
+    leaseDurationMs: number,
+    tx?: TransactionHandle,
   ): Promise<PaymentSaga | null>;
 }
 
@@ -74,6 +81,12 @@ export interface PaymentUnitOfWorkPort {
   transaction<T>(work: (tx: TransactionHandle) => Promise<T>): Promise<T>;
 }
 
+export type BeginOperationResult =
+  | { kind: 'ACQUIRED' }
+  | { kind: 'CONFLICT' }
+  | { kind: 'IN_PROGRESS'; paymentId: string | null }
+  | { kind: 'COMPLETED'; response: unknown };
+
 export interface PaymentOperationsRepositoryPort {
   findOperation(
     payerId: string,
@@ -81,6 +94,28 @@ export interface PaymentOperationsRepositoryPort {
     key: string,
     tx?: TransactionHandle,
   ): Promise<{ fingerprint: Buffer; response: unknown } | null>;
+  tryBeginOperation?(
+    payerId: string,
+    operation: string,
+    key: string,
+    fingerprint: Buffer,
+    leaseDurationMs: number,
+    tx?: TransactionHandle,
+  ): Promise<BeginOperationResult>;
+  bindPaymentId?(
+    payerId: string,
+    operation: string,
+    key: string,
+    paymentId: string,
+    tx: TransactionHandle,
+  ): Promise<void>;
+  releaseInProgressOperation?(
+    payerId: string,
+    operation: string,
+    key: string,
+    fingerprint: Buffer,
+    tx?: TransactionHandle,
+  ): Promise<void>;
   saveOperation(
     payerId: string,
     operation: string,

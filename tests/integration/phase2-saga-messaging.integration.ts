@@ -20,7 +20,6 @@ import { ReleaseReservationHandler } from '../../apps/account-service/src/accoun
 import { UpdateCustomerAccountHandler } from '../../apps/account-service/src/account/application/commands/update-customer-account/update-customer-account.handler';
 import { PostgresAccountRepository } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-account.repository';
 import { PostgresCustomerRepository } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-customer.repository';
-import { PostgresFundReservationRepository } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-fund-reservation.repository';
 import { PostgresAccountOperationRepository } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-account-operation.repository';
 import { PostgresAccountOutboxRepository } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-account-outbox.repository';
 import { PostgresConsumerInboxRepository as PostgresAccountInboxRepository } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-consumer-inbox.repository';
@@ -81,7 +80,6 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
   it('VER-KFK-01(a) & (b): replays cached FAILED ReserveFunds reply after balance top-up without creating orphan hold, and rejects conflicting payload hash', async () => {
     const customerRepo = new PostgresCustomerRepository(accountPool);
     const accountRepo = new PostgresAccountRepository(accountPool);
-    const reservationRepo = new PostgresFundReservationRepository(accountPool);
     const operationRepo = new PostgresAccountOperationRepository(accountPool);
     const outboxRepo = new PostgresAccountOutboxRepository(accountPool);
     const inboxRepo = new PostgresAccountInboxRepository(accountPool);
@@ -118,24 +116,16 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
       );
     });
 
-    const reserveHandler = new ReserveFundsHandler(
-      uow,
-      accountRepo,
-      reservationRepo,
-      operationRepo,
-      outboxRepo,
-    );
+    const reserveHandler = new ReserveFundsHandler(uow, accountRepo, operationRepo, outboxRepo);
     const captureHandler = new CaptureReservationHandler(
       uow,
       accountRepo,
-      reservationRepo,
       operationRepo,
       outboxRepo,
     );
     const releaseHandler = new ReleaseReservationHandler(
       uow,
       accountRepo,
-      reservationRepo,
       operationRepo,
       outboxRepo,
     );
@@ -194,7 +184,7 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     expect(reply2.code).toBe('INSUFFICIENT_FUNDS');
 
     const accountAfterReplay = await runPoolTransaction(accountPool, (client) =>
-      accountRepo.findById(accountId, client),
+      accountRepo.findByIdForUpdate(accountId, client),
     );
     expect(accountAfterReplay?.postedBalanceVnd).toBe(10_000_000n);
     expect(accountAfterReplay?.reservedVnd).toBe(0n);

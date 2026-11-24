@@ -25,20 +25,21 @@ describe('CreateCustomerAccountHandler', () => {
 
   const mockCustomers: CustomerRepositoryPort = {
     findById: vi.fn(async () => null),
+    findByIdForUpdate: vi.fn(async () => null),
     findByUsername: vi.fn(async (u) => (u === 'existing.user' ? existingCustomer : null)),
-    save: vi.fn(async () => {}),
+    save: vi.fn(async () => true),
     update: vi.fn(async () => {}),
     delete: vi.fn(async () => true),
     deleteAll: vi.fn(async () => 1),
-    listAll: vi.fn(async () => []),
   };
 
   const mockAccounts: AccountRepositoryPort = {
-    findById: vi.fn(async () => null),
     findByCustomerId: vi.fn(async () => null),
     findByIdForUpdate: vi.fn(async () => null),
+    findByCustomerIdForUpdate: vi.fn(async () => null),
     save: vi.fn(async () => {}),
     update: vi.fn(async () => {}),
+    updatePostedBalance: vi.fn(async () => true),
   };
 
   const mockHasher: PasswordHasherPort = {

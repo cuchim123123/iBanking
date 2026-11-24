@@ -1,7 +1,11 @@
 import type { Submission } from '@ibanking/contracts/settlement';
 import { DomainInvariantViolation } from '../errors/domain-error';
 import { TuitionFee } from '../value-objects/tuition-fee.vo';
-import type { TuitionObligation } from './tuition-obligation.entity';
+
+export interface ObligationEligibilityView {
+  isPayable(): boolean;
+  matches(expectedVersion: string, expectedAmount: TuitionFee | string): boolean;
+}
 
 export type TerminalDecision =
   | { readonly outcome: 'ACCEPTED'; readonly settlementId: string }
@@ -42,7 +46,7 @@ interface ConfirmationOperationState {
   closeElapsed(operation: ConfirmationOperation, now: Date): TerminalDecision;
   decide(
     operation: ConfirmationOperation,
-    obligation: TuitionObligation | null,
+    obligation: ObligationEligibilityView | null,
     now: Date,
     settlementIdGenerator: () => string,
   ): DecisionOutcome;
@@ -83,7 +87,7 @@ class QueuedConfirmationState implements ConfirmationOperationState {
 
   decide(
     operation: ConfirmationOperation,
-    obligation: TuitionObligation | null,
+    obligation: ObligationEligibilityView | null,
     now: Date,
     settlementIdGenerator: () => string,
   ): DecisionOutcome {
@@ -124,7 +128,6 @@ class QueuedConfirmationState implements ConfirmationOperationState {
       return { kind: 'DECIDED', result: rejectedResult };
     }
 
-    obligation.markPaid();
     const acceptedResult: TerminalDecision = {
       outcome: 'ACCEPTED',
       settlementId: settlementIdGenerator(),
@@ -305,7 +308,7 @@ export class ConfirmationOperation {
    * and agreement match (version and amount).
    */
   public decide(
-    obligation: TuitionObligation | null,
+    obligation: ObligationEligibilityView | null,
     now: Date,
     settlementIdGenerator: () => string,
   ): DecisionOutcome {

@@ -135,6 +135,8 @@ describe('InitiatePaymentHandler', () => {
     expect(callOrder).toEqual(['payment.save', 'verification.createChallenge']);
     expect(mockPaymentRepo.save).toHaveBeenCalled();
     expect(mockSagaRepo.save).toHaveBeenCalled();
+    const savedSaga = vi.mocked(mockSagaRepo.save).mock.calls[0]?.[0];
+    expect(savedSaga?.status).toBe('AWAITING_OTP');
     expect(mockVerificationClient.createChallenge).toHaveBeenCalled();
     expect(mockOpsRepo.saveOperation).toHaveBeenCalled();
     expect(mockOutbox.append).toHaveBeenCalled();

@@ -44,7 +44,7 @@ describe('ConfirmationOperation State Pattern transitions', () => {
       result: { outcome: 'ACCEPTED', settlementId: 'stl-1' },
     });
     expect(op.isTerminal).toBe(true);
-    expect(obligation.status).toBe('PAID');
+    expect(obligation.status).toBe('OPEN');
 
     // Second decide / closeElapsed after terminal preserves ACCEPTED without re-mutating
     const replay = op.decide(obligation, new Date('2026-11-23T10:06:00.000Z'), () => 'stl-2');

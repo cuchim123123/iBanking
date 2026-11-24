@@ -78,8 +78,10 @@ describe('DecideConfirmationHandler', () => {
     const handler = new DecideConfirmationHandler(uow, bankId);
     await handler.execute(new DecideConfirmationCommand(paymentId));
 
+    expect(obligation.status).toBe('PAID');
     expect(markObligationPaid).toHaveBeenCalledTimes(1);
     expect(markObligationPaid.mock.calls[0]?.[0].studentId.value).toBe('52200042');
+    expect(markObligationPaid.mock.calls[0]?.[0].status).toBe('PAID');
     expect(finish).toHaveBeenCalledTimes(1);
     expect(finish.mock.calls[0]?.[1].outcome).toBe('ACCEPTED');
   });

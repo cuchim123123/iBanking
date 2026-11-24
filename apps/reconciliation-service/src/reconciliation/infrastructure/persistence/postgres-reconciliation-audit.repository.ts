@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
-import { ReconciliationPage } from '../../domain/entities/reconciliation-page.entity';
+import { ReconciliationPageRecord } from '../../application/records/reconciliation-page.record';
 import type {
   QuarantineItem,
   ReconciliationAuditRepositoryPort,
@@ -10,7 +10,7 @@ import type {
 export class PostgresReconciliationAuditRepository implements ReconciliationAuditRepositoryPort {
   constructor(private readonly client: Pool | PoolClient) {}
 
-  async record(page: ReconciliationPage): Promise<void> {
+  async record(page: ReconciliationPageRecord): Promise<void> {
     await this.client.query(
       `INSERT INTO reconciliation_pages (
         id, actor, input_cursor, next_cursor, matched, quarantined, recorded_at
@@ -27,7 +27,7 @@ export class PostgresReconciliationAuditRepository implements ReconciliationAudi
     );
   }
 
-  async getLastPage(): Promise<ReconciliationPage | null> {
+  async getLastPage(): Promise<ReconciliationPageRecord | null> {
     const res = await this.client.query<{
       id: string;
       actor: string;
@@ -48,7 +48,7 @@ export class PostgresReconciliationAuditRepository implements ReconciliationAudi
     }
 
     const row = res.rows[0]!;
-    return ReconciliationPage.reconstitute({
+    return ReconciliationPageRecord.reconstitute({
       id: row.id,
       actor: row.actor,
       inputCursor: row.input_cursor,

@@ -20,6 +20,11 @@ export type ReleaseAttemptDecision =
   | { kind: 'ALREADY_CAPTURED' }
   | { kind: 'RELEASED'; amountVnd: bigint; releasedAtIso: string };
 
+/**
+ * Child entity owned by the `Account` aggregate root representing a payment hold.
+ * Loaded and persisted within the owning `Account`'s transactional boundary (scoped by `paymentId`
+ * to avoid loading unbounded historical holds).
+ */
 export class FundReservation {
   private constructor(
     private readonly _id: string,

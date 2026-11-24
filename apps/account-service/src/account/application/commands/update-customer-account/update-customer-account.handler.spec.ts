@@ -41,20 +41,21 @@ describe('UpdateCustomerAccountHandler', () => {
 
     const mockCustomers: CustomerRepositoryPort = {
       findById: vi.fn(async () => customer),
+      findByIdForUpdate: vi.fn(async () => customer),
       findByUsername: vi.fn(async () => customer),
-      save: vi.fn(async () => {}),
+      save: vi.fn(async () => true),
       update: vi.fn(async () => {}),
       delete: vi.fn(async () => true),
       deleteAll: vi.fn(async () => 1),
-      listAll: vi.fn(async () => []),
     };
 
     const mockAccounts: AccountRepositoryPort = {
-      findById: vi.fn(async () => account),
       findByCustomerId: vi.fn(async () => account),
       findByIdForUpdate: vi.fn(async () => account),
+      findByCustomerIdForUpdate: vi.fn(async () => account),
       save: vi.fn(async () => {}),
       update: vi.fn(async () => {}),
+      updatePostedBalance: vi.fn(async () => true),
     };
 
     const handler = new UpdateCustomerAccountHandler(
@@ -75,8 +76,10 @@ describe('UpdateCustomerAccountHandler', () => {
       expect(result.account.fullName).toBe('John Updated');
       expect(result.account.postedBalanceVnd).toBe('8000000');
     }
+    expect(mockCustomers.findByIdForUpdate).toHaveBeenCalled();
+    expect(mockAccounts.findByCustomerIdForUpdate).toHaveBeenCalled();
     expect(mockCustomers.update).toHaveBeenCalled();
-    expect(mockAccounts.update).toHaveBeenCalled();
+    expect(mockAccounts.updatePostedBalance).toHaveBeenCalled();
     expect(mockOutbox.append).toHaveBeenCalledTimes(2);
   });
 
@@ -87,20 +90,21 @@ describe('UpdateCustomerAccountHandler', () => {
 
     const mockCustomers: CustomerRepositoryPort = {
       findById: vi.fn(async () => customer),
+      findByIdForUpdate: vi.fn(async () => customer),
       findByUsername: vi.fn(async () => customer),
-      save: vi.fn(async () => {}),
+      save: vi.fn(async () => true),
       update: vi.fn(async () => {}),
       delete: vi.fn(async () => true),
       deleteAll: vi.fn(async () => 1),
-      listAll: vi.fn(async () => []),
     };
 
     const mockAccounts: AccountRepositoryPort = {
-      findById: vi.fn(async () => account),
       findByCustomerId: vi.fn(async () => account),
       findByIdForUpdate: vi.fn(async () => account),
+      findByCustomerIdForUpdate: vi.fn(async () => account),
       save: vi.fn(async () => {}),
       update: vi.fn(async () => {}),
+      updatePostedBalance: vi.fn(async () => true),
     };
 
     const handler = new UpdateCustomerAccountHandler(
@@ -121,20 +125,21 @@ describe('UpdateCustomerAccountHandler', () => {
   it('returns not_found when customer does not exist', async () => {
     const mockCustomers: CustomerRepositoryPort = {
       findById: vi.fn(async () => null),
+      findByIdForUpdate: vi.fn(async () => null),
       findByUsername: vi.fn(async () => null),
-      save: vi.fn(async () => {}),
+      save: vi.fn(async () => true),
       update: vi.fn(async () => {}),
       delete: vi.fn(async () => true),
       deleteAll: vi.fn(async () => 1),
-      listAll: vi.fn(async () => []),
     };
 
     const mockAccounts: AccountRepositoryPort = {
-      findById: vi.fn(async () => null),
       findByCustomerId: vi.fn(async () => null),
       findByIdForUpdate: vi.fn(async () => null),
+      findByCustomerIdForUpdate: vi.fn(async () => null),
       save: vi.fn(async () => {}),
       update: vi.fn(async () => {}),
+      updatePostedBalance: vi.fn(async () => true),
     };
 
     const handler = new UpdateCustomerAccountHandler(

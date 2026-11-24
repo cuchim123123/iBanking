@@ -18,7 +18,6 @@ import { ReleaseReservationHandler } from '../../apps/account-service/src/accoun
 import { UpdateCustomerAccountHandler } from '../../apps/account-service/src/account/application/commands/update-customer-account/update-customer-account.handler';
 import { PostgresAccountRepository } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-account.repository';
 import { PostgresCustomerRepository } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-customer.repository';
-import { PostgresFundReservationRepository } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-fund-reservation.repository';
 import { PostgresAccountOperationRepository } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-account-operation.repository';
 import { PostgresAccountOutboxRepository } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-account-outbox.repository';
 import { PostgresAccountUnitOfWork } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-account.unit-of-work';
@@ -138,7 +137,6 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
   it('VER-CON-01 (WS-2 Account): preserves reserved_vnd under concurrent UpdateCustomerAccount & ReserveFunds and enforces terminal hold statuses', async () => {
     const customerRepo = new PostgresCustomerRepository(accountPool);
     const accountRepo = new PostgresAccountRepository(accountPool);
-    const reservationRepo = new PostgresFundReservationRepository(accountPool);
     const operationRepo = new PostgresAccountOperationRepository(accountPool);
     const outboxRepo = new PostgresAccountOutboxRepository(accountPool);
     const uow = new PostgresAccountUnitOfWork(accountPool);
@@ -172,13 +170,7 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
       );
     });
 
-    const reserveHandler = new ReserveFundsHandler(
-      uow,
-      accountRepo,
-      reservationRepo,
-      operationRepo,
-      outboxRepo,
-    );
+    const reserveHandler = new ReserveFundsHandler(uow, accountRepo, operationRepo, outboxRepo);
     const updateCustomerHandler = new UpdateCustomerAccountHandler(
       uow,
       customerRepo,
@@ -189,14 +181,12 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
     const captureHandler = new CaptureReservationHandler(
       uow,
       accountRepo,
-      reservationRepo,
       operationRepo,
       outboxRepo,
     );
     const releaseHandler = new ReleaseReservationHandler(
       uow,
       accountRepo,
-      reservationRepo,
       operationRepo,
       outboxRepo,
     );

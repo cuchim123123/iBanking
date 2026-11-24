@@ -1,11 +1,45 @@
 import { describe, expect, it, vi } from 'vitest';
-import { StudentId } from '../../../domain/student-id';
+import { TuitionObligation } from '../../../domain/tuition-obligation';
 import { MarkStudentObligationPaidCommand } from './mark-student-obligation-paid.command';
 import { MarkStudentObligationPaidHandler } from './mark-student-obligation-paid.handler';
 
 describe('MarkStudentObligationPaidHandler', () => {
-  it('delegates markObligationPaid to unit of work and returns result', async () => {
-    const markObligationPaid = vi.fn().mockResolvedValue({
+  it('reconstitutes locked TuitionObligation, invokes obligation.markPaid() in application UoW, and persists update', async () => {
+    const obligation = TuitionObligation.create({
+      id: '01a1e9bb-0000-7000-0000-000000000001',
+      studentId: 'DEMO001',
+      amount: '800000',
+      version: '1',
+      status: 'OPEN',
+    });
+    const updateObligation = vi.fn().mockResolvedValue(undefined);
+
+    const handler = new MarkStudentObligationPaidHandler({
+      syncStudentSnapshot: vi.fn(),
+      syncStudentSnapshots: vi.fn(),
+      deleteStudent: vi.fn(),
+      clearAllStudents: vi.fn(),
+      deleteObligation: vi.fn(),
+      inObligationTransaction: vi.fn(async (work) =>
+        work({
+          lockStudentSnapshot: async () => ({
+            mssv: 'DEMO001',
+            fullName: 'Demo Student',
+            faculty: 'Software Engineering',
+            enrollmentStatus: 'ACTIVE',
+          }),
+          findLockedObligations: async () => [{ obligation, tuitionVersion: 1 }],
+          insertObligation: vi.fn(),
+          updateObligation,
+        }),
+      ),
+    });
+
+    const result = await handler.execute(new MarkStudentObligationPaidCommand({ mssv: 'demo001' }));
+
+    expect(updateObligation).toHaveBeenCalledWith(obligation, 2);
+    expect(obligation.status).toBe('PAID');
+    expect(result).toEqual({
       kind: 'updated',
       student: {
         mssv: 'DEMO001',
@@ -20,23 +54,42 @@ describe('MarkStudentObligationPaidHandler', () => {
         },
       },
     });
+  });
+
+  it('returns already_paid without updating DB when obligation is already PAID', async () => {
+    const obligation = TuitionObligation.reconstitute({
+      id: '01a1e9bb-0000-7000-0000-000000000001',
+      studentId: 'DEMO001',
+      amount: '800000',
+      version: '1',
+      status: 'PAID',
+    });
+    const updateObligation = vi.fn();
 
     const handler = new MarkStudentObligationPaidHandler({
       syncStudentSnapshot: vi.fn(),
       syncStudentSnapshots: vi.fn(),
-      upsertOpenObligation: vi.fn(),
       deleteStudent: vi.fn(),
       clearAllStudents: vi.fn(),
       deleteObligation: vi.fn(),
-      markObligationPaid,
+      inObligationTransaction: vi.fn(async (work) =>
+        work({
+          lockStudentSnapshot: async () => ({
+            mssv: 'DEMO001',
+            fullName: 'Demo Student',
+            faculty: 'Software Engineering',
+            enrollmentStatus: 'ACTIVE',
+          }),
+          findLockedObligations: async () => [{ obligation, tuitionVersion: 2 }],
+          insertObligation: vi.fn(),
+          updateObligation,
+        }),
+      ),
     });
 
-    const result = await handler.execute(new MarkStudentObligationPaidCommand({ mssv: 'demo001' }));
+    const result = await handler.execute(new MarkStudentObligationPaidCommand({ mssv: 'DEMO001' }));
 
-    expect(markObligationPaid).toHaveBeenCalledTimes(1);
-    expect(markObligationPaid).toHaveBeenCalledWith({
-      studentId: StudentId.from('DEMO001'),
-    });
-    expect(result.kind).toBe('updated');
+    expect(result.kind).toBe('already_paid');
+    expect(updateObligation).not.toHaveBeenCalled();
   });
 });

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { ReconciliationPage } from './reconciliation-page.entity';
+import { ReconciliationPageRecord } from './reconciliation-page.record';
 
-describe('ReconciliationPage Entity', () => {
+describe('ReconciliationPageRecord', () => {
   it('creates a new page audit entry', () => {
-    const page = ReconciliationPage.create({
+    const page = ReconciliationPageRecord.create({
       actor: 'system-worker',
       inputCursor: 'cursor-1',
       nextCursor: 'cursor-2',
@@ -22,7 +22,7 @@ describe('ReconciliationPage Entity', () => {
 
   it('rejects empty actor or negative counts', () => {
     expect(() =>
-      ReconciliationPage.create({
+      ReconciliationPageRecord.create({
         actor: '',
         inputCursor: null,
         nextCursor: null,
@@ -32,7 +32,7 @@ describe('ReconciliationPage Entity', () => {
     ).toThrow('actor is required');
 
     expect(() =>
-      ReconciliationPage.create({
+      ReconciliationPageRecord.create({
         actor: 'admin',
         inputCursor: null,
         nextCursor: null,

@@ -22,9 +22,10 @@ import {
   ACCOUNT_UNIT_OF_WORK_PORT,
   AUTHENTICATION_PORT,
   CONSUMER_INBOX_PORT,
+  CUSTOMER_ACCOUNT_READ_PORT,
   CUSTOMER_REPOSITORY_PORT,
-  FUND_RESERVATION_REPOSITORY_PORT,
   PASSWORD_HASHER_PORT,
+  RESERVATION_READ_PORT,
 } from './application/ports/account.ports';
 import { CustomerAdminQueries } from './application/queries/customer-admin/customer-admin.queries';
 import { CustomerQueries } from './application/queries/customer/customer.queries';
@@ -35,8 +36,8 @@ import { PostgresAccountOutboxRepository } from './infrastructure/persistence/po
 import { PostgresAccountRepository } from './infrastructure/persistence/postgres-account.repository';
 import { PostgresAccountUnitOfWork } from './infrastructure/persistence/postgres-account.unit-of-work';
 import { PostgresConsumerInboxRepository } from './infrastructure/persistence/postgres-consumer-inbox.repository';
+import { PostgresCustomerAccountDao } from './infrastructure/persistence/postgres-customer-account.dao';
 import { PostgresCustomerRepository } from './infrastructure/persistence/postgres-customer.repository';
-import { PostgresFundReservationRepository } from './infrastructure/persistence/postgres-fund-reservation.repository';
 import { JwtAuthenticationAdapter } from './infrastructure/security/jwt-authentication.adapter';
 import { ScryptPasswordHasher } from './infrastructure/security/scrypt-password-hasher';
 import { AccountGrpcController } from './presentation/grpc/account-grpc.controller';
@@ -81,12 +82,16 @@ export class AccountModule {
           useFactory: () => new PostgresAccountRepository(options.pool),
         },
         {
+          provide: RESERVATION_READ_PORT,
+          useExisting: ACCOUNT_REPOSITORY_PORT,
+        },
+        {
           provide: CUSTOMER_REPOSITORY_PORT,
           useFactory: () => new PostgresCustomerRepository(options.pool),
         },
         {
-          provide: FUND_RESERVATION_REPOSITORY_PORT,
-          useFactory: () => new PostgresFundReservationRepository(options.pool),
+          provide: CUSTOMER_ACCOUNT_READ_PORT,
+          useFactory: () => new PostgresCustomerAccountDao(options.pool),
         },
         {
           provide: ACCOUNT_OPERATION_REPOSITORY_PORT,
@@ -114,36 +119,33 @@ export class AccountModule {
         // Handlers
         {
           provide: ReserveFundsHandler,
-          useFactory: (uow, accounts, reservations, operations, outbox) =>
-            new ReserveFundsHandler(uow, accounts, reservations, operations, outbox),
+          useFactory: (uow, accounts, operations, outbox) =>
+            new ReserveFundsHandler(uow, accounts, operations, outbox),
           inject: [
             ACCOUNT_UNIT_OF_WORK_PORT,
             ACCOUNT_REPOSITORY_PORT,
-            FUND_RESERVATION_REPOSITORY_PORT,
             ACCOUNT_OPERATION_REPOSITORY_PORT,
             ACCOUNT_OUTBOX_PORT,
           ],
         },
         {
           provide: CaptureReservationHandler,
-          useFactory: (uow, accounts, reservations, operations, outbox) =>
-            new CaptureReservationHandler(uow, accounts, reservations, operations, outbox),
+          useFactory: (uow, accounts, operations, outbox) =>
+            new CaptureReservationHandler(uow, accounts, operations, outbox),
           inject: [
             ACCOUNT_UNIT_OF_WORK_PORT,
             ACCOUNT_REPOSITORY_PORT,
-            FUND_RESERVATION_REPOSITORY_PORT,
             ACCOUNT_OPERATION_REPOSITORY_PORT,
             ACCOUNT_OUTBOX_PORT,
           ],
         },
         {
           provide: ReleaseReservationHandler,
-          useFactory: (uow, accounts, reservations, operations, outbox) =>
-            new ReleaseReservationHandler(uow, accounts, reservations, operations, outbox),
+          useFactory: (uow, accounts, operations, outbox) =>
+            new ReleaseReservationHandler(uow, accounts, operations, outbox),
           inject: [
             ACCOUNT_UNIT_OF_WORK_PORT,
             ACCOUNT_REPOSITORY_PORT,
-            FUND_RESERVATION_REPOSITORY_PORT,
             ACCOUNT_OPERATION_REPOSITORY_PORT,
             ACCOUNT_OUTBOX_PORT,
           ],
@@ -151,7 +153,7 @@ export class AccountModule {
         {
           provide: GetReservationHandler,
           useFactory: (reservations) => new GetReservationHandler(reservations),
-          inject: [FUND_RESERVATION_REPOSITORY_PORT],
+          inject: [RESERVATION_READ_PORT],
         },
         {
           provide: GetWalletHandler,
@@ -213,8 +215,8 @@ export class AccountModule {
         },
         {
           provide: CustomerAdminQueries,
-          useFactory: (customers) => new CustomerAdminQueries(customers),
-          inject: [CUSTOMER_REPOSITORY_PORT],
+          useFactory: (customerAccounts) => new CustomerAdminQueries(customerAccounts),
+          inject: [CUSTOMER_ACCOUNT_READ_PORT],
         },
         {
           provide: CustomerQueries,

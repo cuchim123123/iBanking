@@ -5,9 +5,8 @@ import { ReserveFundsHandler } from '../apps/account-service/src/account/applica
 import type {
   AccountOperationRepositoryPort,
   AccountOutboxPort,
-  AccountRepositoryPort,
+  AccountReservationPort,
   AccountUnitOfWorkPort,
-  FundReservationRepositoryPort,
 } from '../apps/account-service/src/account/application/ports/account.ports';
 import { Account, FundReservation } from '../apps/account-service/src/account/domain';
 import { PaymentSagaOrchestrator } from '../apps/payment-service/src/payment/application/saga/payment-saga.orchestrator';
@@ -54,10 +53,22 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
       // Simulated atomic serialization mutex (simulating PostgreSQL row lock / serializable transaction)
       let lockChain: Promise<void> = Promise.resolve();
 
-      const accountRepo: AccountRepositoryPort = {
-        findById: vi.fn().mockImplementation(() => Promise.resolve(currentAccount)),
+      const accountRepo: AccountReservationPort = {
         findByIdForUpdate: vi.fn().mockImplementation(() => Promise.resolve(currentAccount)),
         findByCustomerId: vi.fn().mockImplementation(() => Promise.resolve(currentAccount)),
+        findByCustomerIdForUpdate: vi
+          .fn()
+          .mockImplementation(() => Promise.resolve(currentAccount)),
+        findByIdWithReservationForUpdate: vi
+          .fn()
+          .mockImplementation(async (_accId: string, pid: string) => ({
+            account: currentAccount,
+            reservation: reservations.get(pid.toLowerCase()) ?? null,
+          })),
+        findByReservationIdForUpdate: vi.fn().mockImplementation(async (pid: string) => {
+          const reservation = reservations.get(pid.toLowerCase()) ?? null;
+          return reservation ? { account: currentAccount, reservation } : null;
+        }),
         save: vi.fn().mockImplementation((acc: Account) => {
           currentAccount = acc;
           return Promise.resolve();
@@ -66,23 +77,16 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
           currentAccount = acc;
           return Promise.resolve();
         }),
-      };
-
-      const reservationRepo: FundReservationRepositoryPort = {
-        save: vi.fn().mockImplementation((res: FundReservation) => {
-          reservations.set(res.paymentId, res);
+        updatePostedBalance: vi.fn().mockResolvedValue(true),
+        saveReservation: vi.fn().mockImplementation((res: FundReservation) => {
+          if (reservations.has(res.id)) return Promise.resolve(false);
+          reservations.set(res.id, res);
+          return Promise.resolve(true);
+        }),
+        updateReservation: vi.fn().mockImplementation((res: FundReservation) => {
+          reservations.set(res.id, res);
           return Promise.resolve();
         }),
-        update: vi.fn().mockImplementation((res: FundReservation) => {
-          reservations.set(res.paymentId, res);
-          return Promise.resolve();
-        }),
-        findById: vi
-          .fn()
-          .mockImplementation((pid: string) => Promise.resolve(reservations.get(pid) ?? null)),
-        findByIdForUpdate: vi
-          .fn()
-          .mockImplementation((pid: string) => Promise.resolve(reservations.get(pid) ?? null)),
       };
 
       const opRepo: AccountOperationRepositoryPort = {
@@ -111,13 +115,7 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
           }),
       };
 
-      const handler = new ReserveFundsHandler(
-        uow,
-        accountRepo,
-        reservationRepo,
-        opRepo,
-        outboxRepo,
-      );
+      const handler = new ReserveFundsHandler(uow, accountRepo, opRepo, outboxRepo);
 
       // Launch 10 concurrent requests, each attempting to reserve 2,000,000 VND
       // Available is 5,000,000 VND -> Exactly 2 can succeed (4,000,000 VND), 8 must fail
@@ -361,14 +359,7 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
       expect(ledgerPostCount).toBe(1);
       expect(currentSaga.status).toBe('COMPLETED');
       expect(currentPayment.status).toBe('SUCCEEDED');
-      expect(guardRepo.release).toHaveBeenCalledWith(paymentId, expect.anything());
-
-      // Asserts that Account-first capture and Ledger posting executed cleanly
-      expect(captureCount).toBe(1);
-      expect(ledgerPostCount).toBe(1);
-      expect(currentSaga.status).toBe('COMPLETED');
-      expect(currentPayment.status).toBe('SUCCEEDED');
-      expect(guardRepo.release).toHaveBeenCalledWith(paymentId, expect.anything());
+      expect(guardRepo.release).not.toHaveBeenCalled();
     });
   });
 

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
 import { PostgresReconciliationAuditRepository } from './postgres-reconciliation-audit.repository';
 import { PostgresDiscrepancyRepository } from './postgres-discrepancy.repository';
-import { ReconciliationPage } from '../../domain/entities/reconciliation-page.entity';
+import { ReconciliationPageRecord } from '../../application/records/reconciliation-page.record';
 import { Discrepancy } from '../../domain/entities/discrepancy.entity';
 
 describe('Postgres Reconciliation Repositories', () => {
@@ -37,7 +37,7 @@ describe('Postgres Reconciliation Repositories', () => {
       const mockPool = { query: mockQuery } as unknown as Pool;
       const repo = new PostgresReconciliationAuditRepository(mockPool);
 
-      const page = ReconciliationPage.create({
+      const page = ReconciliationPageRecord.create({
         actor: 'admin',
         inputCursor: 'cur-1',
         nextCursor: 'cur-2',

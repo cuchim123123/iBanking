@@ -1,4 +1,10 @@
-import type { Account, AccountOperation, Customer, FundReservation } from '../../domain';
+import type {
+  Account,
+  AccountOperation,
+  Customer,
+  FundReservation,
+  ReservationStatus,
+} from '../../domain';
 
 /**
  * Opaque transaction handle owned by the infrastructure persistence layer.
@@ -6,14 +12,43 @@ import type { Account, AccountOperation, Customer, FundReservation } from '../..
  */
 export type TransactionHandle = unknown;
 
+export interface AccountReservationScope {
+  account: Account;
+  reservation: FundReservation;
+}
+
+export interface AccountReservationLockResult {
+  account: Account | null;
+  reservation: FundReservation | null;
+}
+
+export interface ReservationReadView {
+  reservationId: string;
+  accountId: string;
+  status: ReservationStatus;
+  amountVnd: bigint;
+  createdAtIso: string;
+}
+
+export interface CustomerAccountReadSummary {
+  customerId: string;
+  accountId: string;
+  username: string;
+  fullName: string;
+  phone: string;
+  email: string;
+  postedBalanceVnd: string;
+  reservedVnd: string;
+  availableBalanceVnd: string;
+}
+
 export interface AccountRepositoryPort {
-  findById(id: string, tx?: TransactionHandle): Promise<Account | null>;
   findByCustomerId(customerId: string, tx?: TransactionHandle): Promise<Account | null>;
   findByIdForUpdate(id: string, tx: TransactionHandle): Promise<Account | null>;
-  findByCustomerIdForUpdate?(customerId: string, tx: TransactionHandle): Promise<Account | null>;
+  findByCustomerIdForUpdate(customerId: string, tx: TransactionHandle): Promise<Account | null>;
   save(account: Account, tx: TransactionHandle): Promise<void>;
   update(account: Account, tx: TransactionHandle): Promise<void>;
-  updatePostedBalance?(
+  updatePostedBalance(
     id: string,
     postedBalanceVnd: bigint,
     updatedAt: Date,
@@ -21,21 +56,40 @@ export interface AccountRepositoryPort {
   ): Promise<boolean>;
 }
 
+/**
+ * Aggregate-root repository contract for Account + child FundReservation coordination.
+ * Segregated from basic AccountRepositoryPort per ISP while implemented by the single Account repository.
+ */
+export interface AccountReservationPort extends AccountRepositoryPort {
+  findByIdWithReservationForUpdate(
+    accountId: string,
+    reservationId: string,
+    tx: TransactionHandle,
+  ): Promise<AccountReservationLockResult>;
+  findByReservationIdForUpdate(
+    reservationId: string,
+    tx: TransactionHandle,
+  ): Promise<AccountReservationScope | null>;
+  saveReservation(reservation: FundReservation, tx: TransactionHandle): Promise<boolean>;
+  updateReservation(reservation: FundReservation, tx: TransactionHandle): Promise<void>;
+}
+
+export interface ReservationReadPort {
+  findByPaymentId(paymentId: string, tx?: TransactionHandle): Promise<ReservationReadView | null>;
+}
+
+export interface CustomerAccountReadPort {
+  listAccounts(): Promise<CustomerAccountReadSummary[]>;
+}
+
 export interface CustomerRepositoryPort {
   findById(id: string, tx?: TransactionHandle): Promise<Customer | null>;
+  findByIdForUpdate(id: string, tx: TransactionHandle): Promise<Customer | null>;
   findByUsername(username: string, tx?: TransactionHandle): Promise<Customer | null>;
-  save(customer: Customer, tx: TransactionHandle): Promise<void>;
+  save(customer: Customer, tx: TransactionHandle): Promise<boolean>;
   update(customer: Customer, tx: TransactionHandle): Promise<void>;
   delete(id: string, tx: TransactionHandle): Promise<boolean>;
   deleteAll(tx: TransactionHandle): Promise<number>;
-  listAll(): Promise<Array<{ customer: Customer; account: Account }>>;
-}
-
-export interface FundReservationRepositoryPort {
-  findById(id: string, tx?: TransactionHandle): Promise<FundReservation | null>;
-  findByIdForUpdate(id: string, tx: TransactionHandle): Promise<FundReservation | null>;
-  save(reservation: FundReservation, tx: TransactionHandle): Promise<void>;
-  update(reservation: FundReservation, tx: TransactionHandle): Promise<void>;
 }
 
 export interface AccountOperationRepositoryPort {
@@ -103,8 +157,9 @@ export interface PasswordHasherPort {
 }
 
 export const ACCOUNT_REPOSITORY_PORT = Symbol('ACCOUNT_REPOSITORY_PORT');
+export const RESERVATION_READ_PORT = Symbol('RESERVATION_READ_PORT');
+export const CUSTOMER_ACCOUNT_READ_PORT = Symbol('CUSTOMER_ACCOUNT_READ_PORT');
 export const CUSTOMER_REPOSITORY_PORT = Symbol('CUSTOMER_REPOSITORY_PORT');
-export const FUND_RESERVATION_REPOSITORY_PORT = Symbol('FUND_RESERVATION_REPOSITORY_PORT');
 export const ACCOUNT_OPERATION_REPOSITORY_PORT = Symbol('ACCOUNT_OPERATION_REPOSITORY_PORT');
 export const ACCOUNT_OUTBOX_PORT = Symbol('ACCOUNT_OUTBOX_PORT');
 export const ACCOUNT_UNIT_OF_WORK_PORT = Symbol('ACCOUNT_UNIT_OF_WORK_PORT');

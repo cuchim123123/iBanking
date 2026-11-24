@@ -83,7 +83,10 @@ export class CreateCustomerAccountHandler {
     });
 
     return this.uow.transaction(async (client) => {
-      await this.customers.save(customer, client);
+      const created = await this.customers.save(customer, client);
+      if (!created) {
+        return { kind: 'username_taken' };
+      }
       await this.accounts.save(account, client);
 
       await this.outbox.append(

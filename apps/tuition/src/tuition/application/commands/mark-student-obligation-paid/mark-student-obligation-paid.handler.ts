@@ -15,6 +15,41 @@ export class MarkStudentObligationPaidHandler {
     data,
   }: MarkStudentObligationPaidCommand): Promise<MarkStudentObligationPaidResult> {
     const studentId = StudentId.from(data.mssv);
-    return this.uow.markObligationPaid({ studentId });
+
+    return this.uow.inObligationTransaction<MarkStudentObligationPaidResult>(async (ctx) => {
+      const snapshot = await ctx.lockStudentSnapshot(studentId);
+      if (!snapshot) {
+        return { kind: 'obligation_not_found' };
+      }
+
+      const obligations = await ctx.findLockedObligations(studentId);
+      if (obligations.length === 0) {
+        return { kind: 'obligation_not_found' };
+      }
+
+      const current = obligations[0]!;
+      const obligation = current.obligation;
+
+      const buildView = (): ObligationAdminView => ({
+        mssv: obligation.studentId.value,
+        fullName: snapshot.fullName,
+        faculty: snapshot.faculty,
+        enrollmentStatus: snapshot.enrollmentStatus,
+        obligation: {
+          obligationId: obligation.id,
+          amountVnd: obligation.amountVnd,
+          version: obligation.version,
+          status: obligation.status,
+        },
+      });
+
+      if (!obligation.isPayable()) {
+        return { kind: 'already_paid', student: buildView() };
+      }
+
+      obligation.markPaid();
+      await ctx.updateObligation(obligation, current.tuitionVersion + 1);
+      return { kind: 'updated', student: buildView() };
+    });
   }
 }
