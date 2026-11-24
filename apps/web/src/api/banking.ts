@@ -55,14 +55,30 @@ export const balanceSchema = z.object({
   postedBalanceVnd: nonNegativeVndAmountSchema,
   availableBalanceVnd: nonNegativeVndAmountSchema,
 });
-const nestedTuitionSchema = z.object({
-  student: z.object({ studentId: studentIdSchema, fullName: z.string().trim().min(1) }),
-  invoice: z.object({
-    invoiceId: z.uuid(),
-    amountVnd: positiveVndAmountSchema,
-    status: z.enum(['UNPAID', 'PAID']),
-  }),
-});
+const lookupPaymentStatusSchema = z
+  .enum(['PENDING_OTP', 'PROCESSING', 'AWAITING_UNIVERSITY', 'SUCCEEDED', 'FAILED', 'EXPIRED'])
+  .nullable()
+  .optional()
+  .transform((value): 'PENDING_OTP' | 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'EXPIRED' | null => {
+    if (!value) return null;
+    return value === 'AWAITING_UNIVERSITY' ? 'PROCESSING' : value;
+  });
+
+const nestedTuitionSchema = z
+  .object({
+    student: z.object({ studentId: studentIdSchema, fullName: z.string().trim().min(1) }),
+    invoice: z.object({
+      invoiceId: z.uuid(),
+      amountVnd: positiveVndAmountSchema,
+      status: z.enum(['UNPAID', 'PAID']),
+    }),
+    paymentStatus: lookupPaymentStatusSchema,
+  })
+  .transform((raw) => ({
+    student: raw.student,
+    invoice: raw.invoice,
+    paymentStatus: raw.paymentStatus ?? null,
+  }));
 const flatTuitionSchema = z
   .object({
     studentId: studentIdSchema,
@@ -70,6 +86,7 @@ const flatTuitionSchema = z
     obligationId: z.uuid(),
     amountVnd: positiveVndAmountSchema,
     status: z.enum(['OPEN', 'UNPAID', 'PAID']),
+    paymentStatus: lookupPaymentStatusSchema,
   })
   .transform((raw) => ({
     student: { studentId: raw.studentId, fullName: raw.fullName },
@@ -78,6 +95,7 @@ const flatTuitionSchema = z
       amountVnd: raw.amountVnd,
       status: (raw.status === 'PAID' ? 'PAID' : 'UNPAID') as 'UNPAID' | 'PAID',
     },
+    paymentStatus: raw.paymentStatus ?? null,
   }));
 export const tuitionSchema = z.union([nestedTuitionSchema, flatTuitionSchema]);
 const tokenSchema = z.object({ accessToken: z.string().min(1) });

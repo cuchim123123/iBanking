@@ -1179,6 +1179,20 @@
               "status"
             ],
             "additionalProperties": false
+          },
+          "paymentStatus": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "PENDING_OTP",
+              "PROCESSING",
+              "AWAITING_UNIVERSITY",
+              "SUCCEEDED",
+              "FAILED",
+              "EXPIRED",
+              null
+            ],
+            "description": "Authenticated payer's authoritative Banking payment status for this obligation"
           }
         },
         "required": [

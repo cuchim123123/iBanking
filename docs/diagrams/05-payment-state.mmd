@@ -7,9 +7,11 @@ stateDiagram-v2
     PENDING_OTP --> PROCESSING: Consume valid OTP
     PROCESSING --> FAILED: Pre-hold rejection
     PROCESSING --> AWAITING_UNIVERSITY: Commit hold & guard
-    AWAITING_UNIVERSITY --> SUCCEEDED: ACCEPTED & ledger capture
+    AWAITING_UNIVERSITY --> PROCESSING: ACCEPTED (Capture & Ledger)
     AWAITING_UNIVERSITY --> FAILED: Safe hold release
     AWAITING_UNIVERSITY --> AWAITING_UNIVERSITY: Unknown outcome → retry
+    PROCESSING --> SUCCEEDED: Ledger captured
+    PROCESSING --> FAILED: Capture or hold release failed
   }
 
   state FundsHold {

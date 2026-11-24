@@ -39,6 +39,12 @@ describe('Payment State Pattern transitions & invariants', () => {
     expect(payment.status).toBe('AWAITING_UNIVERSITY');
     expect(payment.canReceiveUniversityCallback()).toBe(true);
 
+    payment.confirmUniversity({ outcome: 'ACCEPTED', settlementId: 'settle-1' });
+    expect(payment.status).toBe('PROCESSING');
+    expect(() =>
+      payment.placeHold(deadline, { obligationId: baseCreate.obligationId }, 'fp-1'),
+    ).toThrow(DomainInvariantViolation);
+
     payment.markSucceeded({ outcome: 'ACCEPTED' }, completedAt);
     expect(payment.status).toBe('SUCCEEDED');
     expect(payment.isTerminal()).toBe(true);

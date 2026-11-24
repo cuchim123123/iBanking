@@ -109,6 +109,31 @@ describe('PaymentSaga Entity (Domain Invariants & State Machine)', () => {
 
     saga.recordDispatchedCommand('cmd-uuid-1');
     expect(saga.lastCommandId).toBe('cmd-uuid-1');
+    expect(saga.activeCommandId).toBe('cmd-uuid-1');
+    expect(saga.payload.lastCommandId).toBe('cmd-uuid-1');
+
+    saga.complete();
+    expect(saga.status).toBe('COMPLETED');
+    expect(saga.currentStep).toBe('FINALIZATION');
+    expect(saga.activeCommandId).toBeNull();
+    expect(saga.commandDispatchedAt).toBeNull();
+    expect(saga.payload.lastCommandId).toBeUndefined();
+    expect(saga.payload.lastDispatchedAt).toBeUndefined();
+
+    const compSaga = PaymentSaga.create({
+      id: 'pay-saga-5b',
+      payload: {},
+      initialStep: 'DISPATCH_UNIVERSITY',
+    });
+    compSaga.markCompensating('DECLINED');
+    compSaga.transitionTo('AWAITING_RELEASE_REPLY');
+    compSaga.recordDispatchedCommand('cmd-rel-1');
+    expect(compSaga.activeCommandId).toBe('cmd-rel-1');
+    compSaga.fail('DECLINED');
+    expect(compSaga.status).toBe('FAILED');
+    expect(compSaga.activeCommandId).toBeNull();
+    expect(compSaga.commandDispatchedAt).toBeNull();
+    expect(compSaga.payload.lastCommandId).toBeUndefined();
   });
 
   it('manages worker leases and enforces concurrency exclusivity', () => {

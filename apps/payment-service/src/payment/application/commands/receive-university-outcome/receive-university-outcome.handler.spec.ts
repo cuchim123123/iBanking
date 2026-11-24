@@ -142,15 +142,27 @@ describe('ReceiveUniversityOutcomeHandler', () => {
     expect(success).toBe(false);
   });
 
-  it('dispatches capture funds command via Kafka when commandDispatcher is present', async () => {
+  it('dispatches capture funds command via Kafka and updates payment to PROCESSING when commandDispatcher is present', async () => {
+    const dummyPayment = createDummyPayment();
+    const dummySaga = createDummySaga();
+    const localPaymentRepo: PaymentRepositoryPort = {
+      ...mockPaymentRepo,
+      findById: vi.fn(async () => dummyPayment),
+      findByIdForUpdate: vi.fn(async () => dummyPayment),
+    };
+    const localSagaRepo: PaymentSagaRepositoryPort = {
+      ...mockSagaRepo,
+      findById: vi.fn(async () => dummySaga),
+      findByIdForUpdate: vi.fn(async () => dummySaga),
+    };
     const mockDispatcher = {
       dispatchCaptureFunds: vi.fn(async () => 'cmd-1'),
       dispatchReleaseFunds: vi.fn(async () => 'cmd-2'),
     } as unknown as SagaCommandDispatcher;
 
     const handler = new ReceiveUniversityOutcomeHandler(
-      mockPaymentRepo,
-      mockSagaRepo,
+      localPaymentRepo,
+      localSagaRepo,
       mockUow,
       mockUniversityInbox,
       mockOrchestrator,
@@ -173,6 +185,8 @@ describe('ReceiveUniversityOutcomeHandler', () => {
     );
 
     expect(success).toBe(true);
+    expect(dummyPayment.status).toBe('PROCESSING');
+    expect(dummySaga.currentStep).toBe('AWAITING_CAPTURE_REPLY');
     expect(mockDispatcher.dispatchCaptureFunds).toHaveBeenCalled();
     expect(mockOrchestrator.executeStep).not.toHaveBeenCalled();
   });

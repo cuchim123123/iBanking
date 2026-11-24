@@ -1,5 +1,6 @@
 import type { Submission } from '@ibanking/contracts/settlement';
 import {
+  type PaymentOutboxPort,
   type PaymentRepositoryPort,
   type PaymentSagaRepositoryPort,
   type PaymentUnitOfWorkPort,
@@ -8,6 +9,7 @@ import {
   type UniversityGatewayPort,
   type UniversitySettlementDecision,
 } from '../ports/university-gateway.port';
+import { PaymentOutboxEventFactory } from '../events/payment-outbox-event.factory';
 import { SagaCommandDispatcher } from './saga-command.dispatcher';
 import { StaleWorkerError, type Payment, type PaymentSaga } from '../../domain';
 
@@ -24,6 +26,7 @@ export class UniversityDispatchRunner {
     private readonly commandDispatcher: SagaCommandDispatcher,
     private readonly tuitionWindowSeconds: number = 900,
     private readonly maxAttempts: number = 20,
+    private readonly outbox?: PaymentOutboxPort,
   ) {}
 
   async dispatchSaga(saga: PaymentSaga): Promise<boolean> {
@@ -192,8 +195,20 @@ export class UniversityDispatchRunner {
   ): Promise<boolean> {
     if (decision.outcome === 'CONFIRMED') {
       await this.uow.transaction(async (client) => {
-        saga.transitionTo('CAPTURE_ACCOUNT', { decision });
-        await this.commandDispatcher.dispatchCaptureFunds(payment, saga, client);
+        const lockedPayment =
+          (await this.paymentRepository.findByIdForUpdate(payment.id, client)) ?? payment;
+        if (lockedPayment.status === 'AWAITING_UNIVERSITY') {
+          lockedPayment.confirmUniversity(decision);
+          await this.paymentRepository.update(lockedPayment, client);
+          if (this.outbox) {
+            await this.outbox.append(
+              PaymentOutboxEventFactory.universityConfirmed(lockedPayment, decision.settlementId),
+              client,
+            );
+          }
+        }
+        saga.transitionTo('AWAITING_CAPTURE_REPLY', { decision });
+        await this.commandDispatcher.dispatchCaptureFunds(lockedPayment, saga, client);
         await this.sagaRepository.update(saga, client);
       });
       return true;
@@ -203,6 +218,7 @@ export class UniversityDispatchRunner {
       await this.uow.transaction(async (client) => {
         const reason = decision.code ?? decision.declineReason ?? declineFallback;
         saga.markCompensating(reason);
+        saga.transitionTo('AWAITING_RELEASE_REPLY');
         await this.commandDispatcher.dispatchReleaseFunds(payment, saga, reason, client);
         await this.sagaRepository.update(saga, client);
       });

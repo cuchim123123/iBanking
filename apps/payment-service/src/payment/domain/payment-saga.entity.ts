@@ -200,7 +200,21 @@ export class PaymentSaga {
   }
 
   get activeCommandId(): string | null {
+    if (this.isTerminal()) {
+      return null;
+    }
     return this._activeCommandId ?? (this._payload.lastCommandId as string) ?? null;
+  }
+
+  private clearActiveCommand(): void {
+    this._activeCommandId = null;
+    this._commandDispatchedAt = null;
+    if ('lastCommandId' in this._payload || 'lastDispatchedAt' in this._payload) {
+      const restPayload = { ...this._payload };
+      delete restPayload.lastCommandId;
+      delete restPayload.lastDispatchedAt;
+      this._payload = restPayload;
+    }
   }
 
   get lastCommandId(): string | null {
@@ -330,15 +344,13 @@ export class PaymentSaga {
       : now;
     this._claimToken = null;
     this._leaseUntil = null;
-    this._activeCommandId = null;
-    this._commandDispatchedAt = null;
-    const restPayload = { ...this._payload };
-    delete restPayload.lastCommandId;
-    delete restPayload.lastDispatchedAt;
-    this._payload = {
-      ...restPayload,
-      ...(stepResult ? { [this._currentStep.toLowerCase()]: stepResult } : {}),
-    };
+    this.clearActiveCommand();
+    if (stepResult) {
+      this._payload = {
+        ...this._payload,
+        [this._currentStep.toLowerCase()]: stepResult,
+      };
+    }
   }
 
   markCompensating(reason: string, now: Date = new Date()): void {
@@ -357,12 +369,8 @@ export class PaymentSaga {
     });
     this._status = 'COMPENSATING';
     this._currentStep = 'COMPENSATE_RELEASE';
-    this._activeCommandId = null;
-    this._commandDispatchedAt = null;
-    const restPayload = { ...this._payload };
-    delete restPayload.lastCommandId;
-    delete restPayload.lastDispatchedAt;
-    this._payload = { ...restPayload, reason };
+    this.clearActiveCommand();
+    this._payload = { ...this._payload, reason };
     this._updatedAt = now;
     this._nextAttemptAt = now;
     this._claimToken = null;
@@ -386,9 +394,9 @@ export class PaymentSaga {
       status: 'EXECUTED',
       executedAt: now,
     });
+    this._currentStep = 'FINALIZATION';
     this._status = 'COMPLETED';
-    this._activeCommandId = null;
-    this._commandDispatchedAt = null;
+    this.clearActiveCommand();
     this._updatedAt = now;
     this._claimToken = null;
     this._leaseUntil = null;
@@ -402,8 +410,7 @@ export class PaymentSaga {
       executedAt: now,
     });
     this._status = 'FAILED';
-    this._activeCommandId = null;
-    this._commandDispatchedAt = null;
+    this.clearActiveCommand();
     this._updatedAt = now;
     this._claimToken = null;
     this._leaseUntil = null;
@@ -418,12 +425,7 @@ export class PaymentSaga {
     this._claimToken = null;
     this._leaseUntil = null;
     if (options?.clearActiveCommand) {
-      this._activeCommandId = null;
-      this._commandDispatchedAt = null;
-      const restPayload = { ...this._payload };
-      delete restPayload.lastCommandId;
-      delete restPayload.lastDispatchedAt;
-      this._payload = restPayload;
+      this.clearActiveCommand();
     }
     this._updatedAt = now;
   }

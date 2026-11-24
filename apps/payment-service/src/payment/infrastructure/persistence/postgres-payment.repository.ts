@@ -80,6 +80,34 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
     return this.mapRow(res.rows[0]!);
   }
 
+  async findLatestStatusForObligation(
+    obligationId: string,
+    payerId: string,
+    client?: PoolClient,
+  ): Promise<PaymentStatus | null> {
+    const db = client ?? this.pool;
+    const res = await db.query<{ status: PaymentStatus }>(
+      `SELECT CASE
+                WHEN status = 'PENDING_OTP' AND otp_expires_at IS NOT NULL AND otp_expires_at <= clock_timestamp()
+                  THEN 'EXPIRED'
+                ELSE status
+              END AS status
+       FROM payments
+       WHERE obligation_id = $1 AND payer_id = $2
+       ORDER BY CASE
+                  WHEN status = 'SUCCEEDED' THEN 0
+                  WHEN status IN ('PROCESSING', 'AWAITING_UNIVERSITY') THEN 1
+                  WHEN status = 'PENDING_OTP' THEN 2
+                  ELSE 3
+                END,
+                created_at DESC
+       LIMIT 1`,
+      [obligationId.toLowerCase(), payerId.toLowerCase()],
+    );
+    if (res.rows.length === 0) return null;
+    return res.rows[0]!.status;
+  }
+
   async save(payment: Payment, client: PoolClient): Promise<void> {
     await client.query(
       `INSERT INTO payments (

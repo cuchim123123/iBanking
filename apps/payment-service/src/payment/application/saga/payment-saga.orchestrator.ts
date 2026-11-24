@@ -353,6 +353,19 @@ export class PaymentSagaOrchestrator {
 
     if (submitOutcome.outcome === 'ACCEPTED') {
       await this.uow.transaction(async (client) => {
+        const lockedPayment =
+          (await this.paymentRepository.findByIdForUpdate(payment.id, client)) ?? payment;
+        if (lockedPayment.status === 'AWAITING_UNIVERSITY') {
+          lockedPayment.confirmUniversity(submitOutcome);
+          await this.paymentRepository.update(lockedPayment, client);
+          await this.outbox.append(
+            PaymentOutboxEventFactory.universityConfirmed(
+              lockedPayment,
+              submitOutcome.settlementId,
+            ),
+            client,
+          );
+        }
         saga.transitionTo('CAPTURE_ACCOUNT', { outcome: submitOutcome });
         await this.sagaRepository.update(saga, client);
       });
@@ -421,6 +434,16 @@ export class PaymentSagaOrchestrator {
 
     if (inquiry.outcome === 'ACCEPTED') {
       await this.uow.transaction(async (client) => {
+        const lockedPayment =
+          (await this.paymentRepository.findByIdForUpdate(payment.id, client)) ?? payment;
+        if (lockedPayment.status === 'AWAITING_UNIVERSITY') {
+          lockedPayment.confirmUniversity(inquiry);
+          await this.paymentRepository.update(lockedPayment, client);
+          await this.outbox.append(
+            PaymentOutboxEventFactory.universityConfirmed(lockedPayment, inquiry.settlementId),
+            client,
+          );
+        }
         saga.transitionTo('CAPTURE_ACCOUNT', { outcome: inquiry });
         await this.sagaRepository.update(saga, client);
       });

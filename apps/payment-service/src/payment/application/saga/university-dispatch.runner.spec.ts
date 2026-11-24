@@ -99,7 +99,9 @@ describe('UniversityDispatchRunner', () => {
     const success = await runner.dispatchSaga(saga);
 
     expect(success).toBe(true);
-    expect(saga.currentStep).toBe('CAPTURE_ACCOUNT');
+    expect(saga.currentStep).toBe('AWAITING_CAPTURE_REPLY');
+    expect(payment.status).toBe('PROCESSING');
+    expect(mockPaymentRepo.update).toHaveBeenCalled();
     expect(mockDispatcher.dispatchCaptureFunds).toHaveBeenCalledWith(payment, saga, mockClient);
     expect(mockSagaRepo.update).toHaveBeenCalledWith(saga, mockClient);
   });

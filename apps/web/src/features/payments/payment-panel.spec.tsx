@@ -85,7 +85,9 @@ describe('<PaymentPanel /> component', () => {
         fallbackSync={false}
       />,
     );
-    expect(await screen.findByText('SMTP Delivered')).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Check your email for the verification code\./i),
+    ).toBeInTheDocument();
 
     await user.type(screen.getByLabelText(/verification code/i), '654321');
     await user.click(screen.getByRole('button', { name: 'Verify code' }));
@@ -119,9 +121,12 @@ describe('<PaymentPanel /> component', () => {
     await waitFor(() => {
       expect(onStatus).toHaveBeenCalledWith('SUCCEEDED');
     });
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Payment completed successfully. Receipt has been queued for email delivery.',
-    );
+    expect(
+      screen.queryByText(/Payment completed successfully\. Receipt has been queued/i),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('PENDING OTP')).not.toBeInTheDocument();
+    expect(screen.queryByText('Email Requested')).not.toBeInTheDocument();
+    expect(screen.queryByText('SMTP Delivered')).not.toBeInTheDocument();
     expect(statusGetCalls).toBe(1);
   });
 
@@ -347,5 +352,59 @@ describe('<PaymentPanel /> component', () => {
     await waitFor(() => {
       expect(onStatus).toHaveBeenCalledWith('PROCESSING');
     });
+  });
+
+  it('hides settlement stages and Start a fresh attempt button when payment status is FAILED', async () => {
+    const onStatus = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/v1/payments') {
+        return jsonResponse(
+          {
+            paymentId,
+            status: 'PENDING_OTP',
+            amountVnd: '800000',
+            otpExpiresAt: '2026-11-15T12:00:00.000Z',
+            deliveryStatus: 'REQUESTED',
+          },
+          201,
+        );
+      }
+      if (url === `/api/v1/payments/${paymentId}/otp/verify`) {
+        return jsonResponse({ paymentId, status: 'PROCESSING' }, 202);
+      }
+      if (url === `/api/v1/payments/${paymentId}`) {
+        return jsonResponse({
+          status: 'FAILED',
+          deliveryStatus: 'ACCEPTED_BY_SMTP',
+          failureCode: 'UNIVERSITY_DECLINED',
+        });
+      }
+      throw new Error('Unexpected URL: ' + url);
+    });
+
+    const user = userEvent.setup();
+    render(
+      <PaymentPanel
+        token="jwt-1"
+        invoiceId={invoiceId}
+        studentId="DEMO001"
+        onStatus={onStatus}
+        fallbackSync={false}
+      />,
+    );
+
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: 'Proceed' }));
+    await user.type(await screen.findByLabelText(/verification code/i), '654321');
+    await user.click(screen.getByRole('button', { name: 'Verify code' }));
+
+    await waitFor(() => {
+      expect(onStatus).toHaveBeenCalledWith('FAILED');
+    });
+    expect(screen.queryByRole('button', { name: 'Start a fresh attempt' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Wallet Hold/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/University Confirmation/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Ledger Captured/i)).not.toBeInTheDocument();
   });
 });

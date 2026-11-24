@@ -11,8 +11,10 @@ export interface PaymentStateContext {
   readonly obligationId: string;
   readonly obligationVersion: string;
   readonly amountVnd: bigint;
+  readonly hasUniversityOutcome: boolean;
   transitionToProcessing(): void;
   transitionToAwaitingUniversity(deadline: Date, envelope: unknown, fingerprint: string): void;
+  transitionToProcessingAfterUniversity(evidence: unknown): void;
   transitionToFailed(failureCode: string, completedAt: Date): void;
   transitionToExpired(completedAt: Date): void;
   transitionToSucceeded(evidence: unknown, completedAt: Date): void;
@@ -28,6 +30,7 @@ export interface PaymentState {
     current: PayableTuition | null,
   ): TuitionRevalidationOutcome;
   placeHold(ctx: PaymentStateContext, deadline: Date, envelope: unknown, fingerprint: string): void;
+  confirmUniversity(ctx: PaymentStateContext, evidence: unknown): void;
   markFailed(ctx: PaymentStateContext, failureCode: string, now: Date): void;
   markExpired(ctx: PaymentStateContext, now: Date): void;
   markSucceeded(ctx: PaymentStateContext, evidence: unknown, now: Date): void;
@@ -50,6 +53,9 @@ class PendingOtpPaymentState implements PaymentState {
     fail('Only a PROCESSING payment can revalidate tuition');
 
   placeHold = (): void => fail('Only a PROCESSING payment can place a hold');
+
+  confirmUniversity = (): void =>
+    fail('Only an AWAITING_UNIVERSITY payment can confirm university outcome');
 
   markFailed(ctx: PaymentStateContext, failureCode: string, now: Date): void {
     ctx.transitionToFailed(failureCode, now);
@@ -74,6 +80,9 @@ class ProcessingPaymentState implements PaymentState {
     ctx: PaymentStateContext,
     current: PayableTuition | null,
   ): TuitionRevalidationOutcome {
+    if (ctx.hasUniversityOutcome) {
+      return fail('University outcome has already been recorded for this payment');
+    }
     if (!current) return 'INVOICE_NOT_FOUND';
     if (current.status === 'PAID') return 'INVOICE_ALREADY_PAID';
 
@@ -91,7 +100,16 @@ class ProcessingPaymentState implements PaymentState {
     envelope: unknown,
     fingerprint: string,
   ): void {
+    if (ctx.hasUniversityOutcome) {
+      fail('University outcome has already been recorded for this payment');
+    }
     ctx.transitionToAwaitingUniversity(deadline, envelope, fingerprint);
+  }
+
+  confirmUniversity(ctx: PaymentStateContext): void {
+    if (!ctx.hasUniversityOutcome) {
+      fail('Only an AWAITING_UNIVERSITY payment can confirm university outcome');
+    }
   }
 
   markFailed(ctx: PaymentStateContext, failureCode: string, now: Date): void {
@@ -117,6 +135,10 @@ class AwaitingUniversityPaymentState implements PaymentState {
     fail('Only a PROCESSING payment can revalidate tuition');
 
   placeHold = (): void => fail('Only a PROCESSING payment can place a hold');
+
+  confirmUniversity(ctx: PaymentStateContext, evidence: unknown): void {
+    ctx.transitionToProcessingAfterUniversity(evidence);
+  }
 
   markFailed(ctx: PaymentStateContext, failureCode: string, now: Date): void {
     ctx.transitionToFailed(failureCode, now);
@@ -144,6 +166,9 @@ class TerminalPaymentState implements PaymentState {
     fail('Only a PROCESSING payment can revalidate tuition');
 
   placeHold = (): void => fail('Only a PROCESSING payment can place a hold');
+
+  confirmUniversity = (): void =>
+    fail(`Cannot confirm university outcome on terminal ${this.status} payment`);
 
   markFailed = (): void => fail(`Cannot fail an already ${this.status} payment`);
 

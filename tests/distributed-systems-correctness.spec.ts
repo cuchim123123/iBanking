@@ -427,7 +427,8 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       );
 
       expect(callbackHandled).toBe(true);
-      expect(saga.currentStep).toBe('CAPTURE_ACCOUNT');
+      expect(payment.status).toBe('PROCESSING');
+      expect(saga.currentStep).toBe('AWAITING_CAPTURE_REPLY');
       expect(dispatcher.dispatchCaptureFunds).toHaveBeenCalledWith(payment, saga, dummyTx);
     });
 

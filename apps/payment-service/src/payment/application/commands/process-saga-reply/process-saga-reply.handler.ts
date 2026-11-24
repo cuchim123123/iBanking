@@ -188,7 +188,11 @@ export class ProcessSagaReplyHandler {
     }
 
     if (reply.status === 'SUCCESS') {
-      saga.transitionTo('POST_LEDGER', { capture: reply.payload });
+      if (payment.status === 'AWAITING_UNIVERSITY') {
+        payment.confirmUniversity(reply.payload);
+        await this.paymentRepository.update(payment, tx);
+      }
+      saga.transitionTo('AWAITING_LEDGER_REPLY', { capture: reply.payload });
       await this.commandDispatcher.dispatchPostJournal(payment, saga, tx);
       await this.sagaRepository.update(saga, tx);
       return true;

@@ -1,10 +1,12 @@
 import {
+  type PaymentOutboxPort,
   type PaymentRepositoryPort,
   type PaymentSagaRepositoryPort,
   type PaymentUnitOfWorkPort,
   type SagaWakeUpPort,
   type UniversityInboxPort,
 } from '../../ports/payment.ports';
+import { PaymentOutboxEventFactory } from '../../events/payment-outbox-event.factory';
 import { PaymentSagaOrchestrator } from '../../saga/payment-saga.orchestrator';
 import { SagaCommandDispatcher } from '../../saga/saga-command.dispatcher';
 import type { ReceiveUniversityOutcomeCommand } from './receive-university-outcome.command';
@@ -25,6 +27,7 @@ export class ReceiveUniversityOutcomeHandler {
     private readonly partnerBankId: string,
     private readonly commandDispatcher?: SagaCommandDispatcher,
     private readonly sagaWakeUp?: SagaWakeUpPort,
+    private readonly outbox?: PaymentOutboxPort,
   ) {}
 
   async execute({ callback }: ReceiveUniversityOutcomeCommand): Promise<boolean> {
@@ -103,15 +106,28 @@ export class ReceiveUniversityOutcomeHandler {
       }
 
       if (result.outcome === 'ACCEPTED') {
-        saga.transitionTo('CAPTURE_ACCOUNT', { outcome: result });
+        if (payment.status === 'AWAITING_UNIVERSITY') {
+          payment.confirmUniversity(result);
+          await this.paymentRepository.update(payment, tx);
+          if (this.outbox) {
+            await this.outbox.append(
+              PaymentOutboxEventFactory.universityConfirmed(payment, result.settlementId),
+              tx,
+            );
+          }
+        }
         if (this.commandDispatcher) {
+          saga.transitionTo('AWAITING_CAPTURE_REPLY', { outcome: result });
           await this.commandDispatcher.dispatchCaptureFunds(payment, saga, tx);
+        } else {
+          saga.transitionTo('CAPTURE_ACCOUNT', { outcome: result });
         }
         await this.sagaRepository.update(saga, tx);
       } else {
         const reason = result.code ?? 'UNIVERSITY_DECLINED';
         saga.markCompensating(reason);
         if (this.commandDispatcher) {
+          saga.transitionTo('AWAITING_RELEASE_REPLY');
           await this.commandDispatcher.dispatchReleaseFunds(payment, saga, reason, tx);
         }
         await this.sagaRepository.update(saga, tx);

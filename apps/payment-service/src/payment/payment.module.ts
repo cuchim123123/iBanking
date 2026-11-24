@@ -194,7 +194,7 @@ export class PaymentModule {
         },
         {
           provide: UniversityDispatchRunner,
-          useFactory: (paymentRepo, sagaRepo, uow, gateway, dispatcher) =>
+          useFactory: (paymentRepo, sagaRepo, uow, gateway, dispatcher, outbox) =>
             new UniversityDispatchRunner(
               paymentRepo,
               sagaRepo,
@@ -203,6 +203,7 @@ export class PaymentModule {
               dispatcher,
               options.config.TUITION_WINDOW_SECONDS,
               options.config.SAGA_MAX_ATTEMPTS,
+              outbox,
             ),
           inject: [
             PAYMENT_REPOSITORY_PORT,
@@ -210,6 +211,7 @@ export class PaymentModule {
             PAYMENT_UNIT_OF_WORK_PORT,
             UNIVERSITY_GATEWAY_PORT,
             SagaCommandDispatcher,
+            PAYMENT_OUTBOX_PORT,
           ],
         },
         {
@@ -434,6 +436,7 @@ export class PaymentModule {
             orchestrator,
             commandDispatcher,
             sagaWakeUp: SagaWakeUpPort,
+            outbox,
           ) =>
             new ReceiveUniversityOutcomeHandler(
               paymentRepo,
@@ -444,6 +447,7 @@ export class PaymentModule {
               options.config.PARTNER_BANK_ID,
               commandDispatcher,
               sagaWakeUp,
+              outbox,
             ),
           inject: [
             PAYMENT_REPOSITORY_PORT,
@@ -453,6 +457,7 @@ export class PaymentModule {
             PaymentSagaOrchestrator,
             SagaCommandDispatcher,
             SAGA_WAKEUP_PORT,
+            PAYMENT_OUTBOX_PORT,
           ],
         },
         {
@@ -463,8 +468,9 @@ export class PaymentModule {
         },
         {
           provide: LookupStudentTuitionHandler,
-          useFactory: (univClient) => new LookupStudentTuitionHandler(univClient),
-          inject: [UNIVERSITY_CLIENT_PORT],
+          useFactory: (univClient, paymentRepo) =>
+            new LookupStudentTuitionHandler(univClient, paymentRepo),
+          inject: [UNIVERSITY_CLIENT_PORT, PAYMENT_REPOSITORY_PORT],
         },
         {
           provide: AuthoritativePaymentQueries,

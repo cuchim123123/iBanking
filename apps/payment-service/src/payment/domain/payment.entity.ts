@@ -277,6 +277,7 @@ export class Payment {
       obligationId: this._obligationId,
       obligationVersion: this._obligationVersion,
       amountVnd: this._amountVnd,
+      hasUniversityOutcome: this._outcomeEvidence !== null && this._outcomeEvidence !== undefined,
       transitionToProcessing: () => {
         this._status = 'PROCESSING';
         this._state = resolvePaymentState('PROCESSING');
@@ -288,6 +289,12 @@ export class Payment {
         this._acceptUntil = deadline;
         this._requestEnvelope = envelope;
         this._requestFingerprint = fingerprint;
+        this._version += 1;
+      },
+      transitionToProcessingAfterUniversity: (evidence) => {
+        this._status = 'PROCESSING';
+        this._state = resolvePaymentState('PROCESSING');
+        this._outcomeEvidence = evidence;
         this._version += 1;
       },
       transitionToFailed: (failureCode, completedAt) => {
@@ -323,6 +330,10 @@ export class Payment {
 
   placeHold(deadline: Date, envelope: unknown, fingerprint: string): void {
     this._state.placeHold(this.stateContext, deadline, envelope, fingerprint);
+  }
+
+  confirmUniversity(evidence: unknown): void {
+    this._state.confirmUniversity(this.stateContext, evidence);
   }
 
   markFailed(failureCode: string, now: Date = new Date()): void {

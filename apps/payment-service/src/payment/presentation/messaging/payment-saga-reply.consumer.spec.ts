@@ -159,7 +159,7 @@ describe('PaymentSagaReplyConsumer', () => {
     );
   });
 
-  it('handles capture SUCCESS reply: transitions to POST_LEDGER and dispatches PostJournal command', async () => {
+  it('handles capture SUCCESS reply: transitions payment to PROCESSING, saga to AWAITING_LEDGER_REPLY, and dispatches PostJournal command', async () => {
     const payment = createPayment('AWAITING_UNIVERSITY');
     const saga = PaymentSaga.create({
       id: sampleUuid,
@@ -185,7 +185,8 @@ describe('PaymentSagaReplyConsumer', () => {
     const handled = await consumer.handleReply(reply);
 
     expect(handled).toBe(true);
-    expect(saga.currentStep).toBe('POST_LEDGER');
+    expect(payment.status).toBe('PROCESSING');
+    expect(saga.currentStep).toBe('AWAITING_LEDGER_REPLY');
     expect(mockDispatcher.dispatchPostJournal).toHaveBeenCalledWith(payment, saga, mockTx);
   });
 

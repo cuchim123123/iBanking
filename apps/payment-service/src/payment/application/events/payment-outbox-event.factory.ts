@@ -43,6 +43,30 @@ export const PaymentOutboxEventFactory = {
     };
   },
 
+  universityConfirmed(
+    payment: Payment,
+    settlementId?: string,
+    now: Date = new Date(),
+  ): PaymentOutboxEvent {
+    return {
+      aggregateType: 'Payment',
+      aggregateId: payment.id,
+      aggregateVersion: payment.version,
+      payerId: payment.payerId,
+      eventType: 'banking.payment.university-confirmed.v1',
+      topic: KAFKA_TOPICS.PAYMENT_EVENTS,
+      partitionKey: payment.payerId,
+      payload: {
+        paymentId: payment.id,
+        payerId: payment.payerId,
+        obligationId: payment.obligationId,
+        ...(settlementId ? { settlementId } : {}),
+        status: 'PROCESSING',
+        confirmedAt: formatUtcMicrosecondIso(now),
+      },
+    };
+  },
+
   captured(payment: Payment, journalId: string, now: Date = new Date()): PaymentOutboxEvent {
     return {
       aggregateType: 'Payment',

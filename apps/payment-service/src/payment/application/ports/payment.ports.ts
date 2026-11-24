@@ -15,7 +15,7 @@ import type {
   VerifyChallengeRequest,
   VerifyChallengeResponse,
 } from '@ibanking/contracts';
-import type { PayableTuition, Payment, PaymentSaga } from '../../domain';
+import type { PayableTuition, Payment, PaymentSaga, PaymentStatus } from '../../domain';
 
 /**
  * Opaque transaction handle owned by the infrastructure persistence layer.
@@ -26,6 +26,11 @@ export type TransactionHandle = unknown;
 export interface PaymentRepositoryPort {
   findById(id: string, tx?: TransactionHandle): Promise<Payment | null>;
   findByIdForUpdate(id: string, tx: TransactionHandle): Promise<Payment | null>;
+  findLatestStatusForObligation?(
+    obligationId: string,
+    payerId: string,
+    tx?: TransactionHandle,
+  ): Promise<PaymentStatus | null>;
   save(payment: Payment, tx: TransactionHandle): Promise<void>;
   update(payment: Payment, tx: TransactionHandle): Promise<void>;
   countRecentIssuances(

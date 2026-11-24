@@ -14,7 +14,7 @@ import {
 } from '../../api/banking';
 import { CopyButton } from '../../components/copy-button';
 import { ClockIcon, MailIcon, RefreshIcon } from '../../components/icons';
-import { StatusBadge, type BadgeTone } from '../../components/status-badge';
+import { StatusBadge } from '../../components/status-badge';
 import { useCountdown } from '../../hooks/use-countdown';
 
 type PaymentStatusSnapshot = Awaited<ReturnType<typeof paymentStatus>>;
@@ -24,7 +24,7 @@ const FALLBACK_SYNC_INTERVAL_MS = 1_500;
 function statusMessage(current: PaymentStatusSnapshot): string {
   switch (current.status) {
     case 'SUCCEEDED':
-      return 'Payment completed successfully. Receipt has been queued for email delivery.';
+      return '';
     case 'PROCESSING':
       return 'Payment authorized. Processing settlement with University...';
     case 'FAILED':
@@ -33,36 +33,6 @@ function statusMessage(current: PaymentStatusSnapshot): string {
       return 'Verification code expired. Start a fresh attempt.';
     default:
       return '';
-  }
-}
-
-function deliveryBadge(deliveryStatus: PaymentStatusSnapshot['deliveryStatus']): {
-  label: string;
-  tone: BadgeTone;
-} {
-  switch (deliveryStatus) {
-    case 'ACCEPTED_BY_SMTP':
-      return { label: 'SMTP Delivered', tone: 'success' };
-    case 'FAILED':
-      return { label: 'Email Failed', tone: 'danger' };
-    case 'UNKNOWN':
-      return { label: 'Delivery Unconfirmed', tone: 'warning' };
-    default:
-      return { label: 'Email Requested', tone: 'info' };
-  }
-}
-
-function paymentStatusTone(status: PaymentStatusSnapshot['status']): BadgeTone {
-  switch (status) {
-    case 'SUCCEEDED':
-      return 'success';
-    case 'PROCESSING':
-      return 'info';
-    case 'FAILED':
-    case 'EXPIRED':
-      return 'danger';
-    default:
-      return 'warning';
   }
 }
 
@@ -124,6 +94,7 @@ export function PaymentPanel({
     void run(async () => {
       const pendingAttempt = await initiatePayment(token, invoiceId, studentId, key);
       lastReportedStatusRef.current = 'PENDING_OTP';
+      void onStatusRef.current('PENDING_OTP');
       setAttempt(pendingAttempt);
       setMessage('Check your email for the verification code.');
     });
@@ -295,7 +266,6 @@ export function PaymentPanel({
 
   const effectiveOtpExpiresAt = status?.otpExpiresAt ?? attempt?.otpExpiresAt;
   const countdown = useCountdown(effectiveOtpExpiresAt, Boolean(attempt) && awaiting);
-  const delivery = status ? deliveryBadge(status.deliveryStatus) : null;
 
   function resetAttempt() {
     if (attempt) {
@@ -403,12 +373,6 @@ export function PaymentPanel({
                   <strong>{status.status.replaceAll('_', ' ').toLowerCase()}</strong>
                   {isSettling && ' ⏳ (settling asynchronously with University...)'}
                 </p>
-                <div className="payment-actions">
-                  <StatusBadge tone={paymentStatusTone(status.status)} pulse={isSettling}>
-                    {status.status.replaceAll('_', ' ')}
-                  </StatusBadge>
-                  {delivery && <StatusBadge tone={delivery.tone}>{delivery.label}</StatusBadge>}
-                </div>
               </div>
 
               {status.deliveryStatus === 'FAILED' && (

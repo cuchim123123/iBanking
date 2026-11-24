@@ -84,12 +84,12 @@
     },
     "05-payment-state.svg": {
       "sources": {
-        "docs/diagrams/05-payment-state.mmd": "52b57993557ec610fce7fbca0699cbe7fec731b8f4af4830f1dd9011e44a243a",
+        "docs/diagrams/05-payment-state.mmd": "b67ad7c4b5aa749035b5574f1532b55e5e2c63b2d95a70d06eedc42be697bcc6",
         "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
       },
-      "svgSha256": "726fad7766212b7051ac353db722fd0627ac908c76312444d42580a94e6328f8",
-      "width": 2198,
-      "height": 519
+      "svgSha256": "82eb13c15c16ebe4bd8643ea1d22e5dd5dca6a044224959026ff1fdccfd0e3d6",
+      "width": 2165,
+      "height": 563
     },
     "06-payment-sequence.svg": {
       "sources": {
@@ -105,7 +105,7 @@
         "docs/diagrams/10-university-state.mmd": "d1dd15bf05861b1358f40f5c64708783cc4e1c7ba2fd8d66da3a88262e1ac80d",
         "docs/diagrams/mermaid-config.json": "21f072f52316e90f077823c1e0f836caf1cf3acd0fd801088cc6a0f475609913"
       },
-      "svgSha256": "f44319ab88d4fa23f8bcb46ea7bfb442a9e73f2c740879ba8ec8d2fa3fc3f141",
+      "svgSha256": "543a5c9312f17d6516eaa75a6eef6c998ce3d214d1ef15d6e30d1940630f35fa",
       "width": 1012,
       "height": 700
     },

@@ -376,7 +376,8 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       const dispatched = await dispatchRunner.dispatchSaga(currentSaga);
       expect(dispatched).toBe(true);
       expect(mockUniversityGateway.submitTuitionSettlement).toHaveBeenCalled();
-      expect(currentSaga.currentStep).toBe('CAPTURE_ACCOUNT');
+      expect(currentPayment.status).toBe('PROCESSING');
+      expect(currentSaga.currentStep).toBe('AWAITING_CAPTURE_REPLY');
 
       // Find the CaptureFundsCommand emitted by dispatchRunner
       const captureCmdEvent = paymentOutboxEvents.find(
@@ -395,7 +396,8 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       // Step 6: Payment Service consumes CaptureFundsReply -> triggers PostJournalCommand
       const handledCaptureReply = await replyConsumer.handleReply(captureReplyEnvelope);
       expect(handledCaptureReply).toBe(true);
-      expect(currentSaga.currentStep).toBe('POST_LEDGER');
+      expect(currentPayment.status).toBe('PROCESSING');
+      expect(currentSaga.currentStep).toBe('AWAITING_LEDGER_REPLY');
 
       const ledgerCmdEvent = paymentOutboxEvents.find(
         (e) => e.eventType === 'ledger.command.post-journal.v1',
@@ -414,6 +416,8 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       expect(handledLedgerReply).toBe(true);
       expect(currentPayment.status).toBe('SUCCEEDED');
       expect(currentSaga.status).toBe('COMPLETED');
+      expect(currentSaga.currentStep).toBe('FINALIZATION');
+      expect(currentSaga.activeCommandId).toBeNull();
       expect(guardRepo.release).not.toHaveBeenCalled();
 
       // Public CQRS events emitted
@@ -879,8 +883,8 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
 
       await replyConsumer.handleReply(captureReply);
 
-      // Point of No Return: Saga moves to POST_LEDGER and dispatches PostJournalCommand
-      expect(saga.currentStep).toBe('POST_LEDGER');
+      // Point of No Return: Saga awaits Ledger reply and dispatches PostJournalCommand
+      expect(saga.currentStep).toBe('AWAITING_LEDGER_REPLY');
       const ledgerCmd = outboxEvents.find((e) => e.eventType === 'ledger.command.post-journal.v1');
       expect(ledgerCmd).toBeDefined();
 
@@ -906,6 +910,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
 
       expect(payment.status).toBe('SUCCEEDED');
       expect(saga.status).toBe('COMPLETED');
+      expect(saga.activeCommandId).toBeNull();
     });
   });
 
@@ -990,8 +995,9 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       const dispatched = await runner.dispatchSaga(saga);
 
       expect(dispatched).toBe(true);
-      // Invariant: Because inquiry proved payment was accepted, Saga moves to CAPTURE_ACCOUNT
-      expect(saga.currentStep).toBe('CAPTURE_ACCOUNT');
+      // Invariant: Because inquiry proved payment was accepted, Payment moves to PROCESSING and Saga awaits Capture reply
+      expect(payment.status).toBe('PROCESSING');
+      expect(saga.currentStep).toBe('AWAITING_CAPTURE_REPLY');
       const captureCmd = outboxEvents.find(
         (e) => e.eventType === 'account.command.capture-funds.v1',
       );
