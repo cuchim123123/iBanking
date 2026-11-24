@@ -214,12 +214,12 @@ pnpm seed:local
 
 Running `pnpm seed:local` ([`scripts/seed-local.mjs`](scripts/seed-local.mjs)) safely inserts idempotent development fixtures without overwriting existing rows:
 
-| Entity                                          | Identifier / Username       | Password / Token                         | Initial State                                                                                     |
-| ----------------------------------------------- | --------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| **Demo Payer** (`banking-db`)                   | `demo`                      | `local-tuition-demo`                     | `Demo Payer`, email `payer@example.test`, posted balance **`1,000,000 VND`**                      |
-| **Student 1** (`student-db` & `tuition-db`)     | `DEMO001`                   | —                                        | `Demo Student`, `Software Engineering`, `ACTIVE`, **`800,000 VND` OPEN** tuition obligation       |
-| **Student 2** (`student-db` & `tuition-db`)     | `DEMO002`                   | —                                        | `Student Without Tuition`, `Information Systems`, `ACTIVE`, **no tuition obligation**             |
-| **Admin Portals** (`:8080/admin.html`, `:8090`) | `Authorization: Bearer ...` | `dev_admin_token_for_local_compose_only` | Access to Banking Accounts (`:8080/admin.html`) and University Admin (`:8090`, `ADMIN_API_TOKEN`) |
+| Entity                                          | Identifier / Username       | Password / Token                             | Initial State                                                                                     |
+| ----------------------------------------------- | --------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| **Demo Payer** (`banking-db`)                   | `demo`                      | `local-tuition-demo`                         | `Demo Payer`, email `payer@example.test`, posted balance **`1,000,000 VND`**                      |
+| **Student 1** (`student-db` & `tuition-db`)     | `DEMO001`                   | —                                            | `Demo Student`, `Software Engineering`, `ACTIVE`, **`800,000 VND` OPEN** tuition obligation       |
+| **Student 2** (`student-db` & `tuition-db`)     | `DEMO002`                   | —                                            | `Student Without Tuition`, `Information Systems`, `ACTIVE`, **no tuition obligation**             |
+| **Admin Portals** (`:8081/admin.html`, `:8090`) | `Authorization: Bearer ...` | `dev_admin_api_token_for_local_compose_only` | Access to Banking Accounts (`:8081/admin.html`) and University Admin (`:8090`, `ADMIN_API_TOKEN`) |
 
 ---
 
@@ -245,7 +245,7 @@ Running `pnpm seed:local` ([`scripts/seed-local.mjs`](scripts/seed-local.mjs)) s
 
 Admin responsibilities are cleanly isolated across two separate consoles:
 
-- **iBanking Accounts Admin (`http://localhost:8080/admin.html`)**: Authenticate with `ADMIN_API_TOKEN` (`dev_admin_token_for_local_compose_only`) to create iBanking customer accounts or top up balances via `/api/v1/admin/customers`. No University routes exist on `:8080`.
+- **iBanking Accounts Admin (`http://localhost:8081/admin.html`)**: Authenticate with `ADMIN_API_TOKEN` (`dev_admin_api_token_for_local_compose_only`) to create iBanking customer accounts or top up balances via `/api/admin/v1/accounts`. No University routes exist on `:8081`.
 - **University Admin Console (`http://localhost:8090`)**: Separate portal behind `university-gateway` for managing University students (`/student-admin/students*`) and issuing/inspecting tuition obligations (`/tuition-admin/obligations`, `/tuition-admin/students/:mssv/obligation`). Historical payments stored in iBanking retain their point-in-time student name captured at payment initiation.
 
 ### 5.3 Kafka, Debezium & Read-Model Operations

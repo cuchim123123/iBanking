@@ -291,7 +291,7 @@ export function PaymentPanel({
 
   const awaiting = !status || status.status === 'PENDING_OTP';
   const isSettling = status?.status === 'PROCESSING';
-  const isTerminalFailure = status?.status === 'EXPIRED' || status?.status === 'FAILED';
+  const isExpired = status?.status === 'EXPIRED';
 
   const effectiveOtpExpiresAt = status?.otpExpiresAt ?? attempt?.otpExpiresAt;
   const countdown = useCountdown(effectiveOtpExpiresAt, Boolean(attempt) && awaiting);
@@ -411,34 +411,6 @@ export function PaymentPanel({
                 </div>
               </div>
 
-              {(isSettling || status.status === 'SUCCEEDED' || status.status === 'FAILED') && (
-                <div className="settlement-track" aria-label="Settlement stages">
-                  <div className="settlement-stage settlement-stage--done">1. Wallet Hold</div>
-                  <div
-                    className={`settlement-stage ${
-                      status.status === 'PROCESSING'
-                        ? 'settlement-stage--active'
-                        : status.status === 'SUCCEEDED'
-                          ? 'settlement-stage--done'
-                          : 'settlement-stage--released'
-                    }`}
-                  >
-                    2. University Confirmation
-                  </div>
-                  <div
-                    className={`settlement-stage ${
-                      status.status === 'SUCCEEDED'
-                        ? 'settlement-stage--done'
-                        : status.status === 'FAILED'
-                          ? 'settlement-stage--released'
-                          : ''
-                    }`}
-                  >
-                    {status.status === 'FAILED' ? '3. Hold Released' : '3. Ledger Captured'}
-                  </div>
-                </div>
-              )}
-
               {status.deliveryStatus === 'FAILED' && (
                 <p role="alert" className="alert alert--error">
                   Verification email could not be delivered. Wait until this attempt expires to
@@ -463,7 +435,7 @@ export function PaymentPanel({
               <RefreshIcon size={15} />
               <span>Refresh payment status</span>
             </button>
-            {isTerminalFailure && (
+            {isExpired && (
               <button
                 type="button"
                 className="btn btn--primary"
