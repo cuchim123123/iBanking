@@ -35,23 +35,10 @@ export class HttpUniversityGatewayAdapter implements UniversityGatewayPort {
     acceptUntil: Date;
     requestEnvelope?: Submission;
   }): Promise<UniversitySettlementDecision> {
-    // 1. Pre-flight inquiry: if this payment already has an authoritative terminal outcome
-    // (e.g. prior attempt succeeded but network dropped before client received HTTP response),
-    // return that verified decision immediately without risking false conflict or duplicate submission.
-    try {
-      const existing = await this.client.inquirePayment(input.paymentId);
-      if (existing) {
-        if (existing.outcome === 'ACCEPTED' || existing.outcome === 'QUEUED') {
-          return UniversitySettlementTranslator.translate(existing);
-        }
-        if (existing.outcome === 'REJECTED' || existing.outcome === 'CLOSED') {
-          return UniversitySettlementTranslator.translate(existing);
-        }
-      }
-    } catch {
-      // Inquiry transient failure or not supported: proceed to submit
-    }
-
+    // University PUT /v1/banks/:bankId/tuition-confirmations/:paymentId is strictly idempotent
+    // by (bankId, paymentId) + requestFingerprint, returning authoritative current status on replay.
+    // Submit directly to avoid a wasted 404 pre-flight GET on every normal payment; conflict
+    // disambiguation below still runs authoritative inquiry on ALREADY_PAID / IDEMPOTENCY_CONFLICT.
     const envelope: Submission = input.requestEnvelope ?? {
       obligationId: input.obligationId,
       expectedVersion: input.obligationVersion,

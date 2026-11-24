@@ -42,6 +42,7 @@ export class PaymentSagaOrchestrator {
     private readonly partnerBankId: string,
     private readonly tuitionWindowSeconds: number = 900,
     private readonly commandDispatcher?: SagaCommandDispatcher,
+    private readonly maxAttempts: number = 20,
   ) {
     this.stepRegistry = new Map<SagaStepName, SagaStepHandler>([
       ['REVALIDATE', (saga) => this.stepRevalidate(saga)],
@@ -121,13 +122,40 @@ export class PaymentSagaOrchestrator {
         (err as Error).stack,
       );
       if (!(err as Error).message.includes('Stale worker') && saga.isRunnable()) {
+        const expectedClaimToken = saga.heldClaimToken;
         await this.uow.transaction(async (client) => {
-          saga.scheduleRetry(3000);
-          await this.sagaRepository.update(saga, client);
+          const fresh = this.sagaRepository.findByIdForUpdate
+            ? await this.sagaRepository.findByIdForUpdate(saga.id, client)
+            : null;
+          const target = fresh && fresh.claimToken === expectedClaimToken ? fresh : saga;
+          if (!target.isRunnable()) return;
+          if (target.attempts >= this.maxAttempts) {
+            target.markStalled(`MAX_ATTEMPTS_EXCEEDED:${(err as Error).message.slice(0, 120)}`);
+          } else {
+            target.scheduleRetry(this.computeRetryDelayMs(2000, target.attempts));
+          }
+          await this.sagaRepository.update(target, client);
         });
       }
       return false;
     }
+  }
+
+  private computeRetryDelayMs(baseMs: number, attempts: number): number {
+    const exp = Math.min(4, Math.max(0, attempts - 1));
+    const raw = Math.min(15_000, baseMs * Math.pow(2, exp));
+    const jitter = Math.floor(raw * 0.2 * (Math.random() * 2 - 1));
+    return Math.max(500, raw + jitter);
+  }
+
+  private async releaseClaimLease(saga: PaymentSaga): Promise<void> {
+    if (!saga.heldClaimToken) return;
+    await this.uow
+      .transaction(async (client) => {
+        saga.releaseLease();
+        await this.sagaRepository.update(saga, client);
+      })
+      .catch(() => undefined);
   }
 
   private async retryDispatchedCommand(
@@ -178,6 +206,7 @@ export class PaymentSagaOrchestrator {
     }
 
     if (payment.status !== 'PROCESSING') {
+      await this.releaseClaimLease(saga);
       return false;
     }
 

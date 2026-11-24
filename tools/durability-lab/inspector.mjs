@@ -514,10 +514,7 @@ export function createDurabilityInspector(config, deps = {}) {
       'event_type',
       'topic',
       'partition_key',
-      'published_at',
-      'relay_attempts',
-      'quarantined_at',
-      'last_error',
+      'cdc_mode',
       'occurred_at',
     ];
     const pArgs = paymentId ? [paymentId] : [];
@@ -533,10 +530,7 @@ export function createDurabilityInspector(config, deps = {}) {
           event_type,
           topic,
           partition_key,
-          published_at,
-          relay_attempts,
-          quarantined_at,
-          last_error,
+          'DEBEZIUM_WAL_CDC'::text AS cdc_mode,
           occurred_at
         FROM ${table}
         ${filterSql}
@@ -597,7 +591,7 @@ export function createDurabilityInspector(config, deps = {}) {
           params,
         ),
         pools.notification.query(
-          `SELECT id, quarantined_at, published_at, relay_attempts, payload->>'paymentId' AS payment_id FROM notification_outbox_events ORDER BY occurred_at DESC LIMIT 30`,
+          `SELECT id, occurred_at, payload->>'paymentId' AS payment_id FROM notification_outbox_events ORDER BY occurred_at DESC LIMIT 30`,
         ),
         inspectRedisOtpChallenges(paymentId).catch(() => new Map()),
       ]);
@@ -627,13 +621,7 @@ export function createDurabilityInspector(config, deps = {}) {
     const rows = emailRows.map((e) => {
       const otp = otpByPay.get(String(e.payment_id).toLowerCase());
       const ob = outboxByPay.get(String(e.payment_id));
-      const outboxStatus = ob
-        ? ob.quarantined_at
-          ? 'STALLED'
-          : ob.published_at
-            ? 'DONE'
-            : 'PENDING'
-        : null;
+      const outboxStatus = ob ? 'CDC_COMMITTED' : null;
       return {
         payment_id: e.payment_id,
         otp_status: otp?.otp_status ?? null,
@@ -850,7 +838,7 @@ export function createDurabilityInspector(config, deps = {}) {
           next_attempt_at = clock_timestamp(),
           updated_at = clock_timestamp()
         WHERE id = $1::uuid AND status IN ('STALLED', 'RUNNING')
-        RETURNING attempts
+        RETURNING attempts, pg_notify('payment_saga_runnable', id::text)
         `,
         [targetId],
       );
@@ -864,22 +852,15 @@ export function createDurabilityInspector(config, deps = {}) {
         throw new Error(`Unsupported redrive kind: ${kind}`);
       }
       serviceName = target.service;
+      // Under Debezium WAL CDC, outbox rows are insert-only and streamed from PostgreSQL WAL
+      // without polling relay columns. Verify the event exists cleanly for operator audit.
       const { rows } = await target.pool.query(
-        `
-        UPDATE ${target.table}
-        SET
-          quarantined_at = NULL,
-          relay_attempts = 0,
-          next_attempt_at = clock_timestamp(),
-          last_error = NULL
-        WHERE id = $1::uuid AND published_at IS NULL
-        RETURNING relay_attempts
-        `,
+        `SELECT id FROM ${target.table} WHERE id = $1::uuid`,
         [targetId],
       );
       if (rows.length > 0) {
         rescheduled = true;
-        previousAttempts = Number(rows[0].relay_attempts ?? 0);
+        previousAttempts = 0;
       }
     }
 

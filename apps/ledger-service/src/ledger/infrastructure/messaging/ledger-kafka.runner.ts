@@ -8,9 +8,9 @@ import {
 import {
   createKafkaClient,
   DEFAULT_CONSUMER_METADATA_MAX_AGE_MS,
+  OutboxRetentionPruner,
   parseKafkaBrokers,
   TransactionalKafkaConsumer,
-  TransactionalOutboxRelay,
   type KafkaProducer,
 } from '@ibanking/runtime';
 import { LedgerCommandConsumer } from '../../presentation/messaging/ledger-command.consumer';
@@ -20,6 +20,9 @@ export interface LedgerKafkaRunnerOptions {
   brokers?: string;
   clientId?: string;
   consumer: LedgerCommandConsumer;
+  outboxRetentionHours?: number;
+  outboxPruneIntervalMs?: number;
+  outboxPruneBatchSize?: number;
 }
 
 @Injectable()
@@ -27,7 +30,7 @@ export class LedgerKafkaRunner {
   private readonly logger = new Logger(LedgerKafkaRunner.name);
   private producer: KafkaProducer | null = null;
   private transactionalConsumer: TransactionalKafkaConsumer<SagaCommandEnvelope> | null = null;
-  private outboxRelay: TransactionalOutboxRelay | null = null;
+  private outboxPruner: OutboxRetentionPruner | null = null;
   private running = false;
 
   constructor(private readonly options: LedgerKafkaRunnerOptions) {}
@@ -57,12 +60,14 @@ export class LedgerKafkaRunner {
       });
       await this.producer.connect();
 
-      this.outboxRelay = new TransactionalOutboxRelay({
+      this.outboxPruner = new OutboxRetentionPruner({
         pool: this.options.pool,
-        producer: this.producer,
         tableName: 'ledger_outbox_events',
+        retentionHours: this.options.outboxRetentionHours,
+        pruneIntervalMs: this.options.outboxPruneIntervalMs,
+        batchSize: this.options.outboxPruneBatchSize,
       });
-      await this.outboxRelay.start();
+      this.outboxPruner.start();
 
       const rawConsumer = kafka.consumer({
         kafkaJS: {
@@ -88,7 +93,7 @@ export class LedgerKafkaRunner {
       await this.transactionalConsumer.start();
 
       this.logger.log(
-        'LedgerKafkaRunner initialized (outbox relay + transactional command consumer)',
+        'LedgerKafkaRunner initialized (Debezium CDC outbox pruner + transactional command consumer)',
       );
     } catch (err) {
       this.running = false;
@@ -98,9 +103,9 @@ export class LedgerKafkaRunner {
 
   async stop(): Promise<void> {
     this.running = false;
-    if (this.outboxRelay) {
-      await this.outboxRelay.stop();
-      this.outboxRelay = null;
+    if (this.outboxPruner) {
+      await this.outboxPruner.stop();
+      this.outboxPruner = null;
     }
     if (this.transactionalConsumer) {
       await this.transactionalConsumer.stop();

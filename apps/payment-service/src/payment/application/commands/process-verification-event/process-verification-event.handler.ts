@@ -5,6 +5,7 @@ import type {
   PaymentRepositoryPort,
   PaymentSagaRepositoryPort,
   PaymentUnitOfWorkPort,
+  SagaWakeUpPort,
   TransactionHandle,
 } from '../../ports/payment.ports';
 import type { PaymentSagaRunner } from '../../saga/payment-saga.runner';
@@ -32,6 +33,7 @@ export class ProcessVerificationEventHandler {
     private readonly uow: PaymentUnitOfWorkPort,
     private readonly inbox: ConsumerInboxPort,
     private readonly sagaRunner?: PaymentSagaRunner,
+    private readonly sagaWakeUp?: SagaWakeUpPort,
   ) {
     this.otpTransitions = new PaymentOtpTransitionService(
       paymentRepository,
@@ -62,14 +64,16 @@ export class ProcessVerificationEventHandler {
       }
 
       const paymentId = event.payload.paymentId.toLowerCase();
-      const payment =
-        (await this.paymentRepository.findByIdForUpdate(paymentId, tx)) ??
-        (await this.paymentRepository.findById(paymentId, tx));
+      const payment = await this.paymentRepository.findByIdForUpdate(paymentId, tx);
 
       if (!payment) {
-        throw new Error(
-          `Payment ${paymentId} not found when processing verification event ${event.eventId}`,
+        // InitiatePayment commits the payment row before OTP issuance; a missing payment row
+        // indicates an orphaned or purged synthetic event. Record in consumer_inbox and ack
+        // so the partition is never permanently stalled by a poison-pill retry loop.
+        console.warn(
+          `[ProcessVerificationEventHandler] Payment ${paymentId} not found for verification event ${event.eventId}; ignoring to prevent partition poison-pill`,
         );
+        return;
       }
 
       const outcome = this.resolveOutcome(event);
@@ -91,7 +95,11 @@ export class ProcessVerificationEventHandler {
     });
 
     if (activated) {
-      this.sagaRunner?.wakeUp();
+      if (this.sagaWakeUp) {
+        this.sagaWakeUp.notifyRunnable('general', event.payload.paymentId.toLowerCase());
+      } else {
+        this.sagaRunner?.wakeUp('general');
+      }
     }
 
     return true;

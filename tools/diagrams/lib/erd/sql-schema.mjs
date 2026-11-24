@@ -145,6 +145,8 @@ export async function loadSqlSchema(schema) {
             table.uniques = table.uniques.filter((cols) => !cmd.name?.includes(cols[0]));
           } else if (cmd.subtype === 'AT_AddConstraint') {
             applyConstraint(table, cmd.def.Constraint, []);
+          } else if (cmd.subtype === 'AT_DropColumn') {
+            if (cmd.name) table.columns.delete(cmd.name);
           }
         }
       } else if (stmt.IndexStmt) {

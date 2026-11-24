@@ -28,20 +28,6 @@ export class PostCaptureJournalHandler {
     command: PostCaptureJournalCommand,
     { journals, accounts }: Pick<LedgerUnitOfWorkRepositories, 'journals' | 'accounts'>,
   ): Promise<PostCaptureJournalResult> {
-    const existing = await journals.findByPaymentId(command.paymentId);
-    if (existing) {
-      existing.assertMatchesCapture({
-        paymentId: command.paymentId,
-        payerAccountId: command.payerAccountId,
-        amountVnd: command.amountVnd,
-      });
-      return {
-        journalId: existing.id,
-        alreadyPosted: true,
-        postedAtIso: existing.postedAt.toISOString(),
-      };
-    }
-
     const clearingAccountId = await accounts.findClearingAccountId('TUITION_POSTING');
     if (!clearingAccountId) {
       throw new Error('TUITION_POSTING clearing account missing in ledger');
@@ -58,22 +44,22 @@ export class PostCaptureJournalHandler {
 
     const saved = await journals.save(journal);
     if (saved === false) {
-      const concurrentExisting = await journals.findByPaymentId(command.paymentId);
-      if (!concurrentExisting) {
+      const existing = await journals.findByPaymentId(command.paymentId);
+      if (!existing) {
         throw new Error(
           `Concurrent journal insert conflict for payment ${command.paymentId}, but existing journal could not be reloaded`,
         );
       }
-      concurrentExisting.assertMatchesCapture({
+      existing.assertMatchesCapture({
         paymentId: command.paymentId,
         payerAccountId: command.payerAccountId,
         clearingAccountId,
         amountVnd: command.amountVnd,
       });
       return {
-        journalId: concurrentExisting.id,
+        journalId: existing.id,
         alreadyPosted: true,
-        postedAtIso: concurrentExisting.postedAt.toISOString(),
+        postedAtIso: existing.postedAt.toISOString(),
       };
     }
 

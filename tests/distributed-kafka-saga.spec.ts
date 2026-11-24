@@ -964,15 +964,11 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
 
       const mockClient: UniversityClientPort = {
         lookupObligation: vi.fn(),
-        // Pre-flight inquiry returns 404 (null)
-        inquirePayment: vi
-          .fn()
-          .mockResolvedValueOnce(null)
-          // Verification inquiry confirms payment was actually accepted!
-          .mockResolvedValueOnce({
-            outcome: 'ACCEPTED',
-            settlementId: 'settle-recovered-1',
-          }),
+        // Verification inquiry confirms payment was actually accepted!
+        inquirePayment: vi.fn().mockResolvedValueOnce({
+          outcome: 'ACCEPTED',
+          settlementId: 'settle-recovered-1',
+        }),
         // submitPayment returns ALREADY_PAID (due to lost original response)
         submitPayment: vi.fn().mockResolvedValueOnce({
           outcome: 'REJECTED',
@@ -1062,14 +1058,11 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
 
       const mockClient: UniversityClientPort = {
         lookupObligation: vi.fn(),
-        inquirePayment: vi
-          .fn()
-          .mockResolvedValueOnce(null) // pre-flight
-          .mockResolvedValueOnce({
-            // verification inquiry confirms this payment was rejected
-            outcome: 'REJECTED',
-            code: 'ALREADY_PAID',
-          }),
+        inquirePayment: vi.fn().mockResolvedValueOnce({
+          // verification inquiry confirms this payment was rejected
+          outcome: 'REJECTED',
+          code: 'ALREADY_PAID',
+        }),
         submitPayment: vi.fn().mockResolvedValueOnce({
           outcome: 'REJECTED',
           code: 'ALREADY_PAID',
@@ -1152,10 +1145,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
 
       const mockClient: UniversityClientPort = {
         lookupObligation: vi.fn(),
-        inquirePayment: vi
-          .fn()
-          .mockResolvedValueOnce(null) // pre-flight
-          .mockRejectedValueOnce(new Error('Network timeout during inquiry')), // verification fails
+        inquirePayment: vi.fn().mockRejectedValueOnce(new Error('Network timeout during inquiry')), // verification fails
         submitPayment: vi.fn().mockResolvedValueOnce({
           outcome: 'REJECTED',
           code: 'ALREADY_PAID',

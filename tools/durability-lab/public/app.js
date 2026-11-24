@@ -330,21 +330,6 @@ function getRowRedriveTarget(dataset, row) {
   if (dataset === 'work' && row.status === 'STALLED' && typeof row.saga_id === 'string') {
     return { kind: 'saga', targetId: row.saga_id };
   }
-  if (
-    dataset === 'outbox_events' &&
-    row.quarantined_at !== null &&
-    typeof row.outbox_id === 'string' &&
-    typeof row.kind === 'string'
-  ) {
-    return { kind: row.kind, targetId: row.outbox_id };
-  }
-  if (
-    dataset === 'notifications' &&
-    row.outbox_status === 'STALLED' &&
-    typeof row.outbox_work_id === 'string'
-  ) {
-    return { kind: 'notification_outbox', targetId: row.outbox_work_id };
-  }
   return null;
 }
 

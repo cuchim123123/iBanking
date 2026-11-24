@@ -245,25 +245,26 @@ export class PrismaObligationAdminUnitOfWork implements ObligationAdminUnitOfWor
           );
         }
 
-        for (const obl of openObligations) {
+        if (openObligations.length > 0) {
+          const openIds = openObligations.map((obl) => obl.id);
           await tx.$executeRaw`
             DELETE FROM work_redrives WHERE work_id IN (
               SELECT w.id FROM work w
               JOIN confirmation_operations c ON c.bank_id = w.bank_id AND c.payment_id = w.payment_id
-              WHERE (c.request_envelope->>'obligationId')::uuid = ${obl.id}::uuid
+              WHERE (c.request_envelope->>'obligationId')::uuid = ANY(${openIds}::uuid[])
                 AND c.export_position IS NULL
             )
           `;
           await tx.$executeRaw`
             DELETE FROM work WHERE (bank_id, payment_id) IN (
               SELECT c.bank_id, c.payment_id FROM confirmation_operations c
-              WHERE (c.request_envelope->>'obligationId')::uuid = ${obl.id}::uuid
+              WHERE (c.request_envelope->>'obligationId')::uuid = ANY(${openIds}::uuid[])
                 AND c.export_position IS NULL
             )
           `;
           await tx.$executeRaw`
             DELETE FROM confirmation_operations
-            WHERE (request_envelope->>'obligationId')::uuid = ${obl.id}::uuid
+            WHERE (request_envelope->>'obligationId')::uuid = ANY(${openIds}::uuid[])
               AND export_position IS NULL
           `;
         }

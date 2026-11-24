@@ -113,8 +113,12 @@ describe('Runtime pool config validation', () => {
     });
     expect(config.HTTP_PORT).toBe(3101);
     expect(config.GRPC_PORT).toBe(50053);
-    expect(config.SAGA_POLL_INTERVAL_MS).toBe(500);
+    expect(config.SAGA_POLL_INTERVAL_MS).toBe(2000);
+    expect(config.SAGA_WORKER_CONCURRENCY).toBe(8);
+    expect(config.SAGA_UNIVERSITY_CONCURRENCY).toBe(4);
     expect(config.SAGA_LEASE_SECONDS).toBe(30);
+    expect(config.TUITION_MAX_CONNECTIONS).toBe(16);
+    expect(config.OUTBOX_RETENTION_HOURS).toBe(24);
     expect(config.ACCOUNT_SERVICE_GRPC).toBe('localhost:50051');
     expect(config.VERIFICATION_SERVICE_GRPC).toBe('localhost:50052');
     expect(config.LEDGER_SERVICE_GRPC).toBe('localhost:50054');

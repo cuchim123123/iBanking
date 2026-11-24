@@ -20,24 +20,26 @@ model EmailDeliveryRecord {
   updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
 
   @@index([paymentId], map: "idx_email_deliveries_payment_id")
-  @@index([status], map: "idx_email_deliveries_status")
   @@map("email_deliveries")
 }
 
 model NotificationOutboxEvent {
-  id            String    @id @db.Uuid
-  eventType     String    @map("event_type")
-  topic         String
-  partitionKey  String    @map("partition_key")
-  payload       Json
-  occurredAt    DateTime  @default(now()) @map("occurred_at") @db.Timestamptz(6)
-  publishedAt   DateTime? @map("published_at") @db.Timestamptz(6)
-  relayAttempts Int       @default(0) @map("relay_attempts")
-  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
-  quarantinedAt DateTime? @map("quarantined_at") @db.Timestamptz(6)
-  lastError     String?   @map("last_error")
+  id           String   @id @db.Uuid
+  eventType    String   @map("event_type")
+  topic        String
+  partitionKey String   @map("partition_key")
+  payload      Json
+  occurredAt   DateTime @default(now()) @map("occurred_at") @db.Timestamptz(6)
 
+  @@index([occurredAt], map: "idx_notification_outbox_events_occurred_at")
   @@map("notification_outbox_events")
+}
+
+model DebeziumHeartbeat {
+  id            Int      @id
+  lastHeartbeat DateTime @default(now()) @map("last_heartbeat") @db.Timestamptz(6)
+
+  @@map("debezium_heartbeat")
 }
 
 model ConsumerInbox {

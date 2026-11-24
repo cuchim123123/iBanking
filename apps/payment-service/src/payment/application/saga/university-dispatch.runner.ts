@@ -23,6 +23,7 @@ export class UniversityDispatchRunner {
     private readonly universityGateway: UniversityGatewayPort,
     private readonly commandDispatcher: SagaCommandDispatcher,
     private readonly tuitionWindowSeconds: number = 900,
+    private readonly maxAttempts: number = 20,
   ) {}
 
   async dispatchSaga(saga: PaymentSaga): Promise<boolean> {
@@ -47,7 +48,17 @@ export class UniversityDispatchRunner {
 
   private async executeDispatch(saga: PaymentSaga): Promise<boolean> {
     const payment = await this.paymentRepository.findById(saga.id);
-    if (!payment) return false;
+    if (!payment) {
+      if (saga.heldClaimToken) {
+        await this.uow
+          .transaction(async (client) => {
+            saga.releaseLease();
+            await this.sagaRepository.update(saga, client);
+          })
+          .catch(() => undefined);
+      }
+      return false;
+    }
 
     const acceptUntil =
       payment.acceptUntil ?? new Date(Date.now() + this.tuitionWindowSeconds * 1000);
@@ -89,7 +100,17 @@ export class UniversityDispatchRunner {
 
   private async executeAwait(saga: PaymentSaga): Promise<boolean> {
     const payment = await this.paymentRepository.findById(saga.id);
-    if (!payment) return false;
+    if (!payment) {
+      if (saga.heldClaimToken) {
+        await this.uow
+          .transaction(async (client) => {
+            saga.releaseLease();
+            await this.sagaRepository.update(saga, client);
+          })
+          .catch(() => undefined);
+      }
+      return false;
+    }
 
     const persistedEnvelope = payment.requestEnvelope as Submission | null;
 
@@ -101,7 +122,11 @@ export class UniversityDispatchRunner {
         `University inquiry error for payment ${payment.id}: ${(err as Error).message}`,
       );
       await this.uow.transaction(async (client) => {
-        saga.scheduleRetry(3000);
+        if (saga.attempts >= this.maxAttempts && payment.isAcceptWindowExpired()) {
+          saga.markStalled(`UNIVERSITY_UNAVAILABLE:${(err as Error).message.slice(0, 100)}`);
+        } else {
+          saga.scheduleRetry(2000);
+        }
         await this.sagaRepository.update(saga, client);
       });
       return false;

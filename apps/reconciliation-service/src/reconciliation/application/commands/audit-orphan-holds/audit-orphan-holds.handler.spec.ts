@@ -116,9 +116,9 @@ describe('AuditOrphanHoldsHandler', () => {
     expect(result.orphanCount).toBe(1);
     expect(result.releasedCount).toBe(1);
     expect(accountClient.releaseReservation).toHaveBeenCalledWith(paymentId, 'ORPHAN_HOLD_CLEANUP');
-    expect(savedDiscrepancies).toHaveLength(2);
-    expect(savedDiscrepancies[0].discrepancyType).toBe('ORPHAN_HOLD_ALERT');
-    expect(savedDiscrepancies[1].resolved).toBe(true);
+    expect(savedDiscrepancies).toHaveLength(1);
+    expect(savedDiscrepancies[0]!.discrepancyType).toBe('ORPHAN_HOLD_ALERT');
+    expect(savedDiscrepancies[0]!.resolved).toBe(true);
   });
 
   it('strictly forbids release when University confirmed ACCEPTED, flagging UNRESOLVED_SETTLEMENT_MISMATCH', async () => {

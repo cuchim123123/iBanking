@@ -33,6 +33,7 @@ export interface ReconciliationAuditRepositoryPort {
   getCursor?(streamName: string): Promise<string | null>;
   saveCursor?(streamName: string, highWatermark: string | null): Promise<void>;
   recordQuarantine(quarantine: QuarantineItem): Promise<void>;
+  recordQuarantineBatch?(quarantines: readonly QuarantineItem[]): Promise<void>;
   recordRedrive(redrive: RedriveItem): Promise<void>;
   getStatus(): Promise<ReconciliationStatusSummary>;
 }

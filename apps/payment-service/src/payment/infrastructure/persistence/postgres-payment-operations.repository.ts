@@ -121,19 +121,19 @@ export class PostgresPaymentOperationsRepository implements PaymentOperationsRep
     client?: PoolClient,
   ): Promise<void> {
     const db = client ?? this.pool;
-    // Delete pre-TX1 operations outright; for post-TX1 operations with a bound payment_id,
-    // expire the lease immediately so retries resume the same paymentId instead of orphaned duplicates.
+    // Atomically delete pre-TX1 operations or expire lease on post-TX1 operations in one SQL round-trip.
     await db.query(
-      `DELETE FROM payment_operations
-       WHERE payer_id = $1 AND operation = $2 AND key = $3
-         AND status = 'IN_PROGRESS' AND fingerprint = $4 AND payment_id IS NULL`,
-      [payerId, operation, key, fingerprint],
-    );
-    await db.query(
-      `UPDATE payment_operations
+      `WITH deleted AS (
+         DELETE FROM payment_operations
+         WHERE payer_id = $1 AND operation = $2 AND key = $3
+           AND status = 'IN_PROGRESS' AND fingerprint = $4 AND payment_id IS NULL
+         RETURNING 1
+       )
+       UPDATE payment_operations
        SET lease_until = clock_timestamp() - interval '1 millisecond'
        WHERE payer_id = $1 AND operation = $2 AND key = $3
-         AND status = 'IN_PROGRESS' AND fingerprint = $4 AND payment_id IS NOT NULL`,
+         AND status = 'IN_PROGRESS' AND fingerprint = $4 AND payment_id IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM deleted)`,
       [payerId, operation, key, fingerprint],
     );
   }

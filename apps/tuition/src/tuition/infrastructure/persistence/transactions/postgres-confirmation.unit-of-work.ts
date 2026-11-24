@@ -23,6 +23,7 @@ type OperationRow = {
   accept_until: Date;
   request_envelope: unknown;
   result: unknown;
+  db_now: Date;
 };
 
 type ObligationRow = {
@@ -54,27 +55,45 @@ export class PostgresConfirmationUnitOfWork implements ConfirmationUnitOfWork {
     return runWithDeadlockRetry(() =>
       this.db.transaction(async (client) => {
         let lockedRow: OperationRow | undefined;
+        let cachedDbNow: Date | undefined;
+
+        const mapLocked = (row: OperationRow): LockedConfirmationOperation => {
+          const terminalResult = parseTerminalResult(row.result);
+          const operation = ConfirmationOperation.reconstitute({
+            bankId,
+            paymentId,
+            fingerprint: row.fingerprint,
+            acceptUntil: row.accept_until,
+            requestEnvelope: parseEnvelope(row.request_envelope),
+            result: terminalResult,
+          });
+          return { operation, terminalResult };
+        };
 
         const context: ConfirmationSubmissionContext = {
-          now: () => this.now(client),
+          now: async () => {
+            if (cachedDbNow) {
+              const current = cachedDbNow;
+              cachedDbNow = undefined;
+              return current;
+            }
+            return this.now(client);
+          },
           findLocked: async (): Promise<LockedConfirmationOperation | null> => {
+            if (lockedRow) {
+              return mapLocked(lockedRow);
+            }
             lockedRow = await this.lock(client, bankId, paymentId);
             if (!lockedRow) return null;
-            const terminalResult = parseTerminalResult(lockedRow.result);
-            const operation = ConfirmationOperation.reconstitute({
-              bankId,
-              paymentId,
-              fingerprint: lockedRow.fingerprint,
-              acceptUntil: lockedRow.accept_until,
-              requestEnvelope: parseEnvelope(lockedRow.request_envelope),
-              result: terminalResult,
-            });
-            return { operation, terminalResult };
+            cachedDbNow = lockedRow.db_now;
+            return mapLocked(lockedRow);
           },
           insertNew: async (operation: ConfirmationOperation) => {
-            await client.query(
+            const { rows } = await client.query<OperationRow>(
               `INSERT INTO confirmation_operations (bank_id, payment_id, fingerprint, accept_until, request_envelope, outcome)
-               VALUES ($1, $2, $3, $4, $5, 'QUEUED') ON CONFLICT (bank_id, payment_id) DO NOTHING`,
+               VALUES ($1, $2, $3, $4, $5, 'QUEUED')
+               ON CONFLICT (bank_id, payment_id) DO NOTHING
+               RETURNING fingerprint, accept_until, request_envelope, result, clock_timestamp() AS db_now`,
               [
                 operation.bankId,
                 operation.paymentId,
@@ -83,6 +102,10 @@ export class PostgresConfirmationUnitOfWork implements ConfirmationUnitOfWork {
                 operation.requestEnvelope,
               ],
             );
+            if (rows[0]) {
+              lockedRow = rows[0];
+              cachedDbNow = rows[0].db_now;
+            }
           },
           enqueueDecision: () => this.enqueue(client, bankId, paymentId, 'DECIDE'),
           finish: (now: Date, decision: TerminalDecision) => {
@@ -106,12 +129,21 @@ export class PostgresConfirmationUnitOfWork implements ConfirmationUnitOfWork {
     return runWithDeadlockRetry(() =>
       this.db.transaction(async (client) => {
         let lockedRow: OperationRow | undefined;
+        let cachedDbNow: Date | undefined;
 
         const context: ConfirmationDecisionContext = {
-          now: () => this.now(client),
+          now: async () => {
+            if (cachedDbNow) {
+              const current = cachedDbNow;
+              cachedDbNow = undefined;
+              return current;
+            }
+            return this.now(client);
+          },
           loadOperation: async () => {
             lockedRow = await this.lock(client, bankId, paymentId);
             if (!lockedRow) return null;
+            cachedDbNow = lockedRow.db_now;
             const terminalResult = parseTerminalResult(lockedRow.result);
             return ConfirmationOperation.reconstitute({
               bankId,
@@ -170,7 +202,7 @@ export class PostgresConfirmationUnitOfWork implements ConfirmationUnitOfWork {
     const {
       rows: [operation],
     } = await client.query<OperationRow>(
-      'SELECT fingerprint, accept_until, request_envelope, result FROM confirmation_operations WHERE bank_id = $1 AND payment_id = $2 FOR UPDATE',
+      'SELECT fingerprint, accept_until, request_envelope, result, clock_timestamp() AS db_now FROM confirmation_operations WHERE bank_id = $1 AND payment_id = $2 FOR UPDATE',
       [bankId, paymentId],
     );
     return operation;

@@ -2,15 +2,12 @@ import * as path from 'node:path';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import {
-  createKafkaClient,
   createPgPool,
   loadConfig,
-  parseKafkaBrokers,
+  OutboxRetentionPruner,
   resolveMigrationDirectory,
   runSqlMigrations,
   startHealthServer,
-  TransactionalOutboxRelay,
-  type KafkaProducer,
 } from '@ibanking/runtime';
 import { NotificationKafkaRunner } from './notification/infrastructure/messaging/notification-kafka.runner';
 import { NotificationModule } from './notification/notification.module';
@@ -53,32 +50,14 @@ export async function bootstrapNotificationService() {
   const runner = app.get(NotificationKafkaRunner);
   logger.log('Kafka notification worker started.');
 
-  let outboxRelay: TransactionalOutboxRelay | null = null;
-  let producer: KafkaProducer | null = null;
-  if (config.KAFKA_BROKERS) {
-    const brokers = parseKafkaBrokers(config.KAFKA_BROKERS);
-    if (brokers.length > 0) {
-      const kafka = createKafkaClient({
-        clientId: `${config.KAFKA_CLIENT_ID}-outbox`,
-        brokers,
-      });
-      producer = kafka.producer({
-        kafkaJS: {
-          idempotent: true,
-          allowAutoTopicCreation: false,
-        },
-      });
-      await producer.connect();
-      outboxRelay = new TransactionalOutboxRelay({
-        pool,
-        producer,
-        tableName: 'notification_outbox_events',
-        pollIntervalMs: 250,
-      });
-      await outboxRelay.start();
-      logger.log('Notification transactional outbox relay started.');
-    }
-  }
+  const outboxPruner = new OutboxRetentionPruner({
+    pool,
+    tableName: 'notification_outbox_events',
+    retentionHours: config.OUTBOX_RETENTION_HOURS,
+    pruneIntervalMs: config.OUTBOX_PRUNE_INTERVAL_MS,
+    batchSize: config.OUTBOX_PRUNE_BATCH_SIZE,
+  });
+  outboxPruner.start();
 
   const healthServer = await startHealthServer({
     port: config.HTTP_PORT,
@@ -94,12 +73,7 @@ export async function bootstrapNotificationService() {
     if (stopped) return;
     stopped = true;
     logger.log('Shutting down gracefully...');
-    if (outboxRelay) {
-      await outboxRelay.stop();
-    }
-    if (producer) {
-      await producer.disconnect().catch(() => {});
-    }
+    await outboxPruner.stop();
     await healthServer.stop();
     await runner.onApplicationShutdown();
     await app.close();

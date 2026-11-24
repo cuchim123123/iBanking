@@ -63,11 +63,11 @@ describe('PostCaptureJournalHandler', () => {
 
     const mockJournals: JournalRepositoryPort = {
       findByPaymentId: vi.fn().mockResolvedValue(existing),
-      save: vi.fn(),
+      save: vi.fn().mockResolvedValue(false),
     };
 
     const mockAccounts: LedgerAccountRepositoryPort = {
-      findClearingAccountId: vi.fn(),
+      findClearingAccountId: vi.fn().mockResolvedValue(clearingAccountId),
     };
 
     const mockUow: LedgerUnitOfWorkPort = {
@@ -90,7 +90,8 @@ describe('PostCaptureJournalHandler', () => {
 
     expect(result.alreadyPosted).toBe(true);
     expect(result.journalId).toBe('existing-journal-id');
-    expect(mockJournals.save).not.toHaveBeenCalled();
+    expect(mockJournals.save).toHaveBeenCalledTimes(1);
+    expect(mockJournals.findByPaymentId).toHaveBeenCalledTimes(1);
   });
 
   it('throws JournalConflictError when existing journal has different amountVnd or payerAccountId (F-25 / C5)', async () => {
@@ -104,11 +105,11 @@ describe('PostCaptureJournalHandler', () => {
 
     const mockJournals: JournalRepositoryPort = {
       findByPaymentId: vi.fn().mockResolvedValue(existing),
-      save: vi.fn(),
+      save: vi.fn().mockResolvedValue(false),
     };
 
     const mockAccounts: LedgerAccountRepositoryPort = {
-      findClearingAccountId: vi.fn(),
+      findClearingAccountId: vi.fn().mockResolvedValue(clearingAccountId),
     };
 
     const mockUow: LedgerUnitOfWorkPort = {
@@ -141,7 +142,7 @@ describe('PostCaptureJournalHandler', () => {
       amountVnd,
     });
 
-    const findSpy = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(winnerJournal);
+    const findSpy = vi.fn().mockResolvedValueOnce(winnerJournal);
 
     const mockJournals: JournalRepositoryPort = {
       findByPaymentId: findSpy,

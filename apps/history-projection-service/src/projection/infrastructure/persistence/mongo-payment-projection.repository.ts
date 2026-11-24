@@ -320,27 +320,32 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
       )
       .toArray();
 
+    const bulkOps = [];
     for (const doc of matchingCases) {
       if (bsonLongToBigInt(doc._sources.studentVersion) >= BigInt(event.payload.studentVersion)) {
         continue;
       }
       const beneficiaryName = doc.student.beneficiaryNameAtPayment ?? event.payload.fullName;
-      await casesCol.updateOne(
-        { _id: doc._id },
-        {
-          $set: {
-            mssv: doc.mssv ?? event.payload.mssv,
-            'student.mssv': doc.student.mssv ?? event.payload.mssv,
-            'student.beneficiaryNameAtPayment': beneficiaryName,
-            'student.currentFullName': event.payload.fullName,
-            'student.faculty': event.payload.faculty,
-            'student.enrollmentStatus': event.payload.enrollmentStatus,
-            'student.studentVersion': incomingVersion,
-            '_sources.studentVersion': incomingVersion,
+      bulkOps.push({
+        updateOne: {
+          filter: { _id: doc._id },
+          update: {
+            $set: {
+              mssv: doc.mssv ?? event.payload.mssv,
+              'student.mssv': doc.student.mssv ?? event.payload.mssv,
+              'student.beneficiaryNameAtPayment': beneficiaryName,
+              'student.currentFullName': event.payload.fullName,
+              'student.faculty': event.payload.faculty,
+              'student.enrollmentStatus': event.payload.enrollmentStatus,
+              'student.studentVersion': incomingVersion,
+              '_sources.studentVersion': incomingVersion,
+            },
           },
         },
-        { session },
-      );
+      });
+    }
+    if (bulkOps.length > 0) {
+      await casesCol.bulkWrite(bulkOps, { ordered: false, session });
     }
   }
 
@@ -424,6 +429,7 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
       ? await studentCol.findOne({ _id: eventMssv }, { session })
       : null;
 
+    const bulkOps = [];
     for (const doc of matchedCases) {
       if (bsonLongToBigInt(doc._sources.tuitionVersion) >= incomingVerBigInt) {
         continue;
@@ -460,7 +466,15 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
         }
       }
 
-      await casesCol.updateOne({ _id: doc._id }, { $set: updateSet }, { session });
+      bulkOps.push({
+        updateOne: {
+          filter: { _id: doc._id },
+          update: { $set: updateSet },
+        },
+      });
+    }
+    if (bulkOps.length > 0) {
+      await casesCol.bulkWrite(bulkOps, { ordered: false, session });
     }
   }
 
@@ -514,7 +528,11 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
       }
     }
 
-    if (doc.obligationId) {
+    if (
+      doc.obligationId &&
+      doc.tuition.status !== 'PAID' &&
+      bsonLongToBigInt(doc._sources.tuitionVersion) === 0n
+    ) {
       const tuitionSnap = await db
         .collection<TuitionSnapshotDocument>(MONGO_COLLECTIONS.TUITION_SNAPSHOTS)
         .findOne({ _id: doc.obligationId }, { session });
@@ -527,9 +545,7 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
         ) {
           doc.tuition.academicTerm = doc.tuition.academicTerm ?? tuitionSnap.academicTerm;
           doc.tuition.obligationVersion = doc.tuition.obligationVersion ?? tuitionSnap.version;
-          if (doc.tuition.status !== 'PAID') {
-            doc.tuition.status = tuitionSnap.caseStatus;
-          }
+          doc.tuition.status = tuitionSnap.caseStatus;
           doc.tuition.settlementId = doc.tuition.settlementId ?? tuitionSnap.settlementId;
           doc.tuition.rejectionCode = tuitionSnap.rejectionCode;
           doc.tuition.tuitionVersion = tuitionSnap.tuitionVersion;
@@ -539,7 +555,7 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
     }
 
     const effectiveMssv = doc.mssv ?? doc.student.mssv;
-    if (effectiveMssv) {
+    if (effectiveMssv && (!doc.student.beneficiaryNameAtPayment || !doc.student.currentFullName)) {
       const studentSnap = await db
         .collection<StudentSnapshotDocument>(MONGO_COLLECTIONS.STUDENT_SNAPSHOTS)
         .findOne({ _id: effectiveMssv }, { session });

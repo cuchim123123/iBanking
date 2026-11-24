@@ -19,17 +19,20 @@ model OtpVerification {
 }
 
 model OtpOutboxEvent {
-  id            String    @id @db.Uuid
-  eventType     String    @map("event_type")
-  topic         String
-  partitionKey  String    @map("partition_key")
-  payload       Json
-  occurredAt    DateTime  @default(now()) @map("occurred_at") @db.Timestamptz
-  publishedAt   DateTime? @map("published_at") @db.Timestamptz
-  relayAttempts Int       @default(0) @map("relay_attempts")
-  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz
-  quarantinedAt DateTime? @map("quarantined_at") @db.Timestamptz
-  lastError     String?   @map("last_error")
+  id           String   @id @db.Uuid
+  eventType    String   @map("event_type")
+  topic        String
+  partitionKey String   @map("partition_key")
+  payload      Json
+  occurredAt   DateTime @default(now()) @map("occurred_at") @db.Timestamptz
 
+  @@index([occurredAt], map: "idx_otp_outbox_events_occurred_at")
   @@map("otp_outbox_events")
+}
+
+model DebeziumHeartbeat {
+  id            Int      @id
+  lastHeartbeat DateTime @default(now()) @map("last_heartbeat") @db.Timestamptz
+
+  @@map("debezium_heartbeat")
 }

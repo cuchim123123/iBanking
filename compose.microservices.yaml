@@ -127,6 +127,77 @@ services:
         condition: service_healthy
     networks: [messaging]
 
+  # --- Debezium WAL CDC (Banking Logical DBs Only; Zero University CDC) ---
+  debezium-connect:
+    image: ${DEBEZIUM_CONNECT_IMAGE:-quay.io/debezium/connect:2.7.3.Final}
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: ibanking-connect-cluster
+      CONFIG_STORAGE_TOPIC: ibanking.connect.configs
+      OFFSET_STORAGE_TOPIC: ibanking.connect.offsets
+      STATUS_STORAGE_TOPIC: ibanking.connect.status
+      CONFIG_STORAGE_REPLICATION_FACTOR: '1'
+      OFFSET_STORAGE_REPLICATION_FACTOR: '1'
+      STATUS_STORAGE_REPLICATION_FACTOR: '1'
+      KEY_CONVERTER: org.apache.kafka.connect.storage.StringConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      VALUE_CONVERTER_SCHEMAS_ENABLE: 'false'
+      OFFSET_FLUSH_INTERVAL_MS: '1000'
+      HEAP_OPTS: '-Xms256m -Xmx512m'
+    ports: ['127.0.0.1:${DEBEZIUM_CONNECT_PORT:-8083}:8083']
+    depends_on:
+      banking-db:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    networks: [banking-data, messaging]
+    healthcheck:
+      test:
+        [
+          CMD-SHELL,
+          'curl -sf http://127.0.0.1:8083/connectors >/dev/null || exit 1',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  debezium-init:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: node:22-alpine
+      target: tooling
+    volumes:
+      - ./docker/debezium:/workspace/docker/debezium:ro
+    environment:
+      DEBEZIUM_CONNECT_URL: http://debezium-connect:8083
+      DEBEZIUM_DB_HOST: banking-db
+      DEBEZIUM_DB_PORT: 5432
+      DEBEZIUM_DB_USER: ${DEBEZIUM_DB_USER:-ibanking_admin}
+      DEBEZIUM_DB_PASSWORD: ${DEBEZIUM_DB_PASSWORD:-ibanking_admin_password}
+      DEBEZIUM_POLL_INTERVAL_MS: ${DEBEZIUM_POLL_INTERVAL_MS:-10}
+      DEBEZIUM_HEARTBEAT_INTERVAL_MS: ${DEBEZIUM_HEARTBEAT_INTERVAL_MS:-10000}
+    command: [node, docker/debezium/init-connectors.mjs]
+    depends_on:
+      debezium-connect:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      payment-service:
+        condition: service_healthy
+      account-service:
+        condition: service_healthy
+      ledger-service:
+        condition: service_healthy
+      verification-service:
+        condition: service_healthy
+      notification-service:
+        condition: service_healthy
+    networks: [messaging]
+
   mailpit:
     image: axllent/mailpit:v1.23
     ports:
@@ -352,6 +423,7 @@ services:
       LEDGER_SERVICE_GRPC: ledger-service:50054
       TUITION_BASE_URL: http://tuition:3102
       TUITION_TIMEOUT_MS: 3000
+      TUITION_MAX_CONNECTIONS: ${TUITION_MAX_CONNECTIONS:-16}
       PARTNER_BANK_ID: ${PARTNER_BANK_ID:-test-bank}
       BANK_PARTNER_TOKEN: ${BANK_PARTNER_TOKEN:-dev_partner_token_for_local_compose_only}
       TUITION_CALLBACK_TOKEN: ${TUITION_CALLBACK_TOKEN:-dev_tuition_callback_token_for_local_only}
@@ -364,6 +436,12 @@ services:
       INTERNAL_GRPC_TOKEN: ${INTERNAL_GRPC_TOKEN:-dev_internal_grpc_token_for_local_compose_only}
       KAFKA_BROKERS: kafka:9092
       KAFKA_CLIENT_ID: ibanking-payment-service
+      SAGA_POLL_INTERVAL_MS: ${SAGA_POLL_INTERVAL_MS:-2000}
+      SAGA_WORKER_CONCURRENCY: ${SAGA_WORKER_CONCURRENCY:-8}
+      SAGA_UNIVERSITY_CONCURRENCY: ${SAGA_UNIVERSITY_CONCURRENCY:-4}
+      SAGA_LEASE_SECONDS: ${SAGA_LEASE_SECONDS:-30}
+      SAGA_MAX_ATTEMPTS: ${SAGA_MAX_ATTEMPTS:-20}
+      DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-20}
       WORK_POLL_MS: 500
       WORK_LEASE_MS: 10000
       WORK_ATTEMPT_LIMIT: 20

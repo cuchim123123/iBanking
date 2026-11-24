@@ -5,12 +5,17 @@ import { Discrepancy } from '../../../domain/entities/discrepancy.entity';
 import { ReconciliationPageRecord } from '../../records/reconciliation-page.record';
 import { evaluateTerminalSettlementMatch } from '../../../domain/policies/reconciliation.policies';
 import { type DiscrepancyRepositoryPort } from '../../ports/repositories/discrepancy.repository.port';
-import { type ReconciliationAuditRepositoryPort } from '../../ports/repositories/reconciliation-audit.repository.port';
+import {
+  type QuarantineItem,
+  type ReconciliationAuditRepositoryPort,
+} from '../../ports/repositories/reconciliation-audit.repository.port';
 import { type UniversityTerminalExportPort } from '../../ports/clients/university-terminal-export.port';
 import { type PaymentClientPort } from '../../ports/clients/payment-client.port';
+import { mapWithConcurrency } from '../../shared/concurrency';
 import { ReconcileTerminalsCommand } from './reconcile-terminals.command';
 
 export const UNIVERSITY_TERMINAL_STREAM = 'university-terminal-export';
+const RECONCILE_RPC_CONCURRENCY = 8;
 
 export interface ReconcileTerminalsSummary {
   matched: number;
@@ -51,11 +56,26 @@ export class ReconcileTerminalsHandler {
     let matched = 0;
     let quarantined = 0;
 
-    for (const item of page.items) {
-      const payment =
+    const payments = await mapWithConcurrency(
+      page.items,
+      RECONCILE_RPC_CONCURRENCY,
+      async (item) =>
         item.bankId === this.config.PARTNER_BANK_ID
-          ? await this.paymentClient.getPayment(item.paymentId)
-          : null;
+          ? this.paymentClient.getPayment(item.paymentId)
+          : null,
+    );
+
+    const pendingQuarantines: Array<{
+      quarantine: QuarantineItem;
+      paymentId: string;
+      reason: string;
+      payload: Record<string, unknown>;
+      discrepancyType: 'UNRESOLVED_SETTLEMENT_MISMATCH' | 'AMOUNT_MISMATCH';
+    }> = [];
+
+    for (let i = 0; i < page.items.length; i++) {
+      const item = page.items[i]!;
+      const payment = payments[i] ?? null;
 
       const evaluation = evaluateTerminalSettlementMatch(
         item,
@@ -66,14 +86,35 @@ export class ReconcileTerminalsHandler {
         matched++;
       } else {
         quarantined++;
-        await this.handleQuarantine({
+        const digest = createHash('sha256')
+          .update(
+            JSON.stringify({
+              paymentId: item.paymentId.toLowerCase(),
+              source: 'UNIVERSITY_EXPORT',
+              reason: evaluation.reason,
+            }),
+          )
+          .digest('hex');
+        pendingQuarantines.push({
+          quarantine: {
+            id: uuidv7(),
+            paymentId: item.paymentId,
+            source: 'UNIVERSITY_EXPORT',
+            reason: evaluation.reason,
+            digest,
+            payload: evaluation.payload,
+            recordedAt: new Date(),
+          },
           paymentId: item.paymentId,
-          source: 'UNIVERSITY_EXPORT',
           reason: evaluation.reason,
           payload: evaluation.payload,
           discrepancyType: 'UNRESOLVED_SETTLEMENT_MISMATCH',
         });
       }
+    }
+
+    if (pendingQuarantines.length > 0) {
+      await this.flushQuarantines(pendingQuarantines);
     }
 
     const highWatermark = page.nextCursor ?? command.cursor;
@@ -100,44 +141,65 @@ export class ReconcileTerminalsHandler {
     };
   }
 
-  private async handleQuarantine(input: {
-    paymentId: string;
-    source: string;
-    reason: string;
-    payload: Record<string, unknown>;
-    discrepancyType: 'UNRESOLVED_SETTLEMENT_MISMATCH' | 'AMOUNT_MISMATCH';
-  }): Promise<void> {
-    const digest = createHash('sha256')
-      .update(
-        JSON.stringify({
-          paymentId: input.paymentId.toLowerCase(),
-          source: input.source,
-          reason: input.reason,
+  private async flushQuarantines(
+    items: Array<{
+      quarantine: QuarantineItem;
+      paymentId: string;
+      reason: string;
+      payload: Record<string, unknown>;
+      discrepancyType: 'UNRESOLVED_SETTLEMENT_MISMATCH' | 'AMOUNT_MISMATCH';
+    }>,
+  ): Promise<void> {
+    if (this.auditRepo.recordQuarantineBatch) {
+      await this.auditRepo.recordQuarantineBatch(items.map((item) => item.quarantine));
+    } else {
+      for (const item of items) {
+        await this.auditRepo.recordQuarantine(item.quarantine);
+      }
+    }
+
+    const openKeys = new Set<string>();
+    if (this.discrepancyRepo.findOpenByPaymentIdsAndTypes) {
+      const existingList = await this.discrepancyRepo.findOpenByPaymentIdsAndTypes(
+        items.map((i) => i.paymentId),
+        ['UNRESOLVED_SETTLEMENT_MISMATCH', 'AMOUNT_MISMATCH'],
+      );
+      for (const existing of existingList) {
+        openKeys.add(`${existing.paymentId.toLowerCase()}:${existing.discrepancyType}`);
+      }
+    } else {
+      for (const item of items) {
+        const existing = await this.discrepancyRepo.findByPaymentIdAndType(
+          item.paymentId,
+          item.discrepancyType,
+        );
+        if (existing) {
+          openKeys.add(`${item.paymentId.toLowerCase()}:${item.discrepancyType}`);
+        }
+      }
+    }
+
+    const toSave: Discrepancy[] = [];
+    for (const item of items) {
+      const key = `${item.paymentId.toLowerCase()}:${item.discrepancyType}`;
+      if (openKeys.has(key)) continue;
+      openKeys.add(key);
+      toSave.push(
+        Discrepancy.create({
+          paymentId: item.paymentId,
+          discrepancyType: item.discrepancyType,
+          details: { reason: item.reason, ...item.payload },
         }),
-      )
-      .digest('hex');
+      );
+    }
 
-    await this.auditRepo.recordQuarantine({
-      id: uuidv7(),
-      paymentId: input.paymentId,
-      source: input.source,
-      reason: input.reason,
-      digest,
-      payload: input.payload,
-      recordedAt: new Date(),
-    });
-
-    const existing = await this.discrepancyRepo.findByPaymentIdAndType(
-      input.paymentId,
-      input.discrepancyType,
-    );
-    if (!existing) {
-      const discrepancy = Discrepancy.create({
-        paymentId: input.paymentId,
-        discrepancyType: input.discrepancyType,
-        details: { reason: input.reason, ...input.payload },
-      });
-      await this.discrepancyRepo.save(discrepancy);
+    if (toSave.length === 0) return;
+    if (this.discrepancyRepo.saveBatch) {
+      await this.discrepancyRepo.saveBatch(toSave);
+    } else {
+      for (const discrepancy of toSave) {
+        await this.discrepancyRepo.save(discrepancy);
+      }
     }
   }
 }

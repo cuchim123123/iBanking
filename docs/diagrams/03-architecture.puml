@@ -35,12 +35,13 @@ package "iBanking Bounded Contexts (Microservices)" #f8fafc {
 
   package "Core & Saga Services" #eff6ff {
     component "account-service\n(Account AR + FundReservation\n+ Customer AR)" as AccountSvc #ffffff
-    component "payment-service\n(Payment AR + PaymentSaga AR\n+ Outbox Relay)" as PaymentSvc #ffffff
-    component "verification-service\n(OtpChallenge AR\n+ Outbox Relay)" as VerificationSvc #ffffff
-    component "ledger-service\n(Journal AR + JournalEntry\n+ Outbox Relay)" as LedgerSvc #ffffff
+    component "payment-service\n(Payment AR + Dual-Pool Saga\n+ University Bulkhead + LISTEN/NOTIFY)" as PaymentSvc #ffffff
+    component "verification-service\n(OtpChallenge AR\n+ Redis/PG Evidence)" as VerificationSvc #ffffff
+    component "ledger-service\n(Journal AR + JournalEntry)" as LedgerSvc #ffffff
   }
 
-  package "Messaging, Read Projection & Ops" #f0fdf4 {
+  package "CDC, Messaging, Read Projection & Ops" #f0fdf4 {
+    component "debezium-connect\n(5 pgoutput WAL CDC Connectors\n+ EventRouter + Heartbeat)" as Debezium #fef3c7
     queue "Apache Kafka\n(Saga Cmds/Replies + 4 Banking\nDomain Event Topics)" as Kafka
     component "notification-service\n(EmailDelivery AR)" as NotificationSvc #ffffff
     component "history-projection-service\n(Mongo Projector + SSE Stream)" as ProjectorSvc #ffffff
@@ -86,10 +87,10 @@ ReconciliationSvc ..> PaymentSvc : gRPC
 ReconciliationSvc ..> AccountSvc : gRPC (orphan hold release)
 ReconciliationSvc ..> LedgerSvc : gRPC (journal check)
 
-PaymentSvc --> Kafka : saga cmds & payment events
-AccountSvc <--> Kafka : account cmds / replies / events
-LedgerSvc <--> Kafka : ledger cmds / replies / events
-VerificationSvc --> Kafka : otp events
+BankingDB --> Debezium : 5 WAL pgoutput slots (10ms)
+Debezium --> Kafka : EventRouter outbox topics
+Kafka --> AccountSvc : account cmds
+Kafka --> LedgerSvc : ledger cmds
 Kafka --> PaymentSvc : saga replies & otp events
 Kafka --> NotificationSvc : email request cmds
 NotificationSvc --> Mailpit : SMTP OTP & receipt

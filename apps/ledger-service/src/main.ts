@@ -111,6 +111,9 @@ export async function bootstrapLedgerService() {
     brokers: env.KAFKA_BROKERS,
     clientId: env.KAFKA_CLIENT_ID,
     consumer: commandConsumer,
+    outboxRetentionHours: env.OUTBOX_RETENTION_HOURS,
+    outboxPruneIntervalMs: env.OUTBOX_PRUNE_INTERVAL_MS,
+    outboxPruneBatchSize: env.OUTBOX_PRUNE_BATCH_SIZE,
   });
   await kafkaRunner.start();
 

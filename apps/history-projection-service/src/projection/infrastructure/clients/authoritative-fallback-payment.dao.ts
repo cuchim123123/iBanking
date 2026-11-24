@@ -57,12 +57,14 @@ export class AuthoritativeFallbackPaymentDao
 
   async findTimeline(payerId: string, paymentId: string): Promise<PaymentTimelineResponse | null> {
     try {
-      const payment = await this.paymentClient.getPayment(paymentId);
+      const [payment, timeline] = await Promise.all([
+        this.paymentClient.getPayment(paymentId),
+        this.paymentClient.getPaymentTimeline(paymentId),
+      ]);
       if (!payment || !payment.payment_id || payment.payer_id !== payerId) {
         return null;
       }
 
-      const timeline = await this.paymentClient.getPaymentTimeline(paymentId);
       const createdAt = new Date(payment.created_at_iso);
       const otpExpiresAt = new Date(createdAt.getTime() + 300_000);
 

@@ -12,7 +12,10 @@ export class PrismaTerminalExportDao implements TerminalExportReadPort {
 
   async upperBound(bankId: string): Promise<string> {
     const aggregate = await this.prisma.confirmationOperation.aggregate({
-      where: { bankId },
+      where: {
+        bankId,
+        exportPosition: { not: null },
+      },
       _max: { exportPosition: true },
     });
     return (aggregate._max.exportPosition ?? 0n).toString();

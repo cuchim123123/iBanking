@@ -371,7 +371,6 @@ export class ReadModelRebuilderService {
              aggregate_version::int AS "aggregateVersion",
              payload
            FROM payment_outbox_events
-           WHERE published_at IS NOT NULL
            ORDER BY occurred_at ASC, id ASC`,
         ),
       ]);

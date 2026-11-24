@@ -11,9 +11,9 @@ import {
 import {
   createKafkaClient,
   DEFAULT_CONSUMER_METADATA_MAX_AGE_MS,
+  OutboxRetentionPruner,
   parseKafkaBrokers,
   TransactionalKafkaConsumer,
-  TransactionalOutboxRelay,
   type KafkaProducer,
 } from '@ibanking/runtime';
 import { PaymentSagaRunner } from '../../application/saga/payment-saga.runner';
@@ -27,6 +27,9 @@ export interface PaymentKafkaRunnerOptions {
   consumer: PaymentSagaReplyConsumer;
   verificationConsumer?: VerificationEventConsumer;
   sagaRunner?: PaymentSagaRunner;
+  outboxRetentionHours?: number;
+  outboxPruneIntervalMs?: number;
+  outboxPruneBatchSize?: number;
 }
 
 @Injectable()
@@ -35,7 +38,7 @@ export class PaymentKafkaRunner {
   private producer: KafkaProducer | null = null;
   private replyConsumer: TransactionalKafkaConsumer<SagaReplyEnvelope> | null = null;
   private verificationConsumer: TransactionalKafkaConsumer<VerificationEventEnvelope> | null = null;
-  private outboxRelay: TransactionalOutboxRelay | null = null;
+  private outboxPruner: OutboxRetentionPruner | null = null;
   private running = false;
 
   constructor(private readonly options: PaymentKafkaRunnerOptions) {}
@@ -69,12 +72,14 @@ export class PaymentKafkaRunner {
       });
       await this.producer.connect();
 
-      this.outboxRelay = new TransactionalOutboxRelay({
+      this.outboxPruner = new OutboxRetentionPruner({
         pool: this.options.pool,
-        producer: this.producer,
         tableName: 'payment_outbox_events',
+        retentionHours: this.options.outboxRetentionHours,
+        pruneIntervalMs: this.options.outboxPruneIntervalMs,
+        batchSize: this.options.outboxPruneBatchSize,
       });
-      await this.outboxRelay.start();
+      this.outboxPruner.start();
 
       const rawReplyConsumer = kafka.consumer({
         kafkaJS: {
@@ -95,7 +100,6 @@ export class PaymentKafkaRunner {
         loggerName: 'PaymentSagaReplyKafkaConsumer',
         onMessage: async (envelope) => {
           await this.options.consumer.handleReply(envelope);
-          this.options.sagaRunner?.wakeUp();
         },
       });
       await this.replyConsumer.start();
@@ -126,7 +130,7 @@ export class PaymentKafkaRunner {
       }
 
       this.logger.log(
-        'PaymentKafkaRunner initialized (outbox relay + transactional saga reply & verification event consumers)',
+        'PaymentKafkaRunner initialized (Debezium CDC outbox pruner + transactional saga reply & verification event consumers)',
       );
     } catch (err) {
       this.running = false;
@@ -136,9 +140,9 @@ export class PaymentKafkaRunner {
 
   async stop(): Promise<void> {
     this.running = false;
-    if (this.outboxRelay) {
-      await this.outboxRelay.stop();
-      this.outboxRelay = null;
+    if (this.outboxPruner) {
+      await this.outboxPruner.stop();
+      this.outboxPruner = null;
     }
     if (this.verificationConsumer) {
       await this.verificationConsumer.stop();

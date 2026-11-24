@@ -61,28 +61,44 @@ export class PrismaObligationDao implements ObligationReadPort {
 
   async lookup(studentId: string): Promise<LookupResult> {
     const normalizedId = StudentId.from(studentId).value;
-    const rows = await this.prisma.$queryRaw<ObligationJoinedRow[]>`
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        obligationId: string | null;
+        mssv: string | null;
+        snapshotMssv: string | null;
+        fullName: string | null;
+        amountVnd: bigint | null;
+        version: string | null;
+        status: string | null;
+      }>
+    >`
       SELECT
         o.id::text AS "obligationId",
         o.mssv AS mssv,
+        s.mssv AS "snapshotMssv",
         s.full_name AS "fullName",
         o.amount_vnd AS "amountVnd",
         o.version AS version,
         o.status AS status
-      FROM obligations o
-      LEFT JOIN student_snapshots s ON s.mssv = o.mssv
-      WHERE o.mssv = ${normalizedId}
-      ORDER BY CASE WHEN o.status = 'OPEN' THEN 0 ELSE 1 END, o.updated_at DESC
-      LIMIT 1
+      FROM (
+        SELECT id, mssv, amount_vnd, version, status
+        FROM obligations
+        WHERE mssv = ${normalizedId}
+        ORDER BY CASE WHEN status = 'OPEN' THEN 0 ELSE 1 END, updated_at DESC
+        LIMIT 1
+      ) o
+      FULL OUTER JOIN (
+        SELECT mssv, full_name
+        FROM student_snapshots
+        WHERE mssv = ${normalizedId}
+        LIMIT 1
+      ) s ON o.mssv = s.mssv
     `;
     const row = rows[0];
-    if (!row) {
-      const snapshot = await this.prisma.$queryRaw<Array<{ mssv: string }>>`
-        SELECT mssv FROM student_snapshots WHERE mssv = ${normalizedId} LIMIT 1
-      `;
+    if (!row || !row.obligationId || row.amountVnd === null || !row.version || !row.status) {
       return {
         kind: 'missing',
-        code: snapshot.length > 0 ? 'OBLIGATION_NOT_FOUND' : 'STUDENT_NOT_FOUND',
+        code: row?.snapshotMssv ? 'OBLIGATION_NOT_FOUND' : 'STUDENT_NOT_FOUND',
       };
     }
 

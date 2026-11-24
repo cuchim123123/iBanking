@@ -579,8 +579,12 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       const mockJournals: JournalRepositoryPort = {
         findByPaymentId: vi.fn(async (pid) => (pid === paymentId ? postedJournal : null)),
         save: vi.fn(async (j) => {
+          if (postedJournal && postedJournal.paymentId === j.paymentId) {
+            return false;
+          }
           postingCount++;
           postedJournal = j;
+          return true;
         }),
       };
 

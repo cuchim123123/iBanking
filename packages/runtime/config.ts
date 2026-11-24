@@ -164,9 +164,16 @@ const studentSchema = baseServiceSchema.extend({
   TUITION_TIMEOUT_MS: z.coerce.number().int().positive().default(2_000),
 });
 
+const outboxPrunerDefaults = {
+  OUTBOX_RETENTION_HOURS: z.coerce.number().int().min(1).max(720).default(24),
+  OUTBOX_PRUNE_INTERVAL_MS: z.coerce.number().int().min(1_000).max(86_400_000).default(600_000),
+  OUTBOX_PRUNE_BATCH_SIZE: z.coerce.number().int().min(1).max(5_000).default(500),
+};
+
 const verificationSchema = z.object({
   ...pgPoolDefaults,
   ...redisPoolDefaults,
+  ...outboxPrunerDefaults,
   GRPC_PORT: z.coerce.number().int().min(1).max(65_535).default(50052),
   GRPC_HOST: z.string().default('0.0.0.0'),
   HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3108),
@@ -182,6 +189,7 @@ const verificationSchema = z.object({
 
 const notificationSchema = z.object({
   ...pgPoolDefaults,
+  ...outboxPrunerDefaults,
   KAFKA_BROKERS: z.string().default('localhost:9092'),
   KAFKA_CLIENT_ID: z.string().default('notification-service'),
   EMAIL_TRANSPORT_MODE: z.enum(['kafka', 'direct', 'log']).default('kafka'),
@@ -201,6 +209,7 @@ const notificationSchema = z.object({
 
 const ledgerSchema = z.object({
   ...pgPoolDefaults,
+  ...outboxPrunerDefaults,
   GRPC_PORT: z.coerce.number().int().min(1).max(65_535).default(50054),
   GRPC_HOST: z.string().default('0.0.0.0'),
   HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3109),
@@ -213,6 +222,7 @@ const accountSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   ...pgPoolDefaults,
   ...redisPoolDefaults,
+  ...outboxPrunerDefaults,
   GRPC_PORT: z.coerce.number().int().min(1).max(65_535).default(50051),
   GRPC_HOST: z.string().default('0.0.0.0'),
   HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3105),
@@ -228,6 +238,7 @@ const accountSchema = z.object({
 
 const paymentSchema = workerServiceSchema.extend({
   ...redisPoolDefaults,
+  ...outboxPrunerDefaults,
   PORT: z.coerce.number().int().min(1).max(65_535).default(3101),
   DATABASE_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
   WORK_POLL_MS: z.coerce.number().int().min(10).max(60_000).default(200),
@@ -237,10 +248,13 @@ const paymentSchema = workerServiceSchema.extend({
   TUITION_WINDOW_SECONDS: z.coerce.number().int().positive().default(900),
   TUITION_BASE_URL: z.url({ protocol: /^https?$/ }).default('http://localhost:3102'),
   TUITION_TIMEOUT_MS: z.coerce.number().int().positive().default(2000),
+  TUITION_MAX_CONNECTIONS: z.coerce.number().int().min(1).max(64).default(16),
   ACCOUNT_SERVICE_GRPC: z.string().default('localhost:50051'),
   VERIFICATION_SERVICE_GRPC: z.string().default('localhost:50052'),
   LEDGER_SERVICE_GRPC: z.string().default('localhost:50054'),
-  SAGA_POLL_INTERVAL_MS: z.coerce.number().int().min(50).max(60_000).default(500),
+  SAGA_POLL_INTERVAL_MS: z.coerce.number().int().min(50).max(60_000).default(2000),
+  SAGA_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(8),
+  SAGA_UNIVERSITY_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(4),
   SAGA_LEASE_SECONDS: z.coerce.number().int().min(2).max(120).default(30),
   SAGA_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(50).default(20),
   HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3101),

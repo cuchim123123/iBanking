@@ -101,6 +101,29 @@ export class PostgresReconciliationAuditRepository implements ReconciliationAudi
     );
   }
 
+  async recordQuarantineBatch(quarantines: readonly QuarantineItem[]): Promise<void> {
+    if (quarantines.length === 0) return;
+    await this.client.query(
+      `INSERT INTO settlement_quarantine (
+         id, payment_id, source, reason, digest, payload, recorded_at
+       )
+       SELECT u.id, u.payment_id, u.source, u.reason, u.digest, u.payload, u.recorded_at
+       FROM unnest(
+         $1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[], $6::jsonb[], $7::timestamptz[]
+       ) AS u(id, payment_id, source, reason, digest, payload, recorded_at)
+       ON CONFLICT (digest) WHERE digest IS NOT NULL DO NOTHING`,
+      [
+        quarantines.map((q) => q.id),
+        quarantines.map((q) => q.paymentId),
+        quarantines.map((q) => q.source),
+        quarantines.map((q) => q.reason),
+        quarantines.map((q) => q.digest ?? null),
+        quarantines.map((q) => JSON.stringify(q.payload)),
+        quarantines.map((q) => q.recordedAt),
+      ],
+    );
+  }
+
   async recordRedrive(redrive: RedriveItem): Promise<void> {
     await this.client.query(
       `INSERT INTO work_redrives (
@@ -119,14 +142,42 @@ export class PostgresReconciliationAuditRepository implements ReconciliationAudi
   }
 
   async getStatus(): Promise<ReconciliationStatusSummary> {
-    const lastPage = await this.getLastPage();
-    const countRes = await this.client.query<{ count: string }>(
-      `SELECT count(*)::text AS count FROM settlement_quarantine`,
+    const res = await this.client.query<{
+      id: string | null;
+      actor: string | null;
+      input_cursor: string | null;
+      next_cursor: string | null;
+      matched: number | null;
+      quarantined: number | null;
+      recorded_at: Date | null;
+      quarantine_count: string;
+    }>(
+      `SELECT p.id, p.actor, p.input_cursor, p.next_cursor, p.matched, p.quarantined, p.recorded_at,
+              (SELECT count(*)::text FROM settlement_quarantine) AS quarantine_count
+       FROM (SELECT 1) AS anchor
+       LEFT JOIN LATERAL (
+         SELECT id, actor, input_cursor, next_cursor, matched, quarantined, recorded_at
+         FROM reconciliation_pages
+         ORDER BY recorded_at DESC
+         LIMIT 1
+       ) p ON true`,
     );
-    const quarantineCount = parseInt(countRes.rows[0]?.count ?? '0', 10);
+    const row = res.rows[0];
+    const lastPage =
+      row && row.id && row.actor && row.recorded_at
+        ? ReconciliationPageRecord.reconstitute({
+            id: row.id,
+            actor: row.actor,
+            inputCursor: row.input_cursor,
+            nextCursor: row.next_cursor,
+            matched: row.matched ?? 0,
+            quarantined: row.quarantined ?? 0,
+            recordedAt: row.recorded_at,
+          })
+        : null;
     return {
       lastPage,
-      quarantineCount,
+      quarantineCount: parseInt(row?.quarantine_count ?? '0', 10),
     };
   }
 }

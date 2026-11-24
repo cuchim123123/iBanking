@@ -269,8 +269,16 @@ return { 'INVALID', payerId, tostring(remaining) }
 const FINALIZE_CHALLENGE_LUA = `
 local challengeKey = KEYS[1]
 local deliveryKey = KEYS[2]
+local codeIndexKey = KEYS[3]
+local paymentId = ARGV[1]
 local fp = redis.call('HGET', challengeKey, 'fingerprint')
 redis.call('DEL', challengeKey, deliveryKey)
+if codeIndexKey and codeIndexKey ~= '' then
+  if redis.call('GET', codeIndexKey) == paymentId then
+    redis.call('DEL', codeIndexKey)
+  end
+  return ''
+end
 return fp or ''
 `;
 
@@ -513,9 +521,6 @@ export class RedisOtpChallengeAdapter implements OtpChallengeStorePort {
     }
     if (tag === 'COMMIT_VERIFIED' || tag === 'COMMIT_LOCKED') {
       const fingerprintHex = String(raw[3] ?? '');
-      if (fingerprintHex) {
-        await this.releaseCodeIndexIfOwner(paymentId, fingerprintHex).catch(() => undefined);
-      }
       return {
         kind: tag,
         challengeId: String(raw[1] ?? ''),
@@ -530,6 +535,21 @@ export class RedisOtpChallengeAdapter implements OtpChallengeStorePort {
 
   async finalizeChallenge(paymentId: string, fingerprintHex?: string): Promise<void> {
     const normalizedId = paymentId.toLowerCase();
+    const normalizedFp = fingerprintHex?.toLowerCase() ?? '';
+    if (normalizedFp) {
+      await this.executeRedis(() =>
+        this.redis.eval(
+          FINALIZE_CHALLENGE_LUA,
+          3,
+          otpChallengeKey(normalizedId),
+          otpDeliveryKey(normalizedId),
+          otpCodeIndexKey(normalizedFp),
+          normalizedId,
+        ),
+      );
+      return;
+    }
+
     const removedFp = String(
       (await this.executeRedis(() =>
         this.redis.eval(
@@ -537,12 +557,12 @@ export class RedisOtpChallengeAdapter implements OtpChallengeStorePort {
           2,
           otpChallengeKey(normalizedId),
           otpDeliveryKey(normalizedId),
+          normalizedId,
         ),
       )) ?? '',
     );
-    const effectiveFp = fingerprintHex?.toLowerCase() || removedFp;
-    if (effectiveFp) {
-      await this.releaseCodeIndexIfOwner(normalizedId, effectiveFp);
+    if (removedFp) {
+      await this.releaseCodeIndexIfOwner(normalizedId, removedFp);
     }
   }
 

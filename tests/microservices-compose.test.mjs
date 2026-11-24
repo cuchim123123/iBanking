@@ -1564,3 +1564,114 @@ test('12. Redis Network Isolation, Dropped Ephemeral Tables & Restart -> Fail-Cl
   }, 'Payment settlement completion after OTP reissue');
   assert.equal(settledStatus, 'SUCCEEDED');
 });
+
+// =============================================================================
+// 13. Debezium WAL CDC Connectors, Slot Isolation & Restart Fault Recovery
+// =============================================================================
+test('13. Debezium WAL CDC: 5 Banking Connectors RUNNING, Zero University CDC & Restart Recovery', async () => {
+  const DEBEZIUM_BASE = 'http://127.0.0.1:8083';
+  const expectedConnectors = [
+    'payment-outbox-connector',
+    'account-outbox-connector',
+    'ledger-outbox-connector',
+    'verification-outbox-connector',
+    'notification-outbox-connector',
+  ];
+
+  // 1. Verify exactly the 5 Banking connectors are registered and RUNNING
+  const listRes = await fetch(`${DEBEZIUM_BASE}/connectors`);
+  assert.equal(listRes.status, 200);
+  const connectors = await listRes.json();
+  for (const name of expectedConnectors) {
+    assert.ok(connectors.includes(name), `Missing Debezium connector ${name}`);
+    const statusRes = await fetch(`${DEBEZIUM_BASE}/connectors/${name}/status`);
+    assert.equal(statusRes.status, 200);
+    const status = await statusRes.json();
+    assert.equal(status.connector?.state, 'RUNNING', `Connector ${name} not RUNNING`);
+    assert.ok(
+      Array.isArray(status.tasks) &&
+        status.tasks.length > 0 &&
+        status.tasks.every((t) => t.state === 'RUNNING'),
+      `Connector ${name} task not RUNNING`,
+    );
+  }
+  assert.equal(
+    connectors.some((n) => n.includes('tuition') || n.includes('student')),
+    false,
+    'University must remain strictly REST/Webhook with zero Debezium connectors',
+  );
+
+  // 2. Verify 5 active logical replication slots on banking-db and 0 on tuition-db/student-db
+  const bankingSlots = psql(
+    'ibanking_admin',
+    'postgres',
+    `SELECT count(*) FROM pg_replication_slots WHERE slot_name LIKE 'debezium_%_outbox_slot' AND active = true;`,
+  );
+  assert.equal(Number(bankingSlots), 5);
+
+  const tuitionSlots = tuitionDb(`SELECT count(*) FROM pg_replication_slots;`);
+  const studentSlots = studentDb(`SELECT count(*) FROM pg_replication_slots;`);
+  assert.equal(Number(tuitionSlots), 0);
+  assert.equal(Number(studentSlots), 0);
+
+  // 3. Restart debezium-connect mid-flight and confirm clean recovery + full E2E payment settlement
+  composeAction('restart', 'debezium-connect');
+  await eventually(
+    async () => {
+      for (const name of expectedConnectors) {
+        const res = await fetch(`${DEBEZIUM_BASE}/connectors/${name}/status`);
+        if (!res.ok) return false;
+        const st = await res.json();
+        if (st.connector?.state !== 'RUNNING') return false;
+        if (!st.tasks?.length || !st.tasks.every((t) => t.state === 'RUNNING')) return false;
+      }
+      return true;
+    },
+    'All 5 Debezium connectors did not recover to RUNNING after restart',
+    60000,
+    1000,
+  );
+
+  const testId = crypto.randomUUID().slice(0, 8);
+  const customer = await createCustomerAccount(testId, 3000000);
+  const token = await loginCustomer(customer.username, customer.password);
+  const { studentId, obligationId } = seedStudentAndObligation(testId, 500000);
+
+  const initRes = await fetch(`${GATEWAY_BASE}/api/v1/payments`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${token}`,
+      'idempotency-key': crypto.randomUUID(),
+    },
+    body: JSON.stringify({
+      studentId,
+      invoiceId: obligationId,
+      acceptedTermsVersion: '2026.1',
+    }),
+  });
+  assert.equal(initRes.status, 201);
+  const payment = await initRes.json();
+  const otp = await fetchOtpFromMailpit(payment.paymentId, customer.email);
+
+  const verifyRes = await fetch(`${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${token}`,
+      'idempotency-key': crypto.randomUUID(),
+    },
+    body: JSON.stringify({ otp }),
+  });
+  assert.equal(verifyRes.status, 202);
+
+  const finalStatus = await eventually(() => {
+    const st = psql(
+      'payment_user',
+      'payment_db',
+      `SELECT status FROM payments WHERE id = '${payment.paymentId}';`,
+    );
+    return st === 'SUCCEEDED' ? st : null;
+  }, 'Payment settlement via restored Debezium WAL CDC after Connect restart');
+  assert.equal(finalStatus, 'SUCCEEDED');
+});

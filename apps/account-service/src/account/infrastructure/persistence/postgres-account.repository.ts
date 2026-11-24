@@ -144,27 +144,27 @@ export class PostgresAccountRepository implements AccountReservationPort, Reserv
   }
 
   /**
-   * Looks up the owning `account_id`, then enforces canonical lock order (`accounts FOR UPDATE`
-   * followed by `fund_reservations FOR UPDATE`) inside the transaction.
+   * Enforces canonical lock order (`accounts FOR UPDATE OF a` first, followed by
+   * `fund_reservations FOR UPDATE` second) in 2 queries instead of 3.
    */
   async findByReservationIdForUpdate(
     reservationId: string,
     client: PoolClient,
   ): Promise<AccountReservationScope | null> {
-    const ownerRes = await client.query<{ account_id: string }>(
-      `SELECT account_id FROM fund_reservations WHERE id = $1`,
+    const accountRes = await client.query<AccountRow>(
+      `SELECT a.id, a.customer_id, a.account_number, a.role, a.currency,
+              a.posted_balance_vnd::text, a.reserved_vnd::text, a.created_at, a.updated_at
+       FROM accounts a
+       JOIN fund_reservations r ON r.account_id = a.id
+       WHERE r.id = $1
+       FOR UPDATE OF a`,
       [reservationId],
     );
-    if (ownerRes.rows.length === 0) return null;
+    if (accountRes.rows.length === 0) return null;
 
-    const account = await this.findByIdForUpdate(ownerRes.rows[0]!.account_id, client);
+    const account = this.mapAccountRow(accountRes.rows[0]!);
     const reservation = await this.findReservationForUpdate(reservationId, client);
     if (!reservation) return null;
-    if (!account) {
-      throw new Error(
-        `Account ${reservation.accountId} not found for reservation ${reservation.id}`,
-      );
-    }
     return { account, reservation };
   }
 

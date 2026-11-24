@@ -13,6 +13,22 @@ describe('Postgres Reconciliation Repositories', () => {
         if (queryText.includes('INSERT INTO reconciliation_pages')) {
           return Promise.resolve({ rows: [] });
         }
+        if (queryText.includes('AS quarantine_count')) {
+          return Promise.resolve({
+            rows: [
+              {
+                id: 'page-1',
+                actor: 'admin',
+                input_cursor: 'cur-1',
+                next_cursor: 'cur-2',
+                matched: 5,
+                quarantined: 1,
+                recorded_at: recordedAt,
+                quarantine_count: '3',
+              },
+            ],
+          });
+        }
         if (queryText.includes('SELECT id, actor, input_cursor')) {
           return Promise.resolve({
             rows: [

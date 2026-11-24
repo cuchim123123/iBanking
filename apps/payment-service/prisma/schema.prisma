@@ -131,26 +131,28 @@ model SettlementQuarantine {
 }
 
 model PaymentOutboxEvent {
-  id               String    @id @db.Uuid
-  aggregateType    String    @map("aggregate_type")
-  aggregateId      String    @map("aggregate_id") @db.Uuid
-  aggregateVersion Int       @map("aggregate_version")
-  payerId          String    @map("payer_id") @db.Uuid
-  eventType        String    @map("event_type")
+  id               String   @id @db.Uuid
+  aggregateType    String   @map("aggregate_type")
+  aggregateId      String   @map("aggregate_id") @db.Uuid
+  aggregateVersion Int      @map("aggregate_version")
+  payerId          String   @map("payer_id") @db.Uuid
+  eventType        String   @map("event_type")
   topic            String
-  partitionKey     String    @map("partition_key")
-  correlationId    String?   @map("correlation_id") @db.Uuid
-  causationId      String?   @map("causation_id") @db.Uuid
+  partitionKey     String   @map("partition_key")
+  correlationId    String?  @map("correlation_id") @db.Uuid
+  causationId      String?  @map("causation_id") @db.Uuid
   payload          Json
-  occurredAt       DateTime  @default(now()) @map("occurred_at") @db.Timestamptz
-  publishedAt      DateTime? @map("published_at") @db.Timestamptz
-  relayAttempts    Int       @default(0) @map("relay_attempts")
-  nextAttemptAt    DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz
-  quarantinedAt    DateTime? @map("quarantined_at") @db.Timestamptz
-  lastError        String?   @map("last_error")
+  occurredAt       DateTime @default(now()) @map("occurred_at") @db.Timestamptz
 
   @@index([occurredAt], map: "idx_payment_outbox_events_occurred_at")
   @@map("payment_outbox_events")
+}
+
+model DebeziumHeartbeat {
+  id            Int      @id
+  lastHeartbeat DateTime @default(now()) @map("last_heartbeat") @db.Timestamptz
+
+  @@map("debezium_heartbeat")
 }
 
 model ConsumerInbox {

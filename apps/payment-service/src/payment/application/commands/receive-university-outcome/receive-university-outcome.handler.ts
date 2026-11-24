@@ -2,6 +2,7 @@ import {
   type PaymentRepositoryPort,
   type PaymentSagaRepositoryPort,
   type PaymentUnitOfWorkPort,
+  type SagaWakeUpPort,
   type UniversityInboxPort,
 } from '../../ports/payment.ports';
 import { PaymentSagaOrchestrator } from '../../saga/payment-saga.orchestrator';
@@ -23,6 +24,7 @@ export class ReceiveUniversityOutcomeHandler {
     private readonly orchestrator: PaymentSagaOrchestrator,
     private readonly partnerBankId: string,
     private readonly commandDispatcher?: SagaCommandDispatcher,
+    private readonly sagaWakeUp?: SagaWakeUpPort,
   ) {}
 
   async execute({ callback }: ReceiveUniversityOutcomeCommand): Promise<boolean> {
@@ -36,8 +38,9 @@ export class ReceiveUniversityOutcomeHandler {
     }
 
     const paymentId = result.paymentId.toLowerCase();
+    let shouldWakeGeneral = false;
 
-    return this.uow.transaction(async (tx) => {
+    const accepted = await this.uow.transaction(async (tx) => {
       // 1. Lock Payment FIRST and validate existence, fingerprint, and status BEFORE writing university_inbox (F-10 / D2)
       const payment = await this.paymentRepository.findByIdForUpdate(paymentId, tx);
       if (!payment) {
@@ -70,9 +73,9 @@ export class ReceiveUniversityOutcomeHandler {
         return true;
       }
 
-      const saga =
-        (await this.sagaRepository.findByIdForUpdate?.(paymentId, tx)) ??
-        (await this.sagaRepository.findById(paymentId, tx));
+      const saga = this.sagaRepository.findByIdForUpdate
+        ? await this.sagaRepository.findByIdForUpdate(paymentId, tx)
+        : await this.sagaRepository.findById(paymentId, tx);
       if (!saga || saga.status === 'COMPLETED' || saga.status === 'FAILED') {
         return true;
       }
@@ -115,10 +118,20 @@ export class ReceiveUniversityOutcomeHandler {
       }
 
       if (!this.commandDispatcher) {
-        void this.orchestrator.executeStep(paymentId).catch(() => {});
+        shouldWakeGeneral = true;
       }
 
       return true;
     });
+
+    if (accepted && shouldWakeGeneral) {
+      if (this.sagaWakeUp) {
+        this.sagaWakeUp.notifyRunnable('general', paymentId);
+      } else {
+        void this.orchestrator.executeStep(paymentId).catch(() => {});
+      }
+    }
+
+    return accepted;
   }
 }

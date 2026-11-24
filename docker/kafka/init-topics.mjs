@@ -126,6 +126,53 @@ async function main() {
         cleanupPolicy: 'delete',
         retentionMs: '86400000',
       },
+      // Debezium Connect internal storage topics (compacted)
+      {
+        topic: 'ibanking.connect.configs',
+        partitions: 1,
+        cleanupPolicy: 'compact',
+      },
+      {
+        topic: 'ibanking.connect.offsets',
+        partitions: 5,
+        cleanupPolicy: 'compact',
+      },
+      {
+        topic: 'ibanking.connect.status',
+        partitions: 5,
+        cleanupPolicy: 'compact',
+      },
+      // Debezium per-DB heartbeat topics (advance confirmed_flush_lsn on idle logical DBs)
+      {
+        topic: '__debezium-heartbeat.ibanking-payment',
+        partitions: 1,
+        cleanupPolicy: 'delete',
+        retentionMs: '86400000',
+      },
+      {
+        topic: '__debezium-heartbeat.ibanking-account',
+        partitions: 1,
+        cleanupPolicy: 'delete',
+        retentionMs: '86400000',
+      },
+      {
+        topic: '__debezium-heartbeat.ibanking-ledger',
+        partitions: 1,
+        cleanupPolicy: 'delete',
+        retentionMs: '86400000',
+      },
+      {
+        topic: '__debezium-heartbeat.ibanking-verification',
+        partitions: 1,
+        cleanupPolicy: 'delete',
+        retentionMs: '86400000',
+      },
+      {
+        topic: '__debezium-heartbeat.ibanking-notification',
+        partitions: 1,
+        cleanupPolicy: 'delete',
+        retentionMs: '86400000',
+      },
     ];
 
     const missing = desired

@@ -102,15 +102,15 @@ export const DURABILITY_SCENARIOS = [
   },
   {
     id: 'F06',
-    name: 'Kafka Broker Outage & Outbox Relay Recovery',
+    name: 'Kafka Broker Outage & Debezium WAL CDC Recovery',
     container: 'kafka',
     datasets: ['payments', 'outbox_events', 'work', 'mongo', 'notifications'],
     steps: [
       'Initiate a payment in Payer Portal and read the OTP in Mailpit.',
       'Stop container `kafka` (`docker compose -f compose.microservices.yaml stop kafka`).',
       'Submit the OTP in Payer Portal.',
-      'Inspect `Payments & Sagas` (`PROCESSING` committed locally) and `Outbox Relays` (`published_at = NULL`, backoff increasing while preserving partition key order).',
-      'Start `kafka` and inspect `Outbox Relays` + `Mongo Watermarks` to confirm drain and eventual settlement.',
+      'Inspect `Payments & Sagas` (`PROCESSING` committed locally) and `Outbox CDC` (insert-only outbox row committed in PostgreSQL WAL; Debezium replication slot retains WAL until Kafka recovers).',
+      'Start `kafka` and inspect `Outbox CDC` + `Mongo Watermarks` to confirm Debezium resumes from its committed LSN and drains events in partition key order.',
     ],
   },
   {

@@ -9,10 +9,9 @@ import {
 } from '@ibanking/contracts';
 import {
   InboxPayloadConflictError,
+  OutboxRetentionPruner,
   runPoolTransaction,
   runSqlMigrations,
-  TransactionalOutboxRelay,
-  type KafkaProducer,
 } from '@ibanking/runtime';
 import { ReserveFundsHandler } from '../../apps/account-service/src/account/application/commands/reserve-funds/reserve-funds.handler';
 import { CaptureReservationHandler } from '../../apps/account-service/src/account/application/commands/capture-reservation/capture-reservation.handler';
@@ -458,77 +457,54 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     expect(Number(outboxCountSync.rows[0]!.count)).toBe(1);
   });
 
-  it('VER-KFK-01(e) & (f): enforces single-leader advisory lock and per-key retry backoff ordering on TransactionalOutboxRelay', async () => {
-    const partitionKeyBlocked = `blocked-key-${randomUUID()}`;
-    const partitionKeyReady = `ready-key-${randomUUID()}`;
-    const idDelayedEarlier = randomUUID();
-    const idReadyLaterSameKey = randomUUID();
-    const idReadyOtherKey = randomUUID();
+  it('VER-CDC-01: enforces Debezium insert-only outbox schema, heartbeat table, and advisory-locked OutboxRetentionPruner', async () => {
+    const idAged = randomUUID();
+    const idRecent = randomUUID();
 
-    // Insert 3 rows:
-    // 1. Delayed row on partitionKeyBlocked (next_attempt_at = now + 5 minutes)
-    // 2. Ready row on partitionKeyBlocked (occurred_at later than #1 -> MUST be blocked by #1!)
-    // 3. Ready row on partitionKeyReady (MUST publish cleanly!)
+    // Verify debezium_heartbeat exists and polling relay columns were removed
+    const hbRes = await paymentPool.query<{ id: number }>(
+      `SELECT id FROM debezium_heartbeat WHERE id = 1`,
+    );
+    expect(hbRes.rows).toHaveLength(1);
+
+    const legacyColRes = await paymentPool.query<{ column_name: string }>(
+      `SELECT column_name
+       FROM information_schema.columns
+       WHERE table_name = 'payment_outbox_events'
+         AND column_name IN ('published_at', 'relay_attempts', 'next_attempt_at', 'quarantined_at')`,
+    );
+    expect(legacyColRes.rows).toHaveLength(0);
+
     await paymentPool.query(
       `INSERT INTO payment_outbox_events (
          id, aggregate_type, aggregate_id, aggregate_version, payer_id, event_type,
-         payload, topic, partition_key, occurred_at, next_attempt_at
+         payload, topic, partition_key, occurred_at
        ) VALUES
-         ($1, 'Payment', $1, 1, $1, 'evt.1', '{"seq":1}'::jsonb, 'banking.payment.events.v1', $4, clock_timestamp() - interval '10 seconds', clock_timestamp() + interval '5 minutes'),
-         ($2, 'Payment', $2, 2, $2, 'evt.2', '{"seq":2}'::jsonb, 'banking.payment.events.v1', $4, clock_timestamp() - interval '5 seconds', clock_timestamp()),
-         ($3, 'Payment', $3, 1, $3, 'evt.3', '{"seq":3}'::jsonb, 'banking.payment.events.v1', $5, clock_timestamp() - interval '2 seconds', clock_timestamp())`,
-      [
-        idDelayedEarlier,
-        idReadyLaterSameKey,
-        idReadyOtherKey,
-        partitionKeyBlocked,
-        partitionKeyReady,
-      ],
+         ($1::uuid, 'Payment', $1::uuid, 1, $1::uuid, 'evt.aged', '{"seq":1}'::jsonb, 'banking.payment.events.v1', $1::text, clock_timestamp() - interval '48 hours'),
+         ($2::uuid, 'Payment', $2::uuid, 1, $2::uuid, 'evt.recent', '{"seq":2}'::jsonb, 'banking.payment.events.v1', $2::text, clock_timestamp())`,
+      [idAged, idRecent],
     );
 
-    const publishedKeys: string[] = [];
-    const mockProducer: Partial<KafkaProducer> = {
-      send: vi.fn(async ({ messages }) => {
-        for (const m of messages) {
-          if (m.key) publishedKeys.push(String(m.key));
-        }
-        return [];
-      }),
-    };
-
-    const relay1 = new TransactionalOutboxRelay({
+    const pruner = new OutboxRetentionPruner({
       pool: paymentPool,
-      producer: mockProducer as KafkaProducer,
       tableName: 'payment_outbox_events',
-      batchSize: 50,
-    });
-    const relay2 = new TransactionalOutboxRelay({
-      pool: paymentPool,
-      producer: mockProducer as KafkaProducer,
-      tableName: 'payment_outbox_events',
-      batchSize: 50,
+      retentionHours: 24,
+      batchSize: 100,
     });
 
     try {
-      // Relay 1 acquires leader advisory lock; Relay 2 sees lock held and returns false
-      await relay1.relayBatch();
-      const relay2Result = await relay2.relayBatch();
-      expect(relay2Result).toBe(false);
+      const deleted = await pruner.pruneOnce();
+      expect(deleted).toBeGreaterThanOrEqual(1);
 
-      // Verify idReadyOtherKey was published, while idReadyLaterSameKey was blocked by idDelayedEarlier!
-      const checkRes = await paymentPool.query<{ id: string; published_at: Date | null }>(
-        `SELECT id, published_at FROM payment_outbox_events WHERE id = ANY($1::uuid[])`,
-        [[idDelayedEarlier, idReadyLaterSameKey, idReadyOtherKey]],
+      const remaining = await paymentPool.query<{ id: string }>(
+        `SELECT id FROM payment_outbox_events WHERE id = ANY($1::uuid[])`,
+        [[idAged, idRecent]],
       );
-      const byId = new Map(checkRes.rows.map((r) => [r.id, r.published_at]));
-      expect(byId.get(idReadyOtherKey)).not.toBeNull();
-      expect(byId.get(idDelayedEarlier)).toBeNull();
-      expect(byId.get(idReadyLaterSameKey)).toBeNull();
+      expect(remaining.rows.map((r) => r.id)).toEqual([idRecent]);
     } finally {
-      await relay1.stop();
-      await relay2.stop();
+      await pruner.stop();
       await paymentPool.query(`DELETE FROM payment_outbox_events WHERE id = ANY($1::uuid[])`, [
-        [idDelayedEarlier, idReadyLaterSameKey, idReadyOtherKey],
+        [idAged, idRecent],
       ]);
     }
   });

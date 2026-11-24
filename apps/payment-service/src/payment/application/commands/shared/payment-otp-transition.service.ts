@@ -30,9 +30,9 @@ export class PaymentOtpTransitionService {
     }
 
     const now = new Date();
-    const saga =
-      (await this.sagaRepository.findByIdForUpdate?.(payment.id, tx)) ??
-      (await this.sagaRepository.findById(payment.id, tx));
+    const saga = this.sagaRepository.findByIdForUpdate
+      ? await this.sagaRepository.findByIdForUpdate(payment.id, tx)
+      : await this.sagaRepository.findById(payment.id, tx);
 
     if (outcome === 'VERIFIED') {
       payment.markProcessing();

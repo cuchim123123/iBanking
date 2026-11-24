@@ -409,10 +409,22 @@ export class PaymentSaga {
     this._leaseUntil = null;
   }
 
-  scheduleRetry(delayMs: number, now: Date = new Date()): void {
+  scheduleRetry(
+    delayMs: number,
+    now: Date = new Date(),
+    options?: { clearActiveCommand?: boolean },
+  ): void {
     this._nextAttemptAt = new Date(now.getTime() + delayMs);
     this._claimToken = null;
     this._leaseUntil = null;
+    if (options?.clearActiveCommand) {
+      this._activeCommandId = null;
+      this._commandDispatchedAt = null;
+      const restPayload = { ...this._payload };
+      delete restPayload.lastCommandId;
+      delete restPayload.lastDispatchedAt;
+      this._payload = restPayload;
+    }
     this._updatedAt = now;
   }
 }

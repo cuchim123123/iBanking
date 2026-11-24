@@ -11,12 +11,11 @@ import type {
   VerifyChallengeResponse,
 } from '@ibanking/contracts';
 import {
-  createKafkaClient,
   createPgPool,
   createRedisClient,
   loadConfig,
   loadGrpcClientConstructor,
-  parseKafkaBrokers,
+  OutboxRetentionPruner,
   pingRedis,
   quitRedisClient,
   resolveContractProtoPath,
@@ -24,9 +23,7 @@ import {
   runSqlMigrations,
   startGrpcServer,
   startHealthServer,
-  TransactionalOutboxRelay,
   wrapGrpcServiceHandlers,
-  type KafkaProducer,
 } from '@ibanking/runtime';
 import { VerificationGrpcController } from './verification/presentation/grpc/verification-grpc.controller';
 import { VerificationModule } from './verification/verification.module';
@@ -133,39 +130,21 @@ export async function bootstrapVerificationService() {
   });
   logger.log(`Health HTTP server listening on port ${healthServer.boundPort}`);
 
-  let outboxRelay: TransactionalOutboxRelay | null = null;
-  let producer: KafkaProducer | null = null;
-  if (env.KAFKA_BROKERS) {
-    const brokers = parseKafkaBrokers(env.KAFKA_BROKERS);
-    if (brokers.length > 0) {
-      const kafka = createKafkaClient({
-        clientId: env.KAFKA_CLIENT_ID,
-        brokers,
-      });
-      producer = kafka.producer();
-      await producer.connect();
-      outboxRelay = new TransactionalOutboxRelay({
-        pool,
-        producer,
-        tableName: 'otp_outbox_events',
-        pollIntervalMs: 500,
-      });
-      await outboxRelay.start();
-      logger.log('Transactional outbox relay started.');
-    }
-  }
+  const outboxPruner = new OutboxRetentionPruner({
+    pool,
+    tableName: 'otp_outbox_events',
+    retentionHours: env.OUTBOX_RETENTION_HOURS,
+    pruneIntervalMs: env.OUTBOX_PRUNE_INTERVAL_MS,
+    batchSize: env.OUTBOX_PRUNE_BATCH_SIZE,
+  });
+  outboxPruner.start();
 
   let stopped = false;
   const stop = async () => {
     if (stopped) return;
     stopped = true;
     logger.log('Shutting down gracefully...');
-    if (outboxRelay) {
-      await outboxRelay.stop();
-    }
-    if (producer) {
-      await producer.disconnect();
-    }
+    await outboxPruner.stop();
     await healthServer.stop();
     await stopGrpc();
     await app.close();

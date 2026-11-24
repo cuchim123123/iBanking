@@ -54,6 +54,18 @@ export interface ObligationGuardRepositoryPort {
   findByObligationId(obligationId: string, tx?: TransactionHandle): Promise<string | null>;
 }
 
+export type SagaLane = 'general' | 'university';
+export type SagaClaimFilter = SagaLane | 'all';
+
+export interface SagaWakeUpPort {
+  notifyRunnable(lane?: SagaLane, sagaId?: string): void;
+}
+
+export interface SagaWakeUpListenerPort {
+  start(onNotification: (lane: SagaLane | 'all', sagaId?: string) => void): Promise<void>;
+  stop(): Promise<void>;
+}
+
 export interface PaymentSagaRepositoryPort {
   findById(id: string, tx?: TransactionHandle): Promise<PaymentSaga | null>;
   findByIdForUpdate?(id: string, tx: TransactionHandle): Promise<PaymentSaga | null>;
@@ -64,6 +76,13 @@ export interface PaymentSagaRepositoryPort {
     leaseDurationMs: number,
     tx?: TransactionHandle,
   ): Promise<PaymentSaga | null>;
+  claimNextRunnableBatch?(
+    claimToken: string,
+    leaseDurationMs: number,
+    limit: number,
+    filter?: SagaClaimFilter,
+    tx?: TransactionHandle,
+  ): Promise<PaymentSaga[]>;
   tryClaimById?(
     id: string,
     claimToken: string,
@@ -233,3 +252,5 @@ export const VERIFICATION_CLIENT_PORT = Symbol('VERIFICATION_CLIENT_PORT');
 export const OTP_RATE_LIMITER_PORT = Symbol('OTP_RATE_LIMITER_PORT');
 export const LEDGER_CLIENT_PORT = Symbol('LEDGER_CLIENT_PORT');
 export const UNIVERSITY_CLIENT_PORT = Symbol('UNIVERSITY_CLIENT_PORT');
+export const SAGA_WAKEUP_PORT = Symbol('SAGA_WAKEUP_PORT');
+export const SAGA_WAKEUP_LISTENER_PORT = Symbol('SAGA_WAKEUP_LISTENER_PORT');

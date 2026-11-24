@@ -131,6 +131,9 @@ export async function bootstrapPaymentService() {
     consumer: replyConsumer,
     verificationConsumer,
     sagaRunner,
+    outboxRetentionHours: config.OUTBOX_RETENTION_HOURS,
+    outboxPruneIntervalMs: config.OUTBOX_PRUNE_INTERVAL_MS,
+    outboxPruneBatchSize: config.OUTBOX_PRUNE_BATCH_SIZE,
   });
   await kafkaRunner.start();
 

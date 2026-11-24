@@ -9,7 +9,7 @@
 <title>ERD</title>
 <polygon fill="white" stroke="none" points="-21.6,21.6 -21.6,-1191.1 1293.1,-1191.1 1293.1,21.6 -21.6,21.6"/>
 <text text-anchor="start" x="8" y="-1147.5" font-family="Arial" font-weight="bold" font-size="20.00">Banking Microservices — Core Domain ERD</text>
-<text text-anchor="start" x="8" y="-1135.1" font-family="Arial" font-size="12.00" fill="#475569">Core entities owned by account_db, payment_db, verification_db, and ledger_db (FundReservation belongs to Account; JournalEntry belongs to Journal; active OTP state is ephemeral in Redis). All 40 PG tables appear in 02&#45;physical&#45;erd.</text>
+<text text-anchor="start" x="8" y="-1135.1" font-family="Arial" font-size="12.00" fill="#475569">Core entities owned by account_db, payment_db, verification_db, and ledger_db (FundReservation belongs to Account; JournalEntry belongs to Journal; active OTP state is ephemeral in Redis). All 45 PG tables appear in 02&#45;physical&#45;erd.</text>
 <!-- account__customers -->
 <g id="node1" class="node">
 <title>account__customers</title>

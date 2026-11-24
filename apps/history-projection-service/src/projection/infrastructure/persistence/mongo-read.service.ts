@@ -320,8 +320,13 @@ export class MongoReadService implements OnModuleInit, OnApplicationShutdown {
         { payerId: 1, status: 1, sortAtIso: -1, _id: -1 },
         { name: 'idx_payer_status_posted' },
       ),
+      cases.createIndex(
+        { payerId: 1, status: 1, mssv: 1, sortAtIso: -1, _id: -1 },
+        { name: 'idx_payer_status_mssv_posted' },
+      ),
       cases.createIndex({ obligationId: 1 }, { name: 'idx_obligation' }),
       cases.createIndex({ mssv: 1, status: 1 }, { name: 'idx_mssv_status' }),
+      cases.createIndex({ 'student.mssv': 1 }, { name: 'idx_student_mssv' }),
       db
         .collection<StudentSnapshotDocument>(MONGO_COLLECTIONS.STUDENT_SNAPSHOTS)
         .createIndex({ updatedAt: -1 }, { name: 'idx_student_updated' }),

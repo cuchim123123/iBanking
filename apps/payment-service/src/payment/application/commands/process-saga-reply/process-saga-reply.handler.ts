@@ -10,6 +10,8 @@ import type {
   PaymentRepositoryPort,
   PaymentSagaRepositoryPort,
   PaymentUnitOfWorkPort,
+  SagaLane,
+  SagaWakeUpPort,
   TransactionHandle,
 } from '../../ports/payment.ports';
 import type { SagaCommandDispatcher } from '../../saga/saga-command.dispatcher';
@@ -19,6 +21,7 @@ interface ReplyContext {
   payment: Payment;
   saga: PaymentSaga;
   tx: TransactionHandle;
+  requestWake: (lane: SagaLane) => void;
 }
 
 type SagaReplyProcessor = (ctx: ReplyContext) => Promise<boolean>;
@@ -47,6 +50,7 @@ export class ProcessSagaReplyHandler {
     private readonly commandDispatcher: SagaCommandDispatcher,
     private readonly partnerBankId: string = 'test-bank',
     private readonly tuitionWindowSeconds: number = 900,
+    private readonly sagaWakeUp?: SagaWakeUpPort,
   ) {
     this.replyRegistry = new Map<string, SagaReplyProcessor>([
       ['account.reply.reserve-funds.v1', (ctx) => this.handleReserveReply(ctx)],
@@ -61,7 +65,8 @@ export class ProcessSagaReplyHandler {
       `Handling saga reply ${reply.replyId} (${reply.replyType}) for payment ${reply.correlationId} status ${reply.status}`,
     );
 
-    return this.uow.transaction(async (tx: TransactionHandle) => {
+    let wakeLane: SagaLane | null = null;
+    const handled = await this.uow.transaction(async (tx: TransactionHandle) => {
       const isNew = await this.inbox.recordIfNew(
         'payment-saga-reply-consumer',
         reply.replyId,
@@ -79,9 +84,9 @@ export class ProcessSagaReplyHandler {
         return false;
       }
 
-      const saga =
-        (await this.sagaRepository.findByIdForUpdate?.(reply.correlationId, tx)) ??
-        (await this.sagaRepository.findById(reply.correlationId, tx));
+      const saga = this.sagaRepository.findByIdForUpdate
+        ? await this.sagaRepository.findByIdForUpdate(reply.correlationId, tx)
+        : await this.sagaRepository.findById(reply.correlationId, tx);
       if (!saga) {
         this.logger.warn(
           `Saga ${reply.correlationId} not in runnable state for reply ${reply.replyId}`,
@@ -115,11 +120,31 @@ export class ProcessSagaReplyHandler {
         return false;
       }
 
-      return handler({ reply, payment, saga, tx });
+      return handler({
+        reply,
+        payment,
+        saga,
+        tx,
+        requestWake: (lane) => {
+          wakeLane = lane;
+        },
+      });
     });
+
+    if (handled && wakeLane) {
+      this.sagaWakeUp?.notifyRunnable(wakeLane, reply.correlationId);
+    }
+
+    return handled;
   }
 
-  private async handleReserveReply({ reply, payment, saga, tx }: ReplyContext): Promise<boolean> {
+  private async handleReserveReply({
+    reply,
+    payment,
+    saga,
+    tx,
+    requestWake,
+  }: ReplyContext): Promise<boolean> {
     if (saga.currentStep !== 'REVALIDATE' && saga.currentStep !== 'AWAITING_RESERVE_REPLY') {
       this.logger.warn(
         `Dropping reserve reply ${reply.replyId} because saga ${payment.id} is in step ${saga.currentStep}`,
@@ -144,6 +169,7 @@ export class ProcessSagaReplyHandler {
       await this.paymentRepository.update(payment, tx);
       await this.sagaRepository.update(saga, tx);
       await this.outbox.append(PaymentOutboxEventFactory.holdPlaced(payment, acceptUntil), tx);
+      requestWake('university');
       return true;
     }
 
@@ -171,7 +197,9 @@ export class ProcessSagaReplyHandler {
     this.logger.error(
       `Capture reply returned non-success for payment ${payment.id}: ${reply.code}`,
     );
-    saga.scheduleRetry(3000);
+    // Clear activeCommandId so the next retry dispatches a fresh commandId instead of re-hitting
+    // Account's cached non-success consumer_inbox reply forever.
+    saga.scheduleRetry(3000, new Date(), { clearActiveCommand: true });
     await this.sagaRepository.update(saga, tx);
     return true;
   }
@@ -205,7 +233,7 @@ export class ProcessSagaReplyHandler {
     }
 
     this.logger.error(`Ledger reply returned non-success for payment ${payment.id}`);
-    saga.scheduleRetry(3000);
+    saga.scheduleRetry(3000, new Date(), { clearActiveCommand: true });
     await this.sagaRepository.update(saga, tx);
     return true;
   }
@@ -225,7 +253,7 @@ export class ProcessSagaReplyHandler {
       this.logger.error(
         `Release funds reply failed for payment ${payment.id}: ${reply.code}. Retrying release; hold remains unreleased.`,
       );
-      saga.scheduleRetry(3000);
+      saga.scheduleRetry(3000, new Date(), { clearActiveCommand: true });
       await this.sagaRepository.update(saga, tx);
       return true;
     }

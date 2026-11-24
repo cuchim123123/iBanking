@@ -82,7 +82,7 @@ Generated from [`docs/diagrams/02-erd.dbml`](docs/diagrams/02-erd.dbml) and [`do
 
 - **Three Logical Business ERDs** focused on core business entities and physical foreign keys (`banking-db`, `tuition-db`, `student-db`).
 - **Cross-Context Logical References** proving zero cross-database foreign keys across service boundaries.
-- **Physical Database Schema Appendix** covering all **40** PostgreSQL tables (business core, Banking transactional outbox, worker queues/redrives, idempotency, OTP issuance hydration log, durable verification evidence, watermarks, quarantine) plus ephemeral Redis `7.4` OTP & rate-limit state (`banking-cache`).
+- **Physical Database Schema Appendix** covering all **45** PostgreSQL tables (business core, Banking Debezium CDC insert-only outbox & heartbeat tables, worker queues/redrives, idempotency, OTP issuance hydration log, durable verification evidence, watermarks, quarantine) plus ephemeral Redis `7.4` OTP & rate-limit state (`banking-cache`).
 - **MongoDB Consolidated Document Model** documenting all **6** collections in `banking_read` (`rs0`).
 
 #### Banking Logical ERD (`banking-db`)
@@ -101,7 +101,7 @@ Generated from [`docs/diagrams/02-erd.dbml`](docs/diagrams/02-erd.dbml) and [`do
 
 ![Cross-Context Logical References](docs/diagrams/previews/02-cross-context-erd.svg)
 
-#### Physical Database Schema Appendix (All 40 Tables)
+#### Physical Database Schema Appendix (All 45 Tables)
 
 ![Physical Database Schema Appendix](docs/diagrams/previews/02-physical-erd.svg)
 
@@ -169,7 +169,7 @@ docker compose -f compose.microservices.yaml up -d --build --wait
 pnpm seed:local
 ```
 
-> **Note:** On startup, `kafka-init` creates all Banking Kafka topics before services boot, and each microservice runs its own SQL migrations and leader-locked PostgreSQL `TransactionalOutboxRelay` cleanly.
+> **Note:** On startup, `kafka-init` creates all Banking Kafka and Debezium topics before services boot, each microservice applies its SQL migrations, and `debezium-init` registers all 5 Banking Debezium WAL CDC connectors (`pgoutput` + `EventRouter` + `debezium_heartbeat`) in `RUNNING` state. University (`tuition-db`, `student-db`) remains strictly REST/Webhook with zero Debezium.
 >
 > To stop the stack while keeping database volumes: `docker compose -f compose.microservices.yaml down`. To wipe volumes and start fresh: `docker compose -f compose.microservices.yaml down -v`.
 

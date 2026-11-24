@@ -42,6 +42,17 @@ export interface CustomerAccountReadSummary {
   availableBalanceVnd: string;
 }
 
+export interface WalletReadSummary {
+  accountId: string;
+  customerId: string;
+  accountNumber: string;
+  postedBalanceVnd: bigint;
+  reservedVnd: bigint;
+  availableBalanceVnd: bigint;
+  customerEmail: string;
+  customerFullName: string;
+}
+
 export interface AccountRepositoryPort {
   findByCustomerId(customerId: string, tx?: TransactionHandle): Promise<Account | null>;
   findByIdForUpdate(id: string, tx: TransactionHandle): Promise<Account | null>;
@@ -80,6 +91,7 @@ export interface ReservationReadPort {
 
 export interface CustomerAccountReadPort {
   listAccounts(): Promise<CustomerAccountReadSummary[]>;
+  findWalletByCustomerId(customerId: string): Promise<WalletReadSummary | null>;
 }
 
 export interface CustomerRepositoryPort {

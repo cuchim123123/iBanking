@@ -17,8 +17,10 @@
         "idx_payer_posted (payerId: 1, sortAtIso: -1, _id: -1)",
         "idx_payer_mssv_posted (payerId: 1, mssv: 1, sortAtIso: -1, _id: -1)",
         "idx_payer_status_posted (payerId: 1, status: 1, sortAtIso: -1, _id: -1)",
+        "idx_payer_status_mssv_posted (payerId: 1, status: 1, mssv: 1, sortAtIso: -1, _id: -1)",
         "idx_obligation (obligationId: 1)",
-        "idx_mssv_status (mssv: 1, status: 1)"
+        "idx_mssv_status (mssv: 1, status: 1)",
+        "idx_student_mssv (student.mssv: 1)"
       ],
       "fields": [
         { "name": "_id", "type": "String (= paymentId)", "badge": "PK" },

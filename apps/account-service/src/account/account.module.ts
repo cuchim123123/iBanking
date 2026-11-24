@@ -179,8 +179,8 @@ export class AccountModule {
         },
         {
           provide: GetWalletHandler,
-          useFactory: (customers, accounts) => new GetWalletHandler(customers, accounts),
-          inject: [CUSTOMER_REPOSITORY_PORT, ACCOUNT_REPOSITORY_PORT],
+          useFactory: (customerAccounts) => new GetWalletHandler(customerAccounts),
+          inject: [CUSTOMER_ACCOUNT_READ_PORT],
         },
         {
           provide: LoginHandler,

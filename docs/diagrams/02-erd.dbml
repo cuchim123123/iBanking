@@ -66,11 +66,11 @@ Table account.account_outbox_events {
   partition_key text [not null]
   payload jsonb [not null]
   occurred_at timestamptz [not null]
-  published_at timestamptz
-  relay_attempts integer [not null, default: 0]
-  next_attempt_at timestamptz [not null]
-  quarantined_at timestamptz
-  last_error text
+}
+
+Table account.debezium_heartbeat {
+  id integer [pk]
+  last_heartbeat timestamptz [not null]
 }
 
 Table account.consumer_inbox {
@@ -194,11 +194,11 @@ Table payment.payment_outbox_events {
   causation_id uuid
   payload jsonb [not null]
   occurred_at timestamptz [not null]
-  published_at timestamptz
-  relay_attempts integer [not null, default: 0]
-  next_attempt_at timestamptz [not null]
-  quarantined_at timestamptz
-  last_error text
+}
+
+Table payment.debezium_heartbeat {
+  id integer [pk]
+  last_heartbeat timestamptz [not null]
 }
 
 Table payment.consumer_inbox {
@@ -250,11 +250,11 @@ Table verification.otp_outbox_events {
   partition_key text [not null]
   payload jsonb [not null]
   occurred_at timestamptz [not null]
-  published_at timestamptz
-  relay_attempts integer [not null, default: 0]
-  next_attempt_at timestamptz [not null]
-  quarantined_at timestamptz
-  last_error text
+}
+
+Table verification.debezium_heartbeat {
+  id integer [pk]
+  last_heartbeat timestamptz [not null]
 }
 
 // =======================
@@ -294,11 +294,11 @@ Table ledger.ledger_outbox_events {
   partition_key text [not null]
   payload jsonb [not null]
   occurred_at timestamptz [not null]
-  published_at timestamptz
-  relay_attempts integer [not null, default: 0]
-  next_attempt_at timestamptz [not null]
-  quarantined_at timestamptz
-  last_error text
+}
+
+Table ledger.debezium_heartbeat {
+  id integer [pk]
+  last_heartbeat timestamptz [not null]
 }
 
 Table ledger.consumer_inbox {
@@ -346,11 +346,11 @@ Table notification.notification_outbox_events {
   partition_key text [not null]
   payload jsonb [not null]
   occurred_at timestamptz [not null]
-  published_at timestamptz
-  relay_attempts integer [not null, default: 0]
-  next_attempt_at timestamptz [not null]
-  quarantined_at timestamptz
-  last_error text
+}
+
+Table notification.debezium_heartbeat {
+  id integer [pk]
+  last_heartbeat timestamptz [not null]
 }
 
 // =======================

@@ -54,7 +54,6 @@ describe('University Anti-Corruption Layer (ACL)', () => {
     const gateway = new HttpUniversityGatewayAdapter(mockClient);
 
     it('submits settlement and translates response to domain decision', async () => {
-      vi.mocked(mockClient.inquirePayment).mockResolvedValueOnce(null);
       vi.mocked(mockClient.submitPayment).mockResolvedValueOnce({
         outcome: 'ACCEPTED',
         settlementId: 'settle-999',
@@ -79,8 +78,8 @@ describe('University Anti-Corruption Layer (ACL)', () => {
       });
     });
 
-    it('returns CONFIRMED on pre-flight inquiry when payment was already accepted (idempotent retry)', async () => {
-      vi.mocked(mockClient.inquirePayment).mockResolvedValueOnce({
+    it('submits directly without a redundant pre-flight inquiry on idempotent retry (returns CONFIRMED)', async () => {
+      vi.mocked(mockClient.submitPayment).mockResolvedValueOnce({
         outcome: 'ACCEPTED',
         settlementId: 'settle-prior',
       });
@@ -95,20 +94,15 @@ describe('University Anti-Corruption Layer (ACL)', () => {
 
       expect(decision.outcome).toBe('CONFIRMED');
       expect(decision.settlementId).toBe('settle-prior');
-      // Did not call submitPayment because pre-flight inquiry proved payment was already accepted
-      expect(mockClient.submitPayment).not.toHaveBeenCalledWith(
-        expect.objectContaining({ paymentId: 'pay-retry-1' }),
-      );
+      expect(mockClient.inquirePayment).not.toHaveBeenCalledWith('pay-retry-1');
     });
 
     it('resolves to CONFIRMED when submitPayment returns ALREADY_PAID but authoritative inquiry confirms THIS payment was accepted', async () => {
-      vi.mocked(mockClient.inquirePayment)
-        .mockResolvedValueOnce(null) // pre-flight inquiry returns 404
-        .mockResolvedValueOnce({
-          // post-submit verification inquiry
-          outcome: 'ACCEPTED',
-          settlementId: 'settle-verified',
-        });
+      vi.mocked(mockClient.inquirePayment).mockResolvedValueOnce({
+        // post-submit verification inquiry
+        outcome: 'ACCEPTED',
+        settlementId: 'settle-verified',
+      });
 
       vi.mocked(mockClient.submitPayment).mockResolvedValueOnce({
         outcome: 'REJECTED',
@@ -128,13 +122,11 @@ describe('University Anti-Corruption Layer (ACL)', () => {
     });
 
     it('resolves to DEFINITIVELY_DECLINED when submitPayment returns ALREADY_PAID and inquiry proves payment was genuinely conflicting', async () => {
-      vi.mocked(mockClient.inquirePayment)
-        .mockResolvedValueOnce(null) // pre-flight inquiry
-        .mockResolvedValueOnce({
-          // post-submit verification inquiry confirms rejection
-          outcome: 'REJECTED',
-          code: 'ALREADY_PAID',
-        });
+      vi.mocked(mockClient.inquirePayment).mockResolvedValueOnce({
+        // post-submit verification inquiry confirms rejection
+        outcome: 'REJECTED',
+        code: 'ALREADY_PAID',
+      });
 
       vi.mocked(mockClient.submitPayment).mockResolvedValueOnce({
         outcome: 'REJECTED',
@@ -154,9 +146,7 @@ describe('University Anti-Corruption Layer (ACL)', () => {
     });
 
     it('resolves to PENDING_ASYNC when submitPayment returns ALREADY_PAID and inquiry returns 404 (404 does not prove rejection)', async () => {
-      vi.mocked(mockClient.inquirePayment)
-        .mockResolvedValueOnce(null) // pre-flight inquiry
-        .mockResolvedValueOnce(null); // post-submit verification inquiry returns 404 (not yet visible)
+      vi.mocked(mockClient.inquirePayment).mockResolvedValueOnce(null);
 
       vi.mocked(mockClient.submitPayment).mockResolvedValueOnce({
         outcome: 'REJECTED',
@@ -176,9 +166,9 @@ describe('University Anti-Corruption Layer (ACL)', () => {
     });
 
     it('resolves to PENDING_ASYNC when submitPayment returns ALREADY_PAID but inquiry fails (INV-001 hold preservation)', async () => {
-      vi.mocked(mockClient.inquirePayment)
-        .mockResolvedValueOnce(null) // pre-flight inquiry
-        .mockRejectedValueOnce(new Error('University inquiry timeout')); // verification inquiry fails
+      vi.mocked(mockClient.inquirePayment).mockRejectedValueOnce(
+        new Error('University inquiry timeout'),
+      );
 
       vi.mocked(mockClient.submitPayment).mockResolvedValueOnce({
         outcome: 'REJECTED',

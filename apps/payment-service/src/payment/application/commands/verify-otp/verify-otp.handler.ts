@@ -7,6 +7,7 @@ import {
   type PaymentRepositoryPort,
   type PaymentSagaRepositoryPort,
   type PaymentUnitOfWorkPort,
+  type SagaWakeUpPort,
   type VerificationClientPort,
 } from '../../ports/payment.ports';
 import { PaymentSagaOrchestrator } from '../../saga/payment-saga.orchestrator';
@@ -48,6 +49,7 @@ export class VerifyOtpHandler {
     private readonly verificationClient: VerificationClientPort,
     private readonly orchestrator: PaymentSagaOrchestrator,
     private readonly otpKey: string,
+    private readonly sagaWakeUp?: SagaWakeUpPort,
   ) {
     this.otpTransitions = new PaymentOtpTransitionService(
       paymentRepository,
@@ -108,7 +110,11 @@ export class VerifyOtpHandler {
         return { error: 'PAYMENT_ALREADY_FINALIZED' };
       }
       if (persistState === 'APPLIED' && mapped.outcome === 'VERIFIED') {
-        void this.orchestrator.executeStep(paymentId).catch(() => {});
+        if (this.sagaWakeUp) {
+          this.sagaWakeUp.notifyRunnable('general', paymentId);
+        } else {
+          void this.orchestrator.executeStep(paymentId).catch(() => {});
+        }
       }
       return response;
     }
