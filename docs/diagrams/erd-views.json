@@ -3,7 +3,7 @@
     {
       "id": "02-banking-erd",
       "title": "Banking Microservices — Core Domain ERD",
-      "subtitle": "Core financial entities owned by account_db, payment_db, verification_db, and ledger_db. Outbox/inbox and operational tables appear in 02-physical-erd.",
+      "subtitle": "Core entities owned by account_db, payment_db, verification_db, and ledger_db (FundReservation belongs to Account; JournalEntry belongs to Journal). All 42 tables appear in 02-physical-erd.",
       "tables": [
         "account.customers",
         "account.accounts",
@@ -42,7 +42,7 @@
     },
     {
       "id": "02-physical-erd",
-      "title": "Physical Database Schema Appendix — All 41 PostgreSQL Tables",
+      "title": "Physical Database Schema Appendix — All 42 PostgreSQL Tables",
       "subtitle": "Complete physical schema across 6 Banking microservice logical DBs, tuition-db (6), and student-db (1).",
       "tables": [
         "account.customers",

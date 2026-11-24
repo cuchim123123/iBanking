@@ -1,0 +1,101 @@
+server_tokens off;
+map_hash_bucket_size 256;
+
+map $http_x_request_id $request_trace_id {
+    default $http_x_request_id;
+    ""      $request_id;
+}
+
+map $http_authorization $partner_auth_valid {
+    default 0;
+    "Bearer ${TUITION_CALLBACK_TOKEN}" 1;
+}
+
+limit_req_zone $binary_remote_addr zone=partner_webhook_rate:10m rate=${PARTNER_GATEWAY_RATE_LIMIT};
+limit_conn_zone $binary_remote_addr zone=partner_webhook_conn:10m;
+
+server {
+    listen 80;
+    server_name partner-gateway localhost;
+    resolver 127.0.0.11 valid=5s ipv6=off;
+
+    client_max_body_size 64k;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header X-Request-ID $request_trace_id always;
+
+    # Restrict access strictly to Docker internal / private network ranges and loopback healthcheck
+    allow 127.0.0.1;
+    allow 10.0.0.0/8;
+    allow 172.16.0.0/12;
+    allow 192.168.0.0/16;
+    deny all;
+
+    error_page 429 = @rate_limited;
+
+    # Strictly allow only the University -> Banking tuition-outcome webhook endpoint
+    location = /internal/v1/university/tuition-outcomes {
+        default_type application/json;
+
+        if ($request_method != POST) {
+            return 405 '{"code":"METHOD_NOT_ALLOWED","message":"Only POST is permitted"}\n';
+        }
+
+        if ($partner_auth_valid != 1) {
+            return 401 '{"code":"UNAUTHENTICATED","message":"Partner bearer credentials required"}\n';
+        }
+
+        if ($content_type !~* "^application/json(?:;.*)?$") {
+            return 415 '{"code":"UNSUPPORTED_MEDIA_TYPE","message":"Content-Type application/json is required"}\n';
+        }
+
+        limit_req zone=partner_webhook_rate burst=${PARTNER_GATEWAY_BURST} nodelay;
+        limit_req_status 429;
+        limit_conn partner_webhook_conn ${PARTNER_GATEWAY_MAX_CONNS};
+        limit_conn_status 429;
+
+        set $payment_upstream "http://payment-service:3101";
+        proxy_pass $payment_upstream/internal/v1/university/tuition-outcomes;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header Content-Type $http_content_type;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-ID $request_trace_id;
+        proxy_set_header X-Partner-Gateway "partner-gateway";
+        proxy_hide_header X-Powered-By;
+        proxy_connect_timeout 3s;
+        proxy_send_timeout 5s;
+        proxy_read_timeout 10s;
+    }
+
+    location @rate_limited {
+        default_type application/json;
+        add_header Retry-After "1" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header X-Request-ID $request_trace_id always;
+        return 429 '{"code":"RATE_LIMITED","message":"Partner webhook rate limit exceeded"}\n';
+    }
+
+    # Block every other route
+    location / {
+        default_type application/json;
+        return 404 '{"code":"NOT_FOUND","message":"Route not exposed on Partner Gateway"}\n';
+    }
+}
+
+# Loopback-only readiness endpoint (never reachable across Docker networks)
+server {
+    listen 127.0.0.1:8089;
+    server_name localhost;
+
+    location = /health/ready {
+        default_type application/json;
+        return 200 '{"status":"ok","service":"partner-gateway"}\n';
+    }
+}

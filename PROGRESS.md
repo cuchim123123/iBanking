@@ -118,6 +118,67 @@ All 6 approved audit and implementation documents have been persisted in `docs/a
 - **Verification**:
   - `pnpm prisma:generate`, `pnpm typecheck`, `pnpm lint`, `pnpm test:unit` (178 files, 625 tests), and `pnpm test:integration:db` (4 files, 14 tests including `phase4-notification-projection.integration.ts`) all passed.
 
+### 2026-11-24 — Dedicated Partner API Gateway (`partner-gateway`) & Docker Network Isolation
+
+- **Infrastructure & Nginx Configuration (`compose.microservices.yaml`, `docker/partner-gateway/default.conf.template`, `docker/tuition-egress/nginx.conf`, `.env.example`)**:
+  - Added dedicated internal `partner-gateway` (`nginx:1.27-alpine`, zero published host ports) routing `POST /internal/v1/university/tuition-outcomes` over `partner-ingress` (`internal: true`) -> `partner-backend` (`internal: true`) to `payment-service:3101` while keeping the Customer/Admin `gateway` (`:8080` / `:8081`) unchanged.
+  - Enforced Bearer token validation (`TUITION_CALLBACK_TOKEN`), `POST` + `application/json` validation (`405`/`415`), private CIDR restrictions (`allow`/`deny`), `64k` payload limit, `429` rate/connection limiting with `Retry-After: 1` (`PARTNER_GATEWAY_RATE_LIMIT`, `PARTNER_GATEWAY_BURST`, `PARTNER_GATEWAY_MAX_CONNS`), loopback-only readiness (`127.0.0.1:8089/health/ready`), and `404` on all other routes.
+  - Isolated `tuition` on `[partner, partner-ingress]` with zero shared Docker networks with `payment-service`, and added `tuition-egress` (aliased as `tuition` on `banking-partner-egress`, `internal: true`) so `payment-service` and `reconciliation-service` keep `TUITION_BASE_URL=http://tuition:3102` unchanged without exposing `payment-service` on `partner`.
+- **Diagrams, Docs & Tests**:
+  - Updated `docs/diagrams/03-architecture.puml`, `docs/diagrams/06-payment-sequence.mmd`, regenerated SVG previews (`pnpm diagrams:build; pnpm diagrams:validate`), updated `README.md`, `docs/03-architecture-and-boundaries.md`, and `docs/13-operations-runbook.md`, and added live Compose integration tests in `tests/microservices-compose.test.mjs` covering authorized/unauthorized callbacks, route/method/content-type blocking, rate limiting, direct-access prevention, duplicate callbacks, and gateway outage/retry recovery.
+
+### 2026-11-24 — ClaimOtpDelivery Crash-Recoverable Lease & Ambiguous SMTP Retry Fix
+
+- **Verification Service (`apps/verification-service`)**:
+  - Replaced permanent `claimed_at IS NULL` lock in `PostgresOtpDeliveryPayloadAdapter.claimDeliveryPayload` with an atomic expiring lease (`otp_delivery_payloads.lease_until` added in `0003_otp_delivery_lease.sql`, `apps/verification-service/prisma/schema.prisma`, `docs/diagrams/02-erd.dbml`), configured via `OTP_CLAIM_LEASE_MS` (`packages/runtime/config.ts`, default `10_000` ms) and propagated through `ClaimOtpDeliveryHandler`.
+  - Preserves atomic single-winner claiming while a lease is active, allows reclaim after lease expiry until OTP expiration (`expires_at > clock_timestamp()`), resets `claimed_at`/`lease_until` on OTP resend (`saveDeliveryPayload`), and continues returning `ALREADY_CONSUMED` / scrubbing ciphertext on `CONSUMED`/`LOCKED`/`EXPIRED`.
+- **Notification Service (`apps/notification-service`)**:
+  - Updated `ProcessEmailJobHandler` and `EmailDelivery.recordFailure` so ambiguous SMTP transport failures/timeouts and `'UNKNOWN'` responses persist `status = 'UNKNOWN'` (non-terminal) and schedule bounded retry (`RETRY` / `DLQ`), avoiding false certainty about whether the provider accepted the message.
+- **Tests**:
+  - Updated `claim-otp-delivery.handler.spec.ts`, `process-email-job.handler.spec.ts`, and `tests/integration/phase5-concurrency-optimization.integration.ts` to cover concurrent exclusive leases, SMTP `'UNKNOWN'`/thrown transport errors, pre-expiry claim blocking, post-expiry retry success, consumption scrub, and expired OTP scrub.
+
+### 2026-11-24 — Concurrency Control Audit, Benchmarking & Optimization
+
+- **Account Service (`apps/account-service`)**:
+  - Eliminated unsafe optional persistence contracts (`findByCustomerIdForUpdate`, `updatePostedBalance` now required on `AccountRepositoryPort`), removed unused `AccountRepositoryPort.findById`, enforced `WHERE id = $1 AND status = 'ACTIVE'` + `rowCount` checks on `updateReservation`, and checked `rowCount` on `update`.
+  - Enforced canonical lock ordering (`customers FOR UPDATE -> accounts FOR UPDATE -> fund_reservations FOR UPDATE`) in `UpdateCustomerAccountHandler` via `CustomerRepositoryPort.findByIdForUpdate` (`postgres-customer.repository.ts`), eliminating AB-BA deadlocks with `DeleteCustomerAccountHandler` and stale profile overwrites, while updating `customers.version` and `customers.updated_at`.
+  - Fixed TOCTOU username race in `CreateCustomerAccountHandler` via `INSERT ... ON CONFLICT (username) DO NOTHING RETURNING id` (`CustomerRepositoryPort.save` returning `boolean`).
+  - Hardened cross-account same-`paymentId` races in `ReserveFundsHandler` by inserting `fund_reservations` via `ON CONFLICT (id) DO NOTHING RETURNING id` before `accounts.update` (clean `CONFLICT` return without mutating account balance or breaking shared `consumer_inbox` transactions).
+  - **Real PostgreSQL Benchmark Verdict (`ReserveFunds`)**: Compared pessimistic `FOR UPDATE` vs atomic conditional `UPDATE` across 4 workloads (`banking-db`, concurrency 16, 240 ops/run). Retained pessimistic `FOR UPDATE` because atomic conditional `UPDATE` suffered false `INSUFFICIENT_FUNDS` on concurrent idempotent replays under balance exhaustion (`48` vs `40` on duplicate-pair workload), required `ROLLBACK` incompatible with shared `consumer_inbox` transactions, leaked domain invariants into SQL, and exhibited higher hot-account `p99` tail latency (`342.4 ms` vs `284.9 ms` valid contention; `305.8 ms` vs `128.4 ms` duplicate pairs).
+- **Payment Service (`apps/payment-service`) — Obligation Guard, CTE Saga Claiming & Two-Phase Idempotency**:
+  - Fixed `READ COMMITTED` `ObligationGuardRepository.claim` vs `SUCCEEDED` finalization race by retaining settled `obligation_guards` rows (`INV-002`) in `ProcessSagaReplyHandler.handleLedgerReply` and `PaymentSagaOrchestrator.stepFinalization`, and stopped releasing guards on transient sync `reserveFunds` RPC errors.
+  - Consolidated `PostgresPaymentSagaRepository.claimNextRunnable` and added `tryClaimById` as single-statement atomic CTE `UPDATE`s (`WITH candidate AS (... FOR UPDATE SKIP LOCKED) UPDATE payment_sagas ...` + `json_agg` step history), removing empty `BEGIN/COMMIT` idle-poll wrappers in `PaymentSagaRunner` (2.13x idle-poll throughput, 3.03x burst-claim throughput, 0 duplicate claims on `banking-db`).
+  - Fixed `PostgresPaymentSagaRepository.update` ordering (`persistSteps` before `commitVersion()`), added `findByIdForUpdate` locking on `payment_sagas` across reply/callback/OTP handlers (`payments FOR UPDATE -> payment_sagas FOR UPDATE`), prevented `stepCaptureAccount`/`stepPostLedger`/`stepCompensateRelease` from clearing `activeCommandId` on retries, avoided scheduling retries on already-terminal in-memory sagas, and fixed `VerifyOtpHandler` handling of `applyIfPending` (`asyncActivatedSameOtp` vs `FINALIZED`).
+  - Implemented two-phase `payment_operations` (`tryBeginOperation`, `bindPaymentId`, `releaseInProgressOperation`, conflict-safe `saveOperation`) in `PostgresPaymentOperationsRepository` & `InitiatePaymentHandler`.
+- **Verification & Tuition (`apps/verification-service`, `apps/tuition`)**:
+  - Added `runWithDeadlockRetry` and `SAVEPOINT otp_attempt` isolation in `PostgresVerificationUnitOfWork`, recovering cleanly from `23505` collisions/concurrent creates without PG `25P02` aborted transactions, blocked `LOCKED`/`CONSUMED` resurrection (`ChallengeAlreadyFinalizedError`), serialized `VerifyChallengeHandler` (`findByPaymentId FOR UPDATE` before `getVerification`), and persisted `EXPIRED` + payload scrub in `ClaimOtpDeliveryHandler`.
+  - Wrapped `PostgresConfirmationUnitOfWork.inDecisionTransaction` in `runWithDeadlockRetry`, aligned `PrismaObligationAdminUnitOfWork` delete lock order (`confirmation_operations FOR UPDATE -> obligations FOR UPDATE`), and added `AND c.export_position IS NULL` guards on all admin `work` / `work_redrives` deletes.
+- **Tests & Documentation**:
+  - Updated `docs/07-data-and-concurrency.md`, added `tests/integration/phase5-concurrency-optimization.integration.ts` (5 real PostgreSQL concurrency regression suites), and ran all unit, real-PG integration, compose, E2E, and fault-injection suites against rebuilt Docker containers.
+
+### 2026-11-24 — Evidence-Based DDD Architecture & Aggregate Boundary Refactoring
+
+- **Account Service (`apps/account-service`) — `Account` Owns `FundReservation` & `AccountOperation` Audit Records**:
+  - Folded `FundReservation` into the `Account` aggregate (`reserveForPayment`, `captureForPayment`, `releaseForPayment` on `Account` coordinating child ownership, `INV-001`, and immutable positive-`Money` `AccountOperation` emission).
+  - Replaced separate `FundReservationRepositoryPort` / `PostgresFundReservationRepository` with ISP `AccountReservationPort extends AccountRepositoryPort` implemented by `PostgresAccountRepository` (preserving canonical `accounts FOR UPDATE` -> `fund_reservations FOR UPDATE` lock ordering and `accounts.version` increments).
+  - Separated CQRS reads cleanly via `ReservationReadPort` and `CustomerAccountReadPort` (`PostgresCustomerAccountDao`), removing `listAll()` from `CustomerRepositoryPort`.
+- **Payment Service (`apps/payment-service`) — Validated `Payment` vs `PaymentSaga` Split & Clean Initial State**:
+  - Kept `Payment` and `PaymentSaga` as separate aggregates with independent lock scopes, OCC/claim-token concurrency (`version` vs `claim_token`+`version`), and shared UoW coordination at state transition edges.
+  - Replaced `initialStatus: 'RUNNING'` + `scheduleRetry(365d)` workaround in `InitiatePaymentHandler` with explicit `initialStatus: 'AWAITING_OTP'`.
+- **Tuition (`apps/tuition`) — Decoupled Cross-Aggregate Settlement Mutation, `Settlement` Aggregate & Admin Command Handlers**:
+  - Added formal `Settlement` aggregate (`settlement.entity.ts` with `Settlement.issue`/`reconstitute`) enforcing `INV-002` semantics.
+  - Decoupled `ConfirmationOperation` from mutating `TuitionObligation` directly: `ConfirmationOperation.decide(...)` now evaluates read-only `ObligationEligibilityView` (`isPayable`, `matches`), and `DecideConfirmationHandler` explicitly coordinates `operation.decide(...)` -> `obligation.markPaid()` -> `Settlement.issue(...)` inside the local `tuition-db` transaction.
+  - Replaced coarse transaction-script methods (`upsertOpenObligation`, `markObligationPaid`) in `ObligationAdminUnitOfWorkPort` / `PrismaObligationAdminUnitOfWork` with `inObligationTransaction`, moving `TuitionObligation.create`/`reviseFee`/`isPayable`/`markPaid` orchestration back into `SetStudentObligationHandler` and `MarkStudentObligationPaidHandler`.
+  - Removed stale `@unique` on `Obligation.mssv` in `apps/tuition/prisma/schema.prisma` to match `0006_allow_multiple_settled_obligations.sql`.
+- **Reconciliation & Notification (`apps/reconciliation-service`, `apps/notification-service`)**:
+  - Demoted `ReconciliationPage` from domain entity to application technical checkpoint `ReconciliationPageRecord` (`application/records/reconciliation-page.record.ts`), keeping `Discrepancy` as the aggregate root.
+  - Removed unused `ConsumerInboxPort` / `PostgresConsumerInboxRepository` dead wiring from `NotificationUnitOfWorkPort` / `PostgresNotificationUnitOfWork`.
+- **Documentation & Diagrams (`docs/03-architecture-and-boundaries.md`, `docs/04-ddd-and-cqrs-model.md`, `docs/diagrams/*`)**:
+  - Updated bounded contexts, validated aggregate ownership table, `03-architecture.puml` microservice/Kafka/Mongo topology, `02-erd.dbml` aggregate notes, `erd-views.json` (`42` PG tables), and `02-mongodb-model.json` (`4` Banking Kafka topics), and regenerated/validated all 13 SVG previews (`pnpm diagrams:build` & `pnpm diagrams:validate`).
+- **Verification**:
+  - `pnpm lint` (0 errors), `pnpm typecheck` (0 errors), `pnpm build` (clean), `pnpm diagrams:validate` (0 errors), `pnpm test:unit` (134 files, 477/477 tests).
+  - Rebuilt & verified running Docker Compose services (`account-service`, `payment-service`, `tuition`, `notification-service`, `reconciliation-service`): `pnpm test:e2e` (1/1), `pnpm test:integration` (9/9), `pnpm test:fault-injection` (4/4), and `pnpm test:integration:db` (4 files, 14/14 tests with `payment-service` container temporarily stopped to avoid `payment_outbox_events` advisory lock contention, then restarted healthy).
+
 ### 2026-11-22 — Phase 3 (`WS-6` & `WS-7`): University ACL Disambiguation & Authoritative Reconciliation
 
 - **WS-6 (`apps/payment-service` & `apps/tuition`)**:

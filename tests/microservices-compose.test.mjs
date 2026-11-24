@@ -1072,3 +1072,326 @@ test('9. Live Reconciliation Drill: Automated Accounting Lag & Settlement Verifi
   assert.equal(orphanResult.orphanCount, 0, 'No orphan holds for fully settled payment');
   assert.equal(orphanResult.releasedCount, 0, 'No holds released');
 });
+
+// -----------------------------------------------------------------------------
+// Test 10: Partner API Gateway Isolation, Auth, Route Allowlist, Rate Limit & Duplicate Callbacks
+// -----------------------------------------------------------------------------
+test('10. Partner Gateway: Isolation, Auth, Route Allowlist, Rate Limit & Duplicate Callbacks', async () => {
+  // 1. Partner Gateway must NOT expose public host ports
+  const partnerPorts = JSON.parse(
+    execFileSync(
+      'docker',
+      [
+        'inspect',
+        '-f',
+        '{{json .NetworkSettings.Ports}}',
+        'ibanking-microservices-partner-gateway-1',
+      ],
+      { encoding: 'utf8' },
+    ),
+  );
+  const publishedBindings = Object.values(partnerPorts).filter((v) => v !== null);
+  assert.deepEqual(publishedBindings, [], 'partner-gateway must not publish host ports');
+
+  // 2. tuition container must share zero Docker networks with payment-service & route via partner-gateway
+  const tuitionUrl = composeExec('tuition', 'printenv', 'BANKING_BASE_URL');
+  assert.equal(tuitionUrl, 'http://partner-gateway');
+
+  const tuitionNetworks = Object.keys(
+    JSON.parse(
+      execFileSync(
+        'docker',
+        ['inspect', '-f', '{{json .NetworkSettings.Networks}}', 'ibanking-microservices-tuition-1'],
+        { encoding: 'utf8' },
+      ),
+    ),
+  );
+  const paymentNetworks = Object.keys(
+    JSON.parse(
+      execFileSync(
+        'docker',
+        [
+          'inspect',
+          '-f',
+          '{{json .NetworkSettings.Networks}}',
+          'ibanking-microservices-payment-service-1',
+        ],
+        { encoding: 'utf8' },
+      ),
+    ),
+  );
+  const sharedNetworks = tuitionNetworks.filter((n) => paymentNetworks.includes(n));
+  assert.deepEqual(
+    sharedNetworks,
+    [],
+    `tuition and payment-service must share 0 Docker networks, found: ${sharedNetworks.join(', ')}`,
+  );
+
+  // 3. Direct-access prevention + Gateway edge security checks executed from inside tuition container
+  const payInspect = JSON.parse(
+    execFileSync(
+      'docker',
+      [
+        'inspect',
+        '-f',
+        '{{json .NetworkSettings.Networks}}',
+        'ibanking-microservices-payment-service-1',
+      ],
+      { encoding: 'utf8' },
+    ),
+  );
+  const isolatedIps = ['ibanking-microservices_partner-backend', 'ibanking-microservices_edge']
+    .map((net) => payInspect[net]?.IPAddress)
+    .filter(Boolean);
+
+  const probeScript = `
+    (async () => {
+      const checks = {};
+      try {
+        await fetch('http://payment-service:3101/internal/v1/university/tuition-outcomes', { signal: AbortSignal.timeout(1500) });
+        checks.directDns = 'REACHABLE';
+      } catch (e) {
+        checks.directDns = 'BLOCKED:' + (e.cause?.code || e.name);
+      }
+      checks.isolatedIpResults = [];
+      for (const ip of ${JSON.stringify(isolatedIps)}) {
+        try {
+          await fetch('http://' + ip + ':3101/internal/v1/university/tuition-outcomes', { signal: AbortSignal.timeout(1500) });
+          checks.isolatedIpResults.push('REACHABLE:' + ip);
+        } catch (e) {
+          checks.isolatedIpResults.push('BLOCKED:' + (e.cause?.code || e.name));
+        }
+      }
+      checks.healthExternal = (await fetch('http://partner-gateway/health/ready')).status;
+      checks.disallowedRoute = (await fetch('http://partner-gateway/api/v1/payments')).status;
+      checks.disallowedMethod = (await fetch('http://partner-gateway/internal/v1/university/tuition-outcomes', { method: 'GET' })).status;
+      checks.missingAuth = (await fetch('http://partner-gateway/internal/v1/university/tuition-outcomes', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      })).status;
+      checks.wrongAuth = (await fetch('http://partner-gateway/internal/v1/university/tuition-outcomes', {
+        method: 'POST',
+        headers: { authorization: 'Bearer invalid-partner-secret', 'content-type': 'application/json' },
+        body: '{}',
+      })).status;
+      checks.wrongContentType = (await fetch('http://partner-gateway/internal/v1/university/tuition-outcomes', {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer dev_tuition_callback_token_for_local_only',
+          'content-type': 'text/plain',
+        },
+        body: '{}',
+      })).status;
+      console.log(JSON.stringify(checks));
+    })();
+  `;
+  const checks = JSON.parse(composeExec('tuition', 'node', '-e', probeScript));
+  assert.match(checks.directDns, /^BLOCKED:/, 'tuition must not resolve payment-service directly');
+  for (const res of checks.isolatedIpResults) {
+    assert.match(res, /^BLOCKED:/, 'tuition must not reach payment-service isolated network IPs');
+  }
+  assert.equal(checks.healthExternal, 404, '/health/ready must not be exposed on :80');
+  assert.equal(checks.disallowedRoute, 404, 'Customer/non-webhook routes must return 404');
+  assert.equal(checks.disallowedMethod, 405, 'Non-POST method must return 405');
+  assert.equal(checks.missingAuth, 401, 'Missing Bearer token must return 401');
+  assert.equal(checks.wrongAuth, 401, 'Invalid Bearer token must return 401');
+  assert.equal(checks.wrongContentType, 415, 'Non-JSON Content-Type must return 415');
+
+  // 4. Complete E2E payment (proving outbound tuition-egress + inbound partner-gateway) and replay duplicate callbacks
+  const testId = crypto.randomUUID().slice(0, 8);
+  const customer = await createCustomerAccount(testId, 3000000);
+  const token = await loginCustomer(customer.username, customer.password);
+  const { studentId, obligationId } = seedStudentAndObligation(testId, 450000);
+
+  const initRes = await fetch(`${GATEWAY_BASE}/api/v1/payments`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${token}`,
+      'idempotency-key': crypto.randomUUID(),
+    },
+    body: JSON.stringify({
+      studentId,
+      invoiceId: obligationId,
+      acceptedTermsVersion: '2026.1',
+    }),
+  });
+  assert.equal(initRes.status, 201);
+  const payment = await initRes.json();
+
+  const otpCode = await fetchOtpFromMailpit(payment.paymentId, customer.email);
+  const verifyRes = await fetch(`${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${token}`,
+      'idempotency-key': crypto.randomUUID(),
+    },
+    body: JSON.stringify({ otp: otpCode }),
+  });
+  assert.equal(verifyRes.status, 202);
+
+  await eventually(async () => {
+    const sRes = await fetch(`${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    if (!sRes.ok) return null;
+    const b = await sRes.json();
+    return b.status === 'SUCCEEDED' ? b : null;
+  }, 'Payment completion through partner-gateway & tuition-egress');
+
+  const confirmationResultJson = tuitionDb(
+    `SELECT result::text FROM confirmation_operations WHERE payment_id = '${payment.paymentId}';`,
+  );
+  const callbackEnvelope = JSON.stringify({
+    eventId: crypto.randomUUID(),
+    result: JSON.parse(confirmationResultJson),
+  });
+
+  const duplicateScript = `
+    (async () => {
+      const statuses = [];
+      for (let i = 0; i < 2; i++) {
+        const res = await fetch('http://partner-gateway/internal/v1/university/tuition-outcomes', {
+          method: 'POST',
+          headers: {
+            authorization: 'Bearer dev_tuition_callback_token_for_local_only',
+            'content-type': 'application/json',
+          },
+          body: ${JSON.stringify(callbackEnvelope)},
+        });
+        statuses.push(res.status);
+      }
+      console.log(JSON.stringify(statuses));
+    })();
+  `;
+  const duplicateStatuses = JSON.parse(composeExec('tuition', 'node', '-e', duplicateScript));
+  assert.deepEqual(
+    duplicateStatuses,
+    [204, 204],
+    'Duplicate authorized callbacks via partner-gateway must return idempotent 204',
+  );
+
+  // Verify zero duplicate capture / ledger entries
+  assert.equal(
+    psql(
+      'account_user',
+      'account_db',
+      `SELECT posted_balance_vnd || ':' || reserved_vnd FROM accounts WHERE customer_id = '${customer.customerId}';`,
+    ),
+    '2550000:0',
+  );
+  assert.equal(
+    psql(
+      'ledger_user',
+      'ledger_db',
+      `SELECT COUNT(*) FROM journals WHERE payment_id = '${payment.paymentId}';`,
+    ),
+    '1',
+  );
+
+  // 5. Rate limiting: burst exceeding PARTNER_GATEWAY_RATE_LIMIT + BURST must trigger 429 + Retry-After
+  await new Promise((r) => setTimeout(r, 1100));
+  const rateScript = `
+    (async () => {
+      const results = await Promise.all(
+        Array.from({ length: 30 }, () =>
+          fetch('http://partner-gateway/internal/v1/university/tuition-outcomes', {
+            method: 'POST',
+            headers: {
+              authorization: 'Bearer dev_tuition_callback_token_for_local_only',
+              'content-type': 'application/json',
+            },
+            body: '{}',
+          }).then((r) => ({ status: r.status, retryAfter: r.headers.get('retry-after') }))
+        )
+      );
+      console.log(JSON.stringify(results));
+    })();
+  `;
+  const rateResults = JSON.parse(composeExec('tuition', 'node', '-e', rateScript));
+  const limited = rateResults.filter((r) => r.status === 429);
+  assert.ok(limited.length > 0, 'Burst beyond partner-gateway limit must return HTTP 429');
+  assert.ok(
+    limited.every((r) => r.retryAfter === '1'),
+    'Rate-limited 429 responses must include Retry-After: 1',
+  );
+});
+
+// -----------------------------------------------------------------------------
+// Test 11: Partner Gateway Outage & Callback Retry Recovery
+// -----------------------------------------------------------------------------
+test('11. Partner Gateway Outage & Retry Recovery', async () => {
+  const testId = crypto.randomUUID().slice(0, 8);
+  const customer = await createCustomerAccount(testId, 3000000);
+  const token = await loginCustomer(customer.username, customer.password);
+  const { studentId, obligationId } = seedStudentAndObligation(testId, 400000);
+
+  const initRes = await fetch(`${GATEWAY_BASE}/api/v1/payments`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${token}`,
+      'idempotency-key': crypto.randomUUID(),
+    },
+    body: JSON.stringify({
+      studentId,
+      invoiceId: obligationId,
+      acceptedTermsVersion: '2026.1',
+    }),
+  });
+  assert.equal(initRes.status, 201);
+  const payment = await initRes.json();
+  const otpCode = await fetchOtpFromMailpit(payment.paymentId, customer.email);
+
+  // Stop partner-gateway before University delivers callback
+  composeAction('stop', 'partner-gateway');
+  try {
+    const verifyRes = await fetch(
+      `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${token}`,
+          'idempotency-key': crypto.randomUUID(),
+        },
+        body: JSON.stringify({ otp: otpCode }),
+      },
+    );
+    assert.equal(verifyRes.status, 202);
+
+    // Wait for tuition to commit ACCEPTED and fail >= 1 CALLBACK delivery attempt while partner-gateway is down
+    await eventually(() => {
+      const row = tuitionDb(
+        `SELECT attempts FROM work WHERE payment_id = '${payment.paymentId}' AND operation = 'CALLBACK';`,
+      );
+      return Number(row || '0') >= 1;
+    }, 'tuition CALLBACK work retrying while partner-gateway is stopped');
+  } finally {
+    execFileSync(
+      'docker',
+      ['compose', '-f', COMPOSE_FILE, 'up', '-d', '--wait', 'partner-gateway'],
+      { encoding: 'utf8', timeout: 60000 },
+    );
+  }
+
+  // After partner-gateway recovers, CALLBACK work drains cleanly to DONE and payment converges to SUCCEEDED
+  await eventually(() => {
+    const status = tuitionDb(
+      `SELECT status FROM work WHERE payment_id = '${payment.paymentId}' AND operation = 'CALLBACK';`,
+    );
+    return status === 'DONE';
+  }, 'tuition CALLBACK work to complete after partner-gateway recovery');
+
+  const finalPaymentStatus = await eventually(() => {
+    const st = psql(
+      'payment_user',
+      'payment_db',
+      `SELECT status FROM payments WHERE id = '${payment.paymentId}';`,
+    );
+    return st === 'SUCCEEDED' ? st : null;
+  }, 'Payment to reach SUCCEEDED after gateway recovery');
+  assert.equal(finalPaymentStatus, 'SUCCEEDED');
+});

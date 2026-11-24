@@ -201,6 +201,12 @@ pnpm seed:local
 | `:8081`  | `/admin.html`, `/api/admin/`                    | `web:3100`, `account-service:3105` | Internal Customer Account Admin Console                                     |
 | `:8081`  | `/api/v1/reconciliation/`                       | `reconciliation-service:3107`      | Internal Reconciliation, Audit & Discrepancy control plane                  |
 
+#### Internal Partner Webhook Gateway (`docker/partner-gateway/default.conf.template`, no host port)
+
+- `partner-gateway` is a separate `nginx:1.27-alpine` instance bridging `partner-ingress` (`internal: true`) -> `partner-backend` (`internal: true`) strictly for University → Banking webhooks (`POST /internal/v1/university/tuition-outcomes` -> `payment-service:3101`).
+- Enforces Bearer token validation (`TUITION_CALLBACK_TOKEN`), `POST` + `application/json` checks (`405`/`415`), `limit_req` (`PARTNER_GATEWAY_RATE_LIMIT`, `PARTNER_GATEWAY_BURST`, returning `429` + `Retry-After: 1`), `limit_conn`, private CIDR restrictions, `64k` max body size, and `404` on all other routes (loopback-only `127.0.0.1:8089/health/ready`).
+- `tuition` is isolated on `[partner, partner-ingress]` with zero shared networks with `payment-service` (blocking direct `payment-service` bypass), while `tuition-egress` preserves Banking → University outbound `http://tuition:3102` REST calls unchanged.
+
 ---
 
 ## 4. Seeded Accounts, Students & Tokens

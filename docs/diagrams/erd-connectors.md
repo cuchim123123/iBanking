@@ -32,7 +32,7 @@ Preview: [02-student-erd.svg](previews/02-student-erd.svg)
 
 No relationships: this database declares no foreign keys.
 
-## Physical Database Schema Appendix — All 41 PostgreSQL Tables
+## Physical Database Schema Appendix — All 42 PostgreSQL Tables
 
 Preview: [02-physical-erd.svg](previews/02-physical-erd.svg)
 

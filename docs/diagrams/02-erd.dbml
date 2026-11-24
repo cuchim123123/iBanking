@@ -265,6 +265,7 @@ Table verification.otp_delivery_payloads {
   encrypted_otp bytea
   expires_at timestamptz [not null]
   claimed_at timestamptz
+  lease_until timestamptz
   created_at timestamptz [not null]
 }
 
@@ -536,6 +537,10 @@ Table tuition.work_redrives {
   recorded_at timestamptz [not null]
 }
 
+Note aggregate_boundaries {
+  'DDD Ownership: account.accounts owns child fund_reservations & immutable account_operations; ledger.journals owns journal_entries; payment.payments & payment.payment_sagas (with child payment_saga_steps) are distinct aggregates sharing transition UoWs; tuition.obligations, tuition.confirmation_operations & tuition.settlements are distinct aggregates coordinated atomically by DecideConfirmationHandler; all *_outbox_events, consumer_inbox, obligation_guards, payment_operations, reconciliation_pages, reconciliation_cursors, settlement_quarantine, work, work_redrives, and student_snapshots are non-aggregate technical coordination or ACL projection tables.'
+}
+
 Note mongo_read_projection {
-  'Consolidated CQRS Read Store (MongoDB Replica Set rs0 - banking_read): 6 collections in history-projection-service.'
+  'Consolidated CQRS Read Store (MongoDB Replica Set rs0 - banking_read): 6 collections in history-projection-service driven by 4 Banking Kafka topics.'
 }

@@ -162,7 +162,7 @@ services:
       INTERNAL_GRPC_TOKEN: ${INTERNAL_GRPC_TOKEN:-dev_internal_grpc_token_for_local_compose_only}
       TUITION_CALLBACK_TOKEN: ${TUITION_CALLBACK_TOKEN:-dev_tuition_callback_token_for_local_only}
       PARTNER_BANK_ID: ${PARTNER_BANK_ID:-test-bank}
-      BANKING_BASE_URL: http://payment-service:3101
+      BANKING_BASE_URL: http://partner-gateway
       PARTNER_HTTP_TIMEOUT_MS: 5000
       TUITION_MAX_WINDOW_SECONDS: 900
       STUDENT_BASE_URL: http://student:3104
@@ -181,8 +181,27 @@ services:
         condition: service_healthy
       student:
         condition: service_started
-    networks: [partner]
+    networks: [partner, partner-ingress]
     healthcheck: *service-health
+
+  tuition-egress:
+    image: nginx:1.27-alpine
+    restart: on-failure
+    volumes:
+      - ./docker/tuition-egress/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      tuition:
+        condition: service_healthy
+    networks:
+      partner: {}
+      banking-partner-egress:
+        aliases:
+          - tuition
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q --spider "http://127.0.0.1:8089/health/ready"']
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   # --- Microservices (Isolated DB Credentials & Endpoints) ---
   verification-service:
@@ -307,9 +326,9 @@ services:
         condition: service_started
       verification-service:
         condition: service_started
-      tuition:
-        condition: service_started
-    networks: [banking-data, internal-grpc, messaging, edge, partner]
+      tuition-egress:
+        condition: service_healthy
+    networks: [banking-data, internal-grpc, messaging, edge, partner-backend, banking-partner-egress]
     healthcheck: *service-health
 
   notification-service:
@@ -388,10 +407,31 @@ services:
     depends_on:
       banking-db:
         condition: service_healthy
-      tuition:
-        condition: service_started
-    networks: [banking-data, internal-grpc, partner, edge]
+      tuition-egress:
+        condition: service_healthy
+    networks: [banking-data, internal-grpc, edge, banking-partner-egress]
     healthcheck: *service-health
+
+  # --- Dedicated Internal Partner Webhook Gateway (University -> Payment Service) ---
+  partner-gateway:
+    image: nginx:1.27-alpine
+    restart: on-failure
+    environment:
+      TUITION_CALLBACK_TOKEN: ${TUITION_CALLBACK_TOKEN:-dev_tuition_callback_token_for_local_only}
+      PARTNER_GATEWAY_RATE_LIMIT: ${PARTNER_GATEWAY_RATE_LIMIT:-10r/s}
+      PARTNER_GATEWAY_BURST: ${PARTNER_GATEWAY_BURST:-10}
+      PARTNER_GATEWAY_MAX_CONNS: ${PARTNER_GATEWAY_MAX_CONNS:-20}
+    volumes:
+      - ./docker/partner-gateway/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+    depends_on:
+      payment-service:
+        condition: service_healthy
+    networks: [partner-ingress, partner-backend]
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q --spider "http://127.0.0.1:8089/health/ready"']
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   # --- Edge Gateway (Public Customer :8080, Internal Admin & Reconciliation :8081) ---
   gateway:
@@ -449,6 +489,12 @@ networks:
     internal: true
   edge:
   partner:
+  partner-ingress:
+    internal: true
+  partner-backend:
+    internal: true
+  banking-partner-egress:
+    internal: true
 
 volumes:
   banking-microservices-data:

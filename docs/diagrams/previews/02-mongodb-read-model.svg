@@ -4,503 +4,503 @@
  -->
 <!-- Title: MongoReadModel Pages: 1 -->
 <svg
- viewBox="0 0 1811.2 1451.2" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1811" height="1451"><rect data-diagram-background="true" x="0" y="0" width="1811.2" height="1451.2" fill="#ffffff"/>
+ viewBox="0 0 1588.45 1451.2" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1588" height="1451"><rect data-diagram-background="true" x="0" y="0" width="1588.45" height="1451.2" fill="#ffffff"/>
 <g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(21.6 1391.6)">
 <title>MongoReadModel</title>
-<polygon fill="white" stroke="none" points="-21.6,21.6 -21.6,-1391.6 1789.6,-1391.6 1789.6,21.6 -21.6,21.6"/>
+<polygon fill="white" stroke="none" points="-21.6,21.6 -21.6,-1391.6 1566.85,-1391.6 1566.85,21.6 -21.6,21.6"/>
 <text text-anchor="start" x="8" y="-1348" font-family="Arial" font-weight="bold" font-size="20.00">MongoDB Consolidated CQRS Read Model (banking_read · rs0)</text>
-<text text-anchor="start" x="8" y="-1335.6" font-family="Arial" font-size="12.00" fill="#475569">Six collections maintained transactionally by banking&#45;projector from 6 Kafka CDC topics; queried when maxContiguousSeq &gt;= payer_watermarks.last_seq.</text>
+<text text-anchor="start" x="8" y="-1335.6" font-family="Arial" font-size="12.00" fill="#475569">Six collections maintained transactionally by history&#45;projection&#45;service from 4 Banking Kafka topics; queried when maxContiguousSeq &gt;= payer_watermarks.last_seq.</text>
 <g id="clust1" class="cluster">
 <title>cluster_rs0</title>
-<path fill="#f8fafc" stroke="#cbd5e1" d="M20,-8C20,-8 1748,-8 1748,-8 1754,-8 1760,-14 1760,-20 1760,-20 1760,-1290 1760,-1290 1760,-1296 1754,-1302 1748,-1302 1748,-1302 20,-1302 20,-1302 14,-1302 8,-1296 8,-1290 8,-1290 8,-20 8,-20 8,-14 14,-8 20,-8"/>
+<path fill="#f8fafc" stroke="#cbd5e1" d="M20,-8C20,-8 1525.25,-8 1525.25,-8 1531.25,-8 1537.25,-14 1537.25,-20 1537.25,-20 1537.25,-1290 1537.25,-1290 1537.25,-1296 1531.25,-1302 1525.25,-1302 1525.25,-1302 20,-1302 20,-1302 14,-1302 8,-1296 8,-1290 8,-1290 8,-20 8,-20 8,-14 14,-8 20,-8"/>
 <text text-anchor="start" x="16" y="-1286.65" font-family="Arial" font-weight="bold" font-size="13.00">MongoDB 7 Replica Set rs0 (w:majority, j:true multi&#45;document transactions)</text>
 </g>
 <!-- payment_history_cases -->
 <g id="node1" class="node">
 <title>payment_history_cases</title>
-<polygon fill="#0f766e" stroke="none" points="474,-920.25 474,-947.25 1181.25,-947.25 1181.25,-920.25 474,-920.25"/>
-<text text-anchor="start" x="751.5" y="-929.9" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">payment_history_cases</text>
-<polygon fill="#e2e8f0" stroke="none" points="474,-900.25 474,-920.25 1181.25,-920.25 1181.25,-900.25 474,-900.25"/>
+<polygon fill="#0f766e" stroke="none" points="474,-920.25 474,-947.25 958.5,-947.25 958.5,-920.25 474,-920.25"/>
+<text text-anchor="start" x="640.12" y="-929.9" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">payment_history_cases</text>
+<polygon fill="#e2e8f0" stroke="none" points="474,-900.25 474,-920.25 958.5,-920.25 958.5,-900.25 474,-900.25"/>
 <text text-anchor="start" x="478" y="-906.75" font-family="Arial" font-size="10.00" fill="#1e293b">Primary consolidated read document (queries: history, status, timeline)</text>
-<polygon fill="#ffffff" stroke="none" points="474,-878 474,-900.25 624.17,-900.25 624.17,-878 474,-878"/>
+<polygon fill="#ffffff" stroke="none" points="474,-878 474,-900.25 549.92,-900.25 549.92,-878 474,-878"/>
 <text text-anchor="start" x="478" y="-886.83" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
-<polygon fill="#ffffff" stroke="none" points="624.17,-878 624.17,-900.25 860.33,-900.25 860.33,-878 624.17,-878"/>
-<text text-anchor="start" x="628.17" y="-884.85" font-family="Arial" font-size="12.00">_id</text>
-<polygon fill="#ffffff" stroke="none" points="860.33,-878 860.33,-900.25 1181.25,-900.25 1181.25,-878 860.33,-878"/>
-<text text-anchor="start" x="864.33" y="-885.62" font-family="Arial" font-size="10.00" fill="#475569">String (= paymentId)</text>
-<polygon fill="#f0fdfa" stroke="none" points="474,-854.25 474,-878 624.17,-878 624.17,-854.25 474,-854.25"/>
+<polygon fill="#ffffff" stroke="none" points="549.92,-878 549.92,-900.25 711.83,-900.25 711.83,-878 549.92,-878"/>
+<text text-anchor="start" x="553.92" y="-884.85" font-family="Arial" font-size="12.00">_id</text>
+<polygon fill="#ffffff" stroke="none" points="711.83,-878 711.83,-900.25 958.5,-900.25 958.5,-878 711.83,-878"/>
+<text text-anchor="start" x="715.83" y="-885.62" font-family="Arial" font-size="10.00" fill="#475569">String (= paymentId)</text>
+<polygon fill="#f0fdfa" stroke="none" points="474,-854.25 474,-878 549.92,-878 549.92,-854.25 474,-854.25"/>
 <text text-anchor="start" x="478" y="-860.7" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f0fdfa" stroke="none" points="624.17,-854.25 624.17,-878 860.33,-878 860.33,-854.25 624.17,-854.25"/>
-<text text-anchor="start" x="628.17" y="-862.6" font-family="Arial" font-size="12.00">paymentId</text>
-<polygon fill="#f0fdfa" stroke="none" points="860.33,-854.25 860.33,-878 1181.25,-878 1181.25,-854.25 860.33,-854.25"/>
-<text text-anchor="start" x="864.33" y="-862.62" font-family="Arial" font-size="10.00" fill="#475569">String</text>
-<polygon fill="#ffffff" stroke="none" points="474,-832 474,-854.25 624.17,-854.25 624.17,-832 474,-832"/>
+<polygon fill="#f0fdfa" stroke="none" points="549.92,-854.25 549.92,-878 711.83,-878 711.83,-854.25 549.92,-854.25"/>
+<text text-anchor="start" x="553.92" y="-862.6" font-family="Arial" font-size="12.00">paymentId</text>
+<polygon fill="#f0fdfa" stroke="none" points="711.83,-854.25 711.83,-878 958.5,-878 958.5,-854.25 711.83,-854.25"/>
+<text text-anchor="start" x="715.83" y="-862.62" font-family="Arial" font-size="10.00" fill="#475569">String</text>
+<polygon fill="#ffffff" stroke="none" points="474,-832 474,-854.25 549.92,-854.25 549.92,-832 474,-832"/>
 <text text-anchor="start" x="478" y="-840.83" font-family="Arial" font-weight="bold" font-size="9.00" fill="#047857">IDX</text>
-<polygon fill="#ffffff" stroke="none" points="624.17,-832 624.17,-854.25 860.33,-854.25 860.33,-832 624.17,-832"/>
-<text text-anchor="start" x="628.17" y="-838.85" font-family="Arial" font-size="12.00">payerId</text>
-<polygon fill="#ffffff" stroke="none" points="860.33,-832 860.33,-854.25 1181.25,-854.25 1181.25,-832 860.33,-832"/>
-<text text-anchor="start" x="864.33" y="-839.62" font-family="Arial" font-size="10.00" fill="#475569">String</text>
-<polygon fill="#f0fdfa" stroke="none" points="474,-809.75 474,-832 624.17,-832 624.17,-809.75 474,-809.75"/>
+<polygon fill="#ffffff" stroke="none" points="549.92,-832 549.92,-854.25 711.83,-854.25 711.83,-832 549.92,-832"/>
+<text text-anchor="start" x="553.92" y="-838.85" font-family="Arial" font-size="12.00">payerId</text>
+<polygon fill="#ffffff" stroke="none" points="711.83,-832 711.83,-854.25 958.5,-854.25 958.5,-832 711.83,-832"/>
+<text text-anchor="start" x="715.83" y="-839.62" font-family="Arial" font-size="10.00" fill="#475569">String</text>
+<polygon fill="#f0fdfa" stroke="none" points="474,-809.75 474,-832 549.92,-832 549.92,-809.75 474,-809.75"/>
 <text text-anchor="start" x="478" y="-818.58" font-family="Arial" font-weight="bold" font-size="9.00" fill="#047857">IDX</text>
-<polygon fill="#f0fdfa" stroke="none" points="624.17,-809.75 624.17,-832 860.33,-832 860.33,-809.75 624.17,-809.75"/>
-<text text-anchor="start" x="628.17" y="-816.6" font-family="Arial" font-size="12.00">obligationId</text>
-<polygon fill="#f0fdfa" stroke="none" points="860.33,-809.75 860.33,-832 1181.25,-832 1181.25,-809.75 860.33,-809.75"/>
-<text text-anchor="start" x="864.33" y="-817.38" font-family="Arial" font-size="10.00" fill="#475569">String</text>
-<polygon fill="#ffffff" stroke="none" points="474,-787.5 474,-809.75 624.17,-809.75 624.17,-787.5 474,-787.5"/>
+<polygon fill="#f0fdfa" stroke="none" points="549.92,-809.75 549.92,-832 711.83,-832 711.83,-809.75 549.92,-809.75"/>
+<text text-anchor="start" x="553.92" y="-816.6" font-family="Arial" font-size="12.00">obligationId</text>
+<polygon fill="#f0fdfa" stroke="none" points="711.83,-809.75 711.83,-832 958.5,-832 958.5,-809.75 711.83,-809.75"/>
+<text text-anchor="start" x="715.83" y="-817.38" font-family="Arial" font-size="10.00" fill="#475569">String</text>
+<polygon fill="#ffffff" stroke="none" points="474,-787.5 474,-809.75 549.92,-809.75 549.92,-787.5 474,-787.5"/>
 <text text-anchor="start" x="478" y="-796.33" font-family="Arial" font-weight="bold" font-size="9.00" fill="#047857">IDX</text>
-<polygon fill="#ffffff" stroke="none" points="624.17,-787.5 624.17,-809.75 860.33,-809.75 860.33,-787.5 624.17,-787.5"/>
-<text text-anchor="start" x="628.17" y="-794.35" font-family="Arial" font-size="12.00">mssv</text>
-<polygon fill="#ffffff" stroke="none" points="860.33,-787.5 860.33,-809.75 1181.25,-809.75 1181.25,-787.5 860.33,-787.5"/>
-<text text-anchor="start" x="864.33" y="-795.12" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
-<polygon fill="#f0fdfa" stroke="none" points="474,-763.75 474,-787.5 624.17,-787.5 624.17,-763.75 474,-763.75"/>
+<polygon fill="#ffffff" stroke="none" points="549.92,-787.5 549.92,-809.75 711.83,-809.75 711.83,-787.5 549.92,-787.5"/>
+<text text-anchor="start" x="553.92" y="-794.35" font-family="Arial" font-size="12.00">mssv</text>
+<polygon fill="#ffffff" stroke="none" points="711.83,-787.5 711.83,-809.75 958.5,-809.75 958.5,-787.5 711.83,-787.5"/>
+<text text-anchor="start" x="715.83" y="-795.12" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
+<polygon fill="#f0fdfa" stroke="none" points="474,-763.75 474,-787.5 549.92,-787.5 549.92,-763.75 474,-763.75"/>
 <text text-anchor="start" x="478" y="-770.2" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f0fdfa" stroke="none" points="624.17,-763.75 624.17,-787.5 860.33,-787.5 860.33,-763.75 624.17,-763.75"/>
-<text text-anchor="start" x="628.17" y="-772.1" font-family="Arial" font-size="12.00">amountVnd</text>
-<polygon fill="#f0fdfa" stroke="none" points="860.33,-763.75 860.33,-787.5 1181.25,-787.5 1181.25,-763.75 860.33,-763.75"/>
-<text text-anchor="start" x="864.33" y="-772.12" font-family="Arial" font-size="10.00" fill="#475569">BSON Long | null</text>
-<polygon fill="#ffffff" stroke="none" points="474,-740 474,-763.75 624.17,-763.75 624.17,-740 474,-740"/>
+<polygon fill="#f0fdfa" stroke="none" points="549.92,-763.75 549.92,-787.5 711.83,-787.5 711.83,-763.75 549.92,-763.75"/>
+<text text-anchor="start" x="553.92" y="-772.1" font-family="Arial" font-size="12.00">amountVnd</text>
+<polygon fill="#f0fdfa" stroke="none" points="711.83,-763.75 711.83,-787.5 958.5,-787.5 958.5,-763.75 711.83,-763.75"/>
+<text text-anchor="start" x="715.83" y="-772.12" font-family="Arial" font-size="10.00" fill="#475569">BSON Long | null</text>
+<polygon fill="#ffffff" stroke="none" points="474,-740 474,-763.75 549.92,-763.75 549.92,-740 474,-740"/>
 <text text-anchor="start" x="478" y="-746.45" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="624.17,-740 624.17,-763.75 860.33,-763.75 860.33,-740 624.17,-740"/>
-<text text-anchor="start" x="628.17" y="-748.35" font-family="Arial" font-size="12.00">amountVndText</text>
-<polygon fill="#ffffff" stroke="none" points="860.33,-740 860.33,-763.75 1181.25,-763.75 1181.25,-740 860.33,-740"/>
-<text text-anchor="start" x="864.33" y="-748.38" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
-<polygon fill="#f0fdfa" stroke="none" points="474,-717.75 474,-740 624.17,-740 624.17,-717.75 474,-717.75"/>
+<polygon fill="#ffffff" stroke="none" points="549.92,-740 549.92,-763.75 711.83,-763.75 711.83,-740 549.92,-740"/>
+<text text-anchor="start" x="553.92" y="-748.35" font-family="Arial" font-size="12.00">amountVndText</text>
+<polygon fill="#ffffff" stroke="none" points="711.83,-740 711.83,-763.75 958.5,-763.75 958.5,-740 711.83,-740"/>
+<text text-anchor="start" x="715.83" y="-748.38" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
+<polygon fill="#f0fdfa" stroke="none" points="474,-717.75 474,-740 549.92,-740 549.92,-717.75 474,-717.75"/>
 <text text-anchor="start" x="478" y="-726.58" font-family="Arial" font-weight="bold" font-size="9.00" fill="#047857">IDX</text>
-<polygon fill="#f0fdfa" stroke="none" points="624.17,-717.75 624.17,-740 860.33,-740 860.33,-717.75 624.17,-717.75"/>
-<text text-anchor="start" x="628.17" y="-724.6" font-family="Arial" font-size="12.00">status</text>
-<polygon fill="#f0fdfa" stroke="none" points="860.33,-717.75 860.33,-740 1181.25,-740 1181.25,-717.75 860.33,-717.75"/>
-<text text-anchor="start" x="864.33" y="-725.38" font-family="Arial" font-size="10.00" fill="#475569">PaymentCaseStatus</text>
-<polygon fill="#ffffff" stroke="none" points="474,-694 474,-717.75 624.17,-717.75 624.17,-694 474,-694"/>
+<polygon fill="#f0fdfa" stroke="none" points="549.92,-717.75 549.92,-740 711.83,-740 711.83,-717.75 549.92,-717.75"/>
+<text text-anchor="start" x="553.92" y="-724.6" font-family="Arial" font-size="12.00">status</text>
+<polygon fill="#f0fdfa" stroke="none" points="711.83,-717.75 711.83,-740 958.5,-740 958.5,-717.75 711.83,-717.75"/>
+<text text-anchor="start" x="715.83" y="-725.38" font-family="Arial" font-size="10.00" fill="#475569">PaymentCaseStatus</text>
+<polygon fill="#ffffff" stroke="none" points="474,-694 474,-717.75 549.92,-717.75 549.92,-694 474,-694"/>
 <text text-anchor="start" x="478" y="-700.45" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="624.17,-694 624.17,-717.75 860.33,-717.75 860.33,-694 624.17,-694"/>
-<text text-anchor="start" x="628.17" y="-702.35" font-family="Arial" font-size="12.00">failureCode</text>
-<polygon fill="#ffffff" stroke="none" points="860.33,-694 860.33,-717.75 1181.25,-717.75 1181.25,-694 860.33,-694"/>
-<text text-anchor="start" x="864.33" y="-702.38" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
-<polygon fill="#f0fdfa" stroke="none" points="474,-670.25 474,-694 624.17,-694 624.17,-670.25 474,-670.25"/>
+<polygon fill="#ffffff" stroke="none" points="549.92,-694 549.92,-717.75 711.83,-717.75 711.83,-694 549.92,-694"/>
+<text text-anchor="start" x="553.92" y="-702.35" font-family="Arial" font-size="12.00">failureCode</text>
+<polygon fill="#ffffff" stroke="none" points="711.83,-694 711.83,-717.75 958.5,-717.75 958.5,-694 711.83,-694"/>
+<text text-anchor="start" x="715.83" y="-702.38" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
+<polygon fill="#f0fdfa" stroke="none" points="474,-670.25 474,-694 549.92,-694 549.92,-670.25 474,-670.25"/>
 <text text-anchor="start" x="478" y="-676.7" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f0fdfa" stroke="none" points="624.17,-670.25 624.17,-694 860.33,-694 860.33,-670.25 624.17,-670.25"/>
-<text text-anchor="start" x="628.17" y="-678.6" font-family="Arial" font-size="12.00">otpDeliveryStatus</text>
-<polygon fill="#f0fdfa" stroke="none" points="860.33,-670.25 860.33,-694 1181.25,-694 1181.25,-670.25 860.33,-670.25"/>
-<text text-anchor="start" x="864.33" y="-678.62" font-family="Arial" font-size="10.00" fill="#475569">String</text>
-<polygon fill="#ffffff" stroke="none" points="474,-646.5 474,-670.25 624.17,-670.25 624.17,-646.5 474,-646.5"/>
+<polygon fill="#f0fdfa" stroke="none" points="549.92,-670.25 549.92,-694 711.83,-694 711.83,-670.25 549.92,-670.25"/>
+<text text-anchor="start" x="553.92" y="-678.6" font-family="Arial" font-size="12.00">otpDeliveryStatus</text>
+<polygon fill="#f0fdfa" stroke="none" points="711.83,-670.25 711.83,-694 958.5,-694 958.5,-670.25 711.83,-670.25"/>
+<text text-anchor="start" x="715.83" y="-678.62" font-family="Arial" font-size="10.00" fill="#475569">String</text>
+<polygon fill="#ffffff" stroke="none" points="474,-646.5 474,-670.25 549.92,-670.25 549.92,-646.5 474,-646.5"/>
 <text text-anchor="start" x="478" y="-652.95" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="624.17,-646.5 624.17,-670.25 860.33,-670.25 860.33,-646.5 624.17,-646.5"/>
-<text text-anchor="start" x="628.17" y="-654.85" font-family="Arial" font-size="12.00">receiptDeliveryStatus</text>
-<polygon fill="#ffffff" stroke="none" points="860.33,-646.5 860.33,-670.25 1181.25,-670.25 1181.25,-646.5 860.33,-646.5"/>
-<text text-anchor="start" x="864.33" y="-654.88" font-family="Arial" font-size="10.00" fill="#475569">ReceiptDeliveryState</text>
-<polygon fill="#f0fdfa" stroke="none" points="474,-622.75 474,-646.5 624.17,-646.5 624.17,-622.75 474,-622.75"/>
+<polygon fill="#ffffff" stroke="none" points="549.92,-646.5 549.92,-670.25 711.83,-670.25 711.83,-646.5 549.92,-646.5"/>
+<text text-anchor="start" x="553.92" y="-654.85" font-family="Arial" font-size="12.00">receiptDeliveryStatus</text>
+<polygon fill="#ffffff" stroke="none" points="711.83,-646.5 711.83,-670.25 958.5,-670.25 958.5,-646.5 711.83,-646.5"/>
+<text text-anchor="start" x="715.83" y="-654.88" font-family="Arial" font-size="10.00" fill="#475569">ReceiptDeliveryState</text>
+<polygon fill="#f0fdfa" stroke="none" points="474,-622.75 474,-646.5 549.92,-646.5 549.92,-622.75 474,-622.75"/>
 <text text-anchor="start" x="478" y="-629.2" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f0fdfa" stroke="none" points="624.17,-622.75 624.17,-646.5 860.33,-646.5 860.33,-622.75 624.17,-622.75"/>
-<text text-anchor="start" x="628.17" y="-631.1" font-family="Arial" font-size="12.00">otpExpiresAt</text>
-<polygon fill="#f0fdfa" stroke="none" points="860.33,-622.75 860.33,-646.5 1181.25,-646.5 1181.25,-622.75 860.33,-622.75"/>
-<text text-anchor="start" x="864.33" y="-631.12" font-family="Arial" font-size="10.00" fill="#475569">Date | null</text>
-<polygon fill="#ffffff" stroke="none" points="474,-599 474,-622.75 624.17,-622.75 624.17,-599 474,-599"/>
+<polygon fill="#f0fdfa" stroke="none" points="549.92,-622.75 549.92,-646.5 711.83,-646.5 711.83,-622.75 549.92,-622.75"/>
+<text text-anchor="start" x="553.92" y="-631.1" font-family="Arial" font-size="12.00">otpExpiresAt</text>
+<polygon fill="#f0fdfa" stroke="none" points="711.83,-622.75 711.83,-646.5 958.5,-646.5 958.5,-622.75 711.83,-622.75"/>
+<text text-anchor="start" x="715.83" y="-631.12" font-family="Arial" font-size="10.00" fill="#475569">Date | null</text>
+<polygon fill="#ffffff" stroke="none" points="474,-599 474,-622.75 549.92,-622.75 549.92,-599 474,-599"/>
 <text text-anchor="start" x="478" y="-605.45" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="624.17,-599 624.17,-622.75 860.33,-622.75 860.33,-599 624.17,-599"/>
-<text text-anchor="start" x="628.17" y="-607.35" font-family="Arial" font-size="12.00">createdAt</text>
-<polygon fill="#ffffff" stroke="none" points="860.33,-599 860.33,-622.75 1181.25,-622.75 1181.25,-599 860.33,-599"/>
-<text text-anchor="start" x="864.33" y="-607.38" font-family="Arial" font-size="10.00" fill="#475569">Date | null</text>
-<polygon fill="#f0fdfa" stroke="none" points="474,-575.25 474,-599 624.17,-599 624.17,-575.25 474,-575.25"/>
+<polygon fill="#ffffff" stroke="none" points="549.92,-599 549.92,-622.75 711.83,-622.75 711.83,-599 549.92,-599"/>
+<text text-anchor="start" x="553.92" y="-607.35" font-family="Arial" font-size="12.00">createdAt</text>
+<polygon fill="#ffffff" stroke="none" points="711.83,-599 711.83,-622.75 958.5,-622.75 958.5,-599 711.83,-599"/>
+<text text-anchor="start" x="715.83" y="-607.38" font-family="Arial" font-size="10.00" fill="#475569">Date | null</text>
+<polygon fill="#f0fdfa" stroke="none" points="474,-575.25 474,-599 549.92,-599 549.92,-575.25 474,-575.25"/>
 <text text-anchor="start" x="478" y="-581.7" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f0fdfa" stroke="none" points="624.17,-575.25 624.17,-599 860.33,-599 860.33,-575.25 624.17,-575.25"/>
-<text text-anchor="start" x="628.17" y="-583.6" font-family="Arial" font-size="12.00">createdAtIso</text>
-<polygon fill="#f0fdfa" stroke="none" points="860.33,-575.25 860.33,-599 1181.25,-599 1181.25,-575.25 860.33,-575.25"/>
-<text text-anchor="start" x="864.33" y="-583.62" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
-<polygon fill="#ffffff" stroke="none" points="474,-553 474,-575.25 624.17,-575.25 624.17,-553 474,-553"/>
+<polygon fill="#f0fdfa" stroke="none" points="549.92,-575.25 549.92,-599 711.83,-599 711.83,-575.25 549.92,-575.25"/>
+<text text-anchor="start" x="553.92" y="-583.6" font-family="Arial" font-size="12.00">createdAtIso</text>
+<polygon fill="#f0fdfa" stroke="none" points="711.83,-575.25 711.83,-599 958.5,-599 958.5,-575.25 711.83,-575.25"/>
+<text text-anchor="start" x="715.83" y="-583.62" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
+<polygon fill="#ffffff" stroke="none" points="474,-553 474,-575.25 549.92,-575.25 549.92,-553 474,-553"/>
 <text text-anchor="start" x="478" y="-561.83" font-family="Arial" font-weight="bold" font-size="9.00" fill="#047857">IDX</text>
-<polygon fill="#ffffff" stroke="none" points="624.17,-553 624.17,-575.25 860.33,-575.25 860.33,-553 624.17,-553"/>
-<text text-anchor="start" x="628.17" y="-559.85" font-family="Arial" font-size="12.00">sortAtIso</text>
-<polygon fill="#ffffff" stroke="none" points="860.33,-553 860.33,-575.25 1181.25,-575.25 1181.25,-553 860.33,-553"/>
-<text text-anchor="start" x="864.33" y="-560.62" font-family="Arial" font-size="10.00" fill="#475569">String</text>
-<polygon fill="#f0fdfa" stroke="none" points="474,-529.25 474,-553 624.17,-553 624.17,-529.25 474,-529.25"/>
+<polygon fill="#ffffff" stroke="none" points="549.92,-553 549.92,-575.25 711.83,-575.25 711.83,-553 549.92,-553"/>
+<text text-anchor="start" x="553.92" y="-559.85" font-family="Arial" font-size="12.00">sortAtIso</text>
+<polygon fill="#ffffff" stroke="none" points="711.83,-553 711.83,-575.25 958.5,-575.25 958.5,-553 711.83,-553"/>
+<text text-anchor="start" x="715.83" y="-560.62" font-family="Arial" font-size="10.00" fill="#475569">String</text>
+<polygon fill="#f0fdfa" stroke="none" points="474,-529.25 474,-553 549.92,-553 549.92,-529.25 474,-529.25"/>
 <text text-anchor="start" x="478" y="-535.7" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f0fdfa" stroke="none" points="624.17,-529.25 624.17,-553 860.33,-553 860.33,-529.25 624.17,-529.25"/>
-<text text-anchor="start" x="628.17" y="-537.6" font-family="Arial" font-size="12.00">completedAt</text>
-<polygon fill="#f0fdfa" stroke="none" points="860.33,-529.25 860.33,-553 1181.25,-553 1181.25,-529.25 860.33,-529.25"/>
-<text text-anchor="start" x="864.33" y="-537.62" font-family="Arial" font-size="10.00" fill="#475569">Date | null</text>
-<polygon fill="#ffffff" stroke="none" points="474,-505.5 474,-529.25 624.17,-529.25 624.17,-505.5 474,-505.5"/>
+<polygon fill="#f0fdfa" stroke="none" points="549.92,-529.25 549.92,-553 711.83,-553 711.83,-529.25 549.92,-529.25"/>
+<text text-anchor="start" x="553.92" y="-537.6" font-family="Arial" font-size="12.00">completedAt</text>
+<polygon fill="#f0fdfa" stroke="none" points="711.83,-529.25 711.83,-553 958.5,-553 958.5,-529.25 711.83,-529.25"/>
+<text text-anchor="start" x="715.83" y="-537.62" font-family="Arial" font-size="10.00" fill="#475569">Date | null</text>
+<polygon fill="#ffffff" stroke="none" points="474,-505.5 474,-529.25 549.92,-529.25 549.92,-505.5 474,-505.5"/>
 <text text-anchor="start" x="478" y="-511.95" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="624.17,-505.5 624.17,-529.25 860.33,-529.25 860.33,-505.5 624.17,-505.5"/>
-<text text-anchor="start" x="628.17" y="-513.85" font-family="Arial" font-size="12.00">postedAt</text>
-<polygon fill="#ffffff" stroke="none" points="860.33,-505.5 860.33,-529.25 1181.25,-529.25 1181.25,-505.5 860.33,-505.5"/>
-<text text-anchor="start" x="864.33" y="-513.88" font-family="Arial" font-size="10.00" fill="#475569">Date | null</text>
-<polygon fill="#f0fdfa" stroke="none" points="474,-481.75 474,-505.5 624.17,-505.5 624.17,-481.75 474,-481.75"/>
+<polygon fill="#ffffff" stroke="none" points="549.92,-505.5 549.92,-529.25 711.83,-529.25 711.83,-505.5 549.92,-505.5"/>
+<text text-anchor="start" x="553.92" y="-513.85" font-family="Arial" font-size="12.00">postedAt</text>
+<polygon fill="#ffffff" stroke="none" points="711.83,-505.5 711.83,-529.25 958.5,-529.25 958.5,-505.5 711.83,-505.5"/>
+<text text-anchor="start" x="715.83" y="-513.88" font-family="Arial" font-size="10.00" fill="#475569">Date | null</text>
+<polygon fill="#f0fdfa" stroke="none" points="474,-481.75 474,-505.5 549.92,-505.5 549.92,-481.75 474,-481.75"/>
 <text text-anchor="start" x="478" y="-488.2" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f0fdfa" stroke="none" points="624.17,-481.75 624.17,-505.5 860.33,-505.5 860.33,-481.75 624.17,-481.75"/>
-<text text-anchor="start" x="628.17" y="-490.1" font-family="Arial" font-size="12.00">postedAtIso</text>
-<polygon fill="#f0fdfa" stroke="none" points="860.33,-481.75 860.33,-505.5 1181.25,-505.5 1181.25,-481.75 860.33,-481.75"/>
-<text text-anchor="start" x="864.33" y="-490.12" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
-<polygon fill="#ffffff" stroke="none" points="474,-458 474,-481.75 624.17,-481.75 624.17,-458 474,-458"/>
+<polygon fill="#f0fdfa" stroke="none" points="549.92,-481.75 549.92,-505.5 711.83,-505.5 711.83,-481.75 549.92,-481.75"/>
+<text text-anchor="start" x="553.92" y="-490.1" font-family="Arial" font-size="12.00">postedAtIso</text>
+<polygon fill="#f0fdfa" stroke="none" points="711.83,-481.75 711.83,-505.5 958.5,-505.5 958.5,-481.75 711.83,-481.75"/>
+<text text-anchor="start" x="715.83" y="-490.12" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
+<polygon fill="#ffffff" stroke="none" points="474,-458 474,-481.75 549.92,-481.75 549.92,-458 474,-458"/>
 <text text-anchor="start" x="478" y="-464.45" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="624.17,-458 624.17,-481.75 860.33,-481.75 860.33,-458 624.17,-458"/>
-<text text-anchor="start" x="628.17" y="-466.35" font-family="Arial" font-size="12.00">journalId</text>
-<polygon fill="#ffffff" stroke="none" points="860.33,-458 860.33,-481.75 1181.25,-481.75 1181.25,-458 860.33,-458"/>
-<text text-anchor="start" x="864.33" y="-466.38" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
-<polygon fill="#f0fdfa" stroke="none" points="474,-435.75 474,-458 624.17,-458 624.17,-435.75 474,-435.75"/>
+<polygon fill="#ffffff" stroke="none" points="549.92,-458 549.92,-481.75 711.83,-481.75 711.83,-458 549.92,-458"/>
+<text text-anchor="start" x="553.92" y="-466.35" font-family="Arial" font-size="12.00">journalId</text>
+<polygon fill="#ffffff" stroke="none" points="711.83,-458 711.83,-481.75 958.5,-481.75 958.5,-458 711.83,-458"/>
+<text text-anchor="start" x="715.83" y="-466.38" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
+<polygon fill="#f0fdfa" stroke="none" points="474,-435.75 474,-458 549.92,-458 549.92,-435.75 474,-435.75"/>
 <text text-anchor="start" x="478" y="-444.57" font-family="Arial" font-weight="bold" font-size="9.00" fill="#1d4ed8">EMB</text>
-<polygon fill="#f0fdfa" stroke="none" points="624.17,-435.75 624.17,-458 860.33,-458 860.33,-435.75 624.17,-435.75"/>
-<text text-anchor="start" x="628.17" y="-442.6" font-family="Arial" font-size="12.00">payer</text>
-<polygon fill="#f0fdfa" stroke="none" points="860.33,-435.75 860.33,-458 1181.25,-458 1181.25,-435.75 860.33,-435.75"/>
-<text text-anchor="start" x="864.33" y="-443.38" font-family="Arial" font-size="10.00" fill="#475569">{ customerId, fullName, email }</text>
-<polygon fill="#ffffff" stroke="none" points="474,-391.75 474,-435.75 624.17,-435.75 624.17,-391.75 474,-391.75"/>
+<polygon fill="#f0fdfa" stroke="none" points="549.92,-435.75 549.92,-458 711.83,-458 711.83,-435.75 549.92,-435.75"/>
+<text text-anchor="start" x="553.92" y="-442.6" font-family="Arial" font-size="12.00">payer</text>
+<polygon fill="#f0fdfa" stroke="none" points="711.83,-435.75 711.83,-458 958.5,-458 958.5,-435.75 711.83,-435.75"/>
+<text text-anchor="start" x="715.83" y="-443.38" font-family="Arial" font-size="10.00" fill="#475569">{ customerId, fullName, email }</text>
+<polygon fill="#ffffff" stroke="none" points="474,-391.75 474,-435.75 549.92,-435.75 549.92,-391.75 474,-391.75"/>
 <text text-anchor="start" x="478" y="-411.45" font-family="Arial" font-weight="bold" font-size="9.00" fill="#1d4ed8">EMB</text>
-<polygon fill="#ffffff" stroke="none" points="624.17,-391.75 624.17,-435.75 860.33,-435.75 860.33,-391.75 624.17,-391.75"/>
-<text text-anchor="start" x="628.17" y="-420.35" font-family="Arial" font-size="12.00">student</text>
-<polygon fill="#ffffff" stroke="none" points="860.33,-391.75 860.33,-435.75 1181.25,-435.75 1181.25,-391.75 860.33,-391.75"/>
-<text text-anchor="start" x="864.33" y="-422.25" font-family="Arial" font-size="10.00" fill="#475569">{ mssv, beneficiaryNameAtPayment,</text>
-<text text-anchor="start" x="864.33" y="-410.25" font-family="Arial" font-size="10.00" fill="#475569"> &#160;currentFullName, faculty,</text>
-<text text-anchor="start" x="864.33" y="-398.25" font-family="Arial" font-size="10.00" fill="#475569"> &#160;enrollmentStatus, studentVersion: Long }</text>
-<polygon fill="#f0fdfa" stroke="none" points="474,-347.75 474,-391.75 624.17,-391.75 624.17,-347.75 474,-347.75"/>
+<polygon fill="#ffffff" stroke="none" points="549.92,-391.75 549.92,-435.75 711.83,-435.75 711.83,-391.75 549.92,-391.75"/>
+<text text-anchor="start" x="553.92" y="-420.35" font-family="Arial" font-size="12.00">student</text>
+<polygon fill="#ffffff" stroke="none" points="711.83,-391.75 711.83,-435.75 958.5,-435.75 958.5,-391.75 711.83,-391.75"/>
+<text text-anchor="start" x="715.83" y="-422.25" font-family="Arial" font-size="10.00" fill="#475569">{ mssv, beneficiaryNameAtPayment,</text>
+<text text-anchor="start" x="715.83" y="-410.25" font-family="Arial" font-size="10.00" fill="#475569"> &#160;currentFullName, faculty,</text>
+<text text-anchor="start" x="715.83" y="-398.25" font-family="Arial" font-size="10.00" fill="#475569"> &#160;enrollmentStatus, studentVersion: Long }</text>
+<polygon fill="#f0fdfa" stroke="none" points="474,-347.75 474,-391.75 549.92,-391.75 549.92,-347.75 474,-347.75"/>
 <text text-anchor="start" x="478" y="-367.45" font-family="Arial" font-weight="bold" font-size="9.00" fill="#1d4ed8">EMB</text>
-<polygon fill="#f0fdfa" stroke="none" points="624.17,-347.75 624.17,-391.75 860.33,-391.75 860.33,-347.75 624.17,-347.75"/>
-<text text-anchor="start" x="628.17" y="-376.35" font-family="Arial" font-size="12.00">tuition</text>
-<polygon fill="#f0fdfa" stroke="none" points="860.33,-347.75 860.33,-391.75 1181.25,-391.75 1181.25,-347.75 860.33,-347.75"/>
-<text text-anchor="start" x="864.33" y="-378.25" font-family="Arial" font-size="10.00" fill="#475569">{ obligationId, academicTerm,</text>
-<text text-anchor="start" x="864.33" y="-366.25" font-family="Arial" font-size="10.00" fill="#475569"> &#160;obligationVersion, status, settlementId,</text>
-<text text-anchor="start" x="870.33" y="-354.25" font-family="Arial" font-size="10.00" fill="#475569"> &#160;rejectionCode, tuitionVersion: Long }</text>
-<polygon fill="#ffffff" stroke="none" points="474,-315.75 474,-347.75 624.17,-347.75 624.17,-315.75 474,-315.75"/>
+<polygon fill="#f0fdfa" stroke="none" points="549.92,-347.75 549.92,-391.75 711.83,-391.75 711.83,-347.75 549.92,-347.75"/>
+<text text-anchor="start" x="553.92" y="-376.35" font-family="Arial" font-size="12.00">tuition</text>
+<polygon fill="#f0fdfa" stroke="none" points="711.83,-347.75 711.83,-391.75 958.5,-391.75 958.5,-347.75 711.83,-347.75"/>
+<text text-anchor="start" x="715.83" y="-378.25" font-family="Arial" font-size="10.00" fill="#475569">{ obligationId, academicTerm,</text>
+<text text-anchor="start" x="715.83" y="-366.25" font-family="Arial" font-size="10.00" fill="#475569"> &#160;obligationVersion, status, settlementId,</text>
+<text text-anchor="start" x="721.83" y="-354.25" font-family="Arial" font-size="10.00" fill="#475569"> &#160;rejectionCode, tuitionVersion: Long }</text>
+<polygon fill="#ffffff" stroke="none" points="474,-315.75 474,-347.75 549.92,-347.75 549.92,-315.75 474,-315.75"/>
 <text text-anchor="start" x="478" y="-329.45" font-family="Arial" font-weight="bold" font-size="9.00" fill="#1d4ed8">EMB</text>
-<polygon fill="#ffffff" stroke="none" points="624.17,-315.75 624.17,-347.75 860.33,-347.75 860.33,-315.75 624.17,-315.75"/>
-<text text-anchor="start" x="628.17" y="-332.35" font-family="Arial" font-size="12.00">receipt</text>
-<polygon fill="#ffffff" stroke="none" points="860.33,-315.75 860.33,-347.75 1181.25,-347.75 1181.25,-315.75 860.33,-315.75"/>
-<text text-anchor="start" x="864.33" y="-334.25" font-family="Arial" font-size="10.00" fill="#475569">{ deliveryStatus, recipientEmail,</text>
-<text text-anchor="start" x="909.33" y="-322.25" font-family="Arial" font-size="10.00" fill="#475569"> &#160;lastError }</text>
-<polygon fill="#f0fdfa" stroke="none" points="474,-283.75 474,-315.75 624.17,-315.75 624.17,-283.75 474,-283.75"/>
+<polygon fill="#ffffff" stroke="none" points="549.92,-315.75 549.92,-347.75 711.83,-347.75 711.83,-315.75 549.92,-315.75"/>
+<text text-anchor="start" x="553.92" y="-332.35" font-family="Arial" font-size="12.00">receipt</text>
+<polygon fill="#ffffff" stroke="none" points="711.83,-315.75 711.83,-347.75 958.5,-347.75 958.5,-315.75 711.83,-315.75"/>
+<text text-anchor="start" x="715.83" y="-334.25" font-family="Arial" font-size="10.00" fill="#475569">{ deliveryStatus, recipientEmail,</text>
+<text text-anchor="start" x="760.83" y="-322.25" font-family="Arial" font-size="10.00" fill="#475569"> &#160;lastError }</text>
+<polygon fill="#f0fdfa" stroke="none" points="474,-283.75 474,-315.75 549.92,-315.75 549.92,-283.75 474,-283.75"/>
 <text text-anchor="start" x="478" y="-297.45" font-family="Arial" font-weight="bold" font-size="9.00" fill="#6d28d9">ARR</text>
-<polygon fill="#f0fdfa" stroke="none" points="624.17,-283.75 624.17,-315.75 860.33,-315.75 860.33,-283.75 624.17,-283.75"/>
-<text text-anchor="start" x="628.17" y="-300.35" font-family="Arial" font-size="12.00">timeline</text>
-<polygon fill="#f0fdfa" stroke="none" points="860.33,-283.75 860.33,-315.75 1181.25,-315.75 1181.25,-283.75 860.33,-283.75"/>
-<text text-anchor="start" x="864.33" y="-302.25" font-family="Arial" font-size="10.00" fill="#475569">[ { eventId, stepType, title,</text>
-<text text-anchor="start" x="864.33" y="-290.25" font-family="Arial" font-size="10.00" fill="#475569"> &#160;detail, occurredAtIso, aggregateVersion } ]</text>
-<polygon fill="#ffffff" stroke="none" points="474,-239.75 474,-283.75 624.17,-283.75 624.17,-239.75 474,-239.75"/>
+<polygon fill="#f0fdfa" stroke="none" points="549.92,-283.75 549.92,-315.75 711.83,-315.75 711.83,-283.75 549.92,-283.75"/>
+<text text-anchor="start" x="553.92" y="-300.35" font-family="Arial" font-size="12.00">timeline</text>
+<polygon fill="#f0fdfa" stroke="none" points="711.83,-283.75 711.83,-315.75 958.5,-315.75 958.5,-283.75 711.83,-283.75"/>
+<text text-anchor="start" x="715.83" y="-302.25" font-family="Arial" font-size="10.00" fill="#475569">[ { eventId, stepType, title,</text>
+<text text-anchor="start" x="715.83" y="-290.25" font-family="Arial" font-size="10.00" fill="#475569"> &#160;detail, occurredAtIso, aggregateVersion } ]</text>
+<polygon fill="#ffffff" stroke="none" points="474,-239.75 474,-283.75 549.92,-283.75 549.92,-239.75 474,-239.75"/>
 <text text-anchor="start" x="478" y="-259.45" font-family="Arial" font-weight="bold" font-size="9.00" fill="#1d4ed8">EMB</text>
-<polygon fill="#ffffff" stroke="none" points="624.17,-239.75 624.17,-283.75 860.33,-283.75 860.33,-239.75 624.17,-239.75"/>
-<text text-anchor="start" x="628.17" y="-268.35" font-family="Arial" font-size="12.00">_sources</text>
-<polygon fill="#ffffff" stroke="none" points="860.33,-239.75 860.33,-283.75 1181.25,-283.75 1181.25,-239.75 860.33,-239.75"/>
-<text text-anchor="start" x="864.33" y="-270.25" font-family="Arial" font-size="10.00" fill="#475569">{ lastPaymentVersion, lastOtpVersion,</text>
-<text text-anchor="start" x="864.33" y="-258.25" font-family="Arial" font-size="10.00" fill="#475569"> &#160;lastReceiptVersion, tuitionVersion: Long,</text>
-<text text-anchor="start" x="864.33" y="-246.25" font-family="Arial" font-size="10.00" fill="#475569"> &#160;studentVersion: Long, projectionGeneration }</text>
-<polygon fill="#f1f5f9" stroke="none" points="474,-223.25 474,-239.75 1181.25,-239.75 1181.25,-223.25 474,-223.25"/>
+<polygon fill="#ffffff" stroke="none" points="549.92,-239.75 549.92,-283.75 711.83,-283.75 711.83,-239.75 549.92,-239.75"/>
+<text text-anchor="start" x="553.92" y="-268.35" font-family="Arial" font-size="12.00">_sources</text>
+<polygon fill="#ffffff" stroke="none" points="711.83,-239.75 711.83,-283.75 958.5,-283.75 958.5,-239.75 711.83,-239.75"/>
+<text text-anchor="start" x="715.83" y="-270.25" font-family="Arial" font-size="10.00" fill="#475569">{ lastPaymentVersion, lastOtpVersion,</text>
+<text text-anchor="start" x="715.83" y="-258.25" font-family="Arial" font-size="10.00" fill="#475569"> &#160;lastReceiptVersion, tuitionVersion: Long,</text>
+<text text-anchor="start" x="715.83" y="-246.25" font-family="Arial" font-size="10.00" fill="#475569"> &#160;studentVersion: Long, projectionGeneration }</text>
+<polygon fill="#f1f5f9" stroke="none" points="474,-223.25 474,-239.75 958.5,-239.75 958.5,-223.25 474,-223.25"/>
 <text text-anchor="start" x="477" y="-228.2" font-family="Arial" font-size="9.00" fill="#475569">IDX: idx_payer_posted (payerId: 1, sortAtIso: &#45;1, _id: &#45;1)</text>
-<polygon fill="#f1f5f9" stroke="none" points="474,-206.75 474,-223.25 1181.25,-223.25 1181.25,-206.75 474,-206.75"/>
+<polygon fill="#f1f5f9" stroke="none" points="474,-206.75 474,-223.25 958.5,-223.25 958.5,-206.75 474,-206.75"/>
 <text text-anchor="start" x="477" y="-211.7" font-family="Arial" font-size="9.00" fill="#475569">IDX: idx_payer_mssv_posted (payerId: 1, mssv: 1, sortAtIso: &#45;1, _id: &#45;1)</text>
-<polygon fill="#f1f5f9" stroke="none" points="474,-190.25 474,-206.75 1181.25,-206.75 1181.25,-190.25 474,-190.25"/>
+<polygon fill="#f1f5f9" stroke="none" points="474,-190.25 474,-206.75 958.5,-206.75 958.5,-190.25 474,-190.25"/>
 <text text-anchor="start" x="477" y="-195.2" font-family="Arial" font-size="9.00" fill="#475569">IDX: idx_payer_status_posted (payerId: 1, status: 1, sortAtIso: &#45;1, _id: &#45;1)</text>
-<polygon fill="#f1f5f9" stroke="none" points="474,-173.75 474,-190.25 1181.25,-190.25 1181.25,-173.75 474,-173.75"/>
+<polygon fill="#f1f5f9" stroke="none" points="474,-173.75 474,-190.25 958.5,-190.25 958.5,-173.75 474,-173.75"/>
 <text text-anchor="start" x="477" y="-178.7" font-family="Arial" font-size="9.00" fill="#475569">IDX: idx_obligation (obligationId: 1)</text>
-<polygon fill="#f1f5f9" stroke="none" points="474,-157.25 474,-173.75 1181.25,-173.75 1181.25,-157.25 474,-157.25"/>
+<polygon fill="#f1f5f9" stroke="none" points="474,-157.25 474,-173.75 958.5,-173.75 958.5,-157.25 474,-157.25"/>
 <text text-anchor="start" x="477" y="-162.2" font-family="Arial" font-size="9.00" fill="#475569">IDX: idx_mssv_status (mssv: 1, status: 1)</text>
-<polygon fill="#eef2ff" stroke="none" points="474,-140.75 474,-157.25 1181.25,-157.25 1181.25,-140.75 474,-140.75"/>
-<text text-anchor="start" x="477" y="-145.7" font-family="Arial" font-size="9.00" fill="#3730a3">CDC: banking.payment.events.v1 · banking.email.requests.v1 · banking.email.events.v1 · tuition.obligation.events.v1 · student.profile.events.v1 · banking.customer.events.v1</text>
-<polygon fill="none" stroke="#94a3b8" points="473,-139.75 473,-948.25 1182.25,-948.25 1182.25,-139.75 473,-139.75"/>
+<polygon fill="#eef2ff" stroke="none" points="474,-140.75 474,-157.25 958.5,-157.25 958.5,-140.75 474,-140.75"/>
+<text text-anchor="start" x="477" y="-145.7" font-family="Arial" font-size="9.00" fill="#3730a3">CDC: banking.payment.events.v1 · banking.customer.events.v1 · banking.email.requests.v1 · banking.email.events.v1</text>
+<polygon fill="none" stroke="#94a3b8" points="473,-139.75 473,-948.25 959.5,-948.25 959.5,-139.75 473,-139.75"/>
 </g>
 <!-- customer_snapshots -->
 <g id="node2" class="node">
 <title>customer_snapshots</title>
-<polygon fill="#1e3a5f" stroke="none" points="1407.62,-992.12 1407.62,-1019.12 1712.62,-1019.12 1712.62,-992.12 1407.62,-992.12"/>
-<text text-anchor="start" x="1492.62" y="-1001.77" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">customer_snapshots</text>
-<polygon fill="#e2e8f0" stroke="none" points="1407.62,-972.12 1407.62,-992.12 1712.62,-992.12 1712.62,-972.12 1407.62,-972.12"/>
-<text text-anchor="start" x="1411.62" y="-978.62" font-family="Arial" font-size="10.00" fill="#1e293b">Cached Banking customer identity for enriching new payment cases</text>
-<polygon fill="#ffffff" stroke="none" points="1407.62,-949.88 1407.62,-972.12 1477.46,-972.12 1477.46,-949.88 1407.62,-949.88"/>
-<text text-anchor="start" x="1411.62" y="-958.7" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
-<polygon fill="#ffffff" stroke="none" points="1477.46,-949.88 1477.46,-972.12 1578.54,-972.12 1578.54,-949.88 1477.46,-949.88"/>
-<text text-anchor="start" x="1481.46" y="-956.73" font-family="Arial" font-size="12.00">_id</text>
-<polygon fill="#ffffff" stroke="none" points="1578.54,-949.88 1578.54,-972.12 1712.62,-972.12 1712.62,-949.88 1578.54,-949.88"/>
-<text text-anchor="start" x="1582.54" y="-957.5" font-family="Arial" font-size="10.00" fill="#475569">String (= customerId)</text>
-<polygon fill="#f8fafc" stroke="none" points="1407.62,-926.12 1407.62,-949.88 1477.46,-949.88 1477.46,-926.12 1407.62,-926.12"/>
-<text text-anchor="start" x="1411.62" y="-932.58" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f8fafc" stroke="none" points="1477.46,-926.12 1477.46,-949.88 1578.54,-949.88 1578.54,-926.12 1477.46,-926.12"/>
-<text text-anchor="start" x="1481.46" y="-934.48" font-family="Arial" font-size="12.00">customerId</text>
-<polygon fill="#f8fafc" stroke="none" points="1578.54,-926.12 1578.54,-949.88 1712.62,-949.88 1712.62,-926.12 1578.54,-926.12"/>
-<text text-anchor="start" x="1582.54" y="-934.5" font-family="Arial" font-size="10.00" fill="#475569">String</text>
-<polygon fill="#ffffff" stroke="none" points="1407.62,-902.38 1407.62,-926.12 1477.46,-926.12 1477.46,-902.38 1407.62,-902.38"/>
-<text text-anchor="start" x="1411.62" y="-908.83" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="1477.46,-902.38 1477.46,-926.12 1578.54,-926.12 1578.54,-902.38 1477.46,-902.38"/>
-<text text-anchor="start" x="1481.46" y="-910.73" font-family="Arial" font-size="12.00">accountId</text>
-<polygon fill="#ffffff" stroke="none" points="1578.54,-902.38 1578.54,-926.12 1712.62,-926.12 1712.62,-902.38 1578.54,-902.38"/>
-<text text-anchor="start" x="1582.54" y="-910.75" font-family="Arial" font-size="10.00" fill="#475569">String</text>
-<polygon fill="#f8fafc" stroke="none" points="1407.62,-878.62 1407.62,-902.38 1477.46,-902.38 1477.46,-878.62 1407.62,-878.62"/>
-<text text-anchor="start" x="1411.62" y="-885.08" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f8fafc" stroke="none" points="1477.46,-878.62 1477.46,-902.38 1578.54,-902.38 1578.54,-878.62 1477.46,-878.62"/>
-<text text-anchor="start" x="1481.46" y="-886.98" font-family="Arial" font-size="12.00">username</text>
-<polygon fill="#f8fafc" stroke="none" points="1578.54,-878.62 1578.54,-902.38 1712.62,-902.38 1712.62,-878.62 1578.54,-878.62"/>
-<text text-anchor="start" x="1582.54" y="-887" font-family="Arial" font-size="10.00" fill="#475569">String</text>
-<polygon fill="#ffffff" stroke="none" points="1407.62,-854.88 1407.62,-878.62 1477.46,-878.62 1477.46,-854.88 1407.62,-854.88"/>
-<text text-anchor="start" x="1411.62" y="-861.33" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="1477.46,-854.88 1477.46,-878.62 1578.54,-878.62 1578.54,-854.88 1477.46,-854.88"/>
-<text text-anchor="start" x="1481.46" y="-863.23" font-family="Arial" font-size="12.00">fullName</text>
-<polygon fill="#ffffff" stroke="none" points="1578.54,-854.88 1578.54,-878.62 1712.62,-878.62 1712.62,-854.88 1578.54,-854.88"/>
-<text text-anchor="start" x="1582.54" y="-863.25" font-family="Arial" font-size="10.00" fill="#475569">String</text>
-<polygon fill="#f8fafc" stroke="none" points="1407.62,-831.12 1407.62,-854.88 1477.46,-854.88 1477.46,-831.12 1407.62,-831.12"/>
-<text text-anchor="start" x="1411.62" y="-837.58" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f8fafc" stroke="none" points="1477.46,-831.12 1477.46,-854.88 1578.54,-854.88 1578.54,-831.12 1477.46,-831.12"/>
-<text text-anchor="start" x="1481.46" y="-839.48" font-family="Arial" font-size="12.00">email</text>
-<polygon fill="#f8fafc" stroke="none" points="1578.54,-831.12 1578.54,-854.88 1712.62,-854.88 1712.62,-831.12 1578.54,-831.12"/>
-<text text-anchor="start" x="1582.54" y="-839.5" font-family="Arial" font-size="10.00" fill="#475569">String</text>
-<polygon fill="#ffffff" stroke="none" points="1407.62,-807.38 1407.62,-831.12 1477.46,-831.12 1477.46,-807.38 1407.62,-807.38"/>
-<text text-anchor="start" x="1411.62" y="-813.83" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="1477.46,-807.38 1477.46,-831.12 1578.54,-831.12 1578.54,-807.38 1477.46,-807.38"/>
-<text text-anchor="start" x="1481.46" y="-815.73" font-family="Arial" font-size="12.00">phone</text>
-<polygon fill="#ffffff" stroke="none" points="1578.54,-807.38 1578.54,-831.12 1712.62,-831.12 1712.62,-807.38 1578.54,-807.38"/>
-<text text-anchor="start" x="1582.54" y="-815.75" font-family="Arial" font-size="10.00" fill="#475569">String</text>
-<polygon fill="#f8fafc" stroke="none" points="1407.62,-783.62 1407.62,-807.38 1477.46,-807.38 1477.46,-783.62 1407.62,-783.62"/>
-<text text-anchor="start" x="1411.62" y="-790.08" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f8fafc" stroke="none" points="1477.46,-783.62 1477.46,-807.38 1578.54,-807.38 1578.54,-783.62 1477.46,-783.62"/>
-<text text-anchor="start" x="1481.46" y="-791.98" font-family="Arial" font-size="12.00">lastVersion</text>
-<polygon fill="#f8fafc" stroke="none" points="1578.54,-783.62 1578.54,-807.38 1712.62,-807.38 1712.62,-783.62 1578.54,-783.62"/>
-<text text-anchor="start" x="1582.54" y="-792" font-family="Arial" font-size="10.00" fill="#475569">Number</text>
-<polygon fill="#ffffff" stroke="none" points="1407.62,-759.88 1407.62,-783.62 1477.46,-783.62 1477.46,-759.88 1407.62,-759.88"/>
-<text text-anchor="start" x="1411.62" y="-766.33" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="1477.46,-759.88 1477.46,-783.62 1578.54,-783.62 1578.54,-759.88 1477.46,-759.88"/>
-<text text-anchor="start" x="1481.46" y="-768.23" font-family="Arial" font-size="12.00">updatedAt</text>
-<polygon fill="#ffffff" stroke="none" points="1578.54,-759.88 1578.54,-783.62 1712.62,-783.62 1712.62,-759.88 1578.54,-759.88"/>
-<text text-anchor="start" x="1582.54" y="-768.25" font-family="Arial" font-size="10.00" fill="#475569">Date</text>
-<polygon fill="#f1f5f9" stroke="none" points="1407.62,-743.38 1407.62,-759.88 1712.62,-759.88 1712.62,-743.38 1407.62,-743.38"/>
-<text text-anchor="start" x="1410.62" y="-748.33" font-family="Arial" font-size="9.00" fill="#475569">IDX: idx_customer_updated (updatedAt: &#45;1)</text>
-<polygon fill="#eef2ff" stroke="none" points="1407.62,-726.88 1407.62,-743.38 1712.62,-743.38 1712.62,-726.88 1407.62,-726.88"/>
-<text text-anchor="start" x="1410.62" y="-731.83" font-family="Arial" font-size="9.00" fill="#3730a3">CDC: banking.customer.events.v1</text>
-<polygon fill="none" stroke="#94a3b8" points="1406.62,-725.88 1406.62,-1020.12 1713.62,-1020.12 1713.62,-725.88 1406.62,-725.88"/>
+<polygon fill="#1e3a5f" stroke="none" points="1184.88,-992.12 1184.88,-1019.12 1489.88,-1019.12 1489.88,-992.12 1184.88,-992.12"/>
+<text text-anchor="start" x="1269.88" y="-1001.77" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">customer_snapshots</text>
+<polygon fill="#e2e8f0" stroke="none" points="1184.88,-972.12 1184.88,-992.12 1489.88,-992.12 1489.88,-972.12 1184.88,-972.12"/>
+<text text-anchor="start" x="1188.88" y="-978.62" font-family="Arial" font-size="10.00" fill="#1e293b">Cached Banking customer identity for enriching new payment cases</text>
+<polygon fill="#ffffff" stroke="none" points="1184.88,-949.88 1184.88,-972.12 1254.71,-972.12 1254.71,-949.88 1184.88,-949.88"/>
+<text text-anchor="start" x="1188.88" y="-958.7" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
+<polygon fill="#ffffff" stroke="none" points="1254.71,-949.88 1254.71,-972.12 1355.79,-972.12 1355.79,-949.88 1254.71,-949.88"/>
+<text text-anchor="start" x="1258.71" y="-956.73" font-family="Arial" font-size="12.00">_id</text>
+<polygon fill="#ffffff" stroke="none" points="1355.79,-949.88 1355.79,-972.12 1489.88,-972.12 1489.88,-949.88 1355.79,-949.88"/>
+<text text-anchor="start" x="1359.79" y="-957.5" font-family="Arial" font-size="10.00" fill="#475569">String (= customerId)</text>
+<polygon fill="#f8fafc" stroke="none" points="1184.88,-926.12 1184.88,-949.88 1254.71,-949.88 1254.71,-926.12 1184.88,-926.12"/>
+<text text-anchor="start" x="1188.88" y="-932.58" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f8fafc" stroke="none" points="1254.71,-926.12 1254.71,-949.88 1355.79,-949.88 1355.79,-926.12 1254.71,-926.12"/>
+<text text-anchor="start" x="1258.71" y="-934.48" font-family="Arial" font-size="12.00">customerId</text>
+<polygon fill="#f8fafc" stroke="none" points="1355.79,-926.12 1355.79,-949.88 1489.88,-949.88 1489.88,-926.12 1355.79,-926.12"/>
+<text text-anchor="start" x="1359.79" y="-934.5" font-family="Arial" font-size="10.00" fill="#475569">String</text>
+<polygon fill="#ffffff" stroke="none" points="1184.88,-902.38 1184.88,-926.12 1254.71,-926.12 1254.71,-902.38 1184.88,-902.38"/>
+<text text-anchor="start" x="1188.88" y="-908.83" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#ffffff" stroke="none" points="1254.71,-902.38 1254.71,-926.12 1355.79,-926.12 1355.79,-902.38 1254.71,-902.38"/>
+<text text-anchor="start" x="1258.71" y="-910.73" font-family="Arial" font-size="12.00">accountId</text>
+<polygon fill="#ffffff" stroke="none" points="1355.79,-902.38 1355.79,-926.12 1489.88,-926.12 1489.88,-902.38 1355.79,-902.38"/>
+<text text-anchor="start" x="1359.79" y="-910.75" font-family="Arial" font-size="10.00" fill="#475569">String</text>
+<polygon fill="#f8fafc" stroke="none" points="1184.88,-878.62 1184.88,-902.38 1254.71,-902.38 1254.71,-878.62 1184.88,-878.62"/>
+<text text-anchor="start" x="1188.88" y="-885.08" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f8fafc" stroke="none" points="1254.71,-878.62 1254.71,-902.38 1355.79,-902.38 1355.79,-878.62 1254.71,-878.62"/>
+<text text-anchor="start" x="1258.71" y="-886.98" font-family="Arial" font-size="12.00">username</text>
+<polygon fill="#f8fafc" stroke="none" points="1355.79,-878.62 1355.79,-902.38 1489.88,-902.38 1489.88,-878.62 1355.79,-878.62"/>
+<text text-anchor="start" x="1359.79" y="-887" font-family="Arial" font-size="10.00" fill="#475569">String</text>
+<polygon fill="#ffffff" stroke="none" points="1184.88,-854.88 1184.88,-878.62 1254.71,-878.62 1254.71,-854.88 1184.88,-854.88"/>
+<text text-anchor="start" x="1188.88" y="-861.33" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#ffffff" stroke="none" points="1254.71,-854.88 1254.71,-878.62 1355.79,-878.62 1355.79,-854.88 1254.71,-854.88"/>
+<text text-anchor="start" x="1258.71" y="-863.23" font-family="Arial" font-size="12.00">fullName</text>
+<polygon fill="#ffffff" stroke="none" points="1355.79,-854.88 1355.79,-878.62 1489.88,-878.62 1489.88,-854.88 1355.79,-854.88"/>
+<text text-anchor="start" x="1359.79" y="-863.25" font-family="Arial" font-size="10.00" fill="#475569">String</text>
+<polygon fill="#f8fafc" stroke="none" points="1184.88,-831.12 1184.88,-854.88 1254.71,-854.88 1254.71,-831.12 1184.88,-831.12"/>
+<text text-anchor="start" x="1188.88" y="-837.58" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f8fafc" stroke="none" points="1254.71,-831.12 1254.71,-854.88 1355.79,-854.88 1355.79,-831.12 1254.71,-831.12"/>
+<text text-anchor="start" x="1258.71" y="-839.48" font-family="Arial" font-size="12.00">email</text>
+<polygon fill="#f8fafc" stroke="none" points="1355.79,-831.12 1355.79,-854.88 1489.88,-854.88 1489.88,-831.12 1355.79,-831.12"/>
+<text text-anchor="start" x="1359.79" y="-839.5" font-family="Arial" font-size="10.00" fill="#475569">String</text>
+<polygon fill="#ffffff" stroke="none" points="1184.88,-807.38 1184.88,-831.12 1254.71,-831.12 1254.71,-807.38 1184.88,-807.38"/>
+<text text-anchor="start" x="1188.88" y="-813.83" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#ffffff" stroke="none" points="1254.71,-807.38 1254.71,-831.12 1355.79,-831.12 1355.79,-807.38 1254.71,-807.38"/>
+<text text-anchor="start" x="1258.71" y="-815.73" font-family="Arial" font-size="12.00">phone</text>
+<polygon fill="#ffffff" stroke="none" points="1355.79,-807.38 1355.79,-831.12 1489.88,-831.12 1489.88,-807.38 1355.79,-807.38"/>
+<text text-anchor="start" x="1359.79" y="-815.75" font-family="Arial" font-size="10.00" fill="#475569">String</text>
+<polygon fill="#f8fafc" stroke="none" points="1184.88,-783.62 1184.88,-807.38 1254.71,-807.38 1254.71,-783.62 1184.88,-783.62"/>
+<text text-anchor="start" x="1188.88" y="-790.08" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f8fafc" stroke="none" points="1254.71,-783.62 1254.71,-807.38 1355.79,-807.38 1355.79,-783.62 1254.71,-783.62"/>
+<text text-anchor="start" x="1258.71" y="-791.98" font-family="Arial" font-size="12.00">lastVersion</text>
+<polygon fill="#f8fafc" stroke="none" points="1355.79,-783.62 1355.79,-807.38 1489.88,-807.38 1489.88,-783.62 1355.79,-783.62"/>
+<text text-anchor="start" x="1359.79" y="-792" font-family="Arial" font-size="10.00" fill="#475569">Number</text>
+<polygon fill="#ffffff" stroke="none" points="1184.88,-759.88 1184.88,-783.62 1254.71,-783.62 1254.71,-759.88 1184.88,-759.88"/>
+<text text-anchor="start" x="1188.88" y="-766.33" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#ffffff" stroke="none" points="1254.71,-759.88 1254.71,-783.62 1355.79,-783.62 1355.79,-759.88 1254.71,-759.88"/>
+<text text-anchor="start" x="1258.71" y="-768.23" font-family="Arial" font-size="12.00">updatedAt</text>
+<polygon fill="#ffffff" stroke="none" points="1355.79,-759.88 1355.79,-783.62 1489.88,-783.62 1489.88,-759.88 1355.79,-759.88"/>
+<text text-anchor="start" x="1359.79" y="-768.25" font-family="Arial" font-size="10.00" fill="#475569">Date</text>
+<polygon fill="#f1f5f9" stroke="none" points="1184.88,-743.38 1184.88,-759.88 1489.88,-759.88 1489.88,-743.38 1184.88,-743.38"/>
+<text text-anchor="start" x="1187.88" y="-748.33" font-family="Arial" font-size="9.00" fill="#475569">IDX: idx_customer_updated (updatedAt: &#45;1)</text>
+<polygon fill="#eef2ff" stroke="none" points="1184.88,-726.88 1184.88,-743.38 1489.88,-743.38 1489.88,-726.88 1184.88,-726.88"/>
+<text text-anchor="start" x="1187.88" y="-731.83" font-family="Arial" font-size="9.00" fill="#3730a3">CDC: banking.customer.events.v1</text>
+<polygon fill="none" stroke="#94a3b8" points="1183.88,-725.88 1183.88,-1020.12 1490.88,-1020.12 1490.88,-725.88 1183.88,-725.88"/>
 </g>
 <!-- payment_history_cases&#45;&gt;customer_snapshots -->
 <g id="m1" class="edge">
 <title>payment_history_cases:e&#45;&gt;customer_snapshots:w</title>
 <g id="a_m1"><a xlink:title="denormalizes payer.*">
-<path fill="none" stroke="#0f766e" stroke-width="1.4" stroke-dasharray="5,2" d="M1182.25,-843.12C1290.94,-843.12 1293.9,-952.86 1395.16,-960.57"/>
-<polygon fill="#0f766e" stroke="#0f766e" stroke-width="1.4" points="1404.92,-960.94 1394.76,-965.06 1401.62,-961.01 1394.92,-960.76 1394.93,-960.56 1394.93,-960.36 1401.64,-960.61 1395.09,-956.07 1404.92,-960.94"/>
+<path fill="none" stroke="#0f766e" stroke-width="1.4" stroke-dasharray="5,2" d="M959.5,-843.12C1068.19,-843.12 1071.15,-952.86 1172.41,-960.57"/>
+<polygon fill="#0f766e" stroke="#0f766e" stroke-width="1.4" points="1182.17,-960.94 1172.01,-965.06 1178.87,-961.01 1172.17,-960.76 1172.18,-960.56 1172.18,-960.36 1178.89,-960.61 1172.34,-956.07 1182.17,-960.94"/>
 </a>
 </g>
-<text text-anchor="middle" x="1278.25" y="-943.74" font-family="Arial" font-size="10.00" fill="#0f766e">denormalizes payer.*</text>
+<text text-anchor="middle" x="1055.5" y="-943.74" font-family="Arial" font-size="10.00" fill="#0f766e">denormalizes payer.*</text>
 </g>
 <!-- student_snapshots -->
 <g id="node3" class="node">
 <title>student_snapshots</title>
-<polygon fill="#1e3a5f" stroke="none" points="1398.62,-240.38 1398.62,-267.38 1721.62,-267.38 1721.62,-240.38 1398.62,-240.38"/>
-<text text-anchor="start" x="1498.25" y="-250.03" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">student_snapshots</text>
-<polygon fill="#e2e8f0" stroke="none" points="1398.62,-220.38 1398.62,-240.38 1721.62,-240.38 1721.62,-220.38 1398.62,-220.38"/>
-<text text-anchor="start" x="1402.62" y="-226.88" font-family="Arial" font-size="10.00" fill="#1e293b">Cached Student identity for enriching cases &amp; updating currentFullName</text>
-<polygon fill="#ffffff" stroke="none" points="1398.62,-198.12 1398.62,-220.38 1469.96,-220.38 1469.96,-198.12 1398.62,-198.12"/>
-<text text-anchor="start" x="1402.62" y="-206.95" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
-<polygon fill="#ffffff" stroke="none" points="1469.96,-198.12 1469.96,-220.38 1603.29,-220.38 1603.29,-198.12 1469.96,-198.12"/>
-<text text-anchor="start" x="1473.96" y="-204.97" font-family="Arial" font-size="12.00">_id</text>
-<polygon fill="#ffffff" stroke="none" points="1603.29,-198.12 1603.29,-220.38 1721.62,-220.38 1721.62,-198.12 1603.29,-198.12"/>
-<text text-anchor="start" x="1607.29" y="-205.75" font-family="Arial" font-size="10.00" fill="#475569">String (= mssv)</text>
-<polygon fill="#f8fafc" stroke="none" points="1398.62,-174.38 1398.62,-198.12 1469.96,-198.12 1469.96,-174.38 1398.62,-174.38"/>
-<text text-anchor="start" x="1402.62" y="-180.82" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f8fafc" stroke="none" points="1469.96,-174.38 1469.96,-198.12 1603.29,-198.12 1603.29,-174.38 1469.96,-174.38"/>
-<text text-anchor="start" x="1473.96" y="-182.72" font-family="Arial" font-size="12.00">mssv</text>
-<polygon fill="#f8fafc" stroke="none" points="1603.29,-174.38 1603.29,-198.12 1721.62,-198.12 1721.62,-174.38 1603.29,-174.38"/>
-<text text-anchor="start" x="1607.29" y="-182.75" font-family="Arial" font-size="10.00" fill="#475569">String</text>
-<polygon fill="#ffffff" stroke="none" points="1398.62,-150.62 1398.62,-174.38 1469.96,-174.38 1469.96,-150.62 1398.62,-150.62"/>
-<text text-anchor="start" x="1402.62" y="-157.07" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="1469.96,-150.62 1469.96,-174.38 1603.29,-174.38 1603.29,-150.62 1469.96,-150.62"/>
-<text text-anchor="start" x="1473.96" y="-158.97" font-family="Arial" font-size="12.00">fullName</text>
-<polygon fill="#ffffff" stroke="none" points="1603.29,-150.62 1603.29,-174.38 1721.62,-174.38 1721.62,-150.62 1603.29,-150.62"/>
-<text text-anchor="start" x="1607.29" y="-159" font-family="Arial" font-size="10.00" fill="#475569">String</text>
-<polygon fill="#f8fafc" stroke="none" points="1398.62,-126.88 1398.62,-150.62 1469.96,-150.62 1469.96,-126.88 1398.62,-126.88"/>
-<text text-anchor="start" x="1402.62" y="-133.32" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f8fafc" stroke="none" points="1469.96,-126.88 1469.96,-150.62 1603.29,-150.62 1603.29,-126.88 1469.96,-126.88"/>
-<text text-anchor="start" x="1473.96" y="-135.22" font-family="Arial" font-size="12.00">faculty</text>
-<polygon fill="#f8fafc" stroke="none" points="1603.29,-126.88 1603.29,-150.62 1721.62,-150.62 1721.62,-126.88 1603.29,-126.88"/>
-<text text-anchor="start" x="1607.29" y="-135.25" font-family="Arial" font-size="10.00" fill="#475569">String</text>
-<polygon fill="#ffffff" stroke="none" points="1398.62,-103.12 1398.62,-126.88 1469.96,-126.88 1469.96,-103.12 1398.62,-103.12"/>
-<text text-anchor="start" x="1402.62" y="-109.58" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="1469.96,-103.12 1469.96,-126.88 1603.29,-126.88 1603.29,-103.12 1469.96,-103.12"/>
-<text text-anchor="start" x="1473.96" y="-111.47" font-family="Arial" font-size="12.00">enrollmentStatus</text>
-<polygon fill="#ffffff" stroke="none" points="1603.29,-103.12 1603.29,-126.88 1721.62,-126.88 1721.62,-103.12 1603.29,-103.12"/>
-<text text-anchor="start" x="1607.29" y="-111.5" font-family="Arial" font-size="10.00" fill="#475569">EnrollmentStatus</text>
-<polygon fill="#f8fafc" stroke="none" points="1398.62,-79.38 1398.62,-103.12 1469.96,-103.12 1469.96,-79.38 1398.62,-79.38"/>
-<text text-anchor="start" x="1402.62" y="-85.83" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f8fafc" stroke="none" points="1469.96,-79.38 1469.96,-103.12 1603.29,-103.12 1603.29,-79.38 1469.96,-79.38"/>
-<text text-anchor="start" x="1473.96" y="-87.72" font-family="Arial" font-size="12.00">studentVersion</text>
-<polygon fill="#f8fafc" stroke="none" points="1603.29,-79.38 1603.29,-103.12 1721.62,-103.12 1721.62,-79.38 1603.29,-79.38"/>
-<text text-anchor="start" x="1607.29" y="-87.75" font-family="Arial" font-size="10.00" fill="#475569">BSON Long</text>
-<polygon fill="#ffffff" stroke="none" points="1398.62,-55.62 1398.62,-79.38 1469.96,-79.38 1469.96,-55.62 1398.62,-55.62"/>
-<text text-anchor="start" x="1402.62" y="-62.08" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="1469.96,-55.62 1469.96,-79.38 1603.29,-79.38 1603.29,-55.62 1469.96,-55.62"/>
-<text text-anchor="start" x="1473.96" y="-63.98" font-family="Arial" font-size="12.00">updatedAt</text>
-<polygon fill="#ffffff" stroke="none" points="1603.29,-55.62 1603.29,-79.38 1721.62,-79.38 1721.62,-55.62 1603.29,-55.62"/>
-<text text-anchor="start" x="1607.29" y="-64" font-family="Arial" font-size="10.00" fill="#475569">Date</text>
-<polygon fill="#f1f5f9" stroke="none" points="1398.62,-39.12 1398.62,-55.62 1721.62,-55.62 1721.62,-39.12 1398.62,-39.12"/>
-<text text-anchor="start" x="1401.62" y="-44.08" font-family="Arial" font-size="9.00" fill="#475569">IDX: idx_student_updated (updatedAt: &#45;1)</text>
-<polygon fill="#eef2ff" stroke="none" points="1398.62,-22.62 1398.62,-39.12 1721.62,-39.12 1721.62,-22.62 1398.62,-22.62"/>
-<text text-anchor="start" x="1401.62" y="-27.57" font-family="Arial" font-size="9.00" fill="#3730a3">CDC: student.profile.events.v1</text>
-<polygon fill="none" stroke="#94a3b8" points="1397.62,-21.62 1397.62,-268.38 1722.62,-268.38 1722.62,-21.62 1397.62,-21.62"/>
+<polygon fill="#1e3a5f" stroke="none" points="1180.38,-240.38 1180.38,-267.38 1494.38,-267.38 1494.38,-240.38 1180.38,-240.38"/>
+<text text-anchor="start" x="1275.5" y="-250.03" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">student_snapshots</text>
+<polygon fill="#e2e8f0" stroke="none" points="1180.38,-220.38 1180.38,-240.38 1494.38,-240.38 1494.38,-220.38 1180.38,-220.38"/>
+<text text-anchor="start" x="1184.38" y="-226.88" font-family="Arial" font-size="10.00" fill="#1e293b">Optional student cache / rebuild view (no University Kafka CDC topic)</text>
+<polygon fill="#ffffff" stroke="none" points="1180.38,-198.12 1180.38,-220.38 1248.71,-220.38 1248.71,-198.12 1180.38,-198.12"/>
+<text text-anchor="start" x="1184.38" y="-206.95" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
+<polygon fill="#ffffff" stroke="none" points="1248.71,-198.12 1248.71,-220.38 1379.04,-220.38 1379.04,-198.12 1248.71,-198.12"/>
+<text text-anchor="start" x="1252.71" y="-204.97" font-family="Arial" font-size="12.00">_id</text>
+<polygon fill="#ffffff" stroke="none" points="1379.04,-198.12 1379.04,-220.38 1494.38,-220.38 1494.38,-198.12 1379.04,-198.12"/>
+<text text-anchor="start" x="1383.04" y="-205.75" font-family="Arial" font-size="10.00" fill="#475569">String (= mssv)</text>
+<polygon fill="#f8fafc" stroke="none" points="1180.38,-174.38 1180.38,-198.12 1248.71,-198.12 1248.71,-174.38 1180.38,-174.38"/>
+<text text-anchor="start" x="1184.38" y="-180.82" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f8fafc" stroke="none" points="1248.71,-174.38 1248.71,-198.12 1379.04,-198.12 1379.04,-174.38 1248.71,-174.38"/>
+<text text-anchor="start" x="1252.71" y="-182.72" font-family="Arial" font-size="12.00">mssv</text>
+<polygon fill="#f8fafc" stroke="none" points="1379.04,-174.38 1379.04,-198.12 1494.38,-198.12 1494.38,-174.38 1379.04,-174.38"/>
+<text text-anchor="start" x="1383.04" y="-182.75" font-family="Arial" font-size="10.00" fill="#475569">String</text>
+<polygon fill="#ffffff" stroke="none" points="1180.38,-150.62 1180.38,-174.38 1248.71,-174.38 1248.71,-150.62 1180.38,-150.62"/>
+<text text-anchor="start" x="1184.38" y="-157.07" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#ffffff" stroke="none" points="1248.71,-150.62 1248.71,-174.38 1379.04,-174.38 1379.04,-150.62 1248.71,-150.62"/>
+<text text-anchor="start" x="1252.71" y="-158.97" font-family="Arial" font-size="12.00">fullName</text>
+<polygon fill="#ffffff" stroke="none" points="1379.04,-150.62 1379.04,-174.38 1494.38,-174.38 1494.38,-150.62 1379.04,-150.62"/>
+<text text-anchor="start" x="1383.04" y="-159" font-family="Arial" font-size="10.00" fill="#475569">String</text>
+<polygon fill="#f8fafc" stroke="none" points="1180.38,-126.88 1180.38,-150.62 1248.71,-150.62 1248.71,-126.88 1180.38,-126.88"/>
+<text text-anchor="start" x="1184.38" y="-133.32" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f8fafc" stroke="none" points="1248.71,-126.88 1248.71,-150.62 1379.04,-150.62 1379.04,-126.88 1248.71,-126.88"/>
+<text text-anchor="start" x="1252.71" y="-135.22" font-family="Arial" font-size="12.00">faculty</text>
+<polygon fill="#f8fafc" stroke="none" points="1379.04,-126.88 1379.04,-150.62 1494.38,-150.62 1494.38,-126.88 1379.04,-126.88"/>
+<text text-anchor="start" x="1383.04" y="-135.25" font-family="Arial" font-size="10.00" fill="#475569">String</text>
+<polygon fill="#ffffff" stroke="none" points="1180.38,-103.12 1180.38,-126.88 1248.71,-126.88 1248.71,-103.12 1180.38,-103.12"/>
+<text text-anchor="start" x="1184.38" y="-109.58" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#ffffff" stroke="none" points="1248.71,-103.12 1248.71,-126.88 1379.04,-126.88 1379.04,-103.12 1248.71,-103.12"/>
+<text text-anchor="start" x="1252.71" y="-111.47" font-family="Arial" font-size="12.00">enrollmentStatus</text>
+<polygon fill="#ffffff" stroke="none" points="1379.04,-103.12 1379.04,-126.88 1494.38,-126.88 1494.38,-103.12 1379.04,-103.12"/>
+<text text-anchor="start" x="1383.04" y="-111.5" font-family="Arial" font-size="10.00" fill="#475569">EnrollmentStatus</text>
+<polygon fill="#f8fafc" stroke="none" points="1180.38,-79.38 1180.38,-103.12 1248.71,-103.12 1248.71,-79.38 1180.38,-79.38"/>
+<text text-anchor="start" x="1184.38" y="-85.83" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f8fafc" stroke="none" points="1248.71,-79.38 1248.71,-103.12 1379.04,-103.12 1379.04,-79.38 1248.71,-79.38"/>
+<text text-anchor="start" x="1252.71" y="-87.72" font-family="Arial" font-size="12.00">studentVersion</text>
+<polygon fill="#f8fafc" stroke="none" points="1379.04,-79.38 1379.04,-103.12 1494.38,-103.12 1494.38,-79.38 1379.04,-79.38"/>
+<text text-anchor="start" x="1383.04" y="-87.75" font-family="Arial" font-size="10.00" fill="#475569">BSON Long</text>
+<polygon fill="#ffffff" stroke="none" points="1180.38,-55.62 1180.38,-79.38 1248.71,-79.38 1248.71,-55.62 1180.38,-55.62"/>
+<text text-anchor="start" x="1184.38" y="-62.08" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#ffffff" stroke="none" points="1248.71,-55.62 1248.71,-79.38 1379.04,-79.38 1379.04,-55.62 1248.71,-55.62"/>
+<text text-anchor="start" x="1252.71" y="-63.98" font-family="Arial" font-size="12.00">updatedAt</text>
+<polygon fill="#ffffff" stroke="none" points="1379.04,-55.62 1379.04,-79.38 1494.38,-79.38 1494.38,-55.62 1379.04,-55.62"/>
+<text text-anchor="start" x="1383.04" y="-64" font-family="Arial" font-size="10.00" fill="#475569">Date</text>
+<polygon fill="#f1f5f9" stroke="none" points="1180.38,-39.12 1180.38,-55.62 1494.38,-55.62 1494.38,-39.12 1180.38,-39.12"/>
+<text text-anchor="start" x="1183.38" y="-44.08" font-family="Arial" font-size="9.00" fill="#475569">IDX: idx_student_updated (updatedAt: &#45;1)</text>
+<polygon fill="#eef2ff" stroke="none" points="1180.38,-22.62 1180.38,-39.12 1494.38,-39.12 1494.38,-22.62 1180.38,-22.62"/>
+<text text-anchor="start" x="1183.38" y="-27.57" font-family="Arial" font-size="9.00" fill="#3730a3">CDC: </text>
+<polygon fill="none" stroke="#94a3b8" points="1179.38,-21.62 1179.38,-268.38 1495.38,-268.38 1495.38,-21.62 1179.38,-21.62"/>
 </g>
 <!-- payment_history_cases&#45;&gt;student_snapshots -->
 <g id="m2" class="edge">
 <title>payment_history_cases:e&#45;&gt;student_snapshots:w</title>
 <g id="a_m2"><a xlink:title="enriches student.*">
-<path fill="none" stroke="#0f766e" stroke-width="1.4" stroke-dasharray="5,2" d="M1182.25,-798.62C1239.55,-798.62 1197.42,-728.45 1215.25,-674 1283.08,-466.83 1179.5,-218.16 1386.23,-209.48"/>
-<polygon fill="#0f766e" stroke="#0f766e" stroke-width="1.4" points="1395.92,-209.28 1386.01,-213.99 1392.63,-209.55 1385.93,-209.69 1385.92,-209.49 1385.92,-209.29 1392.62,-209.15 1385.83,-204.99 1395.92,-209.28"/>
+<path fill="none" stroke="#0f766e" stroke-width="1.4" stroke-dasharray="5,2" d="M959.5,-798.62C993.55,-798.62 982.13,-681.43 992.5,-649 1055.97,-450.48 970.31,-218.05 1167.86,-209.49"/>
+<polygon fill="#0f766e" stroke="#0f766e" stroke-width="1.4" points="1177.67,-209.29 1167.77,-214 1174.38,-209.56 1167.68,-209.7 1167.67,-209.5 1167.67,-209.3 1174.37,-209.16 1167.58,-205 1177.67,-209.29"/>
 </a>
 </g>
-<text text-anchor="middle" x="1278.25" y="-676.5" font-family="Arial" font-size="10.00" fill="#0f766e">enriches student.*</text>
+<text text-anchor="middle" x="1055.5" y="-651.5" font-family="Arial" font-size="10.00" fill="#0f766e">enriches student.*</text>
 </g>
 <!-- tuition_snapshots -->
 <g id="node4" class="node">
 <title>tuition_snapshots</title>
-<polygon fill="#1e3a5f" stroke="none" points="1438.88,-674.75 1438.88,-701.75 1681.38,-701.75 1681.38,-674.75 1438.88,-674.75"/>
-<text text-anchor="start" x="1502" y="-684.4" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">tuition_snapshots</text>
-<polygon fill="#e2e8f0" stroke="none" points="1438.88,-654.75 1438.88,-674.75 1681.38,-674.75 1681.38,-654.75 1438.88,-654.75"/>
-<text text-anchor="start" x="1442.88" y="-661.25" font-family="Arial" font-size="10.00" fill="#1e293b">Cached Tuition obligation &amp; settlement status</text>
-<polygon fill="#ffffff" stroke="none" points="1438.88,-632.5 1438.88,-654.75 1474.88,-654.75 1474.88,-632.5 1438.88,-632.5"/>
-<text text-anchor="start" x="1442.88" y="-641.33" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
-<polygon fill="#ffffff" stroke="none" points="1474.88,-632.5 1474.88,-654.75 1569.12,-654.75 1569.12,-632.5 1474.88,-632.5"/>
-<text text-anchor="start" x="1478.88" y="-639.35" font-family="Arial" font-size="12.00">_id</text>
-<polygon fill="#ffffff" stroke="none" points="1569.12,-632.5 1569.12,-654.75 1681.38,-654.75 1681.38,-632.5 1569.12,-632.5"/>
-<text text-anchor="start" x="1573.12" y="-640.12" font-family="Arial" font-size="10.00" fill="#475569">String (= obligationId)</text>
-<polygon fill="#f8fafc" stroke="none" points="1438.88,-608.75 1438.88,-632.5 1474.88,-632.5 1474.88,-608.75 1438.88,-608.75"/>
-<text text-anchor="start" x="1442.88" y="-615.2" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f8fafc" stroke="none" points="1474.88,-608.75 1474.88,-632.5 1569.12,-632.5 1569.12,-608.75 1474.88,-608.75"/>
-<text text-anchor="start" x="1478.88" y="-617.1" font-family="Arial" font-size="12.00">obligationId</text>
-<polygon fill="#f8fafc" stroke="none" points="1569.12,-608.75 1569.12,-632.5 1681.38,-632.5 1681.38,-608.75 1569.12,-608.75"/>
-<text text-anchor="start" x="1573.12" y="-617.12" font-family="Arial" font-size="10.00" fill="#475569">String</text>
-<polygon fill="#ffffff" stroke="none" points="1438.88,-586.5 1438.88,-608.75 1474.88,-608.75 1474.88,-586.5 1438.88,-586.5"/>
-<text text-anchor="start" x="1442.88" y="-595.33" font-family="Arial" font-weight="bold" font-size="9.00" fill="#047857">IDX</text>
-<polygon fill="#ffffff" stroke="none" points="1474.88,-586.5 1474.88,-608.75 1569.12,-608.75 1569.12,-586.5 1474.88,-586.5"/>
-<text text-anchor="start" x="1478.88" y="-593.35" font-family="Arial" font-size="12.00">mssv</text>
-<polygon fill="#ffffff" stroke="none" points="1569.12,-586.5 1569.12,-608.75 1681.38,-608.75 1681.38,-586.5 1569.12,-586.5"/>
-<text text-anchor="start" x="1573.12" y="-594.12" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
-<polygon fill="#f8fafc" stroke="none" points="1438.88,-562.75 1438.88,-586.5 1474.88,-586.5 1474.88,-562.75 1438.88,-562.75"/>
-<text text-anchor="start" x="1442.88" y="-569.2" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f8fafc" stroke="none" points="1474.88,-562.75 1474.88,-586.5 1569.12,-586.5 1569.12,-562.75 1474.88,-562.75"/>
-<text text-anchor="start" x="1478.88" y="-571.1" font-family="Arial" font-size="12.00">academicTerm</text>
-<polygon fill="#f8fafc" stroke="none" points="1569.12,-562.75 1569.12,-586.5 1681.38,-586.5 1681.38,-562.75 1569.12,-562.75"/>
-<text text-anchor="start" x="1573.12" y="-571.12" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
-<polygon fill="#ffffff" stroke="none" points="1438.88,-539 1438.88,-562.75 1474.88,-562.75 1474.88,-539 1438.88,-539"/>
-<text text-anchor="start" x="1442.88" y="-545.45" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="1474.88,-539 1474.88,-562.75 1569.12,-562.75 1569.12,-539 1474.88,-539"/>
-<text text-anchor="start" x="1478.88" y="-547.35" font-family="Arial" font-size="12.00">amountVnd</text>
-<polygon fill="#ffffff" stroke="none" points="1569.12,-539 1569.12,-562.75 1681.38,-562.75 1681.38,-539 1569.12,-539"/>
-<text text-anchor="start" x="1573.12" y="-547.38" font-family="Arial" font-size="10.00" fill="#475569">BSON Long | null</text>
-<polygon fill="#f8fafc" stroke="none" points="1438.88,-515.25 1438.88,-539 1474.88,-539 1474.88,-515.25 1438.88,-515.25"/>
-<text text-anchor="start" x="1442.88" y="-521.7" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f8fafc" stroke="none" points="1474.88,-515.25 1474.88,-539 1569.12,-539 1569.12,-515.25 1474.88,-515.25"/>
-<text text-anchor="start" x="1478.88" y="-523.6" font-family="Arial" font-size="12.00">amountVndText</text>
-<polygon fill="#f8fafc" stroke="none" points="1569.12,-515.25 1569.12,-539 1681.38,-539 1681.38,-515.25 1569.12,-515.25"/>
-<text text-anchor="start" x="1573.12" y="-523.62" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
-<polygon fill="#ffffff" stroke="none" points="1438.88,-491.5 1438.88,-515.25 1474.88,-515.25 1474.88,-491.5 1438.88,-491.5"/>
-<text text-anchor="start" x="1442.88" y="-497.95" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="1474.88,-491.5 1474.88,-515.25 1569.12,-515.25 1569.12,-491.5 1474.88,-491.5"/>
-<text text-anchor="start" x="1478.88" y="-499.85" font-family="Arial" font-size="12.00">version</text>
-<polygon fill="#ffffff" stroke="none" points="1569.12,-491.5 1569.12,-515.25 1681.38,-515.25 1681.38,-491.5 1569.12,-491.5"/>
-<text text-anchor="start" x="1573.12" y="-499.88" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
-<polygon fill="#f8fafc" stroke="none" points="1438.88,-467.75 1438.88,-491.5 1474.88,-491.5 1474.88,-467.75 1438.88,-467.75"/>
-<text text-anchor="start" x="1442.88" y="-474.2" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f8fafc" stroke="none" points="1474.88,-467.75 1474.88,-491.5 1569.12,-491.5 1569.12,-467.75 1474.88,-467.75"/>
-<text text-anchor="start" x="1478.88" y="-476.1" font-family="Arial" font-size="12.00">obligationStatus</text>
-<polygon fill="#f8fafc" stroke="none" points="1569.12,-467.75 1569.12,-491.5 1681.38,-491.5 1681.38,-467.75 1569.12,-467.75"/>
-<text text-anchor="start" x="1573.12" y="-476.12" font-family="Arial" font-size="10.00" fill="#475569">&#39;OPEN&#39; | &#39;PAID&#39; | null</text>
-<polygon fill="#ffffff" stroke="none" points="1438.88,-444 1438.88,-467.75 1474.88,-467.75 1474.88,-444 1438.88,-444"/>
-<text text-anchor="start" x="1442.88" y="-450.45" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="1474.88,-444 1474.88,-467.75 1569.12,-467.75 1569.12,-444 1474.88,-444"/>
-<text text-anchor="start" x="1478.88" y="-452.35" font-family="Arial" font-size="12.00">caseStatus</text>
-<polygon fill="#ffffff" stroke="none" points="1569.12,-444 1569.12,-467.75 1681.38,-467.75 1681.38,-444 1569.12,-444"/>
-<text text-anchor="start" x="1573.12" y="-452.38" font-family="Arial" font-size="10.00" fill="#475569">TuitionCaseStatus | null</text>
-<polygon fill="#f8fafc" stroke="none" points="1438.88,-420.25 1438.88,-444 1474.88,-444 1474.88,-420.25 1438.88,-420.25"/>
-<text text-anchor="start" x="1442.88" y="-426.7" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f8fafc" stroke="none" points="1474.88,-420.25 1474.88,-444 1569.12,-444 1569.12,-420.25 1474.88,-420.25"/>
-<text text-anchor="start" x="1478.88" y="-428.6" font-family="Arial" font-size="12.00">settlementId</text>
-<polygon fill="#f8fafc" stroke="none" points="1569.12,-420.25 1569.12,-444 1681.38,-444 1681.38,-420.25 1569.12,-420.25"/>
-<text text-anchor="start" x="1573.12" y="-428.62" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
-<polygon fill="#ffffff" stroke="none" points="1438.88,-396.5 1438.88,-420.25 1474.88,-420.25 1474.88,-396.5 1438.88,-396.5"/>
-<text text-anchor="start" x="1442.88" y="-402.95" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="1474.88,-396.5 1474.88,-420.25 1569.12,-420.25 1569.12,-396.5 1474.88,-396.5"/>
-<text text-anchor="start" x="1478.88" y="-404.85" font-family="Arial" font-size="12.00">paymentId</text>
-<polygon fill="#ffffff" stroke="none" points="1569.12,-396.5 1569.12,-420.25 1681.38,-420.25 1681.38,-396.5 1569.12,-396.5"/>
-<text text-anchor="start" x="1573.12" y="-404.88" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
-<polygon fill="#f8fafc" stroke="none" points="1438.88,-372.75 1438.88,-396.5 1474.88,-396.5 1474.88,-372.75 1438.88,-372.75"/>
-<text text-anchor="start" x="1442.88" y="-379.2" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f8fafc" stroke="none" points="1474.88,-372.75 1474.88,-396.5 1569.12,-396.5 1569.12,-372.75 1474.88,-372.75"/>
-<text text-anchor="start" x="1478.88" y="-381.1" font-family="Arial" font-size="12.00">rejectionCode</text>
-<polygon fill="#f8fafc" stroke="none" points="1569.12,-372.75 1569.12,-396.5 1681.38,-396.5 1681.38,-372.75 1569.12,-372.75"/>
-<text text-anchor="start" x="1573.12" y="-381.12" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
-<polygon fill="#ffffff" stroke="none" points="1438.88,-349 1438.88,-372.75 1474.88,-372.75 1474.88,-349 1438.88,-349"/>
-<text text-anchor="start" x="1442.88" y="-355.45" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="1474.88,-349 1474.88,-372.75 1569.12,-372.75 1569.12,-349 1474.88,-349"/>
-<text text-anchor="start" x="1478.88" y="-357.35" font-family="Arial" font-size="12.00">tuitionVersion</text>
-<polygon fill="#ffffff" stroke="none" points="1569.12,-349 1569.12,-372.75 1681.38,-372.75 1681.38,-349 1569.12,-349"/>
-<text text-anchor="start" x="1573.12" y="-357.38" font-family="Arial" font-size="10.00" fill="#475569">BSON Long</text>
-<polygon fill="#f8fafc" stroke="none" points="1438.88,-325.25 1438.88,-349 1474.88,-349 1474.88,-325.25 1438.88,-325.25"/>
-<text text-anchor="start" x="1442.88" y="-331.7" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f8fafc" stroke="none" points="1474.88,-325.25 1474.88,-349 1569.12,-349 1569.12,-325.25 1474.88,-325.25"/>
-<text text-anchor="start" x="1478.88" y="-333.6" font-family="Arial" font-size="12.00">updatedAt</text>
-<polygon fill="#f8fafc" stroke="none" points="1569.12,-325.25 1569.12,-349 1681.38,-349 1681.38,-325.25 1569.12,-325.25"/>
-<text text-anchor="start" x="1573.12" y="-333.62" font-family="Arial" font-size="10.00" fill="#475569">Date</text>
-<polygon fill="#f1f5f9" stroke="none" points="1438.88,-308.75 1438.88,-325.25 1681.38,-325.25 1681.38,-308.75 1438.88,-308.75"/>
-<text text-anchor="start" x="1441.88" y="-313.7" font-family="Arial" font-size="9.00" fill="#475569">IDX: idx_tuition_mssv_updated (mssv: 1, updatedAt: &#45;1)</text>
-<polygon fill="#eef2ff" stroke="none" points="1438.88,-292.25 1438.88,-308.75 1681.38,-308.75 1681.38,-292.25 1438.88,-292.25"/>
-<text text-anchor="start" x="1441.88" y="-297.2" font-family="Arial" font-size="9.00" fill="#3730a3">CDC: tuition.obligation.events.v1</text>
-<polygon fill="none" stroke="#94a3b8" points="1437.88,-291.25 1437.88,-702.75 1682.38,-702.75 1682.38,-291.25 1437.88,-291.25"/>
+<polygon fill="#1e3a5f" stroke="none" points="1183.38,-674.75 1183.38,-701.75 1491.38,-701.75 1491.38,-674.75 1183.38,-674.75"/>
+<text text-anchor="start" x="1279.25" y="-684.4" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">tuition_snapshots</text>
+<polygon fill="#e2e8f0" stroke="none" points="1183.38,-654.75 1183.38,-674.75 1491.38,-674.75 1491.38,-654.75 1183.38,-654.75"/>
+<text text-anchor="start" x="1187.38" y="-661.25" font-family="Arial" font-size="10.00" fill="#1e293b">Optional tuition cache / rebuild view (no University Kafka CDC topic)</text>
+<polygon fill="#ffffff" stroke="none" points="1183.38,-632.5 1183.38,-654.75 1241.21,-654.75 1241.21,-632.5 1183.38,-632.5"/>
+<text text-anchor="start" x="1187.38" y="-641.33" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
+<polygon fill="#ffffff" stroke="none" points="1241.21,-632.5 1241.21,-654.75 1357.29,-654.75 1357.29,-632.5 1241.21,-632.5"/>
+<text text-anchor="start" x="1245.21" y="-639.35" font-family="Arial" font-size="12.00">_id</text>
+<polygon fill="#ffffff" stroke="none" points="1357.29,-632.5 1357.29,-654.75 1491.38,-654.75 1491.38,-632.5 1357.29,-632.5"/>
+<text text-anchor="start" x="1361.29" y="-640.12" font-family="Arial" font-size="10.00" fill="#475569">String (= obligationId)</text>
+<polygon fill="#f8fafc" stroke="none" points="1183.38,-608.75 1183.38,-632.5 1241.21,-632.5 1241.21,-608.75 1183.38,-608.75"/>
+<text text-anchor="start" x="1187.38" y="-615.2" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f8fafc" stroke="none" points="1241.21,-608.75 1241.21,-632.5 1357.29,-632.5 1357.29,-608.75 1241.21,-608.75"/>
+<text text-anchor="start" x="1245.21" y="-617.1" font-family="Arial" font-size="12.00">obligationId</text>
+<polygon fill="#f8fafc" stroke="none" points="1357.29,-608.75 1357.29,-632.5 1491.38,-632.5 1491.38,-608.75 1357.29,-608.75"/>
+<text text-anchor="start" x="1361.29" y="-617.12" font-family="Arial" font-size="10.00" fill="#475569">String</text>
+<polygon fill="#ffffff" stroke="none" points="1183.38,-586.5 1183.38,-608.75 1241.21,-608.75 1241.21,-586.5 1183.38,-586.5"/>
+<text text-anchor="start" x="1187.38" y="-595.33" font-family="Arial" font-weight="bold" font-size="9.00" fill="#047857">IDX</text>
+<polygon fill="#ffffff" stroke="none" points="1241.21,-586.5 1241.21,-608.75 1357.29,-608.75 1357.29,-586.5 1241.21,-586.5"/>
+<text text-anchor="start" x="1245.21" y="-593.35" font-family="Arial" font-size="12.00">mssv</text>
+<polygon fill="#ffffff" stroke="none" points="1357.29,-586.5 1357.29,-608.75 1491.38,-608.75 1491.38,-586.5 1357.29,-586.5"/>
+<text text-anchor="start" x="1361.29" y="-594.12" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
+<polygon fill="#f8fafc" stroke="none" points="1183.38,-562.75 1183.38,-586.5 1241.21,-586.5 1241.21,-562.75 1183.38,-562.75"/>
+<text text-anchor="start" x="1187.38" y="-569.2" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f8fafc" stroke="none" points="1241.21,-562.75 1241.21,-586.5 1357.29,-586.5 1357.29,-562.75 1241.21,-562.75"/>
+<text text-anchor="start" x="1245.21" y="-571.1" font-family="Arial" font-size="12.00">academicTerm</text>
+<polygon fill="#f8fafc" stroke="none" points="1357.29,-562.75 1357.29,-586.5 1491.38,-586.5 1491.38,-562.75 1357.29,-562.75"/>
+<text text-anchor="start" x="1361.29" y="-571.12" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
+<polygon fill="#ffffff" stroke="none" points="1183.38,-539 1183.38,-562.75 1241.21,-562.75 1241.21,-539 1183.38,-539"/>
+<text text-anchor="start" x="1187.38" y="-545.45" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#ffffff" stroke="none" points="1241.21,-539 1241.21,-562.75 1357.29,-562.75 1357.29,-539 1241.21,-539"/>
+<text text-anchor="start" x="1245.21" y="-547.35" font-family="Arial" font-size="12.00">amountVnd</text>
+<polygon fill="#ffffff" stroke="none" points="1357.29,-539 1357.29,-562.75 1491.38,-562.75 1491.38,-539 1357.29,-539"/>
+<text text-anchor="start" x="1361.29" y="-547.38" font-family="Arial" font-size="10.00" fill="#475569">BSON Long | null</text>
+<polygon fill="#f8fafc" stroke="none" points="1183.38,-515.25 1183.38,-539 1241.21,-539 1241.21,-515.25 1183.38,-515.25"/>
+<text text-anchor="start" x="1187.38" y="-521.7" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f8fafc" stroke="none" points="1241.21,-515.25 1241.21,-539 1357.29,-539 1357.29,-515.25 1241.21,-515.25"/>
+<text text-anchor="start" x="1245.21" y="-523.6" font-family="Arial" font-size="12.00">amountVndText</text>
+<polygon fill="#f8fafc" stroke="none" points="1357.29,-515.25 1357.29,-539 1491.38,-539 1491.38,-515.25 1357.29,-515.25"/>
+<text text-anchor="start" x="1361.29" y="-523.62" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
+<polygon fill="#ffffff" stroke="none" points="1183.38,-491.5 1183.38,-515.25 1241.21,-515.25 1241.21,-491.5 1183.38,-491.5"/>
+<text text-anchor="start" x="1187.38" y="-497.95" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#ffffff" stroke="none" points="1241.21,-491.5 1241.21,-515.25 1357.29,-515.25 1357.29,-491.5 1241.21,-491.5"/>
+<text text-anchor="start" x="1245.21" y="-499.85" font-family="Arial" font-size="12.00">version</text>
+<polygon fill="#ffffff" stroke="none" points="1357.29,-491.5 1357.29,-515.25 1491.38,-515.25 1491.38,-491.5 1357.29,-491.5"/>
+<text text-anchor="start" x="1361.29" y="-499.88" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
+<polygon fill="#f8fafc" stroke="none" points="1183.38,-467.75 1183.38,-491.5 1241.21,-491.5 1241.21,-467.75 1183.38,-467.75"/>
+<text text-anchor="start" x="1187.38" y="-474.2" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f8fafc" stroke="none" points="1241.21,-467.75 1241.21,-491.5 1357.29,-491.5 1357.29,-467.75 1241.21,-467.75"/>
+<text text-anchor="start" x="1245.21" y="-476.1" font-family="Arial" font-size="12.00">obligationStatus</text>
+<polygon fill="#f8fafc" stroke="none" points="1357.29,-467.75 1357.29,-491.5 1491.38,-491.5 1491.38,-467.75 1357.29,-467.75"/>
+<text text-anchor="start" x="1361.29" y="-476.12" font-family="Arial" font-size="10.00" fill="#475569">&#39;OPEN&#39; | &#39;PAID&#39; | null</text>
+<polygon fill="#ffffff" stroke="none" points="1183.38,-444 1183.38,-467.75 1241.21,-467.75 1241.21,-444 1183.38,-444"/>
+<text text-anchor="start" x="1187.38" y="-450.45" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#ffffff" stroke="none" points="1241.21,-444 1241.21,-467.75 1357.29,-467.75 1357.29,-444 1241.21,-444"/>
+<text text-anchor="start" x="1245.21" y="-452.35" font-family="Arial" font-size="12.00">caseStatus</text>
+<polygon fill="#ffffff" stroke="none" points="1357.29,-444 1357.29,-467.75 1491.38,-467.75 1491.38,-444 1357.29,-444"/>
+<text text-anchor="start" x="1361.29" y="-452.38" font-family="Arial" font-size="10.00" fill="#475569">TuitionCaseStatus | null</text>
+<polygon fill="#f8fafc" stroke="none" points="1183.38,-420.25 1183.38,-444 1241.21,-444 1241.21,-420.25 1183.38,-420.25"/>
+<text text-anchor="start" x="1187.38" y="-426.7" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f8fafc" stroke="none" points="1241.21,-420.25 1241.21,-444 1357.29,-444 1357.29,-420.25 1241.21,-420.25"/>
+<text text-anchor="start" x="1245.21" y="-428.6" font-family="Arial" font-size="12.00">settlementId</text>
+<polygon fill="#f8fafc" stroke="none" points="1357.29,-420.25 1357.29,-444 1491.38,-444 1491.38,-420.25 1357.29,-420.25"/>
+<text text-anchor="start" x="1361.29" y="-428.62" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
+<polygon fill="#ffffff" stroke="none" points="1183.38,-396.5 1183.38,-420.25 1241.21,-420.25 1241.21,-396.5 1183.38,-396.5"/>
+<text text-anchor="start" x="1187.38" y="-402.95" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#ffffff" stroke="none" points="1241.21,-396.5 1241.21,-420.25 1357.29,-420.25 1357.29,-396.5 1241.21,-396.5"/>
+<text text-anchor="start" x="1245.21" y="-404.85" font-family="Arial" font-size="12.00">paymentId</text>
+<polygon fill="#ffffff" stroke="none" points="1357.29,-396.5 1357.29,-420.25 1491.38,-420.25 1491.38,-396.5 1357.29,-396.5"/>
+<text text-anchor="start" x="1361.29" y="-404.88" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
+<polygon fill="#f8fafc" stroke="none" points="1183.38,-372.75 1183.38,-396.5 1241.21,-396.5 1241.21,-372.75 1183.38,-372.75"/>
+<text text-anchor="start" x="1187.38" y="-379.2" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f8fafc" stroke="none" points="1241.21,-372.75 1241.21,-396.5 1357.29,-396.5 1357.29,-372.75 1241.21,-372.75"/>
+<text text-anchor="start" x="1245.21" y="-381.1" font-family="Arial" font-size="12.00">rejectionCode</text>
+<polygon fill="#f8fafc" stroke="none" points="1357.29,-372.75 1357.29,-396.5 1491.38,-396.5 1491.38,-372.75 1357.29,-372.75"/>
+<text text-anchor="start" x="1361.29" y="-381.12" font-family="Arial" font-size="10.00" fill="#475569">String | null</text>
+<polygon fill="#ffffff" stroke="none" points="1183.38,-349 1183.38,-372.75 1241.21,-372.75 1241.21,-349 1183.38,-349"/>
+<text text-anchor="start" x="1187.38" y="-355.45" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#ffffff" stroke="none" points="1241.21,-349 1241.21,-372.75 1357.29,-372.75 1357.29,-349 1241.21,-349"/>
+<text text-anchor="start" x="1245.21" y="-357.35" font-family="Arial" font-size="12.00">tuitionVersion</text>
+<polygon fill="#ffffff" stroke="none" points="1357.29,-349 1357.29,-372.75 1491.38,-372.75 1491.38,-349 1357.29,-349"/>
+<text text-anchor="start" x="1361.29" y="-357.38" font-family="Arial" font-size="10.00" fill="#475569">BSON Long</text>
+<polygon fill="#f8fafc" stroke="none" points="1183.38,-325.25 1183.38,-349 1241.21,-349 1241.21,-325.25 1183.38,-325.25"/>
+<text text-anchor="start" x="1187.38" y="-331.7" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f8fafc" stroke="none" points="1241.21,-325.25 1241.21,-349 1357.29,-349 1357.29,-325.25 1241.21,-325.25"/>
+<text text-anchor="start" x="1245.21" y="-333.6" font-family="Arial" font-size="12.00">updatedAt</text>
+<polygon fill="#f8fafc" stroke="none" points="1357.29,-325.25 1357.29,-349 1491.38,-349 1491.38,-325.25 1357.29,-325.25"/>
+<text text-anchor="start" x="1361.29" y="-333.62" font-family="Arial" font-size="10.00" fill="#475569">Date</text>
+<polygon fill="#f1f5f9" stroke="none" points="1183.38,-308.75 1183.38,-325.25 1491.38,-325.25 1491.38,-308.75 1183.38,-308.75"/>
+<text text-anchor="start" x="1186.38" y="-313.7" font-family="Arial" font-size="9.00" fill="#475569">IDX: idx_tuition_mssv_updated (mssv: 1, updatedAt: &#45;1)</text>
+<polygon fill="#eef2ff" stroke="none" points="1183.38,-292.25 1183.38,-308.75 1491.38,-308.75 1491.38,-292.25 1183.38,-292.25"/>
+<text text-anchor="start" x="1186.38" y="-297.2" font-family="Arial" font-size="9.00" fill="#3730a3">CDC: </text>
+<polygon fill="none" stroke="#94a3b8" points="1182.38,-291.25 1182.38,-702.75 1492.38,-702.75 1492.38,-291.25 1182.38,-291.25"/>
 </g>
 <!-- payment_history_cases&#45;&gt;tuition_snapshots -->
 <g id="m3" class="edge">
 <title>payment_history_cases:e&#45;&gt;tuition_snapshots:w</title>
 <g id="a_m3"><a xlink:title="enriches tuition.*">
-<path fill="none" stroke="#0f766e" stroke-width="1.4" stroke-dasharray="5,2" d="M1182.25,-820.88C1316.59,-820.88 1300.68,-653.52 1426.5,-644.04"/>
-<polygon fill="#0f766e" stroke="#0f766e" stroke-width="1.4" points="1436.17,-643.69 1426.34,-648.55 1432.89,-644.01 1426.18,-644.26 1426.18,-644.06 1426.17,-643.86 1432.87,-643.61 1426.01,-639.56 1436.17,-643.69"/>
+<path fill="none" stroke="#0f766e" stroke-width="1.4" stroke-dasharray="5,2" d="M959.5,-820.88C1082.11,-820.88 1057.55,-654.53 1170.96,-644.13"/>
+<polygon fill="#0f766e" stroke="#0f766e" stroke-width="1.4" points="1180.67,-643.7 1170.88,-648.64 1177.39,-644.05 1170.69,-644.35 1170.68,-644.15 1170.67,-643.95 1177.37,-643.65 1170.48,-639.65 1180.67,-643.7"/>
 </a>
 </g>
-<text text-anchor="middle" x="1278.25" y="-818.41" font-family="Arial" font-size="10.00" fill="#0f766e">enriches tuition.*</text>
+<text text-anchor="middle" x="1055.5" y="-818.41" font-family="Arial" font-size="10.00" fill="#0f766e">enriches tuition.*</text>
 </g>
 <!-- payer_projection_watermarks -->
 <g id="node5" class="node">
 <title>payer_projection_watermarks</title>
-<polygon fill="#1e3a5f" stroke="none" points="1375.25,-1236.75 1375.25,-1263.75 1745,-1263.75 1745,-1236.75 1375.25,-1236.75"/>
-<text text-anchor="start" x="1465.25" y="-1246.4" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">payer_projection_watermarks</text>
-<polygon fill="#e2e8f0" stroke="none" points="1375.25,-1216.75 1375.25,-1236.75 1745,-1236.75 1745,-1216.75 1375.25,-1216.75"/>
-<text text-anchor="start" x="1379.25" y="-1223.25" font-family="Arial" font-size="10.00" fill="#1e293b">Contiguous per&#45;payer Kafka projection watermark compared against banking&#45;db</text>
-<polygon fill="#ffffff" stroke="none" points="1375.25,-1194.5 1375.25,-1216.75 1456.67,-1216.75 1456.67,-1194.5 1375.25,-1194.5"/>
-<text text-anchor="start" x="1379.25" y="-1203.33" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
-<polygon fill="#ffffff" stroke="none" points="1456.67,-1194.5 1456.67,-1216.75 1615.83,-1216.75 1615.83,-1194.5 1456.67,-1194.5"/>
-<text text-anchor="start" x="1460.67" y="-1201.35" font-family="Arial" font-size="12.00">_id</text>
-<polygon fill="#ffffff" stroke="none" points="1615.83,-1194.5 1615.83,-1216.75 1745,-1216.75 1745,-1194.5 1615.83,-1194.5"/>
-<text text-anchor="start" x="1619.83" y="-1202.12" font-family="Arial" font-size="10.00" fill="#475569">String (= payerId)</text>
-<polygon fill="#f8fafc" stroke="none" points="1375.25,-1170.75 1375.25,-1194.5 1456.67,-1194.5 1456.67,-1170.75 1375.25,-1170.75"/>
-<text text-anchor="start" x="1379.25" y="-1177.2" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f8fafc" stroke="none" points="1456.67,-1170.75 1456.67,-1194.5 1615.83,-1194.5 1615.83,-1170.75 1456.67,-1170.75"/>
-<text text-anchor="start" x="1460.67" y="-1179.1" font-family="Arial" font-size="12.00">payerId</text>
-<polygon fill="#f8fafc" stroke="none" points="1615.83,-1170.75 1615.83,-1194.5 1745,-1194.5 1745,-1170.75 1615.83,-1170.75"/>
-<text text-anchor="start" x="1619.83" y="-1179.12" font-family="Arial" font-size="10.00" fill="#475569">String</text>
-<polygon fill="#ffffff" stroke="none" points="1375.25,-1147 1375.25,-1170.75 1456.67,-1170.75 1456.67,-1147 1375.25,-1147"/>
-<text text-anchor="start" x="1379.25" y="-1153.45" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="1456.67,-1147 1456.67,-1170.75 1615.83,-1170.75 1615.83,-1147 1456.67,-1147"/>
-<text text-anchor="start" x="1460.67" y="-1155.35" font-family="Arial" font-size="12.00">maxContiguousSeq</text>
-<polygon fill="#ffffff" stroke="none" points="1615.83,-1147 1615.83,-1170.75 1745,-1170.75 1745,-1147 1615.83,-1147"/>
-<text text-anchor="start" x="1619.83" y="-1155.38" font-family="Arial" font-size="10.00" fill="#475569">BSON Long</text>
-<polygon fill="#f8fafc" stroke="none" points="1375.25,-1124.75 1375.25,-1147 1456.67,-1147 1456.67,-1124.75 1375.25,-1124.75"/>
-<text text-anchor="start" x="1379.25" y="-1133.58" font-family="Arial" font-weight="bold" font-size="9.00" fill="#6d28d9">ARR</text>
-<polygon fill="#f8fafc" stroke="none" points="1456.67,-1124.75 1456.67,-1147 1615.83,-1147 1615.83,-1124.75 1456.67,-1124.75"/>
-<text text-anchor="start" x="1460.67" y="-1131.6" font-family="Arial" font-size="12.00">bufferedSeqs</text>
-<polygon fill="#f8fafc" stroke="none" points="1615.83,-1124.75 1615.83,-1147 1745,-1147 1745,-1124.75 1615.83,-1124.75"/>
-<text text-anchor="start" x="1619.83" y="-1132.38" font-family="Arial" font-size="10.00" fill="#475569">BSON Long[]</text>
-<polygon fill="#ffffff" stroke="none" points="1375.25,-1101 1375.25,-1124.75 1456.67,-1124.75 1456.67,-1101 1375.25,-1101"/>
-<text text-anchor="start" x="1379.25" y="-1107.45" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#ffffff" stroke="none" points="1456.67,-1101 1456.67,-1124.75 1615.83,-1124.75 1615.83,-1101 1456.67,-1101"/>
-<text text-anchor="start" x="1460.67" y="-1109.35" font-family="Arial" font-size="12.00">generation</text>
-<polygon fill="#ffffff" stroke="none" points="1615.83,-1101 1615.83,-1124.75 1745,-1124.75 1745,-1101 1615.83,-1101"/>
-<text text-anchor="start" x="1619.83" y="-1109.38" font-family="Arial" font-size="10.00" fill="#475569">Number</text>
-<polygon fill="#f8fafc" stroke="none" points="1375.25,-1077.25 1375.25,-1101 1456.67,-1101 1456.67,-1077.25 1375.25,-1077.25"/>
-<text text-anchor="start" x="1379.25" y="-1083.7" font-family="Arial" font-size="14.00"> </text>
-<polygon fill="#f8fafc" stroke="none" points="1456.67,-1077.25 1456.67,-1101 1615.83,-1101 1615.83,-1077.25 1456.67,-1077.25"/>
-<text text-anchor="start" x="1460.67" y="-1085.6" font-family="Arial" font-size="12.00">updatedAt</text>
-<polygon fill="#f8fafc" stroke="none" points="1615.83,-1077.25 1615.83,-1101 1745,-1101 1745,-1077.25 1615.83,-1077.25"/>
-<text text-anchor="start" x="1619.83" y="-1085.62" font-family="Arial" font-size="10.00" fill="#475569">Date</text>
-<polygon fill="#f1f5f9" stroke="none" points="1375.25,-1060.75 1375.25,-1077.25 1745,-1077.25 1745,-1060.75 1375.25,-1060.75"/>
-<text text-anchor="start" x="1378.25" y="-1065.7" font-family="Arial" font-size="9.00" fill="#475569">IDX: idx_watermark_updated (updatedAt: &#45;1)</text>
-<polygon fill="#eef2ff" stroke="none" points="1375.25,-1044.25 1375.25,-1060.75 1745,-1060.75 1745,-1044.25 1375.25,-1044.25"/>
-<text text-anchor="start" x="1378.25" y="-1049.2" font-family="Arial" font-size="9.00" fill="#3730a3">CDC: banking.payment.events.v1 · banking.customer.events.v1 · banking.email.events.v1</text>
-<polygon fill="none" stroke="#94a3b8" points="1374.25,-1043.25 1374.25,-1264.75 1746,-1264.75 1746,-1043.25 1374.25,-1043.25"/>
+<polygon fill="#1e3a5f" stroke="none" points="1152.5,-1236.75 1152.5,-1263.75 1522.25,-1263.75 1522.25,-1236.75 1152.5,-1236.75"/>
+<text text-anchor="start" x="1242.5" y="-1246.4" font-family="Arial" font-weight="bold" font-size="13.00" fill="white">payer_projection_watermarks</text>
+<polygon fill="#e2e8f0" stroke="none" points="1152.5,-1216.75 1152.5,-1236.75 1522.25,-1236.75 1522.25,-1216.75 1152.5,-1216.75"/>
+<text text-anchor="start" x="1156.5" y="-1223.25" font-family="Arial" font-size="10.00" fill="#1e293b">Contiguous per&#45;payer Kafka projection watermark compared against banking&#45;db</text>
+<polygon fill="#ffffff" stroke="none" points="1152.5,-1194.5 1152.5,-1216.75 1233.92,-1216.75 1233.92,-1194.5 1152.5,-1194.5"/>
+<text text-anchor="start" x="1156.5" y="-1203.33" font-family="Arial" font-weight="bold" font-size="9.00" fill="#b45309">PK</text>
+<polygon fill="#ffffff" stroke="none" points="1233.92,-1194.5 1233.92,-1216.75 1393.08,-1216.75 1393.08,-1194.5 1233.92,-1194.5"/>
+<text text-anchor="start" x="1237.92" y="-1201.35" font-family="Arial" font-size="12.00">_id</text>
+<polygon fill="#ffffff" stroke="none" points="1393.08,-1194.5 1393.08,-1216.75 1522.25,-1216.75 1522.25,-1194.5 1393.08,-1194.5"/>
+<text text-anchor="start" x="1397.08" y="-1202.12" font-family="Arial" font-size="10.00" fill="#475569">String (= payerId)</text>
+<polygon fill="#f8fafc" stroke="none" points="1152.5,-1170.75 1152.5,-1194.5 1233.92,-1194.5 1233.92,-1170.75 1152.5,-1170.75"/>
+<text text-anchor="start" x="1156.5" y="-1177.2" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f8fafc" stroke="none" points="1233.92,-1170.75 1233.92,-1194.5 1393.08,-1194.5 1393.08,-1170.75 1233.92,-1170.75"/>
+<text text-anchor="start" x="1237.92" y="-1179.1" font-family="Arial" font-size="12.00">payerId</text>
+<polygon fill="#f8fafc" stroke="none" points="1393.08,-1170.75 1393.08,-1194.5 1522.25,-1194.5 1522.25,-1170.75 1393.08,-1170.75"/>
+<text text-anchor="start" x="1397.08" y="-1179.12" font-family="Arial" font-size="10.00" fill="#475569">String</text>
+<polygon fill="#ffffff" stroke="none" points="1152.5,-1147 1152.5,-1170.75 1233.92,-1170.75 1233.92,-1147 1152.5,-1147"/>
+<text text-anchor="start" x="1156.5" y="-1153.45" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#ffffff" stroke="none" points="1233.92,-1147 1233.92,-1170.75 1393.08,-1170.75 1393.08,-1147 1233.92,-1147"/>
+<text text-anchor="start" x="1237.92" y="-1155.35" font-family="Arial" font-size="12.00">maxContiguousSeq</text>
+<polygon fill="#ffffff" stroke="none" points="1393.08,-1147 1393.08,-1170.75 1522.25,-1170.75 1522.25,-1147 1393.08,-1147"/>
+<text text-anchor="start" x="1397.08" y="-1155.38" font-family="Arial" font-size="10.00" fill="#475569">BSON Long</text>
+<polygon fill="#f8fafc" stroke="none" points="1152.5,-1124.75 1152.5,-1147 1233.92,-1147 1233.92,-1124.75 1152.5,-1124.75"/>
+<text text-anchor="start" x="1156.5" y="-1133.58" font-family="Arial" font-weight="bold" font-size="9.00" fill="#6d28d9">ARR</text>
+<polygon fill="#f8fafc" stroke="none" points="1233.92,-1124.75 1233.92,-1147 1393.08,-1147 1393.08,-1124.75 1233.92,-1124.75"/>
+<text text-anchor="start" x="1237.92" y="-1131.6" font-family="Arial" font-size="12.00">bufferedSeqs</text>
+<polygon fill="#f8fafc" stroke="none" points="1393.08,-1124.75 1393.08,-1147 1522.25,-1147 1522.25,-1124.75 1393.08,-1124.75"/>
+<text text-anchor="start" x="1397.08" y="-1132.38" font-family="Arial" font-size="10.00" fill="#475569">BSON Long[]</text>
+<polygon fill="#ffffff" stroke="none" points="1152.5,-1101 1152.5,-1124.75 1233.92,-1124.75 1233.92,-1101 1152.5,-1101"/>
+<text text-anchor="start" x="1156.5" y="-1107.45" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#ffffff" stroke="none" points="1233.92,-1101 1233.92,-1124.75 1393.08,-1124.75 1393.08,-1101 1233.92,-1101"/>
+<text text-anchor="start" x="1237.92" y="-1109.35" font-family="Arial" font-size="12.00">generation</text>
+<polygon fill="#ffffff" stroke="none" points="1393.08,-1101 1393.08,-1124.75 1522.25,-1124.75 1522.25,-1101 1393.08,-1101"/>
+<text text-anchor="start" x="1397.08" y="-1109.38" font-family="Arial" font-size="10.00" fill="#475569">Number</text>
+<polygon fill="#f8fafc" stroke="none" points="1152.5,-1077.25 1152.5,-1101 1233.92,-1101 1233.92,-1077.25 1152.5,-1077.25"/>
+<text text-anchor="start" x="1156.5" y="-1083.7" font-family="Arial" font-size="14.00"> </text>
+<polygon fill="#f8fafc" stroke="none" points="1233.92,-1077.25 1233.92,-1101 1393.08,-1101 1393.08,-1077.25 1233.92,-1077.25"/>
+<text text-anchor="start" x="1237.92" y="-1085.6" font-family="Arial" font-size="12.00">updatedAt</text>
+<polygon fill="#f8fafc" stroke="none" points="1393.08,-1077.25 1393.08,-1101 1522.25,-1101 1522.25,-1077.25 1393.08,-1077.25"/>
+<text text-anchor="start" x="1397.08" y="-1085.62" font-family="Arial" font-size="10.00" fill="#475569">Date</text>
+<polygon fill="#f1f5f9" stroke="none" points="1152.5,-1060.75 1152.5,-1077.25 1522.25,-1077.25 1522.25,-1060.75 1152.5,-1060.75"/>
+<text text-anchor="start" x="1155.5" y="-1065.7" font-family="Arial" font-size="9.00" fill="#475569">IDX: idx_watermark_updated (updatedAt: &#45;1)</text>
+<polygon fill="#eef2ff" stroke="none" points="1152.5,-1044.25 1152.5,-1060.75 1522.25,-1060.75 1522.25,-1044.25 1152.5,-1044.25"/>
+<text text-anchor="start" x="1155.5" y="-1049.2" font-family="Arial" font-size="9.00" fill="#3730a3">CDC: banking.payment.events.v1 · banking.customer.events.v1 · banking.email.events.v1</text>
+<polygon fill="none" stroke="#94a3b8" points="1151.5,-1043.25 1151.5,-1264.75 1523.25,-1264.75 1523.25,-1043.25 1151.5,-1043.25"/>
 </g>
 <!-- payment_history_cases&#45;&gt;payer_projection_watermarks -->
 <g id="m4" class="edge">
 <title>payment_history_cases:e&#45;&gt;payer_projection_watermarks:w</title>
 <g id="a_m4"><a xlink:title="gated by maxContiguousSeq">
-<path fill="none" stroke="#0f766e" stroke-width="1.4" stroke-dasharray="5,2" d="M1182.25,-843.12C1235.37,-843.12 1193.33,-909.61 1215.25,-958 1267.58,-1073.53 1244.95,-1197.85 1362.8,-1205.28"/>
-<polygon fill="#0f766e" stroke="#0f766e" stroke-width="1.4" points="1372.54,-1205.57 1362.41,-1209.77 1369.25,-1205.67 1362.54,-1205.47 1362.55,-1205.27 1362.56,-1205.07 1369.26,-1205.27 1362.69,-1200.77 1372.54,-1205.57"/>
+<path fill="none" stroke="#0f766e" stroke-width="1.4" stroke-dasharray="5,2" d="M959.5,-843.12C1012.62,-843.12 970.58,-909.61 992.5,-958 1044.83,-1073.53 1022.2,-1197.85 1140.05,-1205.28"/>
+<polygon fill="#0f766e" stroke="#0f766e" stroke-width="1.4" points="1149.79,-1205.57 1139.66,-1209.77 1146.5,-1205.67 1139.79,-1205.47 1139.8,-1205.27 1139.81,-1205.07 1146.51,-1205.27 1139.94,-1200.77 1149.79,-1205.57"/>
 </a>
 </g>
-<text text-anchor="middle" x="1278.25" y="-1204.41" font-family="Arial" font-size="10.00" fill="#0f766e">gated by maxContiguousSeq</text>
+<text text-anchor="middle" x="1055.5" y="-1204.41" font-family="Arial" font-size="10.00" fill="#0f766e">gated by maxContiguousSeq</text>
 </g>
 <!-- processed_events -->
 <g id="node6" class="node">
@@ -530,7 +530,7 @@
 <polygon fill="#f1f5f9" stroke="none" points="23,-187.62 23,-204.12 312.25,-204.12 312.25,-187.62 23,-187.62"/>
 <text text-anchor="start" x="26" y="-192.57" font-family="Arial" font-size="9.00" fill="#475569">IDX: idx_processed_at (processedAt: &#45;1)</text>
 <polygon fill="#eef2ff" stroke="none" points="23,-171.12 23,-187.62 312.25,-187.62 312.25,-171.12 23,-171.12"/>
-<text text-anchor="start" x="26" y="-176.07" font-family="Arial" font-size="9.00" fill="#3730a3">CDC: All 6 projection topics</text>
+<text text-anchor="start" x="26" y="-176.07" font-family="Arial" font-size="9.00" fill="#3730a3">CDC: All 4 Banking projection topics</text>
 <polygon fill="none" stroke="#94a3b8" points="22,-170.12 22,-321.88 313.25,-321.88 313.25,-170.12 22,-170.12"/>
 </g>
 <!-- processed_events&#45;&gt;payment_history_cases -->
@@ -544,4 +544,4 @@
 <text text-anchor="middle" x="393.12" y="-265.16" font-family="Arial" font-size="10.00" fill="#0f766e">same rs0 Txn dedupe</text>
 </g>
 </g>
-<g class="legend" transform="translate(18 1431.2)" font-family="Arial, Helvetica, sans-serif" font-size="11" fill="#334155"><line x1="0" y1="-12" x2="1775.2" y2="-12" stroke="#cbd5e1" stroke-width="1"/><text x="0" y="4" font-weight="bold">Fields</text><text x="64" y="4" font-size="10" font-weight="bold" fill="#b45309">PK</text><text x="84" y="4">document _id</text><text x="180" y="4" font-size="10" font-weight="bold" fill="#047857">IDX</text><text x="204" y="4">indexed field</text><text x="294" y="4" font-size="10" font-weight="bold" fill="#1d4ed8">EMB</text><text x="322" y="4">embedded subdocument</text><text x="466" y="4" font-size="10" font-weight="bold" fill="#6d28d9">ARR</text><text x="494" y="4">array field</text><line x1="575" y1="0" x2="625" y2="0" stroke="#0f766e" stroke-width="1.4" stroke-dasharray="5 3"/><text x="633" y="4">projection enrichment / rs0 transaction link</text></g></svg>
+<g class="legend" transform="translate(18 1431.2)" font-family="Arial, Helvetica, sans-serif" font-size="11" fill="#334155"><line x1="0" y1="-12" x2="1552.45" y2="-12" stroke="#cbd5e1" stroke-width="1"/><text x="0" y="4" font-weight="bold">Fields</text><text x="64" y="4" font-size="10" font-weight="bold" fill="#b45309">PK</text><text x="84" y="4">document _id</text><text x="180" y="4" font-size="10" font-weight="bold" fill="#047857">IDX</text><text x="204" y="4">indexed field</text><text x="294" y="4" font-size="10" font-weight="bold" fill="#1d4ed8">EMB</text><text x="322" y="4">embedded subdocument</text><text x="466" y="4" font-size="10" font-weight="bold" fill="#6d28d9">ARR</text><text x="494" y="4">array field</text><line x1="575" y1="0" x2="625" y2="0" stroke="#0f766e" stroke-width="1.4" stroke-dasharray="5 3"/><text x="633" y="4">projection enrichment / rs0 transaction link</text></g></svg>

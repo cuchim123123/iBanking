@@ -2,6 +2,7 @@ sequenceDiagram
   actor P as Customer
   participant G as Web UI /<br/>Nginx Gateway
   participant T as University<br/>Tuition API (REST)
+  participant PG as Partner Gateway<br/>(Nginx Internal)
   participant B as iBanking<br/>API / Workers
   participant K as Debezium<br/>& Kafka
   participant M as Mailpit<br/>SMTP
@@ -44,9 +45,11 @@ sequenceDiagram
   B->>T: PUT /v1/banks/{id}/tuition-confirmations/{id}
   T-->>B: 202 Accepted (QUEUED + DECIDE work)
   T->>T: University DECIDE commits ACCEPTED,<br/>settlements & PAID
-  T->>B: Webhook POST /internal/v1/university/tuition-outcomes
+  T->>PG: Webhook POST /internal/v1/university/tuition-outcomes<br/>(Bearer token + rate-limited)
+  PG->>B: Forward verified callback (partner-backend)
   B->>B: university_inbox → CAPTURE, SUCCEEDED
-  B-->>T: 204 No Content
+  B-->>PG: 204 No Content
+  PG-->>T: 204 No Content
   B-->>K: payment.events.v1 (captured) + email.requests.v1
   K->>B: SSE Consumer reads authoritative banking-db state
   B-->>P: SSE payment.updated (SUCCEEDED) & balance.updated (all tabs/instances)

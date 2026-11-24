@@ -2,18 +2,16 @@
   "database": "banking_read",
   "deployment": "MongoDB 7 Replica Set rs0 (w:majority, j:true multi-document transactions)",
   "title": "MongoDB Consolidated CQRS Read Model (banking_read · rs0)",
-  "subtitle": "Six collections maintained transactionally by banking-projector from 6 Kafka CDC topics; queried when maxContiguousSeq >= payer_watermarks.last_seq.",
+  "subtitle": "Six collections maintained transactionally by history-projection-service from 4 Banking Kafka topics; queried when maxContiguousSeq >= payer_watermarks.last_seq.",
   "collections": [
     {
       "name": "payment_history_cases",
       "role": "Primary consolidated read document (queries: history, status, timeline)",
       "sourceTopics": [
         "banking.payment.events.v1",
+        "banking.customer.events.v1",
         "banking.email.requests.v1",
-        "banking.email.events.v1",
-        "tuition.obligation.events.v1",
-        "student.profile.events.v1",
-        "banking.customer.events.v1"
+        "banking.email.events.v1"
       ],
       "indexes": [
         "idx_payer_posted (payerId: 1, sortAtIso: -1, _id: -1)",
@@ -89,8 +87,8 @@
     },
     {
       "name": "student_snapshots",
-      "role": "Cached Student identity for enriching cases & updating currentFullName",
-      "sourceTopics": ["student.profile.events.v1"],
+      "role": "Optional student cache / rebuild view (no University Kafka CDC topic)",
+      "sourceTopics": [],
       "indexes": ["idx_student_updated (updatedAt: -1)"],
       "fields": [
         { "name": "_id", "type": "String (= mssv)", "badge": "PK" },
@@ -104,8 +102,8 @@
     },
     {
       "name": "tuition_snapshots",
-      "role": "Cached Tuition obligation & settlement status",
-      "sourceTopics": ["tuition.obligation.events.v1"],
+      "role": "Optional tuition cache / rebuild view (no University Kafka CDC topic)",
+      "sourceTopics": [],
       "indexes": ["idx_tuition_mssv_updated (mssv: 1, updatedAt: -1)"],
       "fields": [
         { "name": "_id", "type": "String (= obligationId)", "badge": "PK" },
@@ -145,7 +143,7 @@
     {
       "name": "processed_events",
       "role": "Idempotent consumer inbox deduplicating replayed Kafka events",
-      "sourceTopics": ["All 6 projection topics"],
+      "sourceTopics": ["All 4 Banking projection topics"],
       "indexes": ["idx_processed_at (processedAt: -1)"],
       "fields": [
         { "name": "_id", "type": "String (= topic:eventId)", "badge": "PK" },

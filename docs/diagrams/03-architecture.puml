@@ -1,119 +1,105 @@
-@startuml
-left to right direction
+@startuml 03-architecture
 skinparam linetype ortho
-skinparam backgroundColor #FFFFFF
-skinparam defaultFontName Arial
-skinparam defaultFontSize 13
+skinparam componentStyle rectangle
+skinparam backgroundColor #ffffff
 skinparam shadowing false
 skinparam roundcorner 6
-skinparam padding 10
-skinparam nodesep 38
-skinparam ranksep 46
+skinparam defaultFontName Arial
+skinparam defaultFontSize 11
+skinparam ArrowColor #334155
+skinparam ArrowThickness 1.4
+skinparam PackageBorderColor #64748b
+skinparam PackageBackgroundColor #f8fafc
+skinparam ComponentBackgroundColor #ffffff
+skinparam ComponentBorderColor #475569
+skinparam DatabaseBackgroundColor #f1f5f9
+skinparam DatabaseBorderColor #475569
+skinparam QueueBackgroundColor #fffbeb
+skinparam QueueBorderColor #d97706
+skinparam NodeBackgroundColor #ffffff
+skinparam NodeBorderColor #475569
 
-skinparam component {
-  BackgroundColor #EDF4FC
-  BorderColor #537398
-  FontColor #132B45
-}
-skinparam database {
-  BackgroundColor #EDF4FC
-  BorderColor #537398
-  FontColor #132B45
-}
-skinparam queue {
-  BackgroundColor #EDF4FC
-  BorderColor #537398
-  FontColor #132B45
-}
-skinparam package {
-  BackgroundColor #F8FAFC
-  BorderColor #91A5BC
-  FontColor #132B45
-}
-skinparam rectangle {
-  BackgroundColor #F5F7FA
-  BorderColor #537398
-  FontColor #132B45
-  RoundCorner 18
-}
-skinparam arrow {
-  Color #475569
-  Thickness 1.4
+title iBanking Microservices & External University Architecture
+left to right direction
+
+package "Client Edge" {
+  actor "Student / Payer\nBrowser" as Browser
+  component "Nginx Edge\n(:8080 / :8081)\nCustomer + Admin" as BankingGateway #eef2ff
+  component "iBanking Web\n(:5173)" as WebApp
+  component "University Admin\n(:8090 / :5174)" as UniAdmin
 }
 
-together {
-  rectangle "Customer" as Customer
-  component "Web UI" as Web
-  component "Nginx Gateway" as Gateway
-  component "Mailpit" as Mailpit
+package "iBanking Bounded Contexts (Microservices)" #f8fafc {
+  component "partner-gateway\n(Nginx internal :80)\nWebhook Auth + Rate Limit" as PartnerGateway #eef2ff
+  component "tuition-egress\n(Nginx internal :3102)\nOutbound Tuition Proxy" as TuitionEgress #eef2ff
+
+  package "Core & Saga Services" #eff6ff {
+    component "account-service\n(Account AR + FundReservation\n+ Customer AR)" as AccountSvc #ffffff
+    component "payment-service\n(Payment AR + PaymentSaga AR\n+ Outbox Relay)" as PaymentSvc #ffffff
+    component "verification-service\n(OtpChallenge AR\n+ Outbox Relay)" as VerificationSvc #ffffff
+    component "ledger-service\n(Journal AR + JournalEntry\n+ Outbox Relay)" as LedgerSvc #ffffff
+  }
+
+  package "Messaging, Read Projection & Ops" #f0fdf4 {
+    queue "Apache Kafka\n(Saga Cmds/Replies + 4 Banking\nDomain Event Topics)" as Kafka
+    component "notification-service\n(EmailDelivery AR)" as NotificationSvc #ffffff
+    component "history-projection-service\n(Mongo Projector + SSE Stream)" as ProjectorSvc #ffffff
+    component "reconciliation-service\n(Discrepancy AR + Audit)" as ReconciliationSvc #ffffff
+  }
+
+  database "banking-db (PostgreSQL 16)\n[6 Isolated Logical DBs:\naccount_db, payment_db, verification_db,\nledger_db, notification_db, reconciliation_db]" as BankingDB
+  database "banking-read-mongo\n(MongoDB 7 rs0 / banking_read)" as MongoDB
+  node "Mailpit SMTP\n(:1025 / :8025)" as Mailpit
 }
 
-package "iBanking System" {
-  component "Banking API" as BankingAPI
-  database "Banking DB" as BankingDB
-  component "Debezium Connect" as Debezium
-  queue "Apache Kafka" as Kafka
-  () " " as KafkaFan #475569
-  component "Settlement Worker" as SettlementWorker
-  component "Notification Worker" as NotificationWorker
-  component "Banking Projector" as Projector
-  database "MongoDB" as MongoDB
+package "University System (Separate Org & Networks)" #fff7ed {
+  component "tuition\n(Obligation AR, ConfirmationOperation AR,\nSettlement AR, Work Runner)" as TuitionSvc #ffffff
+  component "student-management\n(Student AR)" as StudentSvc #ffffff
+  database "tuition-db\n(PostgreSQL 16)" as TuitionDB
+  database "student-db\n(PostgreSQL 16)" as StudentDB
 }
 
-package "University System (External)" #FFF8F1 {
-  component "Tuition API" as TuitionAPI #FFF3E0
-  database "Tuition DB" as TuitionDB #FFF3E0
-  component "Student API" as StudentAPI #FFF3E0
-  database "Student DB" as StudentDB #FFF3E0
-}
+Browser --> BankingGateway
+BankingGateway --> WebApp : UI assets
+BankingGateway --> AccountSvc : auth & customer REST
+BankingGateway --> PaymentSvc : payment POST / lookup REST
+BankingGateway --> VerificationSvc : OTP verify REST
+BankingGateway --> ProjectorSvc : history & SSE GET
 
-Customer -[hidden]right- Gateway
-Web -[hidden]up- Gateway
-Gateway -[hidden]down- Mailpit
-Customer -[hidden]down- Mailpit
-Gateway -[hidden]right- BankingAPI
+AccountSvc <--> BankingDB : account_db
+PaymentSvc <--> BankingDB : payment_db
+VerificationSvc <--> BankingDB : verification_db
+LedgerSvc <--> BankingDB : ledger_db
+NotificationSvc <--> BankingDB : notification_db
+ReconciliationSvc <--> BankingDB : reconciliation_db
 
-BankingAPI -[hidden]right- BankingDB
-BankingDB -[hidden]right- Debezium
-Debezium -[hidden]right- Kafka
-Kafka -[hidden]right- KafkaFan
+PaymentSvc <..> VerificationSvc : internal gRPC
+PaymentSvc <..> AccountSvc : internal gRPC (reads)
+NotificationSvc ..> VerificationSvc : claim OTP via gRPC
+ProjectorSvc ..> PaymentSvc : watermark fallback gRPC
+ReconciliationSvc ..> PaymentSvc : gRPC
+ReconciliationSvc ..> AccountSvc : gRPC (orphan hold release)
+ReconciliationSvc ..> LedgerSvc : gRPC (journal check)
 
-KafkaFan -[hidden]right- SettlementWorker
-SettlementWorker -[hidden]down- NotificationWorker
-NotificationWorker -[hidden]down- Projector
-Projector -[hidden]right- MongoDB
+PaymentSvc --> Kafka : saga cmds & payment events
+AccountSvc <--> Kafka : account cmds / replies / events
+LedgerSvc <--> Kafka : ledger cmds / replies / events
+VerificationSvc --> Kafka : otp events
+Kafka --> PaymentSvc : saga replies & otp events
+Kafka --> NotificationSvc : email request cmds
+NotificationSvc --> Mailpit : SMTP OTP & receipt
+Kafka --> ProjectorSvc : 4 banking.* topics
+ProjectorSvc --> MongoDB : rs0 majority Txn
 
-SettlementWorker -[hidden]right- TuitionAPI
-TuitionAPI -[hidden]right- TuitionDB
-TuitionAPI -[hidden]down- StudentAPI
-StudentAPI -[hidden]right- StudentDB
-
-Customer <--> Gateway
-Gateway --> Web
-Gateway --> Mailpit
-Mailpit --> Customer
-
-Gateway <--> BankingAPI
-BankingAPI <--> MongoDB
-BankingAPI <--> BankingDB
-
-BankingDB --> Debezium
-Debezium --> Kafka
-
-Kafka -- KafkaFan
-KafkaFan --> BankingAPI
-KafkaFan --> SettlementWorker
-KafkaFan --> NotificationWorker
-KafkaFan --> Projector
-Projector --> MongoDB
-
-SettlementWorker <--> BankingDB
-NotificationWorker <--> BankingDB
-NotificationWorker --> Mailpit
-
-BankingAPI <--> TuitionAPI
-SettlementWorker <--> TuitionAPI
-TuitionAPI <--> TuitionDB
-TuitionAPI <--> StudentAPI
-StudentAPI <--> StudentDB
+PaymentSvc --> TuitionEgress : HMAC REST outbound (tuition:3102)
+ReconciliationSvc --> TuitionEgress : HMAC REST (export/inquire)
+TuitionEgress --> TuitionSvc : outbound proxy (:3102)
+TuitionSvc --> PartnerGateway : callback POST (partner-ingress)
+PartnerGateway --> PaymentSvc : verified /tuition-outcomes (partner-backend)
+TuitionSvc <--> TuitionDB : tuition_db
+StudentSvc --> TuitionSvc : best-effort REST push sync
+TuitionSvc --> StudentSvc : pull reconcile
+StudentSvc <--> StudentDB : student_db
+UniAdmin --> TuitionSvc : admin REST
+UniAdmin --> StudentSvc : admin REST
 @enduml

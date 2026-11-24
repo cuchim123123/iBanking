@@ -161,6 +161,7 @@ const verificationSchema = z.object({
   OTP_HMAC_KEY: z.string().min(32),
   OTP_TTL_SECONDS: z.coerce.number().int().min(1).max(300).default(300),
   OTP_ATTEMPT_LIMIT: z.coerce.number().int().min(1).max(10).default(5),
+  OTP_CLAIM_LEASE_MS: z.coerce.number().int().min(1_000).max(60_000).default(10_000),
   INTERNAL_GRPC_TOKEN: z.string().min(32).optional(),
   KAFKA_BROKERS: z.string().optional(),
   KAFKA_CLIENT_ID: z.string().default('ibanking-verification-service'),
