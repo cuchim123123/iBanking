@@ -46,8 +46,10 @@ describe('SseController', () => {
     expect(parseAfterSeq(undefined, undefined)).toBeNull();
     expect(parseAfterSeq('', '   ')).toBeNull();
     expect(parseAfterSeq('42', undefined)).toBe('42');
+    expect(parseAfterSeq('42:7', undefined)).toBe('42:7');
     expect(parseAfterSeq(undefined, '7')).toBe('7');
     expect(() => parseAfterSeq('not-a-number', undefined)).toThrow(HttpException);
+    expect(() => parseAfterSeq('42:bad', undefined)).toThrow(HttpException);
   });
 
   it('formats standard SSE frames', () => {

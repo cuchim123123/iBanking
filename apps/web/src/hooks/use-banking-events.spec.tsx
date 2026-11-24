@@ -160,4 +160,97 @@ describe('useBankingEvents', () => {
 
     unmount();
   });
+
+  it('maintains separate monotonic sequences for balance vs payment and preserves paymentSeq across reconnects', async () => {
+    const seenLastIds: Array<string | null | undefined> = [];
+    let attempt = 0;
+
+    const streamImpl = vi.fn(
+      async ({ lastEventId, signal, onEvent }: StreamBankingEventsOptions) => {
+        seenLastIds.push(lastEventId);
+        attempt += 1;
+        if (attempt === 1) {
+          onEvent({
+            id: '42:1',
+            event: SSE_EVENT_NAMES.READY,
+            data: {
+              payerId: PAYER_ID,
+              lastEventId: '42:1',
+              mode: 'kafka',
+              connectedAt: '2026-11-25T05:00:00.000Z',
+            },
+          });
+          // Balance event with lower numeric seq '2' (< 42) must apply AND preserve 42 in cursor '42:2'
+          onEvent({
+            id: '2',
+            event: SSE_EVENT_NAMES.BALANCE_UPDATED,
+            data: {
+              postedBalanceVnd: '10000000',
+              reservedVnd: '1000000',
+              availableBalanceVnd: '9000000',
+              payerSeq: '2',
+              updatedAt: '2026-11-25T05:00:01.000Z',
+            },
+          });
+          // Stale balance seq '1' must be ignored
+          onEvent({
+            id: '1',
+            event: SSE_EVENT_NAMES.BALANCE_UPDATED,
+            data: {
+              postedBalanceVnd: '10000000',
+              reservedVnd: '0',
+              availableBalanceVnd: '10000000',
+              payerSeq: '1',
+              updatedAt: '2026-11-25T05:00:00.000Z',
+            },
+          });
+          throw new Error('socket reset');
+        }
+
+        // Reconnect catchup delivers missed balance seq '3'
+        onEvent({
+          id: '42:3',
+          event: SSE_EVENT_NAMES.READY,
+          data: {
+            payerId: PAYER_ID,
+            lastEventId: '42:3',
+            mode: 'kafka',
+            connectedAt: '2026-11-25T05:00:02.000Z',
+          },
+        });
+        onEvent({
+          id: '3',
+          event: SSE_EVENT_NAMES.BALANCE_UPDATED,
+          data: {
+            postedBalanceVnd: '9000000',
+            reservedVnd: '0',
+            availableBalanceVnd: '9000000',
+            payerSeq: '3',
+            updatedAt: '2026-11-25T05:00:02.000Z',
+          },
+        });
+        await new Promise<void>((resolve) => {
+          signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+      },
+    );
+
+    const { result, unmount } = renderHook(() =>
+      useBankingEvents({
+        token: 'jwt-3',
+        onSessionExpired: vi.fn(),
+        reconnectBaseDelayMs: 0,
+        reconnectMaxDelayMs: 0,
+        connectGraceMs: 0,
+        streamImpl,
+      }),
+    );
+
+    await waitFor(() => expect(result.current.lastEventId).toBe('42:3'));
+    expect(seenLastIds).toEqual([null, '42:2']);
+    expect(result.current.balanceUpdate?.postedBalanceVnd).toBe('9000000');
+    expect(result.current.balanceUpdate?.availableBalanceVnd).toBe('9000000');
+
+    unmount();
+  });
 });

@@ -9,9 +9,19 @@ export type CustomerProjectionEvent = Extract<
   BankingProjectionEvent,
   { eventType: 'banking.customer.created.v1' | 'banking.customer.updated.v1' }
 >;
+export type AccountBalanceProjectionEvent = Extract<
+  BankingProjectionEvent,
+  {
+    eventType:
+      | 'banking.customer.balance-updated.v1'
+      | 'banking.account.funds-reserved.v1'
+      | 'banking.account.funds-captured.v1'
+      | 'banking.account.funds-released.v1';
+  }
+>;
 export type PaymentOrEmailProjectionEvent = Exclude<
   BankingProjectionEvent,
-  CustomerProjectionEvent
+  CustomerProjectionEvent | AccountBalanceProjectionEvent
 >;
 
 export interface PaymentHistoryCaseState<TLong = unknown> {
@@ -23,6 +33,7 @@ export interface PaymentHistoryCaseState<TLong = unknown> {
   amountVndText: string | null;
   status: string;
   failureCode: string | null;
+  releasedHold?: boolean;
   otpDeliveryStatus: string;
   receiptDeliveryStatus: string;
   otpExpiresAt: Date | null;
@@ -78,6 +89,7 @@ export function resolveInitialObligationId(
   switch (event.eventType) {
     case 'banking.payment.initiated.v1':
     case 'banking.payment.hold-placed.v1':
+    case 'banking.payment.university-confirmed.v1':
     case 'banking.payment.failed.v1':
     case 'banking.payment.captured.v1':
       return event.payload.obligationId;
@@ -194,6 +206,20 @@ function createMutatorRegistry<TLong>(): PaymentCaseMutatorRegistry<TLong> {
       }
     },
 
+    'banking.payment.university-confirmed.v1': (doc, event) => {
+      doc.obligationId = doc.obligationId || event.payload.obligationId;
+      doc.tuition.obligationId = doc.obligationId;
+      doc.tuition.status = 'PAID';
+      if (event.payload.settlementId) {
+        doc.tuition.settlementId = doc.tuition.settlementId ?? event.payload.settlementId;
+      }
+      doc.tuition.rejectionCode = null;
+      if (doc._sources.lastPaymentVersion < event.aggregateVersion) {
+        doc.status = 'PROCESSING';
+        doc._sources.lastPaymentVersion = event.aggregateVersion;
+      }
+    },
+
     'banking.payment.failed.v1': (doc, event, toLong) => {
       doc.obligationId = doc.obligationId || event.payload.obligationId;
       doc.tuition.obligationId = doc.obligationId;
@@ -206,6 +232,7 @@ function createMutatorRegistry<TLong>(): PaymentCaseMutatorRegistry<TLong> {
       if (doc._sources.lastPaymentVersion < event.aggregateVersion) {
         doc.status = 'FAILED';
         doc.failureCode = event.payload.failureCode;
+        doc.releasedHold = event.payload.releasedHold;
         doc.completedAt = new Date(event.payload.completedAt);
         doc.completedAtIso = event.payload.completedAt;
         doc._sources.lastPaymentVersion = event.aggregateVersion;

@@ -12,7 +12,7 @@ import {
 } from '../api/banking';
 import { paymentTimeline } from '../api/banking-timeline';
 import { CopyButton } from '../components/copy-button';
-import { CheckIcon, LogOutIcon, SearchIcon } from '../components/icons';
+import { AlertIcon, CheckIcon, LogOutIcon, SearchIcon } from '../components/icons';
 import { StatusBadge, type BadgeTone } from '../components/status-badge';
 import { WalletCards } from '../components/wallet-cards';
 import type { Session } from '../features/auth/sign-in';
@@ -41,6 +41,28 @@ function paymentBadge(status?: HistoryEntry['status']): { tone: BadgeTone; label
       return { tone: 'danger', label: 'Failed' };
     case 'EXPIRED':
       return { tone: 'neutral', label: 'Expired' };
+  }
+}
+
+type PublicPaymentStatusValue = 'PENDING_OTP' | 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'EXPIRED';
+
+function paymentStatusPill(status: PublicPaymentStatusValue | null): {
+  label: string;
+  toneClass: string;
+} {
+  switch (status) {
+    case 'SUCCEEDED':
+      return { label: 'Succeeded', toneClass: 'tuition-status-pill--paid' };
+    case 'PROCESSING':
+      return { label: 'Processing', toneClass: 'tuition-status-pill--unpaid' };
+    case 'PENDING_OTP':
+      return { label: 'Pending OTP', toneClass: 'tuition-status-pill--unpaid' };
+    case 'FAILED':
+      return { label: 'Failed', toneClass: 'tuition-status-pill--unpaid' };
+    case 'EXPIRED':
+      return { label: 'Expired', toneClass: 'tuition-status-pill--unpaid' };
+    case null:
+      return { label: 'Unpaid', toneClass: 'tuition-status-pill--unpaid' };
   }
 }
 
@@ -85,8 +107,12 @@ export function Dashboard({
     }
     return 'main';
   });
-  const [paymentPanelStatus, setPaymentPanelStatus] = useState<string | null>(null);
-  const [successToast, setSuccessToast] = useState<{
+  const [paymentPanelState, setPaymentPanelState] = useState<{
+    invoiceId: string;
+    status: PublicPaymentStatusValue;
+  } | null>(null);
+  const [statusToast, setStatusToast] = useState<{
+    kind: 'success' | 'failure';
     paymentId: string;
     amountVnd: string;
   } | null>(null);
@@ -114,19 +140,19 @@ export function Dashboard({
   useEffect(() => {
     if (!history) return;
     for (const entry of history.items) {
-      if (entry.status === 'SUCCEEDED') {
+      if (entry.status === 'SUCCEEDED' || entry.status === 'FAILED') {
         toastedPaymentIdsRef.current.add(entry.paymentId);
       }
     }
   }, [history]);
 
   useEffect(() => {
-    if (!successToast) return;
+    if (!statusToast) return;
     const timer = setTimeout(() => {
-      setSuccessToast(null);
+      setStatusToast(null);
     }, 5_000);
     return () => clearTimeout(timer);
-  }, [successToast]);
+  }, [statusToast]);
 
   const { streamMode, paymentUpdatesById } = useBankingEvents({
     token: session.token,
@@ -138,10 +164,26 @@ export function Dashboard({
       });
     },
     onPaymentUpdated: (payload) => {
+      if (
+        payload.status === 'FAILED' &&
+        payload.failureCode === 'ALREADY_PAID' &&
+        payload.releasedHold === true
+      ) {
+        if (!toastedPaymentIdsRef.current.has(payload.paymentId)) {
+          toastedPaymentIdsRef.current.add(payload.paymentId);
+          setStatusToast({
+            kind: 'failure',
+            paymentId: payload.paymentId,
+            amountVnd: payload.amountVnd,
+          });
+        }
+        return;
+      }
       if (payload.status !== 'SUCCEEDED') return;
       if (!toastedPaymentIdsRef.current.has(payload.paymentId)) {
         toastedPaymentIdsRef.current.add(payload.paymentId);
-        setSuccessToast({
+        setStatusToast({
+          kind: 'success',
           paymentId: payload.paymentId,
           amountVnd: payload.amountVnd,
         });
@@ -188,7 +230,7 @@ export function Dashboard({
   }
 
   useEffect(() => {
-    setPaymentPanelStatus(null);
+    setPaymentPanelState(null);
   }, [tuition?.invoice.invoiceId]);
 
   function navigateTo(path: '/' | '/history') {
@@ -258,7 +300,10 @@ export function Dashboard({
   }
 
   async function refreshPayment(status: Awaited<ReturnType<typeof paymentStatus>>['status']) {
-    setPaymentPanelStatus(status);
+    const currentInvoiceId = tuition?.invoice.invoiceId;
+    if (currentInvoiceId) {
+      setPaymentPanelState({ invoiceId: currentInvoiceId, status });
+    }
     try {
       if (streamMode !== 'live') {
         setBalance(await getWallet(session.token));
@@ -288,12 +333,20 @@ export function Dashboard({
     ? evaluateTuitionCoverage(balance.availableBalanceVnd, tuition.invoice.amountVnd)
     : null;
 
+  const livePanelPaymentStatus =
+    paymentPanelState && paymentPanelState.invoiceId === tuition?.invoice.invoiceId
+      ? paymentPanelState.status
+      : null;
+
+  const resolvedPaymentStatus: PublicPaymentStatusValue | null =
+    completedInvoiceId === tuition?.invoice.invoiceId
+      ? 'SUCCEEDED'
+      : (activeInvoiceUpdate?.status ?? livePanelPaymentStatus ?? tuition?.paymentStatus ?? null);
+
+  const resolvedPaymentPill = paymentStatusPill(resolvedPaymentStatus);
+
   const isPaymentInProgressOrDone =
-    completedInvoiceId === tuition?.invoice.invoiceId ||
-    paymentPanelStatus === 'PROCESSING' ||
-    paymentPanelStatus === 'SUCCEEDED' ||
-    activeInvoiceUpdate?.status === 'PROCESSING' ||
-    activeInvoiceUpdate?.status === 'SUCCEEDED';
+    resolvedPaymentStatus === 'PROCESSING' || resolvedPaymentStatus === 'SUCCEEDED';
 
   const walletSummary = computeWalletSummary({
     postedBalanceVnd: balance.postedBalanceVnd,
@@ -327,11 +380,7 @@ export function Dashboard({
           <strong className="ledger-item__amount">-{formatVnd(BigInt(entry.amountVnd))}</strong>
         </div>
 
-        {(entry.mssv ||
-          displayStudentName ||
-          entry.tuitionStatus ||
-          entry.receiptDeliveryStatus ||
-          entry.enrichmentSource) && (
+        {(entry.mssv || displayStudentName || entry.faculty || entry.enrollmentStatus) && (
           <div className="ledger-consolidation">
             {entry.mssv && <span className="code-pill mono">{entry.mssv}</span>}
             {displayStudentName && <strong>{displayStudentName}</strong>}
@@ -343,21 +392,6 @@ export function Dashboard({
             {entry.faculty && <span>{entry.faculty}</span>}
             {entry.enrollmentStatus && (
               <StatusBadge tone="neutral">{entry.enrollmentStatus}</StatusBadge>
-            )}
-            {entry.tuitionStatus && (
-              <StatusBadge tone={entry.tuitionStatus === 'PAID' ? 'success' : 'info'}>
-                Tuition: {entry.tuitionStatus}
-              </StatusBadge>
-            )}
-            {entry.receiptDeliveryStatus && (
-              <StatusBadge tone="neutral">Receipt: {entry.receiptDeliveryStatus}</StatusBadge>
-            )}
-            {entry.enrichmentSource && (
-              <span className="code-pill">
-                {entry.enrichmentSource === 'CONSOLIDATED_MONGO'
-                  ? 'Consolidated view'
-                  : 'Write fallback'}
-              </span>
             )}
           </div>
         )}
@@ -447,15 +481,23 @@ export function Dashboard({
 
   return (
     <div className="dashboard">
-      {successToast && (
-        <div className="toast-top-center" role="status" aria-live="polite">
+      {statusToast && (
+        <div
+          className={`toast-top-center${statusToast.kind === 'failure' ? ' toast-top-center--danger' : ''}`}
+          role="status"
+          aria-live="polite"
+        >
           <span className="toast-top-center__icon" aria-hidden="true">
-            <CheckIcon size={15} />
+            {statusToast.kind === 'failure' ? <AlertIcon size={15} /> : <CheckIcon size={15} />}
           </span>
-          <span>
-            Payment succeeded ·{' '}
-            <strong className="tabular">{formatVnd(successToast.amountVnd)}</strong>
-          </span>
+          {statusToast.kind === 'failure' ? (
+            <span>Payment failed — Held funds released</span>
+          ) : (
+            <span>
+              Payment succeeded ·{' '}
+              <strong className="tabular">{formatVnd(statusToast.amountVnd)}</strong>
+            </span>
+          )}
         </div>
       )}
 
@@ -812,15 +854,20 @@ export function Dashboard({
                       {tuition.student.fullName} ({tuition.student.studentId})
                     </h3>
                   </div>
-                  <p
-                    className={`tuition-status-pill ${
-                      tuition.invoice.status === 'PAID'
-                        ? 'tuition-status-pill--paid'
-                        : 'tuition-status-pill--unpaid'
-                    }`}
-                  >
-                    Status: {tuition.invoice.status === 'PAID' ? 'Paid' : 'Unpaid'}
-                  </p>
+                  <div className="tuition-status-group">
+                    <p
+                      className={`tuition-status-pill ${
+                        tuition.invoice.status === 'PAID'
+                          ? 'tuition-status-pill--paid'
+                          : 'tuition-status-pill--unpaid'
+                      }`}
+                    >
+                      Tuition Status: {tuition.invoice.status === 'PAID' ? 'Paid' : 'Unpaid'}
+                    </p>
+                    <p className={`tuition-status-pill ${resolvedPaymentPill.toneClass}`}>
+                      Payment Status: {resolvedPaymentPill.label}
+                    </p>
+                  </div>
                 </div>
 
                 <div className="invoice-box">

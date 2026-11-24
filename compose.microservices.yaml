@@ -384,7 +384,7 @@ services:
       JWT_SECRET: ${BANKING_JWT_SECRET:-dev_jwt_signing_secret_for_local_compose_only}
       ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-dev_admin_api_token_for_local_compose_only}
       INTERNAL_GRPC_TOKEN: ${INTERNAL_GRPC_TOKEN:-dev_internal_grpc_token_for_local_compose_only}
-      ACCESS_TOKEN_TTL_SECONDS: 3600
+      ACCESS_TOKEN_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-3600}
       KAFKA_BROKERS: kafka:9092
       KAFKA_CLIENT_ID: ibanking-account-service
     ports: ['127.0.0.1:3105:3105']

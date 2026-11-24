@@ -23,6 +23,7 @@ import type { ProjectDomainEventHandler } from '../../application/commands/proje
 export const PROJECTOR_SOURCE_TOPICS = [
   KAFKA_TOPICS.PAYMENT_EVENTS,
   KAFKA_TOPICS.CUSTOMER_EVENTS,
+  KAFKA_TOPICS.ACCOUNT_EVENTS,
   KAFKA_TOPICS.EMAIL_EVENTS,
   KAFKA_TOPICS.EMAIL_REQUESTS,
 ] as const;

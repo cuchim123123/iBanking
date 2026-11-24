@@ -23,6 +23,10 @@ export function buildProjectedTimelineStep(
   switch (event.eventType) {
     case 'banking.customer.created.v1':
     case 'banking.customer.updated.v1':
+    case 'banking.customer.balance-updated.v1':
+    case 'banking.account.funds-reserved.v1':
+    case 'banking.account.funds-captured.v1':
+    case 'banking.account.funds-released.v1':
     case 'tuition.obligation.issued.v1':
     case 'tuition.confirmation.queued.v1':
     case 'tuition.obligation.settled.v1':
@@ -109,6 +113,20 @@ export function buildProjectedTimelineStep(
         title: 'Funds reserved',
         detail: `Reserved ${event.payload.amountVnd} VND pending university settlement`,
         occurredAtIso: event.occurredAtUs,
+        aggregateVersion: event.aggregateVersion,
+      };
+
+    case 'banking.payment.university-confirmed.v1':
+      return {
+        eventId: event.eventId,
+        paymentId: event.payload.paymentId,
+        payerId: event.payerId,
+        stepType: 'UNIVERSITY_CONFIRMED',
+        title: 'University confirmed',
+        detail: event.payload.settlementId
+          ? `University accepted settlement (${event.payload.settlementId}); capturing funds`
+          : 'University accepted settlement; capturing funds',
+        occurredAtIso: event.payload.confirmedAt,
         aggregateVersion: event.aggregateVersion,
       };
 

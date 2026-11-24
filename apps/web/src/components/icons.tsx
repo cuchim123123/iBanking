@@ -99,6 +99,16 @@ export function CheckIcon(props: IconProps & { size?: number }) {
   );
 }
 
+export function AlertIcon(props: IconProps & { size?: number }) {
+  return (
+    <IconBase {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 8v5" />
+      <path d="M12 16h.01" />
+    </IconBase>
+  );
+}
+
 export function ClockIcon(props: IconProps & { size?: number }) {
   return (
     <IconBase {...props}>

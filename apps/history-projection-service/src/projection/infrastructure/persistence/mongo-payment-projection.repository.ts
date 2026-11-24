@@ -10,6 +10,7 @@ import {
   MONGO_COLLECTIONS,
   MongoReadService,
   toBsonLong,
+  type AccountBalanceSnapshotDocument,
   type CustomerSnapshotDocument,
   type PayerProjectionWatermarkDocument,
   type PaymentHistoryCaseDocument,
@@ -22,6 +23,7 @@ import type {
   ProjectedTimelineStep,
   ProjectionApplyResult,
 } from '../../application/ports/payment-projection-store.port';
+import { extractAccountBalanceSnapshot } from '../../application/commands/project-domain-event/account-balance.mapper';
 import {
   applyPaymentOrEmailEventToCase,
   resolveInitialObligationId,
@@ -33,7 +35,17 @@ type CustomerEvent = Extract<
   BankingEvent,
   { eventType: 'banking.customer.created.v1' | 'banking.customer.updated.v1' }
 >;
-type PaymentOrEmailEvent = Exclude<BankingEvent, CustomerEvent>;
+type AccountOrBalanceEvent = Extract<
+  BankingEvent,
+  {
+    eventType:
+      | 'banking.customer.balance-updated.v1'
+      | 'banking.account.funds-reserved.v1'
+      | 'banking.account.funds-captured.v1'
+      | 'banking.account.funds-released.v1';
+  }
+>;
+type PaymentOrEmailEvent = Exclude<BankingEvent, CustomerEvent | AccountOrBalanceEvent>;
 
 function withoutMongoId<T extends { _id: string }>(doc: T): Omit<T, '_id'> {
   const copy: Partial<T> = { ...doc };
@@ -489,6 +501,18 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
       rawEvent.eventType === 'banking.customer.updated.v1'
     ) {
       await this.projectCustomerEvent(db, session, rawEvent);
+      if (rawEvent.eventType === 'banking.customer.created.v1') {
+        await this.projectBalanceSnapshot(db, session, rawEvent, true);
+      }
+      return;
+    }
+    if (
+      rawEvent.eventType === 'banking.customer.balance-updated.v1' ||
+      rawEvent.eventType === 'banking.account.funds-reserved.v1' ||
+      rawEvent.eventType === 'banking.account.funds-captured.v1' ||
+      rawEvent.eventType === 'banking.account.funds-released.v1'
+    ) {
+      await this.projectBalanceSnapshot(db, session, rawEvent, false);
       return;
     }
     const event: PaymentOrEmailEvent = rawEvent;
@@ -631,6 +655,49 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
     );
 
     return nextMax;
+  }
+
+  private async projectBalanceSnapshot(
+    db: Db,
+    session: ClientSession,
+    rawEvent: BankingEvent,
+    includeCustomerCreated: boolean,
+  ): Promise<void> {
+    const extracted = extractAccountBalanceSnapshot(
+      rawEvent as unknown as Record<string, unknown>,
+      { includeCustomerCreated },
+    );
+    if (!extracted) {
+      return;
+    }
+
+    const col = db.collection<AccountBalanceSnapshotDocument>(
+      MONGO_COLLECTIONS.ACCOUNT_BALANCE_SNAPSHOTS,
+    );
+    const existing = await col.findOne({ _id: extracted.customerId }, { session });
+    const incomingSeq = BigInt(extracted.balanceSeq);
+    const existingSeq = existing ? bsonLongToBigInt(existing.balanceSeq) : -1n;
+
+    if (
+      !existing ||
+      incomingSeq > existingSeq ||
+      (incomingSeq === existingSeq && extracted.updatedAtIso > existing.updatedAtIso)
+    ) {
+      await col.replaceOne(
+        { _id: extracted.customerId },
+        {
+          customerId: extracted.customerId,
+          accountId: extracted.accountId,
+          postedBalanceVnd: extracted.postedBalanceVnd,
+          reservedVnd: extracted.reservedVnd,
+          availableBalanceVnd: extracted.availableBalanceVnd,
+          balanceSeq: toBsonLong(incomingSeq),
+          updatedAtIso: extracted.updatedAtIso,
+          updatedAt: new Date(extracted.updatedAtIso),
+        },
+        { upsert: true, session },
+      );
+    }
   }
 }
 

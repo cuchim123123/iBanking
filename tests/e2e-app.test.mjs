@@ -1,11 +1,90 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import { test } from 'node:test';
 
 const COMPOSE_FILE = 'compose.microservices.yaml';
 const GATEWAY_BASE = 'http://127.0.0.1:8080';
+const ADMIN_GATEWAY_BASE = 'http://127.0.0.1:8081';
 const MAILPIT_BASE = 'http://127.0.0.1:8025';
+const ADMIN_TOKEN = process.env.ADMIN_API_TOKEN || 'dev_admin_api_token_for_local_compose_only';
+
+function openSseRecorder(token, lastEventId = null) {
+  const controller = new AbortController();
+  const events = [];
+
+  const readyPromise = (async () => {
+    const headers = {
+      accept: 'text/event-stream',
+      authorization: `Bearer ${token}`,
+    };
+    if (lastEventId) {
+      headers['Last-Event-ID'] = lastEventId;
+    }
+    const res = await fetch(`${GATEWAY_BASE}/api/v1/events/stream`, {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+    });
+    assert.equal(res.status, 200, `SSE /api/v1/events/stream returned HTTP ${res.status}`);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let frame = { id: null, event: 'message', dataLines: [] };
+
+    const pushLine = (rawLine) => {
+      const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+      if (line === '') {
+        if (frame.dataLines.length > 0) {
+          events.push({
+            id: frame.id,
+            event: frame.event,
+            data: JSON.parse(frame.dataLines.join('\n')),
+          });
+        }
+        frame = { id: null, event: 'message', dataLines: [] };
+        return;
+      }
+      if (line.startsWith(':')) return;
+      const idx = line.indexOf(':');
+      const field = idx === -1 ? line : line.slice(0, idx);
+      const rawVal = idx === -1 ? '' : line.slice(idx + 1);
+      const val = rawVal.startsWith(' ') ? rawVal.slice(1) : rawVal;
+      if (field === 'id') frame.id = val;
+      else if (field === 'event') frame.event = val;
+      else if (field === 'data') frame.dataLines.push(val);
+    };
+
+    try {
+      while (!controller.signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let start = 0;
+        for (let i = 0; i < buffer.length; i += 1) {
+          if (buffer[i] === '\n') {
+            pushLine(buffer.slice(start, i));
+            start = i + 1;
+          }
+        }
+        buffer = buffer.slice(start);
+      }
+    } catch {
+      // Expected AbortError on close()
+    }
+  })();
+
+  return {
+    events,
+    async waitForEvent(predicate, label = 'SSE event', timeoutMs = 25000) {
+      return eventually(async () => events.find(predicate) ?? null, label, timeoutMs, 100);
+    },
+    async close() {
+      controller.abort();
+      await readyPromise.catch(() => undefined);
+    },
+  };
+}
 
 function composeExec(service, ...cmd) {
   return execFileSync('docker', ['compose', '-f', COMPOSE_FILE, 'exec', '-T', service, ...cmd], {
@@ -359,3 +438,300 @@ test('Full E2E App Flow: Gateway -> Auth -> Tuition Lookup -> Payment Initiation
     '[E2E] Full E2E Application Test PASSED successfully! All invariants and workflows verified.',
   );
 });
+
+test(
+  'E2E Real-Time SSE Balance Pipeline: adjustment -> hold -> capture + Last-Event-ID reconnect recovery',
+  { timeout: 90000 },
+  async () => {
+    const testId = 'sse_' + crypto.randomUUID().slice(0, 8);
+    const customer = await createCustomerAccount(testId, 5_000_000);
+    const { studentId, obligationId } = seedStudentAndObligation(testId, 800_000);
+    const token = await loginCustomer(customer.username, customer.password);
+
+    const sse = openSseRecorder(token);
+    try {
+      const ready = await sse.waitForEvent((e) => e.event === 'stream.ready', 'stream.ready');
+      assert.equal(ready.data.mode, 'kafka');
+
+      // 1. Admin balance adjustment reflects live via SSE without reload
+      const adjRes = await fetch(
+        `${ADMIN_GATEWAY_BASE}/api/admin/v1/accounts/${customer.customerId}`,
+        {
+          method: 'PATCH',
+          headers: {
+            authorization: `Bearer ${ADMIN_TOKEN}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ postedBalanceVnd: '10000000' }),
+        },
+      );
+      assert.equal(adjRes.status, 200);
+
+      const adjSse = await sse.waitForEvent(
+        (e) =>
+          e.event === 'balance.updated' &&
+          e.data.postedBalanceVnd === '10000000' &&
+          e.data.availableBalanceVnd === '10000000',
+        'SSE admin balance adjustment',
+      );
+      assert.equal(adjSse.data.reservedVnd, '0');
+      const seqAfterAdjust = BigInt(adjSse.data.payerSeq);
+      assert.ok(seqAfterAdjust >= 1n);
+
+      // 2. Initiate + verify OTP, observing reserve hold via SSE
+      const initRes = await fetch(`${GATEWAY_BASE}/api/v1/payments`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          'idempotency-key': crypto.randomUUID(),
+        },
+        body: JSON.stringify({
+          studentId,
+          invoiceId: obligationId,
+          acceptedTermsVersion: '2026.1',
+        }),
+      });
+      assert.equal(initRes.status, 201);
+      const payment = await initRes.json();
+
+      const otpCode = await fetchOtpFromMailpit(payment.paymentId, customer.email);
+      const verifyRes = await fetch(
+        `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/otp/verify`,
+        {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${token}`,
+            'content-type': 'application/json',
+            'idempotency-key': crypto.randomUUID(),
+          },
+          body: JSON.stringify({ otp: otpCode }),
+        },
+      );
+      assert.equal(verifyRes.status, 202);
+
+      const holdSse = await sse.waitForEvent(
+        (e) =>
+          e.event === 'balance.updated' &&
+          e.data.postedBalanceVnd === '10000000' &&
+          e.data.availableBalanceVnd === '9200000',
+        'SSE reserve hold balance.updated',
+      );
+      assert.equal(holdSse.data.reservedVnd, '800000');
+      assert.ok(BigInt(holdSse.data.payerSeq) > seqAfterAdjust);
+
+      // 3. Capture completes -> postedBalance drops to 9200000 and reservedVnd returns to 0
+      const captureSse = await sse.waitForEvent(
+        (e) =>
+          e.event === 'balance.updated' &&
+          e.data.postedBalanceVnd === '9200000' &&
+          e.data.availableBalanceVnd === '9200000',
+        'SSE capture balance.updated',
+      );
+      assert.equal(captureSse.data.reservedVnd, '0');
+      assert.ok(BigInt(captureSse.data.payerSeq) > BigInt(holdSse.data.payerSeq));
+
+      const paymentReadySeq = await sse.waitForEvent(
+        (e) => e.event === 'payment.updated' && e.data.status === 'SUCCEEDED',
+        'SSE payment SUCCEEDED',
+      );
+      const cursorBeforeDisconnect = `${paymentReadySeq.data.payerSeq}:${captureSse.data.payerSeq}`;
+
+      // 4. Close SSE, update balance while disconnected, reconnect with Last-Event-ID & recover missed balance update
+      await sse.close();
+
+      // Ensure Mongo projection finishes projecting up through captureSse before reconnecting
+      await eventually(async () => {
+        const snap = mongoQuery(
+          'account_balance_snapshots',
+          JSON.stringify({ _id: customer.customerId }),
+        );
+        return snap && snap.includes('9200000') ? snap : null;
+      }, 'Mongo balance snapshot synced');
+
+      const topupRes = await fetch(
+        `${ADMIN_GATEWAY_BASE}/api/admin/v1/accounts/${customer.customerId}`,
+        {
+          method: 'PATCH',
+          headers: {
+            authorization: `Bearer ${ADMIN_TOKEN}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ postedBalanceVnd: '11500000' }),
+        },
+      );
+      assert.equal(topupRes.status, 200);
+
+      await eventually(async () => {
+        const snap = mongoQuery(
+          'account_balance_snapshots',
+          JSON.stringify({ _id: customer.customerId }),
+        );
+        return snap && snap.includes('11500000') ? snap : null;
+      }, 'Mongo balance snapshot synced after offline adjustment');
+
+      const reconnectedSse = openSseRecorder(token, cursorBeforeDisconnect);
+      try {
+        const missedBalance = await reconnectedSse.waitForEvent(
+          (e) => e.event === 'balance.updated' && e.data.postedBalanceVnd === '11500000',
+          'SSE Last-Event-ID balance catchup',
+        );
+        assert.equal(missedBalance.data.availableBalanceVnd, '11500000');
+        assert.equal(missedBalance.data.reservedVnd, '0');
+      } finally {
+        await reconnectedSse.close();
+      }
+
+      assert.equal(
+        tuitionDb(`SELECT status FROM obligations WHERE id = '${obligationId}';`),
+        'PAID',
+      );
+    } finally {
+      await sse.close();
+    }
+  },
+);
+
+test(
+  'E2E Saga Compensation on ALREADY_PAID rejection: SSE hold -> release balance + FAILED releasedHold',
+  { timeout: 90000 },
+  async () => {
+    const testId = 'comp_' + crypto.randomUUID().slice(0, 8);
+    const payer = await createCustomerAccount(testId, 5_000_000);
+    const { studentId, obligationId } = seedStudentAndObligation(testId, 1_200_000);
+    const token = await loginCustomer(payer.username, payer.password);
+
+    // Hold FOR UPDATE row lock on the obligation BEFORE OTP verification:
+    // - Payment revalidate (plain SELECT) still reads status='OPEN' and ReserveFunds executes cleanly.
+    // - University POST /confirm blocks on SELECT ... FOR UPDATE until the SSE hold arrives.
+    // - Test then commits status='PAID', causing University to return ALREADY_PAID and trigger compensation.
+    const locker = spawn(
+      'docker',
+      [
+        'compose',
+        '-f',
+        COMPOSE_FILE,
+        'exec',
+        '-T',
+        'tuition-db',
+        'psql',
+        '-U',
+        'tuition_user',
+        '-d',
+        'tuition_db',
+      ],
+      { stdio: ['pipe', 'pipe', 'pipe'] },
+    );
+    locker.stdin.write(
+      `BEGIN;\nSELECT id FROM obligations WHERE id = '${obligationId}' FOR UPDATE;\n`,
+    );
+    await new Promise((r) => setTimeout(r, 400));
+
+    const sse = openSseRecorder(token);
+    try {
+      await sse.waitForEvent((e) => e.event === 'stream.ready', 'Payer SSE ready');
+
+      const initRes = await fetch(`${GATEWAY_BASE}/api/v1/payments`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          'idempotency-key': crypto.randomUUID(),
+        },
+        body: JSON.stringify({
+          studentId,
+          invoiceId: obligationId,
+          acceptedTermsVersion: '2026.1',
+        }),
+      });
+      assert.equal(initRes.status, 201);
+      const payment = await initRes.json();
+
+      const otp = await fetchOtpFromMailpit(payment.paymentId, payer.email);
+      const verifyRes = await fetch(
+        `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/otp/verify`,
+        {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${token}`,
+            'content-type': 'application/json',
+            'idempotency-key': crypto.randomUUID(),
+          },
+          body: JSON.stringify({ otp }),
+        },
+      );
+      assert.equal(verifyRes.status, 202);
+
+      // 1. Live hold applied via SSE before University confirmation returns
+      const holdSse = await sse.waitForEvent(
+        (e) =>
+          e.event === 'balance.updated' &&
+          e.data.postedBalanceVnd === '5000000' &&
+          e.data.availableBalanceVnd === '3800000',
+        'Payer live reserve hold balance.updated',
+      );
+      assert.equal(holdSse.data.reservedVnd, '1200000');
+
+      // Commit external settlement on University obligation so University rejects with ALREADY_PAID
+      locker.stdin.write(
+        `UPDATE obligations SET status = 'PAID' WHERE id = '${obligationId}';\nCOMMIT;\n\\q\n`,
+      );
+      locker.stdin.end();
+
+      // 2. Compensation releases held funds live via SSE & emits FAILED ALREADY_PAID + releasedHold: true
+      const releaseSse = await sse.waitForEvent(
+        (e) =>
+          e.event === 'balance.updated' &&
+          e.data.postedBalanceVnd === '5000000' &&
+          e.data.availableBalanceVnd === '5000000' &&
+          BigInt(e.data.payerSeq) > BigInt(holdSse.data.payerSeq),
+        'Payer live compensation release balance.updated',
+      );
+      assert.equal(releaseSse.data.reservedVnd, '0');
+
+      const failedSse = await sse.waitForEvent(
+        (e) =>
+          e.event === 'payment.updated' &&
+          e.data.paymentId === payment.paymentId &&
+          e.data.status === 'FAILED',
+        'Payer payment.updated FAILED ALREADY_PAID',
+      );
+      assert.equal(failedSse.data.failureCode, 'ALREADY_PAID');
+      assert.equal(failedSse.data.releasedHold, true);
+
+      // Verify authoritative DB state after compensation
+      assert.equal(
+        psql(
+          'account_user',
+          'account_db',
+          `SELECT status FROM fund_reservations WHERE id = '${payment.paymentId}';`,
+        ),
+        'RELEASED',
+      );
+      assert.equal(
+        psql(
+          'account_user',
+          'account_db',
+          `SELECT posted_balance_vnd || '|' || reserved_vnd FROM accounts WHERE customer_id = '${payer.customerId}';`,
+        ),
+        '5000000|0',
+      );
+      assert.equal(
+        psql(
+          'payment_user',
+          'payment_db',
+          `SELECT status || '|' || COALESCE(active_command_id::text, '') FROM payment_sagas WHERE id = '${payment.paymentId}';`,
+        ),
+        'FAILED|',
+      );
+    } finally {
+      try {
+        locker.stdin.end();
+        locker.kill();
+      } catch {
+        // ignore
+      }
+      await sse.close();
+    }
+  },
+);

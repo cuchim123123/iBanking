@@ -129,4 +129,100 @@ describe('Banking domain event contracts', () => {
     expect(projectorDlq.partition).toBe(0);
     expect(projectorDlq.offset).toBe('42');
   });
+
+  it('validates account reserve/capture/release and customer balance-updated domain events', () => {
+    const accountId = '44444444-4444-4444-8444-444444444444';
+    const customerId = '33333333-3333-4333-8333-333333333333';
+    const paymentId = '22222222-2222-4222-8222-222222222222';
+
+    const reserved = bankingDomainEventSchema.parse({
+      eventId: '11111111-1111-4111-8111-111111111121',
+      schemaVersion: 1,
+      aggregateType: 'Account',
+      aggregateId: accountId,
+      aggregateVersion: 1,
+      payerId: customerId,
+      payerSeq: '2',
+      occurredAtUs: '2026-11-25T05:00:00.123456Z',
+      eventType: 'banking.account.funds-reserved.v1',
+      payload: {
+        accountId,
+        customerId,
+        paymentId,
+        amountVnd: '800000',
+        resultingPostedVnd: '10000000',
+        resultingReservedVnd: '800000',
+        resultingAvailableVnd: '9200000',
+        expiresAt: '2026-11-25T05:15:00.000Z',
+      },
+    });
+    expect(reserved.eventType).toBe('banking.account.funds-reserved.v1');
+
+    const captured = bankingDomainEventSchema.parse({
+      eventId: '11111111-1111-4111-8111-111111111122',
+      schemaVersion: 1,
+      aggregateType: 'Account',
+      aggregateId: accountId,
+      aggregateVersion: 1,
+      payerId: customerId,
+      payerSeq: '3',
+      occurredAtUs: '2026-11-25T05:00:01.123456Z',
+      eventType: 'banking.account.funds-captured.v1',
+      payload: {
+        accountId,
+        customerId,
+        paymentId,
+        amountVnd: '800000',
+        resultingPostedVnd: '9200000',
+        resultingReservedVnd: '0',
+        resultingAvailableVnd: '9200000',
+        capturedAt: '2026-11-25T05:00:01.000Z',
+      },
+    });
+    expect(captured.eventType).toBe('banking.account.funds-captured.v1');
+
+    const released = bankingDomainEventSchema.parse({
+      eventId: '11111111-1111-4111-8111-111111111123',
+      schemaVersion: 1,
+      aggregateType: 'Account',
+      aggregateId: accountId,
+      aggregateVersion: 1,
+      payerId: customerId,
+      payerSeq: '4',
+      occurredAtUs: '2026-11-25T05:00:02.123456Z',
+      eventType: 'banking.account.funds-released.v1',
+      payload: {
+        accountId,
+        customerId,
+        paymentId,
+        amountVnd: '800000',
+        reason: 'SAGA_COMPENSATION',
+        resultingPostedVnd: '10000000',
+        resultingReservedVnd: '0',
+        resultingAvailableVnd: '10000000',
+        releasedAt: '2026-11-25T05:00:02.000Z',
+      },
+    });
+    expect(released.eventType).toBe('banking.account.funds-released.v1');
+
+    const adjusted = bankingDomainEventSchema.parse({
+      eventId: '11111111-1111-4111-8111-111111111124',
+      schemaVersion: 1,
+      aggregateType: 'Account',
+      aggregateId: accountId,
+      aggregateVersion: 1,
+      payerId: customerId,
+      payerSeq: '5',
+      occurredAtUs: '2026-11-25T05:00:03.123456Z',
+      eventType: 'banking.customer.balance-updated.v1',
+      payload: {
+        customerId,
+        accountId,
+        postedBalanceVnd: '15000000',
+        reservedVnd: '800000',
+        availableBalanceVnd: '14200000',
+      },
+    });
+    expect(adjusted.eventType).toBe('banking.customer.balance-updated.v1');
+  });
 });

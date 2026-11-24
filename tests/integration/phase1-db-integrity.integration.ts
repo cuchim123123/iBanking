@@ -537,4 +537,108 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
       runPoolTransaction(paymentPool, (client) => paymentRepo.save(secondPayment, client)),
     ).rejects.toThrow(/uq_payments_succeeded_obligation/);
   });
+
+  it('VER-ACC-OUTBOX-01: generates monotonic account_watermarks payerSeq and complete balance triples across reserve, release, capture, and adjustment', async () => {
+    const outboxRepo = new PostgresAccountOutboxRepository();
+    const accountsRepo = new PostgresAccountRepository();
+    const opsRepo = new PostgresAccountOperationRepository();
+    const customersRepo = new PostgresCustomerRepository();
+    const uow = new PostgresAccountUnitOfWork(accountPool);
+
+    const customerId = randomUUID();
+    const accountId = randomUUID();
+    const payment1 = randomUUID();
+    const payment2 = randomUUID();
+
+    const customer = Customer.create({
+      id: customerId,
+      username: `wm_${customerId.slice(0, 8)}`,
+      passwordHash: 'hash',
+      fullName: 'Watermark Test',
+      phone: '0900000001',
+      email: 'wm@example.com',
+    });
+    const account = Account.create({
+      id: accountId,
+      customerId,
+      accountNumber: `ACC-${customerId.slice(0, 8)}`,
+      postedBalanceVnd: 10_000_000n,
+    });
+    await runPoolTransaction(accountPool, async (c) => {
+      await customersRepo.save(customer, c);
+      await accountsRepo.save(account, c);
+    });
+
+    const reserveHandler = new ReserveFundsHandler(uow, accountsRepo, opsRepo, outboxRepo);
+    const releaseHandler = new ReleaseReservationHandler(uow, accountsRepo, opsRepo, outboxRepo);
+    const captureHandler = new CaptureReservationHandler(uow, accountsRepo, opsRepo, outboxRepo);
+    const updateHandler = new UpdateCustomerAccountHandler(
+      uow,
+      customersRepo,
+      accountsRepo,
+      outboxRepo,
+      opsRepo,
+    );
+
+    await reserveHandler.execute({ accountId, paymentId: payment1, amountVnd: 1_500_000n });
+    await releaseHandler.execute({ paymentId: payment1, reason: 'SAGA_COMPENSATION' });
+    await reserveHandler.execute({ accountId, paymentId: payment2, amountVnd: 2_000_000n });
+    await captureHandler.execute({ paymentId: payment2, amountVnd: 2_000_000n });
+    await updateHandler.execute({ customerId, postedBalanceVnd: 12_500_000n });
+
+    const { rows } = await accountPool.query<{
+      event_type: string;
+      payload: {
+        payerSeq: string;
+        payload: {
+          resultingPostedVnd?: string;
+          resultingReservedVnd?: string;
+          resultingAvailableVnd?: string;
+          postedBalanceVnd?: string;
+          reservedVnd?: string;
+          availableBalanceVnd?: string;
+        };
+      };
+    }>(
+      `SELECT event_type, payload FROM account_outbox_events WHERE partition_key = $1 ORDER BY occurred_at ASC`,
+      [customerId],
+    );
+
+    expect(rows).toHaveLength(6);
+    expect(rows.map((r) => [r.event_type, r.payload.payerSeq])).toEqual([
+      ['banking.account.funds-reserved.v1', '1'],
+      ['banking.account.funds-released.v1', '2'],
+      ['banking.account.funds-reserved.v1', '3'],
+      ['banking.account.funds-captured.v1', '4'],
+      ['banking.customer.updated.v1', '5'],
+      ['banking.customer.balance-updated.v1', '6'],
+    ]);
+
+    // Every event carries complete balance triple (never partial or missing)
+    expect(rows[0]!.payload.payload).toMatchObject({
+      resultingPostedVnd: '10000000',
+      resultingReservedVnd: '1500000',
+      resultingAvailableVnd: '8500000',
+    });
+    expect(rows[1]!.payload.payload).toMatchObject({
+      resultingPostedVnd: '10000000',
+      resultingReservedVnd: '0',
+      resultingAvailableVnd: '10000000',
+    });
+    expect(rows[2]!.payload.payload).toMatchObject({
+      resultingPostedVnd: '10000000',
+      resultingReservedVnd: '2000000',
+      resultingAvailableVnd: '8000000',
+    });
+    expect(rows[3]!.payload.payload).toMatchObject({
+      resultingPostedVnd: '8000000',
+      resultingReservedVnd: '0',
+      resultingAvailableVnd: '8000000',
+    });
+    expect(rows[5]!.payload.payload).toMatchObject({
+      postedBalanceVnd: '12500000',
+      reservedVnd: '0',
+      availableBalanceVnd: '12500000',
+    });
+  });
 });

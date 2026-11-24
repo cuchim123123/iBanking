@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatSseCursor,
+  parseSseCursor,
   SSE_EVENT_NAMES,
   sseBalanceUpdatedPayloadSchema,
+  sseCursorSchema,
   ssePaymentUpdatedPayloadSchema,
   sseReadyPayloadSchema,
 } from './sse';
@@ -61,5 +64,27 @@ describe('SSE contracts', () => {
       otp: '123456',
     });
     expect(parsed.success).toBe(false);
+  });
+
+  it('supports legacy single-stream and composite dual-stream SSE cursors', () => {
+    expect(sseCursorSchema.safeParse('42').success).toBe(true);
+    expect(sseCursorSchema.safeParse('42:7').success).toBe(true);
+    expect(sseCursorSchema.safeParse('0:1').success).toBe(true);
+    expect(sseCursorSchema.safeParse('42:abc').success).toBe(false);
+
+    expect(parseSseCursor('42')).toEqual({ paymentSeq: 42n, balanceSeq: null });
+    expect(parseSseCursor('42:7')).toEqual({ paymentSeq: 42n, balanceSeq: 7n });
+    expect(formatSseCursor(42n, null)).toBe('42');
+    expect(formatSseCursor(42n, 7n)).toBe('42:7');
+
+    expect(
+      sseBalanceUpdatedPayloadSchema.parse({
+        postedBalanceVnd: '1000000',
+        reservedVnd: '200000',
+        availableBalanceVnd: '800000',
+        payerSeq: '7',
+        updatedAt: '2026-11-16T10:01:00.000Z',
+      }).reservedVnd,
+    ).toBe('200000');
   });
 });

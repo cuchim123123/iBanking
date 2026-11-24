@@ -105,3 +105,11 @@ model ConsumerInbox {
   @@id([consumerName, eventId])
   @@map("consumer_inbox")
 }
+
+model AccountWatermark {
+  customerId String   @id @map("customer_id") @db.Uuid
+  lastSeq    BigInt   @default(0) @map("last_seq")
+  updatedAt  DateTime @default(now()) @map("updated_at") @db.Timestamptz
+
+  @@map("account_watermarks")
+}

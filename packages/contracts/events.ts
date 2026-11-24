@@ -76,6 +76,15 @@ export const paymentHoldPlacedPayloadSchema = z.strictObject({
   acceptUntil: utcMicrosecondIsoSchema,
 });
 
+export const paymentUniversityConfirmedPayloadSchema = z.strictObject({
+  paymentId: normalizedUuidSchema,
+  payerId: normalizedUuidSchema,
+  obligationId: normalizedUuidSchema,
+  settlementId: z.string().min(1).optional(),
+  status: z.literal('PROCESSING'),
+  confirmedAt: utcMicrosecondIsoSchema,
+});
+
 export const paymentFailedPayloadSchema = z.strictObject({
   paymentId: normalizedUuidSchema,
   payerId: normalizedUuidSchema,
@@ -118,6 +127,48 @@ export const customerSnapshotPayloadSchema = z.strictObject({
   updatedAt: utcMicrosecondIsoSchema,
 });
 
+export const customerBalanceUpdatedPayloadSchema = z.strictObject({
+  customerId: normalizedUuidSchema,
+  accountId: normalizedUuidSchema,
+  postedBalanceVnd: nonNegativeVndAmountSchema,
+  reservedVnd: nonNegativeVndAmountSchema,
+  availableBalanceVnd: nonNegativeVndAmountSchema,
+});
+
+export const accountFundsReservedPayloadSchema = z.strictObject({
+  accountId: normalizedUuidSchema,
+  customerId: normalizedUuidSchema,
+  paymentId: normalizedUuidSchema,
+  amountVnd: positiveVndAmountSchema,
+  resultingPostedVnd: nonNegativeVndAmountSchema.optional(),
+  resultingReservedVnd: nonNegativeVndAmountSchema.optional(),
+  resultingAvailableVnd: nonNegativeVndAmountSchema,
+  expiresAt: z.string().min(1),
+});
+
+export const accountFundsCapturedPayloadSchema = z.strictObject({
+  accountId: normalizedUuidSchema,
+  customerId: normalizedUuidSchema,
+  paymentId: normalizedUuidSchema,
+  amountVnd: positiveVndAmountSchema,
+  resultingPostedVnd: nonNegativeVndAmountSchema,
+  resultingReservedVnd: nonNegativeVndAmountSchema,
+  resultingAvailableVnd: nonNegativeVndAmountSchema.optional(),
+  capturedAt: z.string().min(1),
+});
+
+export const accountFundsReleasedPayloadSchema = z.strictObject({
+  accountId: normalizedUuidSchema,
+  customerId: normalizedUuidSchema,
+  paymentId: normalizedUuidSchema,
+  amountVnd: positiveVndAmountSchema,
+  reason: z.string().min(1),
+  resultingPostedVnd: nonNegativeVndAmountSchema.optional(),
+  resultingReservedVnd: nonNegativeVndAmountSchema.optional(),
+  resultingAvailableVnd: nonNegativeVndAmountSchema,
+  releasedAt: z.string().min(1),
+});
+
 export const otpEmailRequestedPayloadSchema = z.strictObject({
   kind: z.literal('OTP_EMAIL'),
   paymentId: normalizedUuidSchema,
@@ -149,7 +200,7 @@ export const emailDeliveryRecordedPayloadSchema = z.strictObject({
 const baseEnvelope = {
   eventId: normalizedUuidSchema,
   schemaVersion: z.literal(1),
-  aggregateType: z.enum(['Payment', 'CustomerAccount', 'EmailJob']),
+  aggregateType: z.enum(['Payment', 'CustomerAccount', 'Account', 'EmailJob']),
   aggregateId: normalizedUuidSchema,
   aggregateVersion: z.number().int().positive(),
   payerId: normalizedUuidSchema,
@@ -188,6 +239,11 @@ export const bankingDomainEventSchema = z.discriminatedUnion('eventType', [
   }),
   z.strictObject({
     ...baseEnvelope,
+    eventType: z.literal('banking.payment.university-confirmed.v1'),
+    payload: paymentUniversityConfirmedPayloadSchema,
+  }),
+  z.strictObject({
+    ...baseEnvelope,
     eventType: z.literal('banking.payment.failed.v1'),
     payload: paymentFailedPayloadSchema,
   }),
@@ -210,6 +266,26 @@ export const bankingDomainEventSchema = z.discriminatedUnion('eventType', [
     ...baseEnvelope,
     eventType: z.literal('banking.customer.updated.v1'),
     payload: customerSnapshotPayloadSchema,
+  }),
+  z.strictObject({
+    ...baseEnvelope,
+    eventType: z.literal('banking.customer.balance-updated.v1'),
+    payload: customerBalanceUpdatedPayloadSchema,
+  }),
+  z.strictObject({
+    ...baseEnvelope,
+    eventType: z.literal('banking.account.funds-reserved.v1'),
+    payload: accountFundsReservedPayloadSchema,
+  }),
+  z.strictObject({
+    ...baseEnvelope,
+    eventType: z.literal('banking.account.funds-captured.v1'),
+    payload: accountFundsCapturedPayloadSchema,
+  }),
+  z.strictObject({
+    ...baseEnvelope,
+    eventType: z.literal('banking.account.funds-released.v1'),
+    payload: accountFundsReleasedPayloadSchema,
   }),
   otpEmailRequestedEventSchema,
   receiptEmailRequestedEventSchema,

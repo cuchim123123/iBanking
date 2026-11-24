@@ -759,6 +759,13 @@ body {
   flex-wrap: wrap;
 }
 
+.tuition-status-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
 .tuition-student-name {
   margin: 0;
   font-size: 1.15rem;
@@ -1955,4 +1962,14 @@ body {
   align-items: center;
   justify-content: center;
   color: var(--color-success-dot);
+}
+
+.toast-top-center--danger {
+  background: var(--color-danger-bg);
+  border-color: var(--color-danger-border);
+  color: var(--color-danger-text);
+}
+
+.toast-top-center--danger .toast-top-center__icon {
+  color: var(--color-danger-text);
 }

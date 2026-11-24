@@ -1,5 +1,4 @@
-import { z } from 'zod';
-import type { SseServerEvent } from '@ibanking/contracts';
+import { sseCursorSchema, type SseServerEvent } from '@ibanking/contracts';
 import { apiError } from '@ibanking/runtime/http-errors';
 import type { SseEventSink, SseRegistration } from '../../application/ports/sse-stream.port';
 
@@ -16,11 +15,6 @@ export interface SseHttpResponseLike {
   end(): unknown;
 }
 
-const seqSchema = z
-  .string()
-  .trim()
-  .regex(/^(0|[1-9][0-9]*)$/, 'Invalid event sequence cursor');
-
 export function formatSseFrame(event: SseServerEvent): string {
   return `id: ${event.id}\nevent: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`;
 }
@@ -33,7 +27,7 @@ export function parseAfterSeq(
   if (!candidate) {
     return null;
   }
-  const parsed = seqSchema.safeParse(candidate);
+  const parsed = sseCursorSchema.safeParse(candidate);
   if (!parsed.success) {
     throw apiError(400, 'VALIDATION_ERROR', 'Invalid SSE event sequence cursor');
   }

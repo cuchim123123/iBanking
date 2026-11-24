@@ -26,6 +26,7 @@ export const MONGO_COLLECTIONS = {
   STUDENT_SNAPSHOTS: 'student_snapshots',
   TUITION_SNAPSHOTS: 'tuition_snapshots',
   CUSTOMER_SNAPSHOTS: 'customer_snapshots',
+  ACCOUNT_BALANCE_SNAPSHOTS: 'account_balance_snapshots',
   PAYER_WATERMARKS: 'payer_projection_watermarks',
   PROCESSED_EVENTS: 'processed_events',
 } as const;
@@ -94,6 +95,7 @@ export interface PaymentHistoryCaseDocument {
   amountVndText: string | null;
   status: PaymentCaseStatus;
   failureCode: string | null;
+  releasedHold?: boolean;
   otpDeliveryStatus: string;
   receiptDeliveryStatus: ReceiptDeliveryState;
   otpExpiresAt: Date | null;
@@ -149,6 +151,18 @@ export interface PayerProjectionWatermarkDocument {
   maxContiguousSeq: Long;
   bufferedSeqs: Long[];
   generation: number;
+  updatedAt: Date;
+}
+
+export interface AccountBalanceSnapshotDocument {
+  _id: string;
+  customerId: string;
+  accountId: string;
+  postedBalanceVnd: string;
+  reservedVnd: string;
+  availableBalanceVnd: string;
+  balanceSeq: Long;
+  updatedAtIso: string;
   updatedAt: Date;
 }
 
@@ -336,6 +350,9 @@ export class MongoReadService implements OnModuleInit, OnApplicationShutdown {
       db
         .collection<CustomerSnapshotDocument>(MONGO_COLLECTIONS.CUSTOMER_SNAPSHOTS)
         .createIndex({ updatedAt: -1 }, { name: 'idx_customer_updated' }),
+      db
+        .collection<AccountBalanceSnapshotDocument>(MONGO_COLLECTIONS.ACCOUNT_BALANCE_SNAPSHOTS)
+        .createIndex({ updatedAt: -1 }, { name: 'idx_balance_snapshot_updated' }),
       db
         .collection<PayerProjectionWatermarkDocument>(MONGO_COLLECTIONS.PAYER_WATERMARKS)
         .createIndex({ updatedAt: -1 }, { name: 'idx_watermark_updated' }),

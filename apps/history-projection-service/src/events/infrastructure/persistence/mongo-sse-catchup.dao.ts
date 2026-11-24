@@ -1,5 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  formatSseCursor,
+  parseSseCursor,
   SSE_EVENT_NAMES,
   type BankingDomainEvent,
   type OtpDeliveryState,
@@ -10,9 +12,11 @@ import {
   bsonLongToString,
   MONGO_COLLECTIONS,
   MongoReadService,
+  type AccountBalanceSnapshotDocument,
   type PayerProjectionWatermarkDocument,
   type PaymentHistoryCaseDocument,
 } from '../../../projection/infrastructure/persistence/mongo-read.service';
+import { extractAccountBalanceSnapshot } from '../../../projection/application/commands/project-domain-event/account-balance.mapper';
 import type { SseCatchupReadPort, SseCatchupResult } from '../../application/ports/sse-stream.port';
 import { normalizePublicPaymentStatus } from '../../../projection/application/shared/normalize-public-payment-status';
 
@@ -34,42 +38,81 @@ export class MongoSseCatchupDao implements SseCatchupReadPort {
       const watermarkCol = this.mongoRead.collection<PayerProjectionWatermarkDocument>(
         MONGO_COLLECTIONS.PAYER_WATERMARKS,
       );
-      const wm = await watermarkCol.findOne({ _id: payerId });
-      const lastSeq = wm ? bsonLongToBigInt(wm.maxContiguousSeq).toString() : '0';
+      const balanceCol = this.mongoRead.collection<AccountBalanceSnapshotDocument>(
+        MONGO_COLLECTIONS.ACCOUNT_BALANCE_SNAPSHOTS,
+      );
+
+      const [wm, balanceSnap] = await Promise.all([
+        watermarkCol.findOne({ _id: payerId }),
+        balanceCol.findOne({ _id: payerId }),
+      ]);
+
+      const lastPaymentSeq = wm ? bsonLongToBigInt(wm.maxContiguousSeq) : 0n;
+      const lastBalanceSeq = balanceSnap ? bsonLongToBigInt(balanceSnap.balanceSeq) : 0n;
+      const cursorStr = formatSseCursor(
+        lastPaymentSeq,
+        lastBalanceSeq > 0n ? lastBalanceSeq : null,
+      );
 
       const events: SseServerEvent[] = [];
-      if (afterSeq !== null && BigInt(lastSeq) > BigInt(afterSeq)) {
-        const casesCol = this.mongoRead.collection<PaymentHistoryCaseDocument>(
-          MONGO_COLLECTIONS.PAYMENT_HISTORY_CASES,
-        );
-        const docs = (
-          await casesCol.find({ payerId }).sort({ sortAtIso: -1 }).limit(limit).toArray()
-        ).reverse();
+      if (afterSeq !== null) {
+        const parsedCursor = parseSseCursor(afterSeq);
+        if (lastPaymentSeq > parsedCursor.paymentSeq) {
+          const casesCol = this.mongoRead.collection<PaymentHistoryCaseDocument>(
+            MONGO_COLLECTIONS.PAYMENT_HISTORY_CASES,
+          );
+          const docs = (
+            await casesCol.find({ payerId }).sort({ sortAtIso: -1 }).limit(limit).toArray()
+          ).reverse();
 
-        for (const doc of docs) {
-          const createdAt = doc.createdAt ?? new Date(doc.sortAtIso);
-          const otpExpiresAt = doc.otpExpiresAt ?? createdAt;
-          const status = normalizePublicPaymentStatus(doc.status, otpExpiresAt);
+          const paymentSeqStr = lastPaymentSeq.toString();
+          for (const doc of docs) {
+            const createdAt = doc.createdAt ?? new Date(doc.sortAtIso);
+            const otpExpiresAt = doc.otpExpiresAt ?? createdAt;
+            const status = normalizePublicPaymentStatus(doc.status, otpExpiresAt);
 
+            events.push({
+              id: paymentSeqStr,
+              event: SSE_EVENT_NAMES.PAYMENT_UPDATED,
+              data: {
+                paymentId: doc.paymentId,
+                invoiceId: doc.obligationId,
+                status,
+                deliveryStatus: (doc.otpDeliveryStatus as OtpDeliveryState) ?? 'REQUESTED',
+                amountVnd: doc.amountVndText ?? bsonLongToString(doc.amountVnd) ?? '0',
+                payerSeq: paymentSeqStr,
+                ...(doc.failureCode ? { failureCode: doc.failureCode } : {}),
+                ...(typeof doc.releasedHold === 'boolean'
+                  ? { releasedHold: doc.releasedHold }
+                  : {}),
+                ...(doc.otpExpiresAt ? { otpExpiresAt: doc.otpExpiresAt.toISOString() } : {}),
+                ...(doc.completedAt ? { completedAt: doc.completedAt.toISOString() } : {}),
+              },
+            });
+          }
+        }
+
+        if (
+          balanceSnap &&
+          lastBalanceSeq > 0n &&
+          (parsedCursor.balanceSeq === null || lastBalanceSeq > parsedCursor.balanceSeq)
+        ) {
+          const balanceSeqStr = lastBalanceSeq.toString();
           events.push({
-            id: lastSeq,
-            event: SSE_EVENT_NAMES.PAYMENT_UPDATED,
+            id: balanceSeqStr,
+            event: SSE_EVENT_NAMES.BALANCE_UPDATED,
             data: {
-              paymentId: doc.paymentId,
-              invoiceId: doc.obligationId,
-              status,
-              deliveryStatus: (doc.otpDeliveryStatus as OtpDeliveryState) ?? 'REQUESTED',
-              amountVnd: doc.amountVndText ?? bsonLongToString(doc.amountVnd) ?? '0',
-              payerSeq: lastSeq,
-              ...(doc.failureCode ? { failureCode: doc.failureCode } : {}),
-              ...(doc.otpExpiresAt ? { otpExpiresAt: doc.otpExpiresAt.toISOString() } : {}),
-              ...(doc.completedAt ? { completedAt: doc.completedAt.toISOString() } : {}),
+              postedBalanceVnd: balanceSnap.postedBalanceVnd,
+              reservedVnd: balanceSnap.reservedVnd,
+              availableBalanceVnd: balanceSnap.availableBalanceVnd,
+              payerSeq: balanceSeqStr,
+              updatedAt: balanceSnap.updatedAtIso,
             },
           });
         }
       }
 
-      return { lastSeq, events };
+      return { lastSeq: cursorStr, events };
     } catch {
       return { lastSeq: '0', events: [] };
     }
@@ -134,6 +177,9 @@ export class MongoSseCatchupDao implements SseCatchupReadPort {
             amountVnd,
             payerSeq: seq,
             ...(failureCode ? { failureCode } : {}),
+            ...(typeof payload.releasedHold === 'boolean'
+              ? { releasedHold: payload.releasedHold }
+              : {}),
             ...(otpExpiresAt ? { otpExpiresAt } : {}),
             ...(completedAt ? { completedAt } : {}),
           },
@@ -141,25 +187,18 @@ export class MongoSseCatchupDao implements SseCatchupReadPort {
       ];
     }
 
-    if (eventType.startsWith('banking.account.')) {
-      const payload = (event.payload ?? {}) as Record<string, unknown>;
-      const postedBalanceVnd = String(
-        payload.postedBalanceVnd ?? payload.resultingPostedVnd ?? '0',
-      );
-      const availableBalanceVnd = String(
-        payload.availableBalanceVnd ?? payload.resultingAvailableVnd ?? '0',
-      );
-      const updatedAt = String(event.occurredAtUs ?? new Date().toISOString());
-
+    const extractedBalance = extractAccountBalanceSnapshot(event);
+    if (extractedBalance) {
       return [
         {
-          id: seq,
+          id: extractedBalance.balanceSeq,
           event: SSE_EVENT_NAMES.BALANCE_UPDATED,
           data: {
-            postedBalanceVnd,
-            availableBalanceVnd,
-            payerSeq: seq,
-            updatedAt,
+            postedBalanceVnd: extractedBalance.postedBalanceVnd,
+            reservedVnd: extractedBalance.reservedVnd,
+            availableBalanceVnd: extractedBalance.availableBalanceVnd,
+            payerSeq: extractedBalance.balanceSeq,
+            updatedAt: extractedBalance.updatedAtIso,
           },
         },
       ];

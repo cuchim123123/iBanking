@@ -121,4 +121,27 @@ describe('SseBrokerService', () => {
     expect(reg3).not.toBeNull();
     expect(reg4).toBeNull(); // Max total is 3
   });
+
+  it('tracks independent payment and balance watermarks and delivers reserve/capture/release sequence updates', () => {
+    const broker = new SseBrokerService(makeTestConfig());
+    const delivered: SseServerEvent[] = [];
+
+    const reg = broker.registerBuffering(PAYER_A, {
+      writeEvent: (e) => delivered.push(e),
+      close: vi.fn(),
+    });
+    // Catchup completed at higher payment seq (10) than account seq (1)
+    reg?.finishCatchup('10:1');
+
+    // Reserve event with balance seq 2 (< payment seq 10!) must deliver and advance min cursor
+    expect(broker.publishToPayer(PAYER_A, makeBalanceEvent('2', '8000000'))).toBe(1);
+    // Duplicate / stale balance seq 2 or 1 must be ignored
+    expect(broker.publishToPayer(PAYER_A, makeBalanceEvent('2', '8000000'))).toBe(0);
+    expect(broker.publishToPayer(PAYER_A, makeBalanceEvent('1', '10000000'))).toBe(0);
+    // Release or capture event with balance seq 3 must deliver
+    expect(broker.publishToPayer(PAYER_A, makeBalanceEvent('3', '10000000'))).toBe(1);
+
+    expect(delivered).toHaveLength(2);
+    expect(broker.minDeliveredSeqForPayer(PAYER_A)).toBe('10:3');
+  });
 });

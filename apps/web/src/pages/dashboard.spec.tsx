@@ -128,7 +128,8 @@ describe('<Dashboard /> component', () => {
     await user.click(screen.getByRole('button', { name: 'Look up tuition' }));
 
     expect(await screen.findByText('Demo Student (DEMO001)')).toBeInTheDocument();
-    expect(screen.getByText('Status: Unpaid')).toBeInTheDocument();
+    expect(screen.getByText('Tuition Status: Unpaid')).toBeInTheDocument();
+    expect(screen.getByText('Payment Status: Unpaid')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Proceed' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'View' }));
@@ -182,8 +183,9 @@ describe('<Dashboard /> component', () => {
     expect(await screen.findByText('Historic Frozen Name')).toBeInTheDocument();
     expect(screen.getByText(/Current profile: Current Updated Name/)).toBeInTheDocument();
     expect(screen.getByText('Computer Science')).toBeInTheDocument();
-    expect(screen.getByText('Tuition: PAID')).toBeInTheDocument();
-    expect(screen.getByText('Consolidated view')).toBeInTheDocument();
+    expect(screen.queryByText(/Tuition: PAID/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Receipt: ACCEPTED_BY_SMTP/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('Consolidated view')).not.toBeInTheDocument();
 
     await user.type(screen.getByLabelText('Search payment history'), 'Frozen');
     await user.type(screen.getByLabelText('Filter history by MSSV'), 'demo001');
@@ -339,4 +341,138 @@ describe('<Dashboard /> component', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   }, 10_000);
+
+  it('displays independent Tuition Status and Payment Status accurately across reloads', async () => {
+    let lookupCount = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/v1/events/stream') {
+        return createMockSseResponse(init?.signal);
+      }
+      if (url === '/api/v1/students/DEMO001/tuition') {
+        lookupCount += 1;
+        return jsonResponse({
+          studentId: 'DEMO001',
+          fullName: 'Demo Student',
+          obligationId: invoiceId,
+          version: '1',
+          amountVnd: '800000',
+          status: 'PAID',
+          paymentStatus: lookupCount === 1 ? 'PROCESSING' : 'SUCCEEDED',
+        });
+      }
+      throw new Error('Unexpected URL: ' + url);
+    });
+
+    const user = userEvent.setup();
+    render(<Dashboard session={baseSession} onLogout={vi.fn()} />);
+
+    const input = screen.getByLabelText(/Student ID/i);
+    await user.type(input, 'DEMO001');
+    await user.click(screen.getByRole('button', { name: 'Look up tuition' }));
+
+    expect(await screen.findByText('Tuition Status: Paid')).toBeInTheDocument();
+    expect(screen.getByText('Payment Status: Processing')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Look up tuition' }));
+    expect(await screen.findByText('Payment Status: Succeeded')).toBeInTheDocument();
+  });
+
+  it('reflects live holds, compensation release, capture, and admin balance adjustment via SSE without reload or polling', async () => {
+    let pushSse: ((chunk: string) => void) | undefined;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/v1/events/stream') {
+        return createMockSseResponse(init?.signal, (push) => {
+          pushSse = push;
+        });
+      }
+      throw new Error('Unexpected URL: ' + url);
+    });
+
+    const user = userEvent.setup();
+    render(<Dashboard session={baseSession} onLogout={vi.fn()} />);
+
+    await waitFor(() =>
+      expect(screen.getByRole('region', { name: 'Account' })).toHaveAttribute(
+        'data-stream-mode',
+        'live',
+      ),
+    );
+
+    // 1. Hold placed during ongoing payment (before finalization)
+    pushSse?.(
+      'id: 1\nevent: balance.updated\ndata: {"postedBalanceVnd":"1000000","reservedVnd":"800000","availableBalanceVnd":"200000","payerSeq":"1","updatedAt":"2026-11-25T05:00:00.000Z"}\n\n',
+    );
+    expect(await screen.findByText(/200\.000/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Details' }));
+    expect(await screen.findByText(/Posted balance:/)).toHaveTextContent(/1\.000\.000/);
+    expect(screen.getByText(/Held funds:/)).toHaveTextContent(/800\.000/);
+    expect(screen.getByText('Active holds')).toBeInTheDocument();
+
+    // 2. Saga compensation releases hold without reload
+    pushSse?.(
+      'id: 2\nevent: balance.updated\ndata: {"postedBalanceVnd":"1000000","reservedVnd":"0","availableBalanceVnd":"1000000","payerSeq":"2","updatedAt":"2026-11-25T05:00:01.000Z"}\n\n',
+    );
+    expect(await screen.findByText('Clear')).toBeInTheDocument();
+    expect(screen.getByText(/Held funds:/)).toHaveTextContent(/0/);
+
+    // 3. Reserve again then capture
+    pushSse?.(
+      'id: 3\nevent: balance.updated\ndata: {"postedBalanceVnd":"1000000","reservedVnd":"800000","availableBalanceVnd":"200000","payerSeq":"3","updatedAt":"2026-11-25T05:00:02.000Z"}\n\n',
+    );
+    expect(await screen.findByText('Active holds')).toBeInTheDocument();
+
+    pushSse?.(
+      'id: 4\nevent: balance.updated\ndata: {"postedBalanceVnd":"200000","reservedVnd":"0","availableBalanceVnd":"200000","payerSeq":"4","updatedAt":"2026-11-25T05:00:03.000Z"}\n\n',
+    );
+    expect(await screen.findByText('Clear')).toBeInTheDocument();
+    expect(screen.getByText(/Posted balance:/)).toHaveTextContent(/200\.000/);
+
+    // 4. Admin balance top-up adjustment reflected immediately
+    pushSse?.(
+      'id: 5\nevent: balance.updated\ndata: {"postedBalanceVnd":"5200000","reservedVnd":"0","availableBalanceVnd":"5200000","payerSeq":"5","updatedAt":"2026-11-25T05:00:04.000Z"}\n\n',
+    );
+    expect(await screen.findByText(/Posted balance:/)).toHaveTextContent(/5\.200\.000/);
+    expect(fetchMock.mock.calls.some(([u]) => String(u) === '/api/v1/wallet')).toBe(false);
+  });
+
+  it('reuses the top-center toast with failure variant when an ALREADY_PAID rejection is compensated', async () => {
+    let pushSse: ((chunk: string) => void) | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/v1/events/stream') {
+        return createMockSseResponse(init?.signal, (push) => {
+          pushSse = push;
+        });
+      }
+      throw new Error('Unexpected URL: ' + url);
+    });
+
+    render(<Dashboard session={baseSession} onLogout={vi.fn()} />);
+    await waitFor(() =>
+      expect(screen.getByRole('region', { name: 'Account' })).toHaveAttribute(
+        'data-stream-mode',
+        'live',
+      ),
+    );
+
+    const paymentId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const invoiceId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+
+    // Non-ALREADY_PAID or uncompensated FAILED should not trigger this toast
+    pushSse?.(
+      `id: 10\nevent: payment.updated\ndata: {"paymentId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","invoiceId":"${invoiceId}","status":"FAILED","deliveryStatus":"ACCEPTED_BY_SMTP","amountVnd":"800000","payerSeq":"10","failureCode":"SETTLEMENT_FAILED","releasedHold":true}\n\n`,
+    );
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    pushSse?.(
+      `id: 11\nevent: payment.updated\ndata: {"paymentId":"${paymentId}","invoiceId":"${invoiceId}","status":"FAILED","deliveryStatus":"ACCEPTED_BY_SMTP","amountVnd":"800000","payerSeq":"11","failureCode":"ALREADY_PAID","releasedHold":true}\n\n`,
+    );
+
+    const toast = await screen.findByRole('status');
+    expect(toast).toHaveClass('toast-top-center', 'toast-top-center--danger');
+    expect(toast).toHaveTextContent('Payment failed — Held funds released');
+  });
 });

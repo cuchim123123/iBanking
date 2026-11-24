@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  formatSseCursor,
+  parseSseCursor,
   SSE_EVENT_NAMES,
   type SseBalanceUpdatedPayload,
   type SsePaymentUpdatedPayload,
@@ -50,6 +52,7 @@ export function useBankingEvents({
   >({});
 
   const lastEventIdRef = useRef<string | null>(null);
+  const lastPaymentSeqRef = useRef<bigint | null>(null);
   const lastBalanceSeqRef = useRef<bigint | null>(null);
   const lastPaymentSeqByIdRef = useRef<Map<string, bigint>>(new Map());
   const onSessionExpiredRef = useRef(onSessionExpired);
@@ -62,6 +65,7 @@ export function useBankingEvents({
 
   useEffect(() => {
     lastEventIdRef.current = null;
+    lastPaymentSeqRef.current = null;
     lastBalanceSeqRef.current = null;
     lastPaymentSeqByIdRef.current = new Map();
     setLastEventId(null);
@@ -110,40 +114,63 @@ export function useBankingEvents({
               if (cancelled) return;
               clearTimeout(graceTimer);
 
-              if (event.id) {
-                lastEventIdRef.current = event.id;
-                setLastEventId(event.id);
-              }
-
               if (event.event === SSE_EVENT_NAMES.READY) {
                 attempt = 0;
-                if (event.data.lastEventId) {
-                  lastEventIdRef.current = event.data.lastEventId;
-                  setLastEventId(event.data.lastEventId);
+                const cursorRaw = event.data.lastEventId || event.id;
+                if (cursorRaw) {
+                  const parsed = parseSseCursor(cursorRaw);
+                  if (
+                    lastPaymentSeqRef.current === null ||
+                    parsed.paymentSeq > lastPaymentSeqRef.current
+                  ) {
+                    lastPaymentSeqRef.current = parsed.paymentSeq;
+                  }
+                  const nextCursor = formatSseCursor(
+                    lastPaymentSeqRef.current,
+                    parsed.balanceSeq !== null &&
+                      (lastBalanceSeqRef.current === null ||
+                        parsed.balanceSeq > lastBalanceSeqRef.current)
+                      ? parsed.balanceSeq
+                      : lastBalanceSeqRef.current,
+                  );
+                  lastEventIdRef.current = nextCursor;
+                  setLastEventId(nextCursor);
                 }
                 setStreamMode(event.data.mode === 'kafka' ? 'live' : 'fallback');
                 return;
               }
 
-              const seq = parseSeq(event.id);
-
               if (event.event === SSE_EVENT_NAMES.BALANCE_UPDATED) {
+                const seq = parseSeq(event.data.payerSeq || event.id);
                 const prev = lastBalanceSeqRef.current;
                 if (prev !== null && seq <= prev) {
                   return;
                 }
                 lastBalanceSeqRef.current = seq;
+                const nextCursor = formatSseCursor(lastPaymentSeqRef.current ?? 0n, seq);
+                lastEventIdRef.current = nextCursor;
+                setLastEventId(nextCursor);
                 setBalanceUpdate(event.data);
                 onBalanceUpdatedRef.current?.(event.data);
                 return;
               }
 
               if (event.event === SSE_EVENT_NAMES.PAYMENT_UPDATED) {
+                const seq = parseSeq(event.data.payerSeq || event.id);
                 const prev = lastPaymentSeqByIdRef.current.get(event.data.paymentId);
                 if (prev !== undefined && seq <= prev) {
                   return;
                 }
                 lastPaymentSeqByIdRef.current.set(event.data.paymentId, seq);
+                if (lastPaymentSeqRef.current === null || seq > lastPaymentSeqRef.current) {
+                  lastPaymentSeqRef.current = seq;
+                }
+                const nextCursor = formatSseCursor(
+                  lastPaymentSeqRef.current,
+                  lastBalanceSeqRef.current,
+                );
+                lastEventIdRef.current = nextCursor;
+                setLastEventId(nextCursor);
                 setPaymentUpdatesById((current) => ({
                   ...current,
                   [event.data.paymentId]: event.data,
