@@ -29,7 +29,7 @@ services:
     environment:
       POSTGRES_DB: ibanking_root
       POSTGRES_USER: ibanking_admin
-      POSTGRES_PASSWORD: ibanking_admin_password
+      POSTGRES_PASSWORD: ${BANKING_DB_ADMIN_PASSWORD:?set BANKING_DB_ADMIN_PASSWORD in .env}
     volumes:
       - banking-microservices-data:/var/lib/postgresql/data
       - ./docker/postgres/init-banking-logical-dbs.sh:/docker-entrypoint-initdb.d/01-init-banking-logical-dbs.sh:ro
@@ -177,7 +177,7 @@ services:
       DEBEZIUM_DB_HOST: banking-db
       DEBEZIUM_DB_PORT: 5432
       DEBEZIUM_DB_USER: ${DEBEZIUM_DB_USER:-ibanking_admin}
-      DEBEZIUM_DB_PASSWORD: ${DEBEZIUM_DB_PASSWORD:-ibanking_admin_password}
+      DEBEZIUM_DB_PASSWORD: ${BANKING_DB_ADMIN_PASSWORD:?set BANKING_DB_ADMIN_PASSWORD in .env}
       DEBEZIUM_POLL_INTERVAL_MS: ${DEBEZIUM_POLL_INTERVAL_MS:-10}
       DEBEZIUM_HEARTBEAT_INTERVAL_MS: ${DEBEZIUM_HEARTBEAT_INTERVAL_MS:-10000}
     command: [node, docker/debezium/init-connectors.mjs]

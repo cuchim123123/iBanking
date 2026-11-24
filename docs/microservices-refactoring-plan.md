@@ -1390,7 +1390,7 @@ services:
     environment:
       POSTGRES_DB: ibanking_root
       POSTGRES_USER: ibanking_admin
-      POSTGRES_PASSWORD: ibanking_admin_password
+      POSTGRES_PASSWORD: ${BANKING_DB_ADMIN_PASSWORD}
     volumes:
       - banking-data:/var/lib/postgresql/data
       - ./docker/postgres/init-banking-logical-dbs.sh:/docker-entrypoint-initdb.d/01-init-banking-logical-dbs.sh:ro

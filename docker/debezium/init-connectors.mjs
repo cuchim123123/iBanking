@@ -6,7 +6,7 @@ const envSchema = z.object({
   DEBEZIUM_DB_HOST: z.string().min(1).default('banking-db'),
   DEBEZIUM_DB_PORT: z.coerce.number().int().positive().default(5432),
   DEBEZIUM_DB_USER: z.string().min(1).default('ibanking_admin'),
-  DEBEZIUM_DB_PASSWORD: z.string().min(1).default('ibanking_admin_password'),
+  DEBEZIUM_DB_PASSWORD: z.string().min(1),
   DEBEZIUM_POLL_INTERVAL_MS: z.coerce.number().int().min(5).max(5000).default(10),
   DEBEZIUM_HEARTBEAT_INTERVAL_MS: z.coerce.number().int().min(1000).max(60000).default(10000),
   DEBEZIUM_WAIT_TIMEOUT_MS: z.coerce.number().int().min(5000).max(300000).default(120000),

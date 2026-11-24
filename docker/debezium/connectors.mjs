@@ -57,17 +57,10 @@ export const BANKING_CDC_DATABASES = [
   },
 ];
 
-export function buildConnectorConfig(
-  spec,
-  dbOptions = {
-    hostname: 'banking-db',
-    port: '5432',
-    user: 'ibanking_admin',
-    password: 'ibanking_admin_password',
-    pollIntervalMs: '10',
-    heartbeatIntervalMs: '10000',
-  },
-) {
+export function buildConnectorConfig(spec, dbOptions) {
+  if (!dbOptions?.password) {
+    throw new Error('buildConnectorConfig requires dbOptions.password (supplied via environment)');
+  }
   const escapedPrefix = spec.topicPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return {
     'connector.class': 'io.debezium.connector.postgresql.PostgresConnector',

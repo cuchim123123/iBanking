@@ -22,7 +22,12 @@ describe('Banking Debezium WAL CDC Connectors Configuration', () => {
     const prefixes = new Set<string>();
 
     for (const spec of BANKING_CDC_DATABASES) {
-      const cfg = buildConnectorConfig(spec);
+      const cfg = buildConnectorConfig(spec, {
+        hostname: 'banking-db',
+        port: '5432',
+        user: 'cdc_user',
+        password: 'unit-test-placeholder',
+      });
 
       expect(slots.has(spec.slotName)).toBe(false);
       expect(pubs.has(spec.publicationName)).toBe(false);
