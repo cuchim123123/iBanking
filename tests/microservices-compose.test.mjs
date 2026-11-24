@@ -334,7 +334,22 @@ test('3. Live Distributed Saga Payment (Gateway -> Auth -> Saga -> Invariants)',
   assert.match(otpCode, /^\d{6}$/);
 
   // 4. Verify OTP through Gateway
-  const verifyRes = await fetch(`${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`, {
+  // Verify legacy /verify-otp returns 404 and new /otp/verify succeeds
+  const legacyVerifyRes = await fetch(
+    `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+        'idempotency-key': crypto.randomUUID(),
+      },
+      body: JSON.stringify({ otp: otpCode }),
+    },
+  );
+  assert.strictEqual(legacyVerifyRes.status, 404, 'Legacy /verify-otp must return 404 Not Found');
+
+  const verifyRes = await fetch(`${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/otp/verify`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -436,12 +451,12 @@ test('4. Live Chaos Drill 1: Temporary participant outage (account-service) & Ka
 
   const otpCode = await fetchOtpFromMailpit(payment.paymentId, customer.email);
 
-  // Stop account-service container right before verify-otp to simulate participant outage
+  // Stop account-service container right before otp/verify to simulate participant outage
   composeAction('stop', 'account-service');
 
   try {
     const verifyRes = await fetch(
-      `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`,
+      `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/otp/verify`,
       {
         method: 'POST',
         headers: {
@@ -535,7 +550,7 @@ test('5. Live Chaos Drill 2: Point-of-No-Return Ledger Outage & Forward Recovery
 
     const otpCode = await fetchOtpFromMailpit(payment.paymentId, customer.email);
     const verifyRes = await fetch(
-      `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`,
+      `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/otp/verify`,
       {
         method: 'POST',
         headers: {
@@ -624,7 +639,7 @@ test('6. Live Chaos Drill 3: Orchestrator Crash & Saga Lease Recovery', async ()
 
   try {
     const verifyRes = await fetch(
-      `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`,
+      `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/otp/verify`,
       {
         method: 'POST',
         headers: {
@@ -718,7 +733,7 @@ test('7. Live Concurrency Drill 1: Mutual Exclusion on Tuition Obligation (INV-0
 
   // Race both customers verifying OTP to trigger concurrent saga execution
   const [verifyA, verifyB] = await Promise.all([
-    fetch(`${GATEWAY_BASE}/api/v1/payments/${paymentA.paymentId}/verify-otp`, {
+    fetch(`${GATEWAY_BASE}/api/v1/payments/${paymentA.paymentId}/otp/verify`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -727,7 +742,7 @@ test('7. Live Concurrency Drill 1: Mutual Exclusion on Tuition Obligation (INV-0
       },
       body: JSON.stringify({ otp: otpA }),
     }),
-    fetch(`${GATEWAY_BASE}/api/v1/payments/${paymentB.paymentId}/verify-otp`, {
+    fetch(`${GATEWAY_BASE}/api/v1/payments/${paymentB.paymentId}/otp/verify`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -873,7 +888,7 @@ test('8. Live Concurrency Drill 2: Balance Isolation Under Concurrent Overdraft 
 
   // Concurrently verify OTP for both payments
   const [verify1, verify2] = await Promise.all([
-    fetch(`${GATEWAY_BASE}/api/v1/payments/${payment1.paymentId}/verify-otp`, {
+    fetch(`${GATEWAY_BASE}/api/v1/payments/${payment1.paymentId}/otp/verify`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -882,7 +897,7 @@ test('8. Live Concurrency Drill 2: Balance Isolation Under Concurrent Overdraft 
       },
       body: JSON.stringify({ otp: otp1 }),
     }),
-    fetch(`${GATEWAY_BASE}/api/v1/payments/${payment2.paymentId}/verify-otp`, {
+    fetch(`${GATEWAY_BASE}/api/v1/payments/${payment2.paymentId}/otp/verify`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -998,7 +1013,7 @@ test('9. Live Reconciliation Drill: Automated Accounting Lag & Settlement Verifi
   const payment = await initRes.json();
 
   const otpCode = await fetchOtpFromMailpit(payment.paymentId, customer.email);
-  const verifyRes = await fetch(`${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`, {
+  const verifyRes = await fetch(`${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/otp/verify`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -1221,7 +1236,7 @@ test('10. Partner Gateway: Isolation, Auth, Route Allowlist, Rate Limit & Duplic
   const payment = await initRes.json();
 
   const otpCode = await fetchOtpFromMailpit(payment.paymentId, customer.email);
-  const verifyRes = await fetch(`${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`, {
+  const verifyRes = await fetch(`${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/otp/verify`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -1349,7 +1364,7 @@ test('11. Partner Gateway Outage & Retry Recovery', async () => {
   composeAction('stop', 'partner-gateway');
   try {
     const verifyRes = await fetch(
-      `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`,
+      `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/otp/verify`,
       {
         method: 'POST',
         headers: {
@@ -1483,7 +1498,7 @@ test('12. Redis Network Isolation, Dropped Ephemeral Tables & Restart -> Fail-Cl
 
   // Submitting old OTP after volatile Redis restart must fail closed with 409 OTP_REISSUE_REQUIRED while keeping PENDING_OTP
   const lostVerifyRes = await fetch(
-    `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`,
+    `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/otp/verify`,
     {
       method: 'POST',
       headers: {
@@ -1541,7 +1556,7 @@ test('12. Redis Network Isolation, Dropped Ephemeral Tables & Restart -> Fail-Cl
   }, 'Reissued OTP email arrival in Mailpit');
 
   const verifyOkRes = await fetch(
-    `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`,
+    `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/otp/verify`,
     {
       method: 'POST',
       headers: {
@@ -1654,7 +1669,22 @@ test('13. Debezium WAL CDC: 5 Banking Connectors RUNNING, Zero University CDC & 
   const payment = await initRes.json();
   const otp = await fetchOtpFromMailpit(payment.paymentId, customer.email);
 
-  const verifyRes = await fetch(`${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`, {
+  // Verify legacy /verify-otp returns 404 and new /otp/verify succeeds
+  const legacyVerifyRes = await fetch(
+    `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+        'idempotency-key': crypto.randomUUID(),
+      },
+      body: JSON.stringify({ otp }),
+    },
+  );
+  assert.strictEqual(legacyVerifyRes.status, 404, 'Legacy /verify-otp must return 404 Not Found');
+
+  const verifyRes = await fetch(`${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/otp/verify`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',

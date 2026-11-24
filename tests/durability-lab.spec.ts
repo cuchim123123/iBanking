@@ -319,7 +319,7 @@ describe('Durability Lab (Separated Tool)', () => {
     await inspector.close();
   });
 
-  it('initiates two PENDING_OTP payments and fires verify-otp concurrently for F12', async () => {
+  it('initiates two PENDING_OTP payments and fires otp/verify concurrently for F12', async () => {
     const pools = makeStubPools();
     const calls: Array<{ url: string; body?: string }> = [];
     const secondUuid = '01a202aa-3977-7465-b7e6-d668dc73dc97';
@@ -363,7 +363,7 @@ describe('Durability Lab (Separated Tool)', () => {
           }),
         };
       }
-      if (url.includes('/verify-otp')) {
+      if (url.includes('/otp/verify')) {
         return {
           ok: url.includes(SAMPLE_UUID),
           status: url.includes(SAMPLE_UUID) ? 202 : 409,
@@ -393,7 +393,7 @@ describe('Durability Lab (Separated Tool)', () => {
     });
     expect(fireOut.payer1.httpStatus).toBe(202);
     expect(fireOut.payer2.httpStatus).toBe(409);
-    expect(calls.filter((c) => c.url.includes('/verify-otp'))).toHaveLength(2);
+    expect(calls.filter((c) => c.url.includes('/otp/verify'))).toHaveLength(2);
 
     await inspector.close();
   });

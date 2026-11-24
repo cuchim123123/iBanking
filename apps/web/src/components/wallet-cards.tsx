@@ -1,5 +1,4 @@
 import { computeWalletSummary, formatVnd } from '../lib/format';
-import { StatusBadge } from './status-badge';
 
 export function WalletCards({
   postedBalanceVnd,
@@ -22,9 +21,8 @@ export function WalletCards({
           </p>
           <div
             className="wallet-card__actions"
-            style={{ display: 'flex', gap: '8px', alignItems: 'center' }}
+            style={{ display: 'flex', gap: '8px', alignItems: 'center', flexShrink: 0 }}
           >
-            <StatusBadge tone="info">Spendable</StatusBadge>
             {onOpenDetails && (
               <button type="button" className="btn btn--secondary btn--sm" onClick={onOpenDetails}>
                 Details

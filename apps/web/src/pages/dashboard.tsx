@@ -27,8 +27,6 @@ import {
   formatVnd,
 } from '../lib/format';
 
-const QUICK_FILL_STUDENTS = ['DEMO001', 'DEMO002'] as const;
-
 function paymentBadge(status?: HistoryEntry['status']): { tone: BadgeTone; label: string } {
   switch (status) {
     case undefined:
@@ -81,7 +79,13 @@ export function Dashboard({
   // Modals & Navigation state
   const [showDetailsModal, setShowDetailsModal] = useState(false);
   const [showRecentModal, setShowRecentModal] = useState(false);
-  const [viewMode, setViewMode] = useState<'main' | 'history'>('main');
+  const [viewMode, setViewMode] = useState<'main' | 'history'>(() => {
+    if (typeof window !== 'undefined' && window.location.pathname === '/history') {
+      return 'history';
+    }
+    return 'main';
+  });
+  const [paymentPanelStatus, setPaymentPanelStatus] = useState<string | null>(null);
   const [successToast, setSuccessToast] = useState<{
     paymentId: string;
     amountVnd: string;
@@ -183,18 +187,46 @@ export function Dashboard({
     void loadHistory({});
   }
 
-  async function openRecentModalHandler() {
-    setShowRecentModal(true);
-    if (!history) {
-      await loadHistory({});
+  useEffect(() => {
+    setPaymentPanelStatus(null);
+  }, [tuition?.invoice.invoiceId]);
+
+  function navigateTo(path: '/' | '/history') {
+    if (typeof window !== 'undefined' && window.location.pathname !== path) {
+      window.history.pushState({}, '', path);
+    }
+    if (path === '/history') {
+      setViewMode('history');
+      void loadHistory(buildHistoryFilters());
+    } else {
+      setViewMode('main');
     }
   }
 
-  async function openAllPaymentsPageHandler() {
-    setViewMode('history');
-    if (!history) {
-      await loadHistory({});
+  useEffect(() => {
+    function onPopState() {
+      if (typeof window !== 'undefined' && window.location.pathname === '/history') {
+        setViewMode('history');
+        void loadHistory(buildHistoryFilters());
+      } else {
+        setViewMode('main');
+      }
     }
+    window.addEventListener('popstate', onPopState);
+    if (typeof window !== 'undefined' && window.location.pathname === '/history') {
+      void loadHistory(buildHistoryFilters());
+    }
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  async function openRecentModalHandler() {
+    setShowRecentModal(true);
+    await loadHistory({});
+  }
+
+  async function openAllPaymentsPageHandler() {
+    setShowRecentModal(false);
+    navigateTo('/history');
   }
 
   async function toggleTimeline(paymentId: string) {
@@ -226,6 +258,7 @@ export function Dashboard({
   }
 
   async function refreshPayment(status: Awaited<ReturnType<typeof paymentStatus>>['status']) {
+    setPaymentPanelStatus(status);
     try {
       if (streamMode !== 'live') {
         setBalance(await getWallet(session.token));
@@ -254,6 +287,13 @@ export function Dashboard({
   const coverage = tuition
     ? evaluateTuitionCoverage(balance.availableBalanceVnd, tuition.invoice.amountVnd)
     : null;
+
+  const isPaymentInProgressOrDone =
+    completedInvoiceId === tuition?.invoice.invoiceId ||
+    paymentPanelStatus === 'PROCESSING' ||
+    paymentPanelStatus === 'SUCCEEDED' ||
+    activeInvoiceUpdate?.status === 'PROCESSING' ||
+    activeInvoiceUpdate?.status === 'SUCCEEDED';
 
   const walletSummary = computeWalletSummary({
     postedBalanceVnd: balance.postedBalanceVnd,
@@ -598,7 +638,7 @@ export function Dashboard({
               <button
                 type="button"
                 className="btn btn--secondary btn--sm"
-                onClick={() => setViewMode('main')}
+                onClick={() => navigateTo('/')}
                 style={{ marginBottom: '8px' }}
               >
                 ← Back to Dashboard
@@ -756,20 +796,6 @@ export function Dashboard({
                 </div>
               </div>
 
-              <div className="quick-fill">
-                <span className="quick-fill__label">Quick fill:</span>
-                {QUICK_FILL_STUDENTS.map((code) => (
-                  <button
-                    key={code}
-                    type="button"
-                    className="quick-pill"
-                    onClick={() => setStudentIdInput(code)}
-                  >
-                    {code}
-                  </button>
-                ))}
-              </div>
-
               {tuitionError && (
                 <p role="alert" className="alert alert--error">
                   {tuitionError}
@@ -813,29 +839,17 @@ export function Dashboard({
                   </div>
                 </div>
 
-                {tuition.invoice.status === 'UNPAID' && coverage && (
-                  <div
-                    className={`coverage-strip ${
-                      coverage.canAfford ? 'coverage-strip--ok' : 'coverage-strip--short'
-                    }`}
-                  >
-                    {coverage.canAfford ? (
-                      <>
-                        <span>Wallet covers full tuition amount.</span>
-                        <strong className="tabular">
-                          Est. remaining: {formatVnd(coverage.remainingAfter)}
-                        </strong>
-                      </>
-                    ) : (
-                      <>
-                        <span>Insufficient available balance for full tuition payment.</span>
-                        <strong className="tabular">
-                          Shortfall: {formatVnd(coverage.shortfall)}
-                        </strong>
-                      </>
-                    )}
-                  </div>
-                )}
+                {tuition.invoice.status === 'UNPAID' &&
+                  coverage &&
+                  !coverage.canAfford &&
+                  !isPaymentInProgressOrDone && (
+                    <div className="coverage-strip coverage-strip--short">
+                      <span>Insufficient available balance for full tuition payment.</span>
+                      <strong className="tabular">
+                        Shortfall: {formatVnd(coverage.shortfall)}
+                      </strong>
+                    </div>
+                  )}
 
                 {completedInvoiceId === tuition.invoice.invoiceId && (
                   <p role="status" className="alert alert--success">

@@ -37,7 +37,7 @@ describe('<PaymentPanel /> component', () => {
           201,
         );
       }
-      if (url === `/api/v1/payments/${paymentId}/verify-otp`) {
+      if (url === `/api/v1/payments/${paymentId}/otp/verify`) {
         return jsonResponse({ paymentId, status: 'PROCESSING' }, 202);
       }
       if (url === `/api/v1/payments/${paymentId}`) {
@@ -59,7 +59,7 @@ describe('<PaymentPanel /> component', () => {
     );
 
     await user.click(screen.getByRole('checkbox'));
-    await user.click(screen.getByRole('button', { name: 'Email verification code' }));
+    await user.click(screen.getByRole('button', { name: 'Proceed' }));
 
     expect(await screen.findByLabelText(/verification code/i)).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent(
@@ -142,7 +142,7 @@ describe('<PaymentPanel /> component', () => {
           201,
         );
       }
-      if (url === `/api/v1/payments/${paymentId}/verify-otp`) {
+      if (url === `/api/v1/payments/${paymentId}/otp/verify`) {
         return jsonResponse(
           { error: { code: 'OTP_EXPIRED', message: 'Verification code has expired' } },
           422,
@@ -160,7 +160,7 @@ describe('<PaymentPanel /> component', () => {
     );
 
     await user.click(screen.getByRole('checkbox'));
-    await user.click(screen.getByRole('button', { name: 'Email verification code' }));
+    await user.click(screen.getByRole('button', { name: 'Proceed' }));
     await user.type(await screen.findByLabelText(/verification code/i), '111111');
     await user.click(screen.getByRole('button', { name: 'Verify code' }));
 
@@ -198,7 +198,7 @@ describe('<PaymentPanel /> component', () => {
     );
 
     await user.click(screen.getByRole('checkbox'));
-    await user.click(screen.getByRole('button', { name: 'Email verification code' }));
+    await user.click(screen.getByRole('button', { name: 'Proceed' }));
 
     expect(await screen.findByText(/Expires in 03:0[45]/)).toBeInTheDocument();
   });
@@ -221,7 +221,7 @@ describe('<PaymentPanel /> component', () => {
           201,
         );
       }
-      if (url === `/api/v1/payments/${paymentId}/verify-otp`) {
+      if (url === `/api/v1/payments/${paymentId}/otp/verify`) {
         return jsonResponse({ paymentId, status: 'PROCESSING' }, 202);
       }
       if (url === `/api/v1/payments/${paymentId}`) {
@@ -252,7 +252,7 @@ describe('<PaymentPanel /> component', () => {
     );
 
     await user.click(screen.getByRole('checkbox'));
-    await user.click(screen.getByRole('button', { name: 'Email verification code' }));
+    await user.click(screen.getByRole('button', { name: 'Proceed' }));
     await user.type(await screen.findByLabelText(/verification code/i), '654321');
     await user.click(screen.getByRole('button', { name: 'Verify code' }));
 
@@ -282,7 +282,7 @@ describe('<PaymentPanel /> component', () => {
           201,
         );
       }
-      if (url === `/api/v1/payments/${paymentId}/verify-otp`) {
+      if (url === `/api/v1/payments/${paymentId}/otp/verify`) {
         if (reissueCalled === 0) {
           return jsonResponse(
             {
@@ -326,7 +326,7 @@ describe('<PaymentPanel /> component', () => {
     );
 
     await user.click(screen.getByRole('checkbox'));
-    await user.click(screen.getByRole('button', { name: 'Email verification code' }));
+    await user.click(screen.getByRole('button', { name: 'Proceed' }));
     await user.type(await screen.findByLabelText(/verification code/i), '111111');
     await user.click(screen.getByRole('button', { name: 'Verify code' }));
 

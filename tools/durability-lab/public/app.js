@@ -292,7 +292,7 @@ async function triggerRaceFire() {
   }
   state.error = '';
   state.race.busy = true;
-  state.actionStatus = 'Firing concurrent verify-otp requests (Promise.all)...';
+  state.actionStatus = 'Firing concurrent otp/verify requests (Promise.all)...';
   render();
   try {
     const res = await apiRequest('/api/durability/race/fire', state.token, {

@@ -128,7 +128,7 @@ export class PaymentController {
     return pending;
   }
 
-  @Post(':paymentId/verify-otp')
+  @Post(':paymentId/otp/verify')
   @HttpCode(202)
   async verify(
     @CurrentUser() payerId: string,

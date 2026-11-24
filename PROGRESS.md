@@ -82,6 +82,27 @@ All 6 approved audit and implementation documents have been persisted in `docs/a
 
 ## Task log
 
+### 2026-11-25 — UI Hardening, Client-Side History Router & Backend OTP Endpoint Uniformity
+
+- **Backend OTP Endpoint Uniformity (`apps/payment-service`)**:
+  - Renamed `POST /api/v1/payments/:paymentId/verify-otp` to `POST /api/v1/payments/:paymentId/otp/verify` for consistency with existing `POST /api/v1/payments/:paymentId/otp/reissue`.
+  - Cascaded across controllers, frontend API clients, OpenAPI specifications (`docs/openapi.yaml`), sequence diagrams (`docs/diagrams/06-payment-sequence.mmd`), durability lab tooling, and integration/E2E test suites.
+  - Verified legacy `/verify-otp` returns `404 Not Found` and new `/otp/verify` returns `202 Accepted`.
+- **UI Hardening & Router Alignment (`apps/web` & `apps/university-web`)**:
+  - **Issue 1 & 2**: Eliminated transient "Insufficient available balance" display when balance equals tuition fee by tracking payment status and hold state, and removed `"Wallet covers full tuition amount. Est. remaining..."` banner when funds cover tuition.
+  - **Issue 3**: Removed the 3-step checkout indicator ("1. Accept Terms 2. Verify Email OTP 3. Settlement") and simplified button text to generic `"Proceed"`.
+  - **Issue 4**: Removed `"Spendable"` badge and fixed Details button overflow by configuring container to stretch across available width.
+  - **Issue 5**: Updated terms agreement copy to `'I agree to the Terms of Service and authorize payment of the tuition amount.'`.
+  - **Issue 6**: Added zero-dependency HTML5 history router supporting `/history` and `/` paths; deferred payment history fetching until the user interacts with "View" or navigates to `/history`.
+  - **Issue 7**: Removed `"Quick fill: DEMO001 DEMO002"` buttons below student ID lookup bar.
+  - **Admin Portals**: Removed `"Enter ADMIN_API_TOKEN to proceed."` subtitle from unlock cards across both Banking and University admin portals.
+- **Verification**:
+  - `pnpm lint`: 0 errors.
+  - `pnpm typecheck`: 0 TypeScript errors across all 11 workspace packages and services.
+  - `pnpm test:unit`: 140/140 files, 510/510 tests passed (100%).
+  - `pnpm test:e2e`: Full E2E flow verified through gateway.
+  - `node --test tests/microservices-compose.test.mjs`: All 13 chaos and integration drills passed.
+
 ### 2026-11-22 — UI Hardening & Real Fault-Injection Durability Integration Tests
 
 - **UI Hardening (`apps/web`)**:

@@ -226,9 +226,23 @@ test('Full E2E App Flow: Gateway -> Auth -> Tuition Lookup -> Payment Initiation
   console.log(`[E2E]    OTP Code retrieved: ${otpCode}`);
 
   console.log(
-    `[E2E] 7. Submitting OTP verification (/api/v1/payments/${payment.paymentId}/verify-otp)...`,
+    `[E2E] 7. Verifying legacy /verify-otp is gone and submitting via /otp/verify (/api/v1/payments/${payment.paymentId}/otp/verify)...`,
   );
-  const verifyRes = await fetch(`${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`, {
+  const oldEndpointRes = await fetch(
+    `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+        'idempotency-key': crypto.randomUUID(),
+      },
+      body: JSON.stringify({ otp: otpCode }),
+    },
+  );
+  assert.equal(oldEndpointRes.status, 404, 'Legacy /verify-otp endpoint must return 404 Not Found');
+
+  const verifyRes = await fetch(`${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/otp/verify`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',

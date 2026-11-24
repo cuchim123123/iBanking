@@ -31,7 +31,7 @@ sequenceDiagram
   B-->>P: SSE payment.updated (deliveryStatus=ACCEPTED_BY_SMTP)
 
   Note over P,B: 2. OTP Verification & Hold-First REST/Webhook Settlement
-  P->>G: POST /api/v1/payments/{id}/verify-otp
+  P->>G: POST /api/v1/payments/{id}/otp/verify
   G->>B: Consume OTP, commit PROCESSING + REVALIDATE
   B-->>P: 202 Accepted (updates arrive via SSE · HTTP fallback if degraded)
   B-->>K: settlement.signals.v1 + payment.events.v1

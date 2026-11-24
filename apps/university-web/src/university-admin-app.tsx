@@ -620,7 +620,6 @@ export function UniversityAdminApp() {
               <div className="card-header">
                 <div>
                   <h2 className="card-title">Unlock University Admin Portal</h2>
-                  <p className="card-subtitle">Enter ADMIN_API_TOKEN to proceed.</p>
                 </div>
               </div>
 

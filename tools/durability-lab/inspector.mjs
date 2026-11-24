@@ -1094,7 +1094,7 @@ export function createDurabilityInspector(config, deps = {}) {
     ]);
 
     const verifyOne = (auth, target) =>
-      gatewayJson(`/api/v1/payments/${encodeURIComponent(target.paymentId)}/verify-otp`, {
+      gatewayJson(`/api/v1/payments/${encodeURIComponent(target.paymentId)}/otp/verify`, {
         method: 'POST',
         headers: {
           authorization: `Bearer ${auth.token}`,

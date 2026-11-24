@@ -54,6 +54,7 @@ function createMockSseResponse(
 describe('<Dashboard /> component', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    window.history.pushState({}, '', '/');
   });
 
   it('rejects whitespace-only student IDs before issuing HTTP requests and loads valid tuition + history', async () => {
@@ -128,7 +129,7 @@ describe('<Dashboard /> component', () => {
 
     expect(await screen.findByText('Demo Student (DEMO001)')).toBeInTheDocument();
     expect(screen.getByText('Status: Unpaid')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Email verification code' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Proceed' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'View' }));
     await user.click(screen.getByRole('button', { name: 'View transaction history' }));
@@ -211,7 +212,7 @@ describe('<Dashboard /> component', () => {
     expect(onLogout).toHaveBeenCalledTimes(1);
   });
 
-  it('displays reserved held funds breakdown, quick-fill pills, and insufficient balance notice', async () => {
+  it('displays reserved held funds breakdown, student lookup, and insufficient balance notice', async () => {
     const heldSession: Session = {
       token: 'jwt-held',
       account: [
@@ -241,7 +242,7 @@ describe('<Dashboard /> component', () => {
     expect(screen.getByText(/Held funds:/)).toHaveTextContent(/800\.000/);
     await user.click(screen.getByRole('button', { name: 'Close' }));
 
-    await user.click(screen.getByRole('button', { name: 'DEMO001' }));
+    await user.type(screen.getByLabelText(/Student ID/i), 'DEMO001');
     expect(screen.getByLabelText(/Student ID/i)).toHaveValue('DEMO001');
 
     await user.click(screen.getByRole('button', { name: 'Look up tuition' }));

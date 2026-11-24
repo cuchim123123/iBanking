@@ -1051,7 +1051,7 @@ sequenceDiagram
     participant Verification as Verification Service (gRPC)
     participant Kafka as Kafka
 
-    Customer->>Gateway: POST /api/v1/payments/:id/verify-otp
+    Customer->>Gateway: POST /api/v1/payments/:id/otp/verify
     Gateway->>Payment: Route Request
     Payment->>Payment: Check payment_operations (Replay Guard)
 
@@ -1316,7 +1316,7 @@ server {
         }
         proxy_pass http://payment_upstream;
     }
-    location ~ ^/api/v1/payments/[^/]+/verify-otp$ {
+    location ~ ^/api/v1/payments/[^/]+/otp/verify$ {
         proxy_pass http://payment_upstream;
     }
     location /internal/v1/university/ {

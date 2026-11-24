@@ -14,7 +14,6 @@ import {
 } from '../../api/banking';
 import { CopyButton } from '../../components/copy-button';
 import { ClockIcon, MailIcon, RefreshIcon } from '../../components/icons';
-import { PaymentStepper, type PaymentStep } from '../../components/payment-stepper';
 import { StatusBadge, type BadgeTone } from '../../components/status-badge';
 import { useCountdown } from '../../hooks/use-countdown';
 
@@ -156,6 +155,8 @@ export function PaymentPanel({
     const key = verifyKey.current.key;
     void run(async () => {
       try {
+        lastReportedStatusRef.current = 'PROCESSING';
+        void onStatusRef.current('PROCESSING');
         await verifyOtp(token, attempt.paymentId, otp, key);
       } catch (failure) {
         if (isOtpReissueRequiredError(failure)) {
@@ -291,11 +292,6 @@ export function PaymentPanel({
   const awaiting = !status || status.status === 'PENDING_OTP';
   const isSettling = status?.status === 'PROCESSING';
   const isTerminalFailure = status?.status === 'EXPIRED' || status?.status === 'FAILED';
-  const activeStep: PaymentStep = !attempt ? 1 : awaiting || status?.status === 'EXPIRED' ? 2 : 3;
-  const terminalOutcome =
-    status?.status === 'SUCCEEDED' || status?.status === 'FAILED' || status?.status === 'EXPIRED'
-      ? status.status
-      : undefined;
 
   const effectiveOtpExpiresAt = status?.otpExpiresAt ?? attempt?.otpExpiresAt;
   const countdown = useCountdown(effectiveOtpExpiresAt, Boolean(attempt) && awaiting);
@@ -318,8 +314,6 @@ export function PaymentPanel({
 
   return (
     <section aria-label="Payment authorization" className="payment-section">
-      <PaymentStepper activeStep={activeStep} terminalOutcome={terminalOutcome} />
-
       {!attempt ? (
         <form onSubmit={start} className="terms-box">
           <label className="terms-check">
@@ -328,8 +322,7 @@ export function PaymentPanel({
           </label>
           <button type="submit" className="btn btn--primary btn--full" disabled={pending}>
             {pending && <span className="spinner" aria-hidden="true" />}
-            {!pending && <MailIcon size={16} />}
-            <span>{pending ? 'Requesting code…' : 'Email verification code'}</span>
+            <span>{pending ? 'Processing…' : 'Proceed'}</span>
           </button>
         </form>
       ) : (

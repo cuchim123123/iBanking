@@ -259,7 +259,7 @@ export function reissueOtp(token: string, paymentId: string, key: string) {
 
 export function verifyOtp(token: string, paymentId: string, otp: string, key: string) {
   return request(
-    '/payments/' + paymentId + '/verify-otp',
+    '/payments/' + paymentId + '/otp/verify',
     authorizationSchema,
     paymentCommand(token, key, { otp }),
   );

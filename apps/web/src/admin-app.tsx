@@ -455,7 +455,6 @@ export function AdminApp() {
               <div className="card-header">
                 <div>
                   <h2 className="card-title">Unlock iBanking Admin Console</h2>
-                  <p className="card-subtitle">Enter ADMIN_API_TOKEN to proceed.</p>
                 </div>
               </div>
 

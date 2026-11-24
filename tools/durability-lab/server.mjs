@@ -184,7 +184,7 @@ export function createDurabilityLabServer(config, inspector) {
           const body = await readJsonBody(req);
           const parsed = fireRaceBodySchema.safeParse(body);
           if (!parsed.success) {
-            sendError(res, 400, 'VALIDATION_ERROR', 'Invalid concurrent race verify-otp request');
+            sendError(res, 400, 'VALIDATION_ERROR', 'Invalid concurrent race otp/verify request');
             return;
           }
           const result = await inspector.fireConcurrentRace(parsed.data);

@@ -156,7 +156,7 @@ sequenceDiagram
     Customer->>Gateway: POST /api/v1/payments/initiate
     Gateway->>PaymentSvc: Route to payment-service
     PaymentSvc-->>Gateway: 201 Created (PENDING_OTP)
-    Customer->>Gateway: POST /api/v1/payments/verify-otp
+    Customer->>Gateway: POST /api/v1/payments/:id/otp/verify
     Gateway->>PaymentSvc: Verify OTP (Sync gRPC to Verification Service)
     PaymentSvc->>PaymentSvc: OTP Validated. Initialize PaymentSaga in payment_db.
     PaymentSvc-->>Gateway: 200 OK (PROCESSING)

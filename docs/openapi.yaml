@@ -785,7 +785,7 @@
         }
       }
     },
-    "/api/v1/payments/{paymentId}/verify-otp": {
+    "/api/v1/payments/{paymentId}/otp/verify": {
       "post": {
         "operationId": "verifyOtp",
         "summary": "Verify OTP and durably authorize processing",

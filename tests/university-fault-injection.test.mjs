@@ -359,7 +359,7 @@ async function initiatePayment(token, studentId, obligationId) {
 }
 
 async function submitOtp(token, paymentId, otpCode) {
-  const res = await fetch(`${GATEWAY_BASE}/api/v1/payments/${paymentId}/verify-otp`, {
+  const res = await fetch(`${GATEWAY_BASE}/api/v1/payments/${paymentId}/otp/verify`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
