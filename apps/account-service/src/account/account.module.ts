@@ -1,4 +1,4 @@
-import { Module, type DynamicModule } from '@nestjs/common';
+import { Logger, Module, type DynamicModule } from '@nestjs/common';
 import { Pool } from 'pg';
 import { AdminAuthGuard } from '@ibanking/runtime/admin-auth.guard';
 import { SERVICE_CONFIG, type AccountConfig } from '@ibanking/runtime/config';
@@ -6,6 +6,7 @@ import {
   HEALTH_READINESS_CHECK,
   ServiceHealthController,
 } from '@ibanking/runtime/health.controller';
+import { pingRedis, type RedisClient } from '@ibanking/runtime/redis';
 import { ClearCustomerAccountsHandler } from './application/commands/clear-customer-accounts/clear-customer-accounts.handler';
 import { CreateCustomerAccountHandler } from './application/commands/create-customer-account/create-customer-account.handler';
 import { DeleteCustomerAccountHandler } from './application/commands/delete-customer-account/delete-customer-account.handler';
@@ -24,6 +25,7 @@ import {
   CONSUMER_INBOX_PORT,
   CUSTOMER_ACCOUNT_READ_PORT,
   CUSTOMER_REPOSITORY_PORT,
+  LOGIN_RATE_LIMITER_PORT,
   PASSWORD_HASHER_PORT,
   RESERVATION_READ_PORT,
 } from './application/ports/account.ports';
@@ -38,6 +40,7 @@ import { PostgresAccountUnitOfWork } from './infrastructure/persistence/postgres
 import { PostgresConsumerInboxRepository } from './infrastructure/persistence/postgres-consumer-inbox.repository';
 import { PostgresCustomerAccountDao } from './infrastructure/persistence/postgres-customer-account.dao';
 import { PostgresCustomerRepository } from './infrastructure/persistence/postgres-customer.repository';
+import { RedisLoginRateLimiterAdapter } from './infrastructure/rate-limit/redis-login-rate-limiter.adapter';
 import { JwtAuthenticationAdapter } from './infrastructure/security/jwt-authentication.adapter';
 import { ScryptPasswordHasher } from './infrastructure/security/scrypt-password-hasher';
 import { AccountGrpcController } from './presentation/grpc/account-grpc.controller';
@@ -49,12 +52,14 @@ import { AccountCommandConsumer } from './presentation/messaging/account-command
 
 export interface AccountModuleOptions {
   pool: Pool;
+  redis?: RedisClient;
   config: AccountConfig;
 }
 
 @Module({})
 export class AccountModule {
   static register(options: AccountModuleOptions): DynamicModule {
+    const rateLimiterLogger = new Logger('AccountRateLimiter');
     return {
       module: AccountModule,
       controllers: [CustomerController, CustomerAdminController, ServiceHealthController],
@@ -71,6 +76,9 @@ export class AccountModule {
           provide: HEALTH_READINESS_CHECK,
           useValue: async () => {
             await options.pool.query('SELECT 1');
+            if (options.redis) {
+              await pingRedis(options.redis);
+            }
           },
         },
         {
@@ -115,7 +123,21 @@ export class AccountModule {
         },
         JwtAuthGuard,
         AdminAuthGuard,
-        LoginRateLimiter,
+        {
+          provide: LOGIN_RATE_LIMITER_PORT,
+          useFactory: () =>
+            options.redis
+              ? new RedisLoginRateLimiterAdapter(
+                  options.redis,
+                  options.config.LOGIN_RATE_LIMIT_WINDOW_MS,
+                  options.config.LOGIN_RATE_LIMIT_MAX_ATTEMPTS,
+                  rateLimiterLogger,
+                )
+              : new LoginRateLimiter({
+                  windowMs: options.config.LOGIN_RATE_LIMIT_WINDOW_MS,
+                  maxAttempts: options.config.LOGIN_RATE_LIMIT_MAX_ATTEMPTS,
+                }),
+        },
         // Handlers
         {
           provide: ReserveFundsHandler,

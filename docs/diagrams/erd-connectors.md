@@ -32,7 +32,7 @@ Preview: [02-student-erd.svg](previews/02-student-erd.svg)
 
 No relationships: this database declares no foreign keys.
 
-## Physical Database Schema Appendix — All 42 PostgreSQL Tables
+## Physical Database Schema Appendix — All 40 PostgreSQL Tables
 
 Preview: [02-physical-erd.svg](previews/02-physical-erd.svg)
 
@@ -43,6 +43,7 @@ Preview: [02-physical-erd.svg](previews/02-physical-erd.svg)
 | Physical FK             | `account.fund_reservations.account_id`     | `account.accounts.id`                        | 1 : 0..*                     | PostgreSQL FOREIGN KEY                                                                                                                             |
 | Physical FK             | `ledger.journal_entries.journal_id`        | `ledger.journals.id`                         | 1 : 0..*                     | PostgreSQL FOREIGN KEY                                                                                                                             |
 | Physical FK             | `payment.obligation_guards.payment_id`     | `payment.payments.id`                        | 1 : 0..1                     | PostgreSQL FOREIGN KEY                                                                                                                             |
+| Physical FK             | `payment.otp_issuances.payment_id`         | `payment.payments.id`                        | 1 : 0..*                     | PostgreSQL FOREIGN KEY                                                                                                                             |
 | Physical FK             | `payment.payment_saga_steps.saga_id`       | `payment.payment_sagas.id`                   | 1 : 0..*                     | PostgreSQL FOREIGN KEY                                                                                                                             |
 | Physical FK             | `payment.payment_sagas.id`                 | `payment.payments.id`                        | 1 : 0..1                     | PostgreSQL FOREIGN KEY                                                                                                                             |
 | Physical FK             | `payment.university_inbox.payment_id`      | `payment.payments.id`                        | 1 : 0..*                     | PostgreSQL FOREIGN KEY                                                                                                                             |

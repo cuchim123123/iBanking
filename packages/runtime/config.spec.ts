@@ -50,21 +50,25 @@ describe('Runtime pool config validation', () => {
     expect(config.DATABASE_POOL_MAX).toBe(10);
   });
 
-  it('loads account service config with defaults and optional ADMIN_API_TOKEN', () => {
+  it('loads account service config with defaults, Redis config, and optional ADMIN_API_TOKEN', () => {
     const config = loadConfig('account', {
       DATABASE_URL: 'postgresql://account_user:account_password@localhost:5432/account_db',
+      REDIS_URL: 'redis://account_svc:pass@127.0.0.1:6379',
       JWT_SECRET: testSecret,
     });
     expect(config.GRPC_PORT).toBe(50051);
     expect(config.GRPC_HOST).toBe('0.0.0.0');
     expect(config.HTTP_PORT).toBe(3105);
     expect(config.ADMIN_API_TOKEN).toBeUndefined();
+    expect(config.REDIS_COMMAND_TIMEOUT_MS).toBe(1500);
+    expect(config.LOGIN_RATE_LIMIT_MAX_ATTEMPTS).toBe(10);
   });
 
-  it('fails fast when required secrets are omitted on microservices', () => {
+  it('fails fast when required secrets or REDIS_URL are omitted on microservices', () => {
     expect(() =>
       loadConfig('account', {
         DATABASE_URL: 'postgresql://account_user:account_password@localhost:5432/account_db',
+        REDIS_URL: 'redis://account_svc:pass@127.0.0.1:6379',
       }),
     ).toThrow(/JWT_SECRET/);
 
@@ -76,6 +80,14 @@ describe('Runtime pool config validation', () => {
     ).toThrow(/OTP_HMAC_KEY/);
 
     expect(() =>
+      loadConfig('verification', {
+        DATABASE_URL:
+          'postgresql://verification_user:verification_password@localhost:5432/verification_db',
+        OTP_HMAC_KEY: testSecret,
+      }),
+    ).toThrow(/REDIS_URL/);
+
+    expect(() =>
       loadConfig('reconciliation', {
         DATABASE_URL:
           'postgresql://reconciliation_user:reconciliation_password@localhost:5432/reconciliation_db',
@@ -83,7 +95,7 @@ describe('Runtime pool config validation', () => {
     ).toThrow(/BANK_PARTNER_TOKEN/);
   });
 
-  it('loads payment service config with defaults', () => {
+  it('loads payment service config with defaults and Redis settings', () => {
     const config = loadConfig('payment', {
       PORT: '3101',
       PARTNER_BANK_ID: 'ibanking',
@@ -96,6 +108,7 @@ describe('Runtime pool config validation', () => {
       JWT_SECRET: testSecret,
       OTP_HMAC_KEY: testSecret,
       DATABASE_URL: 'postgresql://payment_user:payment_password@localhost:5432/payment_db',
+      REDIS_URL: 'redis://payment_svc:pass@127.0.0.1:6379',
       DATABASE_TIMEOUT_MS: '5000',
     });
     expect(config.HTTP_PORT).toBe(3101);
@@ -105,6 +118,8 @@ describe('Runtime pool config validation', () => {
     expect(config.ACCOUNT_SERVICE_GRPC).toBe('localhost:50051');
     expect(config.VERIFICATION_SERVICE_GRPC).toBe('localhost:50052');
     expect(config.LEDGER_SERVICE_GRPC).toBe('localhost:50054');
+    expect(config.REDIS_MAX_RETRIES_PER_REQUEST).toBe(1);
+    expect(config.OTP_TTL_SECONDS).toBe(300);
   });
 
   it('parses SSE_ENABLED boolean strings accurately in history-projection config', () => {

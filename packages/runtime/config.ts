@@ -30,6 +30,17 @@ const pgPoolDefaults = {
   PRISMA_POOL_MAX: z.coerce.number().int().min(1).max(100).default(5),
 };
 
+const redisUrlSchema = z.string().regex(/^rediss?:\/\/.+/);
+
+const redisPoolDefaults = {
+  REDIS_URL: redisUrlSchema,
+  REDIS_CONNECT_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(2_000),
+  REDIS_COMMAND_TIMEOUT_MS: z.coerce.number().int().min(50).max(30_000).default(1_500),
+  REDIS_MAX_RETRIES_PER_REQUEST: z.coerce.number().int().min(0).max(5).default(1),
+  REDIS_RETRY_BASE_MS: z.coerce.number().int().min(20).max(2_000).default(100),
+  REDIS_RETRY_MAX_MS: z.coerce.number().int().min(100).max(30_000).default(2_000),
+};
+
 export const baseServiceSchema = z.object({
   PARTNER_BANK_ID: z.string().regex(/^[A-Za-z0-9_-]+$/),
   BANK_PARTNER_TOKEN: z
@@ -155,6 +166,7 @@ const studentSchema = baseServiceSchema.extend({
 
 const verificationSchema = z.object({
   ...pgPoolDefaults,
+  ...redisPoolDefaults,
   GRPC_PORT: z.coerce.number().int().min(1).max(65_535).default(50052),
   GRPC_HOST: z.string().default('0.0.0.0'),
   HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3108),
@@ -162,6 +174,7 @@ const verificationSchema = z.object({
   OTP_TTL_SECONDS: z.coerce.number().int().min(1).max(300).default(300),
   OTP_ATTEMPT_LIMIT: z.coerce.number().int().min(1).max(10).default(5),
   OTP_CLAIM_LEASE_MS: z.coerce.number().int().min(1_000).max(60_000).default(10_000),
+  OTP_VERIFY_LEASE_MS: z.coerce.number().int().min(500).max(30_000).default(5_000),
   INTERNAL_GRPC_TOKEN: z.string().min(32).optional(),
   KAFKA_BROKERS: z.string().optional(),
   KAFKA_CLIENT_ID: z.string().default('ibanking-verification-service'),
@@ -199,11 +212,14 @@ const ledgerSchema = z.object({
 const accountSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   ...pgPoolDefaults,
+  ...redisPoolDefaults,
   GRPC_PORT: z.coerce.number().int().min(1).max(65_535).default(50051),
   GRPC_HOST: z.string().default('0.0.0.0'),
   HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3105),
   JWT_SECRET: z.string().min(32),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(3600),
+  LOGIN_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1_000).max(3_600_000).default(60_000),
+  LOGIN_RATE_LIMIT_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(100).default(10),
   ADMIN_API_TOKEN: optionalAdminApiTokenSchema,
   INTERNAL_GRPC_TOKEN: z.string().min(32).optional(),
   KAFKA_BROKERS: z.string().optional(),
@@ -211,6 +227,7 @@ const accountSchema = z.object({
 });
 
 const paymentSchema = workerServiceSchema.extend({
+  ...redisPoolDefaults,
   PORT: z.coerce.number().int().min(1).max(65_535).default(3101),
   DATABASE_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
   WORK_POLL_MS: z.coerce.number().int().min(10).max(60_000).default(200),
@@ -231,6 +248,7 @@ const paymentSchema = workerServiceSchema.extend({
   GRPC_HOST: z.string().default('0.0.0.0'),
   JWT_SECRET: z.string().min(32),
   OTP_HMAC_KEY: z.string().min(32),
+  OTP_TTL_SECONDS: z.coerce.number().int().min(1).max(300).default(300),
   OTP_ISSUANCE_LIMIT: z.coerce.number().int().positive().default(3),
   OTP_ISSUANCE_WINDOW_SECONDS: z.coerce.number().int().positive().default(300),
   ACCEPTED_TERMS_VERSION: z.string().default('2026.1'),

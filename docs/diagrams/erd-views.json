@@ -3,14 +3,14 @@
     {
       "id": "02-banking-erd",
       "title": "Banking Microservices — Core Domain ERD",
-      "subtitle": "Core entities owned by account_db, payment_db, verification_db, and ledger_db (FundReservation belongs to Account; JournalEntry belongs to Journal). All 42 tables appear in 02-physical-erd.",
+      "subtitle": "Core entities owned by account_db, payment_db, verification_db, and ledger_db (FundReservation belongs to Account; JournalEntry belongs to Journal; active OTP state is ephemeral in Redis). All 40 PG tables appear in 02-physical-erd.",
       "tables": [
         "account.customers",
         "account.accounts",
         "account.fund_reservations",
         "payment.payments",
         "payment.obligation_guards",
-        "verification.otp_challenges",
+        "verification.otp_verifications",
         "ledger.journals",
         "ledger.journal_entries"
       ],
@@ -42,8 +42,8 @@
     },
     {
       "id": "02-physical-erd",
-      "title": "Physical Database Schema Appendix — All 42 PostgreSQL Tables",
-      "subtitle": "Complete physical schema across 6 Banking microservice logical DBs, tuition-db (6), and student-db (1).",
+      "title": "Physical Database Schema Appendix — All 40 PostgreSQL Tables",
+      "subtitle": "Complete physical schema across 6 Banking microservice logical DBs (ephemeral OTP/rate-limits in Redis), tuition-db (6), and student-db (1).",
       "tables": [
         "account.customers",
         "account.accounts",
@@ -61,11 +61,9 @@
         "payment.payment_outbox_events",
         "payment.consumer_inbox",
         "payment.payer_watermarks",
-        "verification.otp_challenges",
+        "payment.otp_issuances",
         "verification.otp_verifications",
         "verification.otp_outbox_events",
-        "verification.otp_delivery_payloads",
-        "verification.consumer_inbox",
         "ledger.ledger_accounts",
         "ledger.journals",
         "ledger.journal_entries",
@@ -116,20 +114,15 @@
             "payment.settlement_quarantine",
             "payment.payment_outbox_events",
             "payment.consumer_inbox",
-            "payment.payer_watermarks"
+            "payment.payer_watermarks",
+            "payment.otp_issuances"
           ]
         },
         {
           "id": "verification_db",
           "label": "verification_db (Verification Service)",
           "fill": "#f8fafc",
-          "tables": [
-            "verification.otp_challenges",
-            "verification.otp_verifications",
-            "verification.otp_outbox_events",
-            "verification.otp_delivery_payloads",
-            "verification.consumer_inbox"
-          ]
+          "tables": ["verification.otp_verifications", "verification.otp_outbox_events"]
         },
         {
           "id": "ledger_db",

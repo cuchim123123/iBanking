@@ -18,8 +18,10 @@ import {
   ApiErrorFilter,
   configureHttpServerTimeouts,
   createPgPool,
+  createRedisClient,
   loadConfig,
   loadGrpcClientConstructor,
+  quitRedisClient,
   resolveContractProtoPath,
   resolveMigrationDirectory,
   runSqlMigrations,
@@ -54,8 +56,19 @@ export async function bootstrapAccountService() {
   await runSqlMigrations(pool, migrationDir);
   logger.log(`Applied SQL migrations from ${migrationDir}`);
 
+  const redis = createRedisClient({
+    url: env.REDIS_URL,
+    connectTimeoutMs: env.REDIS_CONNECT_TIMEOUT_MS,
+    commandTimeoutMs: env.REDIS_COMMAND_TIMEOUT_MS,
+    maxRetriesPerRequest: env.REDIS_MAX_RETRIES_PER_REQUEST,
+    retryBaseMs: env.REDIS_RETRY_BASE_MS,
+    retryMaxMs: env.REDIS_RETRY_MAX_MS,
+    logger,
+    label: 'AccountService',
+  });
+
   // 1. Scaffolding NestJS HTTP Application
-  const app = await NestFactory.create(AccountModule.register({ pool, config: env }));
+  const app = await NestFactory.create(AccountModule.register({ pool, redis, config: env }));
   app.useGlobalFilters(new ApiErrorFilter());
   app.enableShutdownHooks();
 
@@ -136,6 +149,7 @@ export async function bootstrapAccountService() {
     await kafkaRunner.stop();
     await stopGrpc();
     await app.close();
+    await quitRedisClient(redis, logger, 'AccountService');
     await pool.end();
   };
 

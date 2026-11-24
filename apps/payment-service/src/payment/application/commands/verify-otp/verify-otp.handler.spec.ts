@@ -23,6 +23,7 @@ describe('VerifyOtpHandler', () => {
 
   const createDummyPayment = (
     status: 'PENDING_OTP' | 'PROCESSING' | 'SUCCEEDED' = 'PENDING_OTP',
+    otpExpiresAt: Date | null = new Date(Date.now() + 180_000),
   ) => {
     return Payment.reconstitute({
       id: 'pay-11111111-1111-1111-1111-111111111111',
@@ -37,6 +38,7 @@ describe('VerifyOtpHandler', () => {
       status,
       failureCode: null,
       version: 1,
+      otpExpiresAt,
     });
   };
 
@@ -198,5 +200,72 @@ describe('VerifyOtpHandler', () => {
 
     expect('error' in result && result.error).toBe('OTP_ATTEMPTS_EXCEEDED');
     expect(mockPaymentRepo.update).toHaveBeenCalled();
+  });
+
+  it('fails closed with OTP_REISSUE_REQUIRED keeping PENDING_OTP when Redis challenge is missing within open OTP window', async () => {
+    vi.mocked(mockPaymentRepo.update).mockClear();
+    vi.mocked(mockPaymentRepo.findById).mockResolvedValueOnce(
+      createDummyPayment('PENDING_OTP', new Date(Date.now() + 120_000)),
+    );
+    vi.mocked(mockVerificationClient.verifyChallenge).mockResolvedValueOnce({
+      result: VerifyChallengeResult.NOT_FOUND,
+      remaining_attempts: 0,
+    });
+
+    const handler = makeHandler();
+    const result = await handler.execute(
+      new VerifyOtpCommand({
+        payerId: 'payer-11111111-1111-1111-1111-111111111111',
+        key: 'verify-key-not-found-open',
+        paymentId: 'pay-11111111-1111-1111-1111-111111111111',
+        otp: '123456',
+      }),
+    );
+
+    expect('error' in result && result.error).toBe('OTP_REISSUE_REQUIRED');
+    expect(mockPaymentRepo.update).not.toHaveBeenCalled();
+  });
+
+  it('marks payment EXPIRED and returns OTP_EXPIRED when Redis challenge is missing after otpExpiresAt elapsed', async () => {
+    vi.mocked(mockPaymentRepo.update).mockClear();
+    vi.mocked(mockPaymentRepo.findById).mockResolvedValueOnce(
+      createDummyPayment('PENDING_OTP', new Date(Date.now() - 5_000)),
+    );
+    vi.mocked(mockVerificationClient.verifyChallenge).mockResolvedValueOnce({
+      result: VerifyChallengeResult.NOT_FOUND,
+      remaining_attempts: 0,
+    });
+
+    const handler = makeHandler();
+    const result = await handler.execute(
+      new VerifyOtpCommand({
+        payerId: 'payer-11111111-1111-1111-1111-111111111111',
+        key: 'verify-key-not-found-expired',
+        paymentId: 'pay-11111111-1111-1111-1111-111111111111',
+        otp: '123456',
+      }),
+    );
+
+    expect('error' in result && result.error).toBe('OTP_EXPIRED');
+    expect(mockPaymentRepo.update).toHaveBeenCalled();
+  });
+
+  it('maps ALREADY_CONSUMED from verification-service to PAYMENT_ALREADY_FINALIZED', async () => {
+    vi.mocked(mockVerificationClient.verifyChallenge).mockResolvedValueOnce({
+      result: VerifyChallengeResult.ALREADY_CONSUMED,
+      remaining_attempts: 0,
+    });
+
+    const handler = makeHandler();
+    const result = await handler.execute(
+      new VerifyOtpCommand({
+        payerId: 'payer-11111111-1111-1111-1111-111111111111',
+        key: 'verify-key-consumed',
+        paymentId: 'pay-11111111-1111-1111-1111-111111111111',
+        otp: '123456',
+      }),
+    );
+
+    expect('error' in result && result.error).toBe('PAYMENT_ALREADY_FINALIZED');
   });
 });

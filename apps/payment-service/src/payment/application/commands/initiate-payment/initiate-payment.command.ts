@@ -31,6 +31,7 @@ export type PaymentError =
   | 'PAYMENT_ALREADY_FINALIZED'
   | 'OTP_INVALID'
   | 'OTP_EXPIRED'
+  | 'OTP_REISSUE_REQUIRED'
   | 'OTP_ATTEMPTS_EXCEEDED';
 
 export interface Failure {

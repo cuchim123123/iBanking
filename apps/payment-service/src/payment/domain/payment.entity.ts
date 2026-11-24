@@ -67,6 +67,7 @@ export class Payment {
     private _outcomeEvidence: unknown,
     private readonly _createdAt: Date = new Date(),
     private _completedAt: Date | null = null,
+    private _otpExpiresAt: Date | null = null,
   ) {
     this._money = Money.positive(_amountVnd);
     this._state = resolvePaymentState(_status);
@@ -83,6 +84,7 @@ export class Payment {
     amountVnd: bigint;
     termsVersion: string;
     recipientEmail: string;
+    otpExpiresAt?: Date | null;
   }): Payment {
     return new Payment(
       input.id.toLowerCase(),
@@ -101,6 +103,9 @@ export class Payment {
       null,
       null,
       null,
+      new Date(),
+      null,
+      input.otpExpiresAt ?? null,
     );
   }
 
@@ -123,6 +128,7 @@ export class Payment {
     outcomeEvidence?: unknown;
     createdAt?: Date;
     completedAt?: Date | null;
+    otpExpiresAt?: Date | null;
   }): Payment {
     return new Payment(
       input.id.toLowerCase(),
@@ -143,6 +149,7 @@ export class Payment {
       input.outcomeEvidence ?? null,
       input.createdAt ?? new Date(),
       input.completedAt ?? null,
+      input.otpExpiresAt ?? null,
     );
   }
 
@@ -152,6 +159,10 @@ export class Payment {
 
   get completedAt(): Date | null {
     return this._completedAt;
+  }
+
+  get otpExpiresAt(): Date | null {
+    return this._otpExpiresAt;
   }
 
   get id(): string {
@@ -245,6 +256,20 @@ export class Payment {
 
   isAcceptWindowExpired(now: Date = new Date()): boolean {
     return Boolean(this._acceptUntil && now.getTime() >= this._acceptUntil.getTime());
+  }
+
+  isOtpWindowExpired(now: Date = new Date()): boolean {
+    return Boolean(this._otpExpiresAt && now.getTime() >= this._otpExpiresAt.getTime());
+  }
+
+  updateOtpWindow(expiresAt: Date): void {
+    if (this._status !== 'PENDING_OTP') {
+      throw new DomainInvariantViolation(
+        `Cannot reissue OTP window when payment status is ${this._status}`,
+      );
+    }
+    this._otpExpiresAt = expiresAt;
+    this._version += 1;
   }
 
   private get stateContext(): PaymentStateContext {

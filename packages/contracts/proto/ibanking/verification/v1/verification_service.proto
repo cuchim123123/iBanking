@@ -4,6 +4,7 @@ package ibanking.verification.v1;
 
 service VerificationService {
   rpc CreateChallenge (CreateChallengeRequest) returns (CreateChallengeResponse);
+  rpc ReissueChallenge (CreateChallengeRequest) returns (CreateChallengeResponse);
   rpc VerifyChallenge (VerifyChallengeRequest) returns (VerifyChallengeResponse);
   rpc ClaimOtpDelivery (ClaimOtpDeliveryRequest) returns (ClaimOtpDeliveryResponse);
 }
@@ -13,12 +14,14 @@ message CreateChallengeRequest {
   string payer_id = 2;
   string recipient_email = 3;
   int64 amount_vnd = 4;
+  int32 ttl_seconds = 5;
 }
 
 message CreateChallengeResponse {
   string challenge_id = 1;
   string expires_at_iso = 2;
   int32 ttl_seconds = 3;
+  int32 generation = 4;
 }
 
 message VerifyChallengeRequest {
@@ -44,6 +47,7 @@ message VerifyChallengeResponse {
 
 message ClaimOtpDeliveryRequest {
   string payment_id = 1;
+  string expected_challenge_id = 2;
 }
 
 enum ClaimOtpDeliveryResult {

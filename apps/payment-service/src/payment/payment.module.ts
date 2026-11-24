@@ -1,6 +1,7 @@
 import { Module, type DynamicModule } from '@nestjs/common';
 import { Pool } from 'pg';
 import { SERVICE_CONFIG, type PaymentConfig } from '@ibanking/runtime/config';
+import { pingRedis, type RedisClient } from '@ibanking/runtime/redis';
 import {
   HEALTH_READINESS_CHECK,
   ServiceHealthController,
@@ -10,6 +11,7 @@ import {
   CONSUMER_INBOX_PORT,
   LEDGER_CLIENT_PORT,
   OBLIGATION_GUARD_REPOSITORY_PORT,
+  OTP_RATE_LIMITER_PORT,
   PAYMENT_OPERATIONS_PORT,
   PAYMENT_OUTBOX_PORT,
   PAYMENT_REPOSITORY_PORT,
@@ -20,11 +22,13 @@ import {
   UNIVERSITY_INBOX_PORT,
   VERIFICATION_CLIENT_PORT,
   type PaymentOutboxPort,
+  type PaymentRepositoryPort,
   type PaymentStatusReadPort,
 } from './application/ports/payment.ports';
 import { InitiatePaymentHandler } from './application/commands/initiate-payment/initiate-payment.handler';
 import { ProcessSagaReplyHandler } from './application/commands/process-saga-reply/process-saga-reply.handler';
 import { ProcessVerificationEventHandler } from './application/commands/process-verification-event/process-verification-event.handler';
+import { ReissueOtpHandler } from './application/commands/reissue-otp/reissue-otp.handler';
 import { VerifyOtpHandler } from './application/commands/verify-otp/verify-otp.handler';
 import { ReceiveUniversityOutcomeHandler } from './application/commands/receive-university-outcome/receive-university-outcome.handler';
 import { AuthoritativePaymentQueries } from './application/queries/authoritative-payment/authoritative-payment.queries';
@@ -41,6 +45,7 @@ import { PostgresPaymentUnitOfWork } from './infrastructure/persistence/postgres
 import { PostgresPaymentStatusDao } from './infrastructure/persistence/postgres-payment-status.dao';
 import { PostgresConsumerInboxRepository } from './infrastructure/persistence/postgres-consumer-inbox.repository';
 import { PostgresUniversityInboxRepository } from './infrastructure/persistence/postgres-university-inbox.repository';
+import { RedisOtpRateLimiterAdapter } from './infrastructure/redis/redis-otp-rate-limiter.adapter';
 import { GrpcAccountClientAdapter } from './infrastructure/clients/grpc-account-client.adapter';
 import { GrpcVerificationClientAdapter } from './infrastructure/clients/grpc-verification-client.adapter';
 import { GrpcLedgerClientAdapter } from './infrastructure/clients/grpc-ledger-client.adapter';
@@ -60,6 +65,7 @@ import { UniversityCallbackGuard } from './presentation/http/university-callback
 
 export interface PaymentModuleOptions {
   pool: Pool;
+  redis: RedisClient;
   config: PaymentConfig;
 }
 
@@ -86,7 +92,7 @@ export class PaymentModule {
         {
           provide: HEALTH_READINESS_CHECK,
           useValue: async () => {
-            await options.pool.query('SELECT 1');
+            await Promise.all([options.pool.query('SELECT 1'), pingRedis(options.redis)]);
           },
         },
         {
@@ -278,6 +284,12 @@ export class PaymentModule {
         },
         // Handlers
         {
+          provide: OTP_RATE_LIMITER_PORT,
+          useFactory: (paymentRepo: PaymentRepositoryPort) =>
+            new RedisOtpRateLimiterAdapter(options.redis, paymentRepo),
+          inject: [PAYMENT_REPOSITORY_PORT],
+        },
+        {
           provide: InitiatePaymentHandler,
           useFactory: (
             paymentRepo,
@@ -289,6 +301,7 @@ export class PaymentModule {
             accountClient,
             verifyClient,
             univClient,
+            otpRateLimiter,
           ) =>
             new InitiatePaymentHandler(
               paymentRepo,
@@ -303,6 +316,8 @@ export class PaymentModule {
               options.config.ACCEPTED_TERMS_VERSION,
               options.config.OTP_ISSUANCE_LIMIT,
               options.config.OTP_ISSUANCE_WINDOW_SECONDS,
+              options.config.OTP_TTL_SECONDS,
+              otpRateLimiter,
             ),
           inject: [
             PAYMENT_REPOSITORY_PORT,
@@ -314,6 +329,28 @@ export class PaymentModule {
             ACCOUNT_CLIENT_PORT,
             VERIFICATION_CLIENT_PORT,
             UNIVERSITY_CLIENT_PORT,
+            OTP_RATE_LIMITER_PORT,
+          ],
+        },
+        {
+          provide: ReissueOtpHandler,
+          useFactory: (paymentRepo, opsRepo, uow, verifyClient, otpRateLimiter) =>
+            new ReissueOtpHandler(
+              paymentRepo,
+              opsRepo,
+              uow,
+              verifyClient,
+              options.config.OTP_ISSUANCE_LIMIT,
+              options.config.OTP_ISSUANCE_WINDOW_SECONDS,
+              options.config.OTP_TTL_SECONDS,
+              otpRateLimiter,
+            ),
+          inject: [
+            PAYMENT_REPOSITORY_PORT,
+            PAYMENT_OPERATIONS_PORT,
+            PAYMENT_UNIT_OF_WORK_PORT,
+            VERIFICATION_CLIENT_PORT,
+            OTP_RATE_LIMITER_PORT,
           ],
         },
         {
@@ -423,6 +460,7 @@ export class PaymentModule {
         PaymentSagaOrchestrator,
         PaymentSagaRunner,
         InitiatePaymentHandler,
+        ReissueOtpHandler,
         VerifyOtpHandler,
         ReceiveUniversityOutcomeHandler,
         PaymentStatusHandler,

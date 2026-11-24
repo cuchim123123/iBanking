@@ -5,8 +5,10 @@ import { uuidv7 } from '@ibanking/contracts/uuid';
 import {
   describeError,
   initiatePayment,
+  isOtpReissueRequiredError,
   isUnauthorizedError,
   paymentStatus,
+  reissueOtp,
   shouldRefreshStatusOnVerifyError,
   verifyOtp,
 } from '../../api/banking';
@@ -85,9 +87,11 @@ export function PaymentPanel({
   const [attempt, setAttempt] = useState<Awaited<ReturnType<typeof initiatePayment>> | null>(null);
   const [status, setStatus] = useState<PaymentStatusSnapshot | null>(null);
   const [pending, setPending] = useState(false);
+  const [reissueNeeded, setReissueNeeded] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const issueKey = useRef<string | null>(null);
+  const reissueKey = useRef<string | null>(null);
   const verifyKey = useRef<{ otp: string; key: string } | null>(null);
   const onStatusRef = useRef(onStatus);
   const onSessionExpiredRef = useRef(onSessionExpired);
@@ -154,14 +158,37 @@ export function PaymentPanel({
       try {
         await verifyOtp(token, attempt.paymentId, otp, key);
       } catch (failure) {
-        if (shouldRefreshStatusOnVerifyError(failure)) {
+        if (isOtpReissueRequiredError(failure)) {
+          verifyKey.current = null;
+          setReissueNeeded(true);
+        } else if (shouldRefreshStatusOnVerifyError(failure)) {
           await refresh(attempt.paymentId, true).catch(() => undefined);
         }
         throw failure;
       }
       verifyKey.current = null;
+      setReissueNeeded(false);
       setMessage('Payment authorized. Processing settlement with University...');
       await refresh(attempt.paymentId, true);
+    });
+  }
+
+  function handleReissue() {
+    if (!attempt) return;
+    const key = (reissueKey.current ??= uuidv7());
+    void run(async () => {
+      const nextAttempt = await reissueOtp(token, attempt.paymentId, key);
+      reissueKey.current = null;
+      verifyKey.current = null;
+      setReissueNeeded(false);
+      setAttempt(nextAttempt);
+      setStatus((prev) => ({
+        status: 'PENDING_OTP',
+        deliveryStatus: 'REQUESTED',
+        otpExpiresAt: nextAttempt.otpExpiresAt,
+        ...(prev?.failureCode ? { failureCode: prev.failureCode } : {}),
+      }));
+      setMessage('A new verification code has been emailed to you.');
     });
   }
 
@@ -280,9 +307,11 @@ export function PaymentPanel({
     }
     setAttempt(null);
     setStatus(null);
+    setReissueNeeded(false);
     setMessage('');
     setError('');
     issueKey.current = null;
+    reissueKey.current = null;
     verifyKey.current = null;
     lastReportedStatusRef.current = null;
   }
@@ -352,6 +381,15 @@ export function PaymentPanel({
                 <button type="submit" className="btn btn--primary" disabled={pending}>
                   {pending && <span className="spinner" aria-hidden="true" />}
                   {pending ? 'Verifying…' : 'Verify code'}
+                </button>
+                <button
+                  type="button"
+                  className={reissueNeeded ? 'btn btn--primary' : 'btn btn--secondary'}
+                  disabled={pending}
+                  onClick={handleReissue}
+                >
+                  <MailIcon size={15} />
+                  <span>Resend verification code</span>
                 </button>
               </form>
 

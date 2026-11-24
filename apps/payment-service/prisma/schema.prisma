@@ -32,10 +32,23 @@ model Payment {
   obligationGuard     ObligationGuard?
   saga                PaymentSaga?
   universityInboxes   UniversityInbox[]
+  otpIssuances        OtpIssuance[]
 
   @@index([payerId], map: "idx_payments_payer_id")
   @@index([status], map: "idx_payments_status")
   @@map("payments")
+}
+
+model OtpIssuance {
+  id         String   @id @db.Uuid
+  paymentId  String   @map("payment_id") @db.Uuid
+  payment    Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  payerId    String   @map("payer_id") @db.Uuid
+  generation Int      @default(1)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([payerId, createdAt(sort: Desc)], map: "idx_otp_issuances_payer_created_desc")
+  @@map("otp_issuances")
 }
 
 model ObligationGuard {

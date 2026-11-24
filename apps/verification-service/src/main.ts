@@ -13,9 +13,12 @@ import type {
 import {
   createKafkaClient,
   createPgPool,
+  createRedisClient,
   loadConfig,
   loadGrpcClientConstructor,
   parseKafkaBrokers,
+  pingRedis,
+  quitRedisClient,
   resolveContractProtoPath,
   resolveMigrationDirectory,
   runSqlMigrations,
@@ -40,6 +43,17 @@ export async function bootstrapVerificationService() {
     label: 'VerificationService',
   });
 
+  const redis = createRedisClient({
+    url: env.REDIS_URL,
+    connectTimeoutMs: env.REDIS_CONNECT_TIMEOUT_MS,
+    commandTimeoutMs: env.REDIS_COMMAND_TIMEOUT_MS,
+    maxRetriesPerRequest: env.REDIS_MAX_RETRIES_PER_REQUEST,
+    retryBaseMs: env.REDIS_RETRY_BASE_MS,
+    retryMaxMs: env.REDIS_RETRY_MAX_MS,
+    logger,
+    label: 'VerificationService',
+  });
+
   const migrationDir = resolveMigrationDirectory(
     [
       path.resolve(__dirname, 'verification/infrastructure/persistence/migrations'),
@@ -58,7 +72,7 @@ export async function bootstrapVerificationService() {
   logger.log(`Applied SQL migrations from ${migrationDir}`);
 
   const app = await NestFactory.createApplicationContext(
-    VerificationModule.register({ pool, otpKey: env.OTP_HMAC_KEY, config: env }),
+    VerificationModule.register({ pool, redis, otpKey: env.OTP_HMAC_KEY, config: env }),
     { logger: ['error', 'warn', 'log'] },
   );
   await app.init();
@@ -81,6 +95,10 @@ export async function bootstrapVerificationService() {
           call: grpc.ServerUnaryCall<CreateChallengeRequest, CreateChallengeResponse>,
           callback: grpc.sendUnaryData<CreateChallengeResponse>,
         ) => controller.createChallenge(call, callback),
+        ReissueChallenge: (
+          call: grpc.ServerUnaryCall<CreateChallengeRequest, CreateChallengeResponse>,
+          callback: grpc.sendUnaryData<CreateChallengeResponse>,
+        ) => controller.reissueChallenge(call, callback),
         VerifyChallenge: (
           call: grpc.ServerUnaryCall<VerifyChallengeRequest, VerifyChallengeResponse>,
           callback: grpc.sendUnaryData<VerifyChallengeResponse>,
@@ -94,6 +112,7 @@ export async function bootstrapVerificationService() {
         expectedToken: env.INTERNAL_GRPC_TOKEN,
         allowedCallers: {
           CreateChallenge: ['payment-service'],
+          ReissueChallenge: ['payment-service'],
           VerifyChallenge: ['payment-service'],
           ClaimOtpDelivery: ['notification-service'],
         },
@@ -109,7 +128,7 @@ export async function bootstrapVerificationService() {
     port: env.HTTP_PORT,
     serviceName: 'verification-service',
     checkReady: async () => {
-      await pool.query('SELECT 1');
+      await Promise.all([pool.query('SELECT 1'), pingRedis(redis)]);
     },
   });
   logger.log(`Health HTTP server listening on port ${healthServer.boundPort}`);
@@ -150,6 +169,7 @@ export async function bootstrapVerificationService() {
     await healthServer.stop();
     await stopGrpc();
     await app.close();
+    await quitRedisClient(redis, logger, 'VerificationService');
     await pool.end();
   };
 
@@ -161,7 +181,7 @@ export async function bootstrapVerificationService() {
   process.on('SIGINT', () => void shutdown());
   process.on('SIGTERM', () => void shutdown());
 
-  return { app, server, boundPort, pool, stop };
+  return { app, server, boundPort, pool, redis, stop };
 }
 
 if (require.main === module) {

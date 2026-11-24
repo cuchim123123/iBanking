@@ -6,7 +6,13 @@ import {
   VerifyChallengeResult,
   ClaimOtpDeliveryResult,
 } from '@ibanking/contracts';
-import { runPoolTransaction, runSqlMigrations } from '@ibanking/runtime';
+import {
+  createRedisClient,
+  quitRedisClient,
+  runPoolTransaction,
+  runSqlMigrations,
+  type RedisClient,
+} from '@ibanking/runtime';
 import { CreateCustomerAccountHandler } from '../../apps/account-service/src/account/application/commands/create-customer-account/create-customer-account.handler';
 import { DeleteCustomerAccountHandler } from '../../apps/account-service/src/account/application/commands/delete-customer-account/delete-customer-account.handler';
 import { ReserveFundsHandler } from '../../apps/account-service/src/account/application/commands/reserve-funds/reserve-funds.handler';
@@ -32,12 +38,22 @@ import {
 } from '../../apps/verification-service/src/verification/application/commands/create-challenge.handler';
 import { ClaimOtpDeliveryHandler } from '../../apps/verification-service/src/verification/application/commands/claim-otp-delivery.handler';
 import { VerifyChallengeHandler } from '../../apps/verification-service/src/verification/application/commands/verify-challenge.handler';
+import { PostgresVerificationEvidenceRepository } from '../../apps/verification-service/src/verification/infrastructure/persistence/postgres-verification-evidence.repository';
 import { PostgresVerificationUnitOfWork } from '../../apps/verification-service/src/verification/infrastructure/persistence/postgres-verification.unit-of-work';
+import {
+  otpDeliveryKey,
+  RedisOtpChallengeAdapter,
+} from '../../apps/verification-service/src/verification/infrastructure/redis/redis-otp-challenge.adapter';
 import { EmailDelivery } from '../../apps/notification-service/src/notification/domain/entities/email-delivery.entity';
 import { ProcessEmailJobHandler } from '../../apps/notification-service/src/notification/application/commands/process-email-job/process-email-job.handler';
 
 const PG_HOST = process.env.PG_TEST_HOST ?? '127.0.0.1';
 const PG_PORT = Number(process.env.PG_TEST_PORT ?? 5433);
+const REDIS_HOST = process.env.REDIS_TEST_HOST ?? '127.0.0.1';
+const REDIS_PORT = Number(process.env.REDIS_PORT ?? 6379);
+const REDIS_VERIFICATION_PASSWORD =
+  process.env.REDIS_VERIFICATION_PASSWORD ?? 'dev_redis_verification_only';
+const REDIS_VERIFICATION_URL = `redis://verification_svc:${encodeURIComponent(REDIS_VERIFICATION_PASSWORD)}@${REDIS_HOST}:${REDIS_PORT}`;
 
 const ACCOUNT_DB_URL = `postgresql://account_user:account_password@${PG_HOST}:${PG_PORT}/account_db`;
 const PAYMENT_DB_URL = `postgresql://payment_user:payment_password@${PG_HOST}:${PG_PORT}/payment_db`;
@@ -47,11 +63,16 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
   let accountPool: Pool;
   let paymentPool: Pool;
   let verificationPool: Pool;
+  let verificationRedis: RedisClient;
 
   beforeAll(async () => {
     accountPool = new Pool({ connectionString: ACCOUNT_DB_URL, max: 20 });
     paymentPool = new Pool({ connectionString: PAYMENT_DB_URL, max: 20 });
     verificationPool = new Pool({ connectionString: VERIFICATION_DB_URL, max: 20 });
+    verificationRedis = createRedisClient({
+      url: REDIS_VERIFICATION_URL,
+      label: 'Phase5VerificationTest',
+    });
 
     await Promise.all([
       runSqlMigrations(accountPool, 'apps/account-service/migrations'),
@@ -67,7 +88,12 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
   });
 
   afterAll(async () => {
-    await Promise.allSettled([accountPool?.end(), paymentPool?.end(), verificationPool?.end()]);
+    await Promise.allSettled([
+      accountPool?.end(),
+      paymentPool?.end(),
+      verificationPool?.end(),
+      quitRedisClient(verificationRedis, undefined, 'Phase5VerificationTest'),
+    ]);
   });
 
   it('Account: handles concurrent registration, profile/balance updates vs delete without deadlock or 23505', async () => {
@@ -422,16 +448,18 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
     expect(concurrentInit.some((r) => 'paymentId' in r)).toBe(true);
   });
 
-  it('Verification: CreateChallenge SAVEPOINT recovers from concurrency/23505 without 25P02 and VerifyChallenge replays safely under concurrency', async () => {
+  it('Verification: Redis Lua handles concurrent CreateChallenge idempotently and VerifyChallenge replays safely under concurrency + durable lock fencing', async () => {
+    const store = new RedisOtpChallengeAdapter(verificationRedis);
+    const evidenceRepo = new PostgresVerificationEvidenceRepository(verificationPool);
     const uow = new PostgresVerificationUnitOfWork(verificationPool);
     const otpKey = 'phase5-verification-test-secret-32chars!';
-    const createHandler = new CreateChallengeHandler(uow, otpKey);
-    const verifyHandler = new VerifyChallengeHandler(uow, otpKey, 3);
+    const createHandler = new CreateChallengeHandler(store, evidenceRepo, uow, otpKey, 300, 3);
+    const verifyHandler = new VerifyChallengeHandler(store, evidenceRepo, uow, otpKey, 3);
 
     const paymentId = randomUUID();
     const payerId = randomUUID();
 
-    // Concurrent CreateChallenge for same new payment_id -> savepoint handles 23505 and converges on single challengeId
+    // Concurrent CreateChallenge for same new payment_id -> converges cleanly on single challengeId
     const results = await Promise.all(
       Array.from({ length: 4 }, () =>
         createHandler.execute({
@@ -444,7 +472,7 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
     );
     expect(new Set(results.map((r) => r.challengeId)).size).toBe(1);
 
-    // Trigger 3 wrong attempts -> LOCKED, then verify CreateChallenge refuses resurrection
+    // Trigger 3 wrong attempts -> LOCKED in PG, then verify CreateChallenge refuses resurrection
     for (let i = 0; i < 3; i++) {
       await verifyHandler.execute({ paymentId, otpCode: '999999' });
     }
@@ -465,16 +493,16 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
       recipientEmail: 'otp2@example.com',
       amountVnd: 500_000n,
     });
-    // Claim OTP plaintext via handler to submit real code concurrently
-    const payloadRow = await verificationPool.query<{ encrypted_otp: Buffer }>(
-      `SELECT encrypted_otp FROM otp_delivery_payloads WHERE payment_id = $1`,
-      [validPaymentId.toLowerCase()],
+    const encryptedB64 = await verificationRedis.hget(
+      otpDeliveryKey(validPaymentId),
+      'encrypted_otp',
     );
+    expect(encryptedB64).toBeTruthy();
     const { openOtpEnvelope } = await import('@ibanking/runtime');
     const code = openOtpEnvelope(
       otpKey,
       validPaymentId.toLowerCase(),
-      payloadRow.rows[0]!.encrypted_otp,
+      Buffer.from(encryptedB64!, 'base64'),
     );
 
     const vKey = `vkey-${randomUUID()}`;
@@ -495,11 +523,35 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
   });
 
   it('ClaimOtpDelivery: enforces exclusive lease under concurrency, recovers after crash/SMTP failure on lease expiry, and stops at OTP expiration', async () => {
-    const uow = new PostgresVerificationUnitOfWork(verificationPool);
+    const store = new RedisOtpChallengeAdapter(verificationRedis);
+    const evidenceRepo = new PostgresVerificationEvidenceRepository(verificationPool);
+    const pgUow = new PostgresVerificationUnitOfWork(verificationPool);
+    // Keep synthetic ClaimOtpDelivery outbox events local to this test so the background Docker
+    // notification-service container does not consume them from Kafka and steal the 10s Redis lease.
+    const isolatedUow = {
+      execute: <T>(fn: Parameters<PostgresVerificationUnitOfWork['execute']>[0]): Promise<T> =>
+        pgUow.execute(({ evidenceRepo: repo }) =>
+          fn({
+            evidenceRepo: repo,
+            outbox: {
+              publishOtpEmailRequested: async () => {},
+              publishOtpVerified: async () => {},
+              publishOtpFailed: async () => {},
+            },
+          }),
+        ),
+    };
     const otpKey = 'phase5-claim-lease-test-secret-32chars!';
-    const createHandler = new CreateChallengeHandler(uow, otpKey);
-    const claimHandler = new ClaimOtpDeliveryHandler(uow, otpKey, 120);
-    const verifyHandler = new VerifyChallengeHandler(uow, otpKey, 3);
+    const createHandler = new CreateChallengeHandler(
+      store,
+      evidenceRepo,
+      isolatedUow,
+      otpKey,
+      300,
+      3,
+    );
+    const claimHandler = new ClaimOtpDeliveryHandler(store, evidenceRepo, otpKey, 120);
+    const verifyHandler = new VerifyChallengeHandler(store, evidenceRepo, isolatedUow, otpKey, 3);
 
     const paymentId = randomUUID();
     const payerId = randomUUID();
@@ -527,7 +579,7 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
     const beforeExpiry = await claimHandler.execute({ paymentId, leaseDurationMs: 100 });
     expect(beforeExpiry.result).toBe(ClaimOtpDeliveryResult.NOT_FOUND);
 
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await new Promise((resolve) => setTimeout(resolve, 300));
 
     let currentDelivery: EmailDelivery | null = null;
     const mailSender = {
@@ -567,13 +619,18 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
     const otpEvent = {
       eventId: randomUUID(),
       schemaVersion: 1 as const,
+      aggregateType: 'EmailJob' as const,
+      aggregateId: paymentId,
+      aggregateVersion: 1,
+      payerId,
+      payerSeq: '1',
       eventType: 'banking.email.otp-requested.v1' as const,
       occurredAtUs: '2026-11-24T00:00:00.000000Z',
       payload: {
+        kind: 'OTP_EMAIL' as const,
         paymentId,
         payerId,
         recipientEmail: 'lease@example.com',
-        amountVnd: '1000000',
         expiresAt: new Date(Date.now() + 60_000).toISOString(),
       },
     };
@@ -583,7 +640,11 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
       attempt: 1,
       maxAttempts: 4,
     });
-    expect(retryUnknown.outcome).toBe('RETRY');
+    expect(retryUnknown).toEqual({
+      outcome: 'RETRY',
+      delayTier: '15s',
+      reason: 'OTP SMTP delivery returned UNKNOWN',
+    });
     expect(currentDelivery!.status).toBe('UNKNOWN');
 
     // Immediate retry before 80ms lease expires must be blocked.
@@ -591,17 +652,21 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
       result: ClaimOtpDeliveryResult.NOT_FOUND,
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise((resolve) => setTimeout(resolve, 250));
 
     const retryThrown = await emailHandler.execute({
       event: otpEvent,
       attempt: 2,
       maxAttempts: 4,
     });
-    expect(retryThrown.outcome).toBe('RETRY');
+    expect(retryThrown).toEqual({
+      outcome: 'RETRY',
+      delayTier: '60s',
+      reason: 'OTP SMTP error: SMTP connection reset',
+    });
     expect(currentDelivery!.status).toBe('UNKNOWN');
 
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise((resolve) => setTimeout(resolve, 250));
 
     const sentOutcome = await emailHandler.execute({
       event: otpEvent,
@@ -619,27 +684,35 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
     const afterVerify = await claimHandler.execute({ paymentId });
     expect(afterVerify.result).toBe(ClaimOtpDeliveryResult.ALREADY_CONSUMED);
 
-    // 4. Expired challenge refuses reclaim and scrubs ciphertext
+    // 4. Expired challenge refuses reclaim and scrubs ephemeral Redis delivery payload (both Lua expiry & Redis PEXPIRE auto-expiry)
     const expiredPaymentId = randomUUID();
     await createHandler.execute({
       paymentId: expiredPaymentId,
       payerId,
       recipientEmail: 'expired@example.com',
       amountVnd: 1_000_000n,
+      ttlSeconds: 30,
     });
-    await verificationPool.query(
-      `UPDATE otp_challenges
-       SET created_at = created_at - interval '6 minutes',
-           expires_at = expires_at - interval '6 minutes'
-       WHERE payment_id = $1`,
-      [expiredPaymentId],
-    );
-    const expiredClaim = await claimHandler.execute({ paymentId: expiredPaymentId });
+    const expiredClaim = await claimHandler.execute({
+      paymentId: expiredPaymentId,
+      nowMs: Date.now() + 60_000,
+    });
     expect(expiredClaim.result).toBe(ClaimOtpDeliveryResult.EXPIRED);
-    const scrubbedRow = await verificationPool.query(
-      `SELECT 1 FROM otp_delivery_payloads WHERE payment_id = $1`,
-      [expiredPaymentId],
+    expect(await verificationRedis.exists(otpDeliveryKey(expiredPaymentId))).toBe(0);
+
+    const ttlExpiredPaymentId = randomUUID();
+    await createHandler.execute({
+      paymentId: ttlExpiredPaymentId,
+      payerId,
+      recipientEmail: 'ttlexpired@example.com',
+      amountVnd: 1_000_000n,
+      ttlSeconds: 1,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1150));
+    expect(await verificationRedis.exists(otpDeliveryKey(ttlExpiredPaymentId))).toBe(0);
+    const ttlExpiredClaim = await claimHandler.execute({ paymentId: ttlExpiredPaymentId });
+    expect([ClaimOtpDeliveryResult.EXPIRED, ClaimOtpDeliveryResult.NOT_FOUND]).toContain(
+      ttlExpiredClaim.result,
     );
-    expect(scrubbedRow.rows).toHaveLength(0);
   });
 });

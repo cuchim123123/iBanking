@@ -79,7 +79,13 @@ export class ProcessEmailJobHandler {
     }
 
     const { paymentId, payerId, recipientEmail } = input.event.payload;
-    const dedupeKey = `${strategy.kind}:${paymentId.toLowerCase()}`;
+    const isReissuedOtp =
+      input.event.eventType === 'banking.email.otp-requested.v1' &&
+      Boolean(input.event.payload.challengeId) &&
+      input.event.aggregateVersion > 1;
+    const dedupeKey = isReissuedOtp
+      ? `${strategy.kind}:${paymentId.toLowerCase()}:${(input.event as Extract<EmailRequestEvent, { eventType: 'banking.email.otp-requested.v1' }>).payload.challengeId!.toLowerCase()}`
+      : `${strategy.kind}:${paymentId.toLowerCase()}`;
 
     // Phase 1 (Short TX 1): Check terminal state and claim IN_PROGRESS without holding PG locks during I/O
     const claimResult = await this.uow.executeInTransaction(async ({ deliveries }) => {
@@ -89,7 +95,7 @@ export class ProcessEmailJobHandler {
       }
 
       if (!delivery) {
-        delivery = EmailDelivery.create(strategy.kind, paymentId, recipientEmail);
+        delivery = EmailDelivery.create(strategy.kind, paymentId, recipientEmail, dedupeKey);
       } else {
         delivery.incrementAttempt();
       }
@@ -103,6 +109,10 @@ export class ProcessEmailJobHandler {
     }
 
     const { delivery } = claimResult;
+    const deliveryVersion =
+      input.event.eventType === 'banking.email.otp-requested.v1' && input.event.aggregateVersion > 1
+        ? (input.event.aggregateVersion - 1) * 10 + delivery.attempts
+        : delivery.attempts;
 
     // Phase 2 (Unlocked External I/O)
     const sendResult = await strategy.executeSend(input.event);
@@ -124,7 +134,7 @@ export class ProcessEmailJobHandler {
           kind: strategy.kind,
           paymentId,
           payerId,
-          deliveryVersion: delivery.attempts,
+          deliveryVersion,
           status: 'ACCEPTED_BY_SMTP',
         });
       });
@@ -134,6 +144,7 @@ export class ProcessEmailJobHandler {
     return this.persistFailureAndEvent({
       delivery,
       payerId,
+      deliveryVersion,
       attempt: input.attempt,
       maxAttempts: input.maxAttempts,
       reason: sendResult.reason,
@@ -144,11 +155,11 @@ export class ProcessEmailJobHandler {
   private async sendOtpEmail(
     event: Extract<EmailRequestEvent, { eventType: 'banking.email.otp-requested.v1' }>,
   ): Promise<StrategySendStepResult> {
-    const { paymentId, recipientEmail } = event.payload;
+    const { paymentId, recipientEmail, challengeId } = event.payload;
 
     let claim;
     try {
-      claim = await this.verificationClient.claimOtpDelivery(paymentId);
+      claim = await this.verificationClient.claimOtpDelivery(paymentId, challengeId);
     } catch (err) {
       return { kind: 'failed', reason: `VERIFICATION_GRPC_ERROR: ${(err as Error).message}` };
     }
@@ -221,6 +232,7 @@ export class ProcessEmailJobHandler {
   private async persistFailureAndEvent(input: {
     delivery: EmailDelivery;
     payerId: string;
+    deliveryVersion: number;
     attempt: number;
     maxAttempts: number;
     reason: string;
@@ -235,7 +247,7 @@ export class ProcessEmailJobHandler {
         kind: input.delivery.kind,
         paymentId: input.delivery.paymentId,
         payerId: input.payerId,
-        deliveryVersion: input.delivery.attempts,
+        deliveryVersion: input.deliveryVersion,
         status: failureStatus,
         errorReason: input.reason,
       });

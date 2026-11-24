@@ -346,4 +346,70 @@ describe('ProcessEmailJobHandler', () => {
     expect(getSaved()?.status).toBe('ACCEPTED_BY_SMTP');
     expect(publishedStatuses).toEqual(['UNKNOWN', 'ACCEPTED_BY_SMTP']);
   });
+
+  it('uses challenge-scoped dedupeKey, forwards challengeId, and increments deliveryVersion for reissued OTP emails', async () => {
+    const reissueChallengeId = '55555555-5555-4555-8555-555555555555';
+    const deliveriesByKey = new Map<string, EmailDelivery>();
+    const publishedVersions: number[] = [];
+
+    const mockRepo: EmailDeliveryRepositoryPort = {
+      findByDedupeKey: vi.fn(async (key) => deliveriesByKey.get(key) ?? null),
+      save: vi.fn(async (d) => {
+        deliveriesByKey.set(d.dedupeKey, d);
+      }),
+    };
+
+    const mockUow: NotificationUnitOfWorkPort = {
+      executeInTransaction: vi.fn(async (fn) =>
+        fn({
+          deliveries: mockRepo,
+          outbox: {
+            publishDeliveryRecorded: vi.fn(async (e) => {
+              publishedVersions.push(e.deliveryVersion);
+            }),
+          },
+        }),
+      ),
+    };
+
+    const mockMail: MailSenderPort = {
+      sendOtp: vi.fn().mockResolvedValue('ACCEPTED_BY_SMTP'),
+      sendReceipt: vi.fn(),
+    };
+
+    const mockVerification: VerificationClientPort = {
+      claimOtpDelivery: vi.fn().mockResolvedValue({
+        result: ClaimOtpDeliveryResult.SUCCESS,
+        otp_code: '654321',
+        recipient_email: recipientEmail,
+        expires_at_iso: '2026-11-18T00:10:00.000000Z',
+      }),
+    };
+
+    const handler = new ProcessEmailJobHandler(mockUow, mockMail, mockVerification);
+
+    // Generation 1 email is accepted first
+    const gen1 = await handler.execute({ event: otpEvent, attempt: 1, maxAttempts: 3 });
+    expect(gen1).toEqual({ outcome: 'SENT' });
+
+    // Generation 2 reissued email with aggregateVersion=2 and challengeId
+    const reissuedEvent: EmailRequestEvent = {
+      ...otpEvent,
+      eventId: '66666666-6666-4666-8666-666666666666',
+      aggregateVersion: 2,
+      payload: {
+        ...otpEvent.payload,
+        challengeId: reissueChallengeId,
+        expiresAt: '2026-11-18T00:10:00.000000Z',
+      },
+    };
+    const gen2 = await handler.execute({ event: reissuedEvent, attempt: 1, maxAttempts: 3 });
+    expect(gen2).toEqual({ outcome: 'SENT' });
+    expect(mockVerification.claimOtpDelivery).toHaveBeenLastCalledWith(
+      paymentId,
+      reissueChallengeId,
+    );
+    expect(deliveriesByKey.has(`OTP_EMAIL:${paymentId}:${reissueChallengeId}`)).toBe(true);
+    expect(publishedVersions).toEqual([1, 11]);
+  });
 });

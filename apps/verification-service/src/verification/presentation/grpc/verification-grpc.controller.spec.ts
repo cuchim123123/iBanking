@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import * as grpc from '@grpc/grpc-js';
 import {
   ClaimOtpDeliveryResult,
@@ -13,192 +13,318 @@ import {
 import { ClaimOtpDeliveryHandler } from '../../application/commands/claim-otp-delivery.handler';
 import { CreateChallengeHandler } from '../../application/commands/create-challenge.handler';
 import { VerifyChallengeHandler } from '../../application/commands/verify-challenge.handler';
-import { OtpChallenge } from '../../domain/entities/otp-challenge.entity';
-import type { OtpChallengeRepositoryPort } from '../../application/ports/otp-challenge.repository.port';
+import {
+  ChallengeStoreUnavailableError,
+  type OtpChallengeStorePort,
+} from '../../application/ports/otp-challenge-store.port';
 import type {
-  OtpDeliveryPayloadPort,
-  StoredDeliveryPayload,
-} from '../../application/ports/otp-delivery-payload.port';
-import type {
-  OtpOutboxPort,
-  OtpEmailRequestedEvent,
-} from '../../application/ports/otp-outbox.port';
+  OtpVerificationEvidencePort,
+  OtpVerificationRecord,
+} from '../../application/ports/otp-verification-evidence.port';
 import type { VerificationUnitOfWorkPort } from '../../application/ports/verification-unit-of-work.port';
 import { VerificationGrpcController } from './verification-grpc.controller';
+
+function makeInMemoryHarness() {
+  const activeChallenges = new Map<
+    string,
+    {
+      challengeId: string;
+      paymentId: string;
+      payerId: string;
+      expiresAt: Date;
+      ttlSeconds: number;
+      outboxPending: boolean;
+      generation: number;
+      fingerprintHex: string;
+      recipientEmail: string;
+      encryptedOtpB64: string;
+      failedAttempts: number;
+    }
+  >();
+  const evidence = new Map<string, OtpVerificationRecord>();
+  const outboxEvents: unknown[] = [];
+
+  const store: OtpChallengeStorePort = {
+    async findActiveByPaymentId(paymentId) {
+      return activeChallenges.get(paymentId) ?? null;
+    },
+    async tryCreateActiveChallenge(input) {
+      const prev = activeChallenges.get(input.paymentId);
+      if (prev && !input.forceReissue && prev.expiresAt.getTime() > Date.now()) {
+        return { kind: 'ALREADY_ACTIVE', challenge: prev };
+      }
+      const nextGen = prev ? prev.generation + 1 : (input.minGeneration ?? 1);
+      const expiresAt = new Date(Date.now() + input.ttlSeconds * 1000);
+      activeChallenges.set(input.paymentId, {
+        challengeId: input.challengeId,
+        paymentId: input.paymentId,
+        payerId: input.payerId,
+        expiresAt,
+        ttlSeconds: input.ttlSeconds,
+        outboxPending: true,
+        generation: nextGen,
+        fingerprintHex: input.fingerprintHex,
+        recipientEmail: input.recipientEmail,
+        encryptedOtpB64: input.encryptedOtpBase64,
+        failedAttempts: 0,
+      });
+      return { kind: 'CREATED', generation: nextGen, expiresAt, ttlSeconds: input.ttlSeconds };
+    },
+    async markOutboxPublished(paymentId, challengeId) {
+      const c = activeChallenges.get(paymentId);
+      if (c && c.challengeId === challengeId) c.outboxPending = false;
+    },
+    async abortUnpublishedChallenge(paymentId) {
+      activeChallenges.delete(paymentId);
+    },
+    async claimDeliveryPayload(input) {
+      const c = activeChallenges.get(input.paymentId);
+      if (!c) return { kind: 'NOT_FOUND' };
+      return {
+        kind: 'CLAIMED',
+        challengeId: c.challengeId,
+        recipientEmail: c.recipientEmail,
+        encryptedOtp: Buffer.from(c.encryptedOtpB64, 'base64'),
+        expiresAt: c.expiresAt,
+      };
+    },
+    async evaluateAndLockAttempt(input) {
+      const c = activeChallenges.get(input.paymentId);
+      if (!c) return { kind: 'MISSING' };
+      if (c.fingerprintHex === input.candidateFingerprintHex) {
+        return {
+          kind: 'COMMIT_VERIFIED',
+          challengeId: c.challengeId,
+          payerId: c.payerId,
+          fingerprintHex: c.fingerprintHex,
+          expiresAt: c.expiresAt,
+        };
+      }
+      c.failedAttempts += 1;
+      if (c.failedAttempts >= input.maxAttempts) {
+        return {
+          kind: 'COMMIT_LOCKED',
+          challengeId: c.challengeId,
+          payerId: c.payerId,
+          fingerprintHex: c.fingerprintHex,
+          expiresAt: c.expiresAt,
+        };
+      }
+      return {
+        kind: 'INVALID',
+        payerId: c.payerId,
+        remainingAttempts: input.maxAttempts - c.failedAttempts,
+      };
+    },
+    async finalizeChallenge(paymentId) {
+      activeChallenges.delete(paymentId);
+    },
+  };
+
+  const evidenceRepo: OtpVerificationEvidencePort = {
+    async findByPaymentId(paymentId) {
+      return evidence.get(paymentId) ?? null;
+    },
+    async recordVerified(input) {
+      const existing = evidence.get(input.paymentId);
+      if (existing) return { inserted: false, record: existing };
+      const rec: OtpVerificationRecord = {
+        paymentId: input.paymentId,
+        status: 'CONSUMED',
+        codeHash: input.codeHash,
+        result: input.result,
+        verifyIdempotencyKey: input.verifyIdempotencyKey ?? null,
+        verifiedAt: new Date(),
+      };
+      evidence.set(input.paymentId, rec);
+      return { inserted: true, record: rec };
+    },
+    async recordLocked(paymentId, result) {
+      const existing = evidence.get(paymentId);
+      if (existing) return { inserted: false, record: existing };
+      const rec: OtpVerificationRecord = {
+        paymentId,
+        status: 'LOCKED',
+        codeHash: Buffer.alloc(0),
+        result,
+        verifyIdempotencyKey: null,
+        verifiedAt: new Date(),
+      };
+      evidence.set(paymentId, rec);
+      return { inserted: true, record: rec };
+    },
+  };
+
+  const uow: VerificationUnitOfWorkPort = {
+    execute: async (fn) =>
+      fn({
+        evidenceRepo,
+        outbox: {
+          publishOtpEmailRequested: async (e) => {
+            outboxEvents.push(e);
+          },
+          publishOtpVerified: async (e) => {
+            outboxEvents.push(e);
+          },
+          publishOtpFailed: async (e) => {
+            outboxEvents.push(e);
+          },
+        },
+      }),
+  };
+
+  return { store, evidenceRepo, uow, evidence, outboxEvents };
+}
 
 describe('VerificationGrpcController', () => {
   const otpKey = 'test-secret-key-32-bytes-long-super-safe';
 
-  it('coordinates challenge creation, delivery claiming, and verification via gRPC signatures', async () => {
-    let savedChallenge: OtpChallenge | null = null;
-    let publishedEvent: OtpEmailRequestedEvent | null = null;
-    let recordedVerification: { paymentId: string; result: string } | null = null;
-    let savedPayload: StoredDeliveryPayload | null = null;
-
-    const mockRepo: OtpChallengeRepositoryPort = {
-      findByPaymentId: async () => savedChallenge,
-      save: async (challenge) => {
-        savedChallenge = challenge;
-      },
-      recordVerification: async (paymentId, _hash, result) => {
-        recordedVerification = { paymentId, result };
-      },
-      getVerification: async () => null,
-    };
-
-    const mockOutbox: OtpOutboxPort = {
-      publishOtpEmailRequested: async (event) => {
-        publishedEvent = event;
-      },
-    };
-
-    const mockPayloads: OtpDeliveryPayloadPort = {
-      saveDeliveryPayload: async (_paymentId, recipientEmail, encryptedOtp, expiresAt) => {
-        savedPayload = { recipientEmail, encryptedOtp, expiresAt };
-      },
-      claimDeliveryPayload: async () => savedPayload,
-    };
-
-    const mockUow: VerificationUnitOfWorkPort = {
-      execute: async (fn) => fn({ otpRepo: mockRepo, outbox: mockOutbox, payloads: mockPayloads }),
-    };
-
-    const createHandler = new CreateChallengeHandler(mockUow, otpKey);
-    const verifyHandler = new VerifyChallengeHandler(mockUow, otpKey);
-    const claimHandler = new ClaimOtpDeliveryHandler(mockUow, otpKey);
-    const controller = new VerificationGrpcController(createHandler, verifyHandler, claimHandler);
-
-    // 1. Create Challenge via gRPC Call
-    const createCall = {
-      request: {
-        payment_id: 'pay-789',
-        payer_id: 'payer-123',
-        recipient_email: 'student@example.com',
-        amount_vnd: '1500000',
-      },
-    } as unknown as grpc.ServerUnaryCall<CreateChallengeRequest, CreateChallengeResponse>;
+  it('coordinates challenge creation, reissue, delivery claiming, and verification via gRPC', async () => {
+    const { store, evidenceRepo, uow, evidence, outboxEvents } = makeInMemoryHarness();
+    const controller = new VerificationGrpcController(
+      new CreateChallengeHandler(store, evidenceRepo, uow, otpKey, 300, 3),
+      new VerifyChallengeHandler(store, evidenceRepo, uow, otpKey, 3),
+      new ClaimOtpDeliveryHandler(store, evidenceRepo, otpKey),
+    );
 
     const createResponse = await new Promise<CreateChallengeResponse>((resolve, reject) => {
-      controller.createChallenge(createCall, (err, res) => {
-        if (err) reject(err);
-        else if (res) resolve(res);
-        else reject(new Error('No response returned'));
-      });
+      controller.createChallenge(
+        {
+          request: {
+            payment_id: 'pay-789',
+            payer_id: 'payer-123',
+            recipient_email: 'student@example.com',
+            amount_vnd: '1500000',
+          },
+        } as unknown as grpc.ServerUnaryCall<CreateChallengeRequest, CreateChallengeResponse>,
+        (err, res) => (err ? reject(err) : resolve(res!)),
+      );
     });
 
     expect(createResponse.challenge_id).toBeDefined();
     expect(createResponse.ttl_seconds).toBe(300);
-    expect(publishedEvent).not.toBeNull();
+    expect(createResponse.generation).toBe(1);
+    expect(outboxEvents).toHaveLength(1);
 
-    // 2. Claim OTP Delivery via gRPC Call
-    const claimCall = {
-      request: {
-        payment_id: 'pay-789',
-      },
-    } as unknown as grpc.ServerUnaryCall<ClaimOtpDeliveryRequest, ClaimOtpDeliveryResponse>;
+    const reissueResponse = await new Promise<CreateChallengeResponse>((resolve, reject) => {
+      controller.reissueChallenge(
+        {
+          request: {
+            payment_id: 'pay-789',
+            payer_id: 'payer-123',
+            recipient_email: 'student@example.com',
+            amount_vnd: '1500000',
+          },
+        } as unknown as grpc.ServerUnaryCall<CreateChallengeRequest, CreateChallengeResponse>,
+        (err, res) => (err ? reject(err) : resolve(res!)),
+      );
+    });
+    expect(reissueResponse.challenge_id).not.toBe(createResponse.challenge_id);
+    expect(reissueResponse.generation).toBe(2);
 
     const claimResponse = await new Promise<ClaimOtpDeliveryResponse>((resolve, reject) => {
-      controller.claimOtpDelivery(claimCall, (err, res) => {
-        if (err) reject(err);
-        else if (res) resolve(res);
-        else reject(new Error('No response returned'));
-      });
+      controller.claimOtpDelivery(
+        {
+          request: {
+            payment_id: 'pay-789',
+            expected_challenge_id: reissueResponse.challenge_id,
+          },
+        } as unknown as grpc.ServerUnaryCall<ClaimOtpDeliveryRequest, ClaimOtpDeliveryResponse>,
+        (err, res) => (err ? reject(err) : resolve(res!)),
+      );
     });
-
     expect(claimResponse.result).toBe(ClaimOtpDeliveryResult.SUCCESS);
     expect(claimResponse.otp_code).toMatch(/^\d{6}$/);
-    expect(claimResponse.recipient_email).toBe('student@example.com');
-    const generatedCode = claimResponse.otp_code;
 
-    // 3. Verify Challenge with valid code
-    const verifyCallValid = {
-      request: {
-        payment_id: 'pay-789',
-        otp_code: generatedCode,
-      },
-    } as unknown as grpc.ServerUnaryCall<VerifyChallengeRequest, VerifyChallengeResponse>;
-
-    const verifyResponseValid = await new Promise<VerifyChallengeResponse>((resolve, reject) => {
-      controller.verifyChallenge(verifyCallValid, (err, res) => {
-        if (err) reject(err);
-        else if (res) resolve(res);
-        else reject(new Error('No response returned'));
-      });
+    const verifyResponse = await new Promise<VerifyChallengeResponse>((resolve, reject) => {
+      controller.verifyChallenge(
+        {
+          request: {
+            payment_id: 'pay-789',
+            otp_code: claimResponse.otp_code,
+          },
+        } as unknown as grpc.ServerUnaryCall<VerifyChallengeRequest, VerifyChallengeResponse>,
+        (err, res) => (err ? reject(err) : resolve(res!)),
+      );
     });
-
-    expect(verifyResponseValid.result).toBe(VerifyChallengeResult.SUCCESS);
-    expect(recordedVerification).toEqual({
-      paymentId: 'pay-789',
-      result: String(VerifyChallengeResult.SUCCESS),
-    });
+    expect(verifyResponse.result).toBe(VerifyChallengeResult.SUCCESS);
+    expect(evidence.get('pay-789')?.status).toBe('CONSUMED');
   });
 
   it('returns INVALID_CODE when wrong OTP code is provided', async () => {
-    let savedChallenge: OtpChallenge | null = null;
-    let savedPayload: StoredDeliveryPayload | null = null;
-    const mockRepo: OtpChallengeRepositoryPort = {
-      findByPaymentId: async () => savedChallenge,
-      save: async (challenge) => {
-        savedChallenge = challenge;
-      },
-      recordVerification: async () => {},
-      getVerification: async () => null,
-    };
-    const mockPayloads: OtpDeliveryPayloadPort = {
-      saveDeliveryPayload: async (_paymentId, recipientEmail, encryptedOtp, expiresAt) => {
-        savedPayload = { recipientEmail, encryptedOtp, expiresAt };
-      },
-      claimDeliveryPayload: async () => savedPayload,
-    };
-    const mockUow: VerificationUnitOfWorkPort = {
-      execute: async (fn) =>
-        fn({
-          otpRepo: mockRepo,
-          outbox: { publishOtpEmailRequested: async () => {} },
-          payloads: mockPayloads,
-        }),
-    };
-
-    const createHandler = new CreateChallengeHandler(mockUow, otpKey);
-    const verifyHandler = new VerifyChallengeHandler(mockUow, otpKey);
-    const claimHandler = new ClaimOtpDeliveryHandler(mockUow, otpKey);
-    const controller = new VerificationGrpcController(createHandler, verifyHandler, claimHandler);
-
-    // Create challenge
-    const createCall = {
-      request: {
-        payment_id: 'pay-999',
-        payer_id: 'payer-999',
-        recipient_email: 'student@example.com',
-        amount_vnd: '500000',
-      },
-    } as unknown as grpc.ServerUnaryCall<CreateChallengeRequest, CreateChallengeResponse>;
+    const { store, evidenceRepo, uow } = makeInMemoryHarness();
+    const controller = new VerificationGrpcController(
+      new CreateChallengeHandler(store, evidenceRepo, uow, otpKey, 300, 3),
+      new VerifyChallengeHandler(store, evidenceRepo, uow, otpKey, 3),
+      new ClaimOtpDeliveryHandler(store, evidenceRepo, otpKey),
+    );
 
     await new Promise<CreateChallengeResponse>((resolve, reject) => {
-      controller.createChallenge(createCall, (err, res) => {
-        if (err) reject(err);
-        else if (res) resolve(res);
-        else reject(new Error('No response returned'));
-      });
+      controller.createChallenge(
+        {
+          request: {
+            payment_id: 'pay-999',
+            payer_id: 'payer-999',
+            recipient_email: 'student@example.com',
+            amount_vnd: '500000',
+          },
+        } as unknown as grpc.ServerUnaryCall<CreateChallengeRequest, CreateChallengeResponse>,
+        (err, res) => (err ? reject(err) : resolve(res!)),
+      );
     });
 
-    // Verify with invalid code
-    const verifyCall = {
-      request: {
-        payment_id: 'pay-999',
-        otp_code: '000000', // Invalid
-      },
-    } as unknown as grpc.ServerUnaryCall<VerifyChallengeRequest, VerifyChallengeResponse>;
-
     const verifyResponse = await new Promise<VerifyChallengeResponse>((resolve, reject) => {
-      controller.verifyChallenge(verifyCall, (err, res) => {
-        if (err) reject(err);
-        else if (res) resolve(res);
-        else reject(new Error('No response returned'));
-      });
+      controller.verifyChallenge(
+        {
+          request: {
+            payment_id: 'pay-999',
+            otp_code: '000000',
+          },
+        } as unknown as grpc.ServerUnaryCall<VerifyChallengeRequest, VerifyChallengeResponse>,
+        (err, res) => (err ? reject(err) : resolve(res!)),
+      );
     });
 
     expect(verifyResponse.result).toBe(VerifyChallengeResult.INVALID_CODE);
     expect(verifyResponse.remaining_attempts).toBe(2);
+  });
+
+  it('maps ChallengeStoreUnavailableError to gRPC UNAVAILABLE without leaking internal Redis errors', async () => {
+    const failingStore: OtpChallengeStorePort = {
+      findActiveByPaymentId: async () => {
+        throw new ChallengeStoreUnavailableError('Redis down');
+      },
+      tryCreateActiveChallenge: async () => {
+        throw new ChallengeStoreUnavailableError('Redis down');
+      },
+      markOutboxPublished: async () => {},
+      abortUnpublishedChallenge: async () => {},
+      claimDeliveryPayload: async () => {
+        throw new ChallengeStoreUnavailableError('Redis down');
+      },
+      evaluateAndLockAttempt: async () => {
+        throw new ChallengeStoreUnavailableError('Redis down');
+      },
+      finalizeChallenge: async () => {},
+    };
+    const { evidenceRepo, uow } = makeInMemoryHarness();
+    const controller = new VerificationGrpcController(
+      new CreateChallengeHandler(failingStore, evidenceRepo, uow, otpKey, 300, 3),
+      new VerifyChallengeHandler(failingStore, evidenceRepo, uow, otpKey, 3),
+      new ClaimOtpDeliveryHandler(failingStore, evidenceRepo, otpKey),
+    );
+
+    const err = await new Promise<grpc.ServiceError>((resolve) => {
+      controller.verifyChallenge(
+        {
+          request: {
+            payment_id: 'pay-down-1',
+            otp_code: '123456',
+          },
+        } as unknown as grpc.ServerUnaryCall<VerifyChallengeRequest, VerifyChallengeResponse>,
+        (e) => resolve(e as grpc.ServiceError),
+      );
+    });
+    expect(err.code).toBe(grpc.status.UNAVAILABLE);
   });
 });

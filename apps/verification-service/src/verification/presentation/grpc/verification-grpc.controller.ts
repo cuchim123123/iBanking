@@ -15,6 +15,7 @@ import {
   CreateChallengeHandler,
 } from '../../application/commands/create-challenge.handler';
 import { VerifyChallengeHandler } from '../../application/commands/verify-challenge.handler';
+import { ChallengeStoreUnavailableError } from '../../application/ports/otp-challenge-store.port';
 
 @Injectable()
 export class VerificationGrpcController {
@@ -28,8 +29,23 @@ export class VerificationGrpcController {
     call: grpc.ServerUnaryCall<CreateChallengeRequest, CreateChallengeResponse>,
     callback: grpc.sendUnaryData<CreateChallengeResponse>,
   ): Promise<void> {
+    await this.handleCreateOrReissue(call.request, false, callback);
+  }
+
+  async reissueChallenge(
+    call: grpc.ServerUnaryCall<CreateChallengeRequest, CreateChallengeResponse>,
+    callback: grpc.sendUnaryData<CreateChallengeResponse>,
+  ): Promise<void> {
+    await this.handleCreateOrReissue(call.request, true, callback);
+  }
+
+  private async handleCreateOrReissue(
+    request: CreateChallengeRequest,
+    forceReissue: boolean,
+    callback: grpc.sendUnaryData<CreateChallengeResponse>,
+  ): Promise<void> {
     try {
-      const { payment_id, payer_id, recipient_email, amount_vnd } = call.request;
+      const { payment_id, payer_id, recipient_email, amount_vnd, ttl_seconds } = request;
       if (!NON_NEGATIVE_VND_AMOUNT_REGEX.test(String(amount_vnd ?? ''))) {
         callback({
           code: grpc.status.INVALID_ARGUMENT,
@@ -43,12 +59,15 @@ export class VerificationGrpcController {
         payerId: payer_id,
         recipientEmail: recipient_email,
         amountVnd: BigInt(amount_vnd),
+        forceReissue,
+        ...(typeof ttl_seconds === 'number' && ttl_seconds > 0 ? { ttlSeconds: ttl_seconds } : {}),
       });
 
       callback(null, {
         challenge_id: result.challengeId,
         expires_at_iso: result.expiresAtIso,
         ttl_seconds: result.ttlSeconds,
+        generation: result.generation,
       });
     } catch (err) {
       if (err instanceof ChallengeAlreadyFinalizedError) {
@@ -58,9 +77,16 @@ export class VerificationGrpcController {
         });
         return;
       }
+      if (err instanceof ChallengeStoreUnavailableError) {
+        callback({
+          code: grpc.status.UNAVAILABLE,
+          message: 'OTP cache store temporarily unavailable',
+        });
+        return;
+      }
       callback({
         code: grpc.status.INTERNAL,
-        message: 'Internal gRPC error in createChallenge',
+        message: 'Internal gRPC error in verification challenge issuance',
       });
     }
   }
@@ -82,7 +108,14 @@ export class VerificationGrpcController {
         result: output.result,
         remaining_attempts: output.remainingAttempts,
       });
-    } catch {
+    } catch (err) {
+      if (err instanceof ChallengeStoreUnavailableError) {
+        callback({
+          code: grpc.status.UNAVAILABLE,
+          message: 'OTP cache store temporarily unavailable',
+        });
+        return;
+      }
       callback({
         code: grpc.status.INTERNAL,
         message: 'Internal gRPC error in verifyChallenge',
@@ -95,10 +128,11 @@ export class VerificationGrpcController {
     callback: grpc.sendUnaryData<ClaimOtpDeliveryResponse>,
   ): Promise<void> {
     try {
-      const { payment_id } = call.request;
+      const { payment_id, expected_challenge_id } = call.request;
 
       const output = await this.claimOtpDeliveryHandler.execute({
         paymentId: payment_id,
+        ...(expected_challenge_id ? { expectedChallengeId: expected_challenge_id } : {}),
       });
 
       callback(null, {
@@ -107,7 +141,14 @@ export class VerificationGrpcController {
         recipient_email: output.recipientEmail,
         expires_at_iso: output.expiresAtIso,
       });
-    } catch {
+    } catch (err) {
+      if (err instanceof ChallengeStoreUnavailableError) {
+        callback({
+          code: grpc.status.UNAVAILABLE,
+          message: 'OTP cache store temporarily unavailable',
+        });
+        return;
+      }
       callback({
         code: grpc.status.INTERNAL,
         message: 'Internal gRPC error in claimOtpDelivery',

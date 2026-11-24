@@ -156,6 +156,20 @@ export interface PasswordHasherPort {
   verifyPassword(password: string, hash: string | undefined): Promise<boolean>;
 }
 
+export interface LoginRateLimitRequest {
+  ip?: string;
+  headers?: Record<string, string | string[] | undefined>;
+}
+
+export interface LoginRateLimiterPort {
+  consumeAttempt(
+    username: string,
+    req?: LoginRateLimitRequest,
+    nowMs?: number,
+  ): Promise<boolean> | boolean;
+  clearAttempts(username: string, req?: LoginRateLimitRequest): Promise<void> | void;
+}
+
 export const ACCOUNT_REPOSITORY_PORT = Symbol('ACCOUNT_REPOSITORY_PORT');
 export const RESERVATION_READ_PORT = Symbol('RESERVATION_READ_PORT');
 export const CUSTOMER_ACCOUNT_READ_PORT = Symbol('CUSTOMER_ACCOUNT_READ_PORT');
@@ -166,3 +180,4 @@ export const ACCOUNT_UNIT_OF_WORK_PORT = Symbol('ACCOUNT_UNIT_OF_WORK_PORT');
 export const CONSUMER_INBOX_PORT = Symbol('CONSUMER_INBOX_PORT');
 export const AUTHENTICATION_PORT = Symbol('AUTHENTICATION_PORT');
 export const PASSWORD_HASHER_PORT = Symbol('PASSWORD_HASHER_PORT');
+export const LOGIN_RATE_LIMITER_PORT = Symbol('LOGIN_RATE_LIMITER_PORT');

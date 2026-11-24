@@ -251,8 +251,17 @@ function createMutatorRegistry<TLong>(): PaymentCaseMutatorRegistry<TLong> {
 
     'banking.email.otp-requested.v1': (doc, event) => {
       doc.receipt.recipientEmail = doc.receipt.recipientEmail ?? event.payload.recipientEmail;
-      if (doc._sources.lastOtpVersion === 0) {
+      const nextExpiresAt = new Date(event.payload.expiresAt);
+      if (!doc.otpExpiresAt || nextExpiresAt.getTime() > doc.otpExpiresAt.getTime()) {
+        doc.otpExpiresAt = nextExpiresAt;
+      }
+      const generationBaseVersion = (event.aggregateVersion - 1) * 10;
+      if (
+        doc._sources.lastOtpVersion === 0 ||
+        doc._sources.lastOtpVersion <= generationBaseVersion
+      ) {
         doc.otpDeliveryStatus = 'REQUESTED';
+        doc._sources.lastOtpVersion = generationBaseVersion;
       }
     },
 
@@ -266,9 +275,12 @@ function createMutatorRegistry<TLong>(): PaymentCaseMutatorRegistry<TLong> {
 
     'banking.email.delivery-recorded.v1': (doc, event) => {
       if (event.payload.kind === 'OTP_EMAIL') {
+        const currentGeneration =
+          doc._sources.lastOtpVersion > 0 ? Math.floor((doc._sources.lastOtpVersion - 1) / 10) : 0;
+        const incomingGeneration = Math.floor((event.payload.deliveryVersion - 1) / 10);
         if (
           doc._sources.lastOtpVersion < event.payload.deliveryVersion &&
-          doc.otpDeliveryStatus !== 'ACCEPTED_BY_SMTP'
+          (incomingGeneration > currentGeneration || doc.otpDeliveryStatus !== 'ACCEPTED_BY_SMTP')
         ) {
           doc.otpDeliveryStatus = event.payload.status;
           doc._sources.lastOtpVersion = event.payload.deliveryVersion;

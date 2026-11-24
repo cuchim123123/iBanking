@@ -19,12 +19,12 @@ sequenceDiagram
   B-->>P: Display tuition & available balance
 
   P->>G: POST /api/v1/payments (+ termsVersion)
-  G->>B: Validate obligation & available funds
-  B->>B: Commit PENDING_OTP, otp_challenges,<br/>otp_outbox + outbox_events (incl. studentName)
+  G->>B: Validate obligation, Redis+PG quota & available funds
+  B->>B: Store active OTP in Redis (otp:* · INV-006),<br/>commit PENDING_OTP, otp_issuances & outbox
   B-->>P: 201 Created
   B-->>K: email.requests.v1 + payment.events.v1
-  K->>B: Notification worker decrypts otp_outbox
-  B->>M: Deliver 6-digit OTP & clear encrypted_otp
+  K->>B: Notification claims encrypted OTP from Redis via gRPC
+  B->>M: Deliver 6-digit OTP email (reissue supported if Redis cleared)
   M-->>P: OTP email
   B-->>K: email.events.v1 (ACCEPTED_BY_SMTP)
   K->>B: SSE Consumer wakes on committed event,<br/>reads banking-db snapshot

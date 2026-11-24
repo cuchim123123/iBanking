@@ -17,3 +17,4 @@ export * from './grpc';
 export * from './otp-envelope';
 export * from './outbox-relay';
 export * from './kafka-consumer.runner';
+export * from './redis';

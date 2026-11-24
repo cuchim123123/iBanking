@@ -1,6 +1,8 @@
 export const OTP_OUTBOX_PORT = Symbol('OTP_OUTBOX_PORT');
 
 export interface OtpEmailRequestedEvent {
+  readonly challengeId?: string;
+  readonly generation?: number;
   readonly paymentId: string;
   readonly payerId: string;
   readonly recipientEmail: string;

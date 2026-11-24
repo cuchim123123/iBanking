@@ -10,6 +10,7 @@
     "@grpc/proto-loader": "^0.8.1",
     "@nestjs/common": "^11",
     "@nestjs/core": "^11",
+    "ioredis": "^6.1.0",
     "pg": "^8",
     "zod": "^4"
   }

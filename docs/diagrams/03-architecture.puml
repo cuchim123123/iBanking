@@ -48,6 +48,7 @@ package "iBanking Bounded Contexts (Microservices)" #f8fafc {
   }
 
   database "banking-db (PostgreSQL 16)\n[6 Isolated Logical DBs:\naccount_db, payment_db, verification_db,\nledger_db, notification_db, reconciliation_db]" as BankingDB
+  database "Redis 7.4 Ephemeral Cache\n(banking-cache · ACL Isolated ·\nsave \"\" · appendonly no · noeviction)" as RedisCache #fef2f2
   database "banking-read-mongo\n(MongoDB 7 rs0 / banking_read)" as MongoDB
   node "Mailpit SMTP\n(:1025 / :8025)" as Mailpit
 }
@@ -68,10 +69,14 @@ BankingGateway --> ProjectorSvc : history & SSE GET
 
 AccountSvc <--> BankingDB : account_db
 PaymentSvc <--> BankingDB : payment_db
-VerificationSvc <--> BankingDB : verification_db
+VerificationSvc <--> BankingDB : verification_db (evidence & outbox)
 LedgerSvc <--> BankingDB : ledger_db
 NotificationSvc <--> BankingDB : notification_db
 ReconciliationSvc <--> BankingDB : reconciliation_db
+
+VerificationSvc <--> RedisCache : otp:* (ACL)
+PaymentSvc <--> RedisCache : ratelimit:otp:* (ACL)
+AccountSvc <--> RedisCache : ratelimit:login:* (ACL)
 
 PaymentSvc <..> VerificationSvc : internal gRPC
 PaymentSvc <..> AccountSvc : internal gRPC (reads)

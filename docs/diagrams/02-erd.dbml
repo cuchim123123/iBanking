@@ -219,23 +219,21 @@ Table payment.payer_watermarks {
   updated_at timestamptz [not null]
 }
 
+Table payment.otp_issuances {
+  id uuid [pk]
+  payment_id uuid [not null, ref: > payment.payments.id]
+  payer_id uuid [not null]
+  generation integer [not null, default: 1]
+  created_at timestamptz [not null]
+}
+
 // =======================
 // Verification Service (verification_db)
+// Note: Active OTP challenges, global code uniqueness (INV-006),
+// verification attempt counters, and encrypted delivery payloads
+// live in ephemeral non-persistent Redis (no RDB/AOF).
+// PostgreSQL stores durable verification/lockout evidence and Kafka outbox.
 // =======================
-
-Table verification.otp_challenges {
-  id uuid [pk]
-  payment_id uuid [not null, unique]
-  payer_id uuid [not null]
-  fingerprint bytea [not null]
-  status text [not null]
-  failed_attempts integer [not null]
-  created_at timestamptz [not null]
-  expires_at timestamptz [not null]
-  indexes {
-    fingerprint [unique, name: 'otp_active_code', note: "partial: WHERE status = 'ACTIVE'"]
-  }
-}
 
 Table verification.otp_verifications {
   payment_id uuid [pk]
@@ -257,28 +255,6 @@ Table verification.otp_outbox_events {
   next_attempt_at timestamptz [not null]
   quarantined_at timestamptz
   last_error text
-}
-
-Table verification.otp_delivery_payloads {
-  payment_id uuid [pk]
-  recipient_email text [not null]
-  encrypted_otp bytea
-  expires_at timestamptz [not null]
-  claimed_at timestamptz
-  lease_until timestamptz
-  created_at timestamptz [not null]
-}
-
-Table verification.consumer_inbox {
-  consumer_name text [not null]
-  event_id uuid [not null]
-  event_type text [not null]
-  processed_at timestamptz [not null]
-  payload_hash bytea
-  reply_envelope jsonb
-  indexes {
-    (consumer_name, event_id) [pk]
-  }
 }
 
 // =======================

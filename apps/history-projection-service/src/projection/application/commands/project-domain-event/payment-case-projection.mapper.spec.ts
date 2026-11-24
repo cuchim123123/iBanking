@@ -146,4 +146,84 @@ describe('payment-case-projection.mapper', () => {
     expect(state.status).toBe('SUCCEEDED');
     expect(state.tuition.status).toBe('PAID');
   });
+
+  it('refreshes otpDeliveryStatus and otpExpiresAt when a reissued OTP challenge (generation > 1) arrives', () => {
+    const state = createEmptyCaseState('pay-proj-2', 'payer-1', 'obl-1');
+    applyPaymentOrEmailEventToCase(
+      state,
+      {
+        eventId: 'evt-deliv-1',
+        schemaVersion: 1,
+        aggregateType: 'EmailJob',
+        aggregateId: 'pay-proj-2',
+        aggregateVersion: 1,
+        payerId: 'payer-1',
+        payerSeq: '1',
+        occurredAtUs: '2026-11-23T10:00:05.000000Z',
+        eventType: 'banking.email.delivery-recorded.v1',
+        payload: {
+          kind: 'OTP_EMAIL',
+          paymentId: 'pay-proj-2',
+          payerId: 'payer-1',
+          deliveryVersion: 1,
+          status: 'ACCEPTED_BY_SMTP',
+          recordedAt: '2026-11-23T10:00:05.000000Z',
+        },
+      },
+      (v) => String(v),
+    );
+    expect(state.otpDeliveryStatus).toBe('ACCEPTED_BY_SMTP');
+
+    applyPaymentOrEmailEventToCase(
+      state,
+      {
+        eventId: 'evt-reissue-req-2',
+        schemaVersion: 1,
+        aggregateType: 'EmailJob',
+        aggregateId: 'pay-proj-2',
+        aggregateVersion: 2,
+        payerId: 'payer-1',
+        payerSeq: '2',
+        occurredAtUs: '2026-11-23T10:02:00.000000Z',
+        eventType: 'banking.email.otp-requested.v1',
+        payload: {
+          kind: 'OTP_EMAIL',
+          paymentId: 'pay-proj-2',
+          payerId: 'payer-1',
+          recipientEmail: 'a@example.test',
+          expiresAt: '2026-11-23T10:07:00.000000Z',
+          challengeId: '11111111-1111-4111-8111-111111111112',
+        },
+      },
+      (v) => String(v),
+    );
+    expect(state.otpDeliveryStatus).toBe('REQUESTED');
+    expect(state.otpExpiresAt?.toISOString()).toBe('2026-11-23T10:07:00.000Z');
+
+    applyPaymentOrEmailEventToCase(
+      state,
+      {
+        eventId: 'evt-deliv-2',
+        schemaVersion: 1,
+        aggregateType: 'EmailJob',
+        aggregateId: 'pay-proj-2',
+        aggregateVersion: 2,
+        payerId: 'payer-1',
+        payerSeq: '3',
+        occurredAtUs: '2026-11-23T10:02:02.000000Z',
+        eventType: 'banking.email.delivery-recorded.v1',
+        payload: {
+          kind: 'OTP_EMAIL',
+          paymentId: 'pay-proj-2',
+          payerId: 'payer-1',
+          deliveryVersion: 11,
+          status: 'ACCEPTED_BY_SMTP',
+          recordedAt: '2026-11-23T10:02:02.000000Z',
+        },
+      },
+      (v) => String(v),
+    );
+    expect(state.otpDeliveryStatus).toBe('ACCEPTED_BY_SMTP');
+    expect(state._sources.lastOtpVersion).toBe(11);
+  });
 });

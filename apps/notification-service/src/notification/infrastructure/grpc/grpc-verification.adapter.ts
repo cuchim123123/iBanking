@@ -52,18 +52,27 @@ export class GrpcVerificationAdapter implements VerificationClientPort, OnApplic
     );
   }
 
-  async claimOtpDelivery(paymentId: string): Promise<ClaimOtpDeliveryResponse> {
+  async claimOtpDelivery(
+    paymentId: string,
+    expectedChallengeId?: string,
+  ): Promise<ClaimOtpDeliveryResponse> {
     return new Promise<ClaimOtpDeliveryResponse>((resolve, reject) => {
-      this.client.ClaimOtpDelivery({ payment_id: paymentId }, (error, response) => {
-        if (error) {
-          reject(error);
-        } else {
-          resolve({
-            ...response,
-            result: normalizeClaimResult(response.result),
-          });
-        }
-      });
+      this.client.ClaimOtpDelivery(
+        {
+          payment_id: paymentId,
+          ...(expectedChallengeId ? { expected_challenge_id: expectedChallengeId } : {}),
+        },
+        (error, response) => {
+          if (error) {
+            reject(error);
+          } else {
+            resolve({
+              ...response,
+              result: normalizeClaimResult(response.result),
+            });
+          }
+        },
+      );
     });
   }
 

@@ -124,6 +124,7 @@ export const otpEmailRequestedPayloadSchema = z.strictObject({
   payerId: normalizedUuidSchema,
   recipientEmail: z.email(),
   expiresAt: utcMicrosecondIsoSchema,
+  challengeId: normalizedUuidSchema.optional(),
 });
 
 export const receiptEmailRequestedPayloadSchema = z.strictObject({

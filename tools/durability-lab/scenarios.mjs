@@ -187,6 +187,18 @@ export const DURABILITY_SCENARIOS = [
       'Inspect the HTTP race output plus `Holds & Guards`, `Payments & Sagas`, `Balances`, and `University State`: `obligation_guards` + `tuition_db` locking enforce strictly 1 `SUCCEEDED` settlement (`INV-002`) and 0 net debit on the losing payer.',
     ],
   },
+  {
+    id: 'F13',
+    name: 'Ephemeral Redis Restart & OTP Reissuance (`INV-006`)',
+    container: 'redis, payment-service, verification-service',
+    datasets: ['payments', 'notifications', 'outbox_events'],
+    steps: [
+      'Initiate a payment in Payer Portal (http://localhost:8080) and read the 6-digit OTP in Mailpit (http://localhost:8025).',
+      'Restart ephemeral Redis (`docker compose -f compose.microservices.yaml restart redis`). Note Redis uses `save ""` and `appendonly no`.',
+      'Submit the old OTP in Payer Portal — `verification-service` returns `NOT_FOUND` and `payment-service` fails closed with HTTP `409 OTP_REISSUE_REQUIRED` while keeping `PENDING_OTP`.',
+      'Click `Resend OTP` in Payer Portal (`POST /api/v1/payments/:paymentId/otp/reissue`), read the new OTP in Mailpit, submit it, and confirm settlement converges to `SUCCEEDED`.',
+    ],
+  },
 ];
 
 export const uuidFilterSchema = z.string().trim().uuid();

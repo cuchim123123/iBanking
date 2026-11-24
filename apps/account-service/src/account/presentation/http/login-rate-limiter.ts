@@ -1,17 +1,25 @@
 import { Injectable } from '@nestjs/common';
+import type {
+  LoginRateLimiterPort,
+  LoginRateLimitRequest,
+} from '../../application/ports/account.ports';
 
-export interface LoginRateLimitRequest {
-  ip?: string;
-  headers?: Record<string, string | string[] | undefined>;
-}
+export type { LoginRateLimitRequest };
 
-const LOGIN_WINDOW_MS = 60_000;
-const LOGIN_MAX_ATTEMPTS = 10;
+const DEFAULT_LOGIN_WINDOW_MS = 60_000;
+const DEFAULT_LOGIN_MAX_ATTEMPTS = 10;
 const MAX_RATE_LIMIT_KEYS = 2_000;
 
 @Injectable()
-export class LoginRateLimiter {
+export class LoginRateLimiter implements LoginRateLimiterPort {
   private readonly loginAttempts = new Map<string, number[]>();
+  private readonly windowMs: number;
+  private readonly maxAttempts: number;
+
+  constructor(options?: { windowMs?: number; maxAttempts?: number }) {
+    this.windowMs = Math.max(1_000, options?.windowMs ?? DEFAULT_LOGIN_WINDOW_MS);
+    this.maxAttempts = Math.max(1, options?.maxAttempts ?? DEFAULT_LOGIN_MAX_ATTEMPTS);
+  }
 
   /**
    * Checks and records a login attempt; returns true when within budget, false when throttled.
@@ -19,9 +27,9 @@ export class LoginRateLimiter {
   consumeAttempt(username: string, req?: LoginRateLimitRequest, now = Date.now()): boolean {
     for (const key of this.buildKeys(username, req)) {
       const timestamps = (this.loginAttempts.get(key) ?? []).filter(
-        (ts) => now - ts < LOGIN_WINDOW_MS,
+        (ts) => now - ts < this.windowMs,
       );
-      if (timestamps.length >= LOGIN_MAX_ATTEMPTS) {
+      if (timestamps.length >= this.maxAttempts) {
         this.loginAttempts.set(key, timestamps);
         return false;
       }

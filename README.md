@@ -82,7 +82,7 @@ Generated from [`docs/diagrams/02-erd.dbml`](docs/diagrams/02-erd.dbml) and [`do
 
 - **Three Logical Business ERDs** focused on core business entities and physical foreign keys (`banking-db`, `tuition-db`, `student-db`).
 - **Cross-Context Logical References** proving zero cross-database foreign keys across service boundaries.
-- **Physical Database Schema Appendix** covering all **26** PostgreSQL tables (business core, Banking transactional outbox, worker queues/redrives, idempotency, watermarks, quarantine, heartbeat).
+- **Physical Database Schema Appendix** covering all **40** PostgreSQL tables (business core, Banking transactional outbox, worker queues/redrives, idempotency, OTP issuance hydration log, durable verification evidence, watermarks, quarantine) plus ephemeral Redis `7.4` OTP & rate-limit state (`banking-cache`).
 - **MongoDB Consolidated Document Model** documenting all **6** collections in `banking_read` (`rs0`).
 
 #### Banking Logical ERD (`banking-db`)
@@ -101,7 +101,7 @@ Generated from [`docs/diagrams/02-erd.dbml`](docs/diagrams/02-erd.dbml) and [`do
 
 ![Cross-Context Logical References](docs/diagrams/previews/02-cross-context-erd.svg)
 
-#### Physical Database Schema Appendix (All 26 Tables)
+#### Physical Database Schema Appendix (All 40 Tables)
 
 ![Physical Database Schema Appendix](docs/diagrams/previews/02-physical-erd.svg)
 
@@ -149,12 +149,12 @@ Copy-Item .env.example .env
 
 Key environment groups in [`.env.example`](.env.example):
 
-| Variable Group      | Default Values                                                                                                                                                                                                                     | Purpose                                                                                   |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| **Ports**           | `GATEWAY_PORT=8080`, `ADMIN_GATEWAY_PORT=8081`, `UNIVERSITY_ADMIN_PORT=8090`, `WEB_PORT=3100`, `UNIVERSITY_WEB_PORT=3104`, `TUITION_PORT=3102`, `STUDENT_PORT=3103`, `KAFKA_EXTERNAL_PORT=19092`, `MONGO_READ_EXTERNAL_PORT=27017` | Host port bindings for separated customer/admin gateways, microservices, brokers, and UIs |
-| **Databases**       | Isolated logical PostgreSQL DBs (`account_db`, `payment_db`, `verification_db`, `ledger_db`, `notification_db`, `reconciliation_db`) + `tuition_db`, `student_db`, MongoDB `banking_read`                                          | Per-service credentials/schemas (Prisma ORM) + MongoDB replica set                        |
-| **Auth & Security** | `ADMIN_API_TOKEN`, `INTERNAL_GRPC_TOKEN`, `BANK_PARTNER_TOKEN`, `TUITION_CALLBACK_TOKEN`, `BANKING_JWT_SECRET`, `OTP_HMAC_KEY`                                                                                                     | Bearer/gRPC/HMAC tokens (local dev placeholders)                                          |
-| **Kafka & Workers** | `SETTLEMENT_TRANSPORT_MODE=kafka`, `EMAIL_TRANSPORT_MODE=kafka`, `READ_MODEL_MODE=read_with_watermark_fallback`, `EMAIL_RETRY_15S_MS=15000`, `EMAIL_RETRY_60S_MS=60000`                                                            | Leader-locked outbox relays, retry delays, and CQRS watermark routing                     |
+| Variable Group        | Default Values                                                                                                                                                                                                                                                                | Purpose                                                                                   |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| **Ports**             | `GATEWAY_PORT=8080`, `ADMIN_GATEWAY_PORT=8081`, `UNIVERSITY_ADMIN_PORT=8090`, `WEB_PORT=3100`, `UNIVERSITY_WEB_PORT=3104`, `TUITION_PORT=3102`, `STUDENT_PORT=3103`, `KAFKA_EXTERNAL_PORT=19092`, `MONGO_READ_EXTERNAL_PORT=27017`                                            | Host port bindings for separated customer/admin gateways, microservices, brokers, and UIs |
+| **Databases & Cache** | Isolated logical PostgreSQL DBs (`account_db`, `payment_db`, `verification_db`, `ledger_db`, `notification_db`, `reconciliation_db`) + `tuition_db`, `student_db`, MongoDB `banking_read`, Redis `7.4` (`banking-cache`, ephemeral `save ""` / `appendonly no`, `noeviction`) | Per-service credentials/schemas (Prisma ORM), MongoDB replica set, and ACL-isolated Redis |
+| **Auth & Security**   | `ADMIN_API_TOKEN`, `INTERNAL_GRPC_TOKEN`, `BANK_PARTNER_TOKEN`, `TUITION_CALLBACK_TOKEN`, `BANKING_JWT_SECRET`, `OTP_HMAC_KEY`                                                                                                                                                | Bearer/gRPC/HMAC tokens (local dev placeholders)                                          |
+| **Kafka & Workers**   | `SETTLEMENT_TRANSPORT_MODE=kafka`, `EMAIL_TRANSPORT_MODE=kafka`, `READ_MODEL_MODE=read_with_watermark_fallback`, `EMAIL_RETRY_15S_MS=15000`, `EMAIL_RETRY_60S_MS=60000`                                                                                                       | Leader-locked outbox relays, retry delays, and CQRS watermark routing                     |
 
 ### 3.3 Start the Enterprise Stack
 
@@ -177,18 +177,19 @@ pnpm seed:local
 
 #### Host-Exposed Services (`compose.microservices.yaml`)
 
-| Service                      | Host URL / Address      | Notes                                                                                                 |
-| ---------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------- |
-| **Customer Public Gateway**  | `http://127.0.0.1:8080` | Public iBanking entry point (`/` Customer Web UI, `/api/v1/auth/*`, `/api/v1/payments*`, SSE)         |
-| **Internal Admin Gateway**   | `http://127.0.0.1:8081` | Internal-only operator entry point (`/admin.html`, `/api/admin/*`, `/api/v1/reconciliation/*`)        |
-| **University Admin Gateway** | `http://127.0.0.1:8090` | Separated University Admin entry point (`/` University Console, `/tuition-admin/`, `/student-admin/`) |
-| **Mailpit Web UI**           | `http://127.0.0.1:8025` | Inspect OTP emails and payment receipts                                                               |
-| **Account Service API**      | `http://127.0.0.1:3105` | Direct Account Service HTTP + internal gRPC (`:50051`)                                                |
-| **Payment Service API**      | `http://127.0.0.1:3101` | Direct Payment Service HTTP + internal gRPC (`:50053`)                                                |
-| **History Projection API**   | `http://127.0.0.1:3106` | Direct CQRS MongoDB Query & SSE service                                                               |
-| **Reconciliation API**       | `http://127.0.0.1:3107` | Five-way distributed reconciliation & quarantine service                                              |
-| **Tuition API**              | `http://127.0.0.1:3102` | External University Tuition REST service                                                              |
-| **MongoDB `rs0`**            | `127.0.0.1:27017`       | Single-node `rs0` replica set for `banking_read`                                                      |
+| Service                      | Host URL / Address      | Notes                                                                                                          |
+| ---------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------- |
+| **Customer Public Gateway**  | `http://127.0.0.1:8080` | Public iBanking entry point (`/` Customer Web UI, `/api/v1/auth/*`, `/api/v1/payments*`, SSE)                  |
+| **Internal Admin Gateway**   | `http://127.0.0.1:8081` | Internal-only operator entry point (`/admin.html`, `/api/admin/*`, `/api/v1/reconciliation/*`)                 |
+| **University Admin Gateway** | `http://127.0.0.1:8090` | Separated University Admin entry point (`/` University Console, `/tuition-admin/`, `/student-admin/`)          |
+| **Mailpit Web UI**           | `http://127.0.0.1:8025` | Inspect OTP emails and payment receipts                                                                        |
+| **Account Service API**      | `http://127.0.0.1:3105` | Direct Account Service HTTP + internal gRPC (`:50051`)                                                         |
+| **Payment Service API**      | `http://127.0.0.1:3101` | Direct Payment Service HTTP + internal gRPC (`:50053`)                                                         |
+| **History Projection API**   | `http://127.0.0.1:3106` | Direct CQRS MongoDB Query & SSE service                                                                        |
+| **Reconciliation API**       | `http://127.0.0.1:3107` | Five-way distributed reconciliation & quarantine service                                                       |
+| **Tuition API**              | `http://127.0.0.1:3102` | External University Tuition REST service                                                                       |
+| **MongoDB `rs0`**            | `127.0.0.1:27017`       | Single-node `rs0` replica set for `banking_read`                                                               |
+| **Redis `7.4` Cache**        | `127.0.0.1:6379`        | Ephemeral ACL-isolated OTP challenge & rate-limit store (`banking-cache`, `noeviction`, zero disk persistence) |
 
 #### iBanking Nginx Gateway Routing ([`docker/gateway/nginx.conf`](docker/gateway/nginx.conf))
 
@@ -196,7 +197,7 @@ pnpm seed:local
 | -------- | ----------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------- |
 | `:8080`  | `/api/v1/events/stream`                         | `history-projection-service:3106`  | Authenticated unbuffered SSE stream (`gzip off`, `3600s` read/send timeout) |
 | `:8080`  | `GET /api/v1/payments*`                         | `history-projection-service:3106`  | CQRS payment history, status, and timeline queries                          |
-| `:8080`  | `POST /api/v1/payments*`                        | `payment-service:3101`             | Payment initiation, OTP verification, and tuition lookup                    |
+| `:8080`  | `POST /api/v1/payments*`                        | `payment-service:3101`             | Payment initiation, OTP reissue, OTP verification, and tuition lookup       |
 | `:8080`  | `/api/v1/auth/`, `/api/v1/me`, `/api/v1/wallet` | `account-service:3105`             | Customer authentication and wallet balances                                 |
 | `:8081`  | `/admin.html`, `/api/admin/`                    | `web:3100`, `account-service:3105` | Internal Customer Account Admin Console                                     |
 | `:8081`  | `/api/v1/reconciliation/`                       | `reconciliation-service:3107`      | Internal Reconciliation, Audit & Discrepancy control plane                  |

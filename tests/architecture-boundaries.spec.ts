@@ -70,6 +70,7 @@ describe('Clean / Hexagonal Architecture fitness boundaries', () => {
           spec.startsWith('@nestjs/') ||
           spec.startsWith('@prisma/') ||
           spec === 'pg' ||
+          spec === 'ioredis' ||
           spec === 'mongodb' ||
           spec === 'nodemailer' ||
           spec === 'jsonwebtoken' ||
@@ -102,6 +103,8 @@ describe('Clean / Hexagonal Architecture fitness boundaries', () => {
           spec.startsWith('@nestjs/') ||
           spec.startsWith('@prisma/') ||
           spec === 'pg' ||
+          spec === 'ioredis' ||
+          spec.startsWith('@ibanking/runtime/redis') ||
           spec === 'mongodb' ||
           spec === 'nodemailer' ||
           spec === 'jsonwebtoken' ||
@@ -188,8 +191,9 @@ describe('Clean / Hexagonal Architecture fitness boundaries', () => {
     );
     const violations: string[] = [];
     const forbiddenImport =
-      /from\s+['"][^'"]*(?:infrastructure\/|UnitOfWork|@ibanking\/runtime\/postgres|computeInboxPayloadHash)/;
-    const forbiddenIdentifier = /\b(?:UnitOfWork|computeInboxPayloadHash|PrismaService|Postgres)\b/;
+      /from\s+['"][^'"]*(?:infrastructure\/|UnitOfWork|@ibanking\/runtime\/(?:postgres|redis)|ioredis|computeInboxPayloadHash)/;
+    const forbiddenIdentifier =
+      /\b(?:UnitOfWork|computeInboxPayloadHash|PrismaService|Postgres|Redis)\b/;
 
     for (const file of presentationFiles) {
       const content = fs.readFileSync(file, 'utf8');

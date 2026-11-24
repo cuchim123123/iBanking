@@ -11,7 +11,13 @@ import {
   ReservationResult,
   VerifyChallengeResult,
 } from '@ibanking/contracts';
-import { runPoolTransaction, runSqlMigrations } from '@ibanking/runtime';
+import {
+  createRedisClient,
+  quitRedisClient,
+  runPoolTransaction,
+  runSqlMigrations,
+  type RedisClient,
+} from '@ibanking/runtime';
 import { ReserveFundsHandler } from '../../apps/account-service/src/account/application/commands/reserve-funds/reserve-funds.handler';
 import { CaptureReservationHandler } from '../../apps/account-service/src/account/application/commands/capture-reservation/capture-reservation.handler';
 import { ReleaseReservationHandler } from '../../apps/account-service/src/account/application/commands/release-reservation/release-reservation.handler';
@@ -29,13 +35,19 @@ import {
   PostCaptureJournalHandler,
 } from '../../apps/ledger-service/src/ledger/application/commands/post-capture-journal/post-capture-journal.handler';
 import { PostgresLedgerUnitOfWork } from '../../apps/ledger-service/src/ledger/infrastructure/persistence/postgres-ledger.unit-of-work';
-import { CreateChallengeHandler } from '../../apps/verification-service/src/verification/application/commands/create-challenge.handler';
+import {
+  ChallengeAlreadyFinalizedError,
+  CreateChallengeHandler,
+} from '../../apps/verification-service/src/verification/application/commands/create-challenge.handler';
 import { ClaimOtpDeliveryHandler } from '../../apps/verification-service/src/verification/application/commands/claim-otp-delivery.handler';
 import { VerifyChallengeHandler } from '../../apps/verification-service/src/verification/application/commands/verify-challenge.handler';
-import { PostgresOtpChallengeRepository } from '../../apps/verification-service/src/verification/infrastructure/persistence/postgres-otp-challenge.repository';
-import { PostgresOtpDeliveryPayloadAdapter } from '../../apps/verification-service/src/verification/infrastructure/persistence/postgres-otp-delivery-payload.adapter';
-import { PostgresOtpOutboxAdapter } from '../../apps/verification-service/src/verification/infrastructure/persistence/postgres-otp-outbox.adapter';
+import { PostgresVerificationEvidenceRepository } from '../../apps/verification-service/src/verification/infrastructure/persistence/postgres-verification-evidence.repository';
 import { PostgresVerificationUnitOfWork } from '../../apps/verification-service/src/verification/infrastructure/persistence/postgres-verification.unit-of-work';
+import {
+  otpChallengeKey,
+  otpDeliveryKey,
+  RedisOtpChallengeAdapter,
+} from '../../apps/verification-service/src/verification/infrastructure/redis/redis-otp-challenge.adapter';
 import {
   OptimisticConcurrencyError,
   Payment,
@@ -44,6 +56,11 @@ import { PostgresPaymentRepository } from '../../apps/payment-service/src/paymen
 
 const PG_HOST = process.env.PG_TEST_HOST ?? '127.0.0.1';
 const PG_PORT = Number(process.env.PG_TEST_PORT ?? 5433);
+const REDIS_HOST = process.env.REDIS_TEST_HOST ?? '127.0.0.1';
+const REDIS_PORT = Number(process.env.REDIS_PORT ?? 6379);
+const REDIS_VERIFICATION_PASSWORD =
+  process.env.REDIS_VERIFICATION_PASSWORD ?? 'dev_redis_verification_only';
+const REDIS_VERIFICATION_URL = `redis://verification_svc:${encodeURIComponent(REDIS_VERIFICATION_PASSWORD)}@${REDIS_HOST}:${REDIS_PORT}`;
 
 const ACCOUNT_DB_URL = `postgresql://account_user:account_password@${PG_HOST}:${PG_PORT}/account_db`;
 const LEDGER_DB_URL = `postgresql://ledger_user:ledger_password@${PG_HOST}:${PG_PORT}/ledger_db`;
@@ -55,6 +72,7 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
   let ledgerPool: Pool;
   let verificationPool: Pool;
   let paymentPool: Pool;
+  let verificationRedis: RedisClient;
 
   let accountPrisma: AccountPrismaClient;
   let ledgerPrisma: LedgerPrismaClient;
@@ -66,6 +84,10 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
     ledgerPool = new Pool({ connectionString: LEDGER_DB_URL, max: 10 });
     verificationPool = new Pool({ connectionString: VERIFICATION_DB_URL, max: 10 });
     paymentPool = new Pool({ connectionString: PAYMENT_DB_URL, max: 10 });
+    verificationRedis = createRedisClient({
+      url: REDIS_VERIFICATION_URL,
+      label: 'Phase1VerificationTest',
+    });
 
     await Promise.all([
       runSqlMigrations(accountPool, 'apps/account-service/migrations'),
@@ -108,6 +130,7 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
       ledgerPool?.end(),
       verificationPool?.end(),
       paymentPool?.end(),
+      quitRedisClient(verificationRedis, undefined, 'Phase1VerificationTest'),
     ]);
   });
 
@@ -125,10 +148,13 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
     expect(ledMigrations.rows.map((r) => r.name)).toContain(
       '0002_immutability_and_balance_trigger.sql',
     );
-    expect(verMigrations.rows.map((r) => r.name)).toContain('0002_otp_replay_outbox_and_scrub.sql');
-    expect(payMigrations.rows.map((r) => r.name)).toContain(
-      '0002_operations_occ_saga_watermarks_outbox.sql',
+    expect(verMigrations.rows.map((r) => r.name)).toContain('0004_drop_ephemeral_otp_tables.sql');
+    expect(payMigrations.rows.map((r) => r.name)).toContain('0003_otp_issuance_audit.sql');
+
+    const droppedTables = await verificationPool.query<{ table_name: string }>(
+      `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('otp_challenges', 'otp_delivery_payloads', 'consumer_inbox')`,
     );
+    expect(droppedTables.rows).toEqual([]);
 
     const ledgerSystemCount = await ledgerPrisma.ledgerAccount.count();
     expect(ledgerSystemCount).toBeGreaterThanOrEqual(1);
@@ -334,16 +360,15 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
     ).rejects.toThrow(/must have >= 2 entries and sum = 0/);
   });
 
-  it('VER-INV-01 (WS-3 Verification): enforces idempotent challenge creation, single-claim OTP delivery, VerifyChallenge replay defense, payload scrubbing, and outbox event append', async () => {
-    const repo = new PostgresOtpChallengeRepository(verificationPool);
-    const outbox = new PostgresOtpOutboxAdapter(verificationPool);
-    const deliveryPayload = new PostgresOtpDeliveryPayloadAdapter(verificationPool);
-    const uow = new PostgresVerificationUnitOfWork(verificationPool, repo, outbox, deliveryPayload);
+  it('VER-INV-01 (WS-3 Verification): enforces idempotent Redis challenge creation, leased OTP delivery, VerifyChallenge replay defense, Redis scrubbing, and PG durable evidence', async () => {
+    const challengeStore = new RedisOtpChallengeAdapter(verificationRedis);
+    const evidenceRepo = new PostgresVerificationEvidenceRepository(verificationPool);
+    const uow = new PostgresVerificationUnitOfWork(verificationPool);
     const otpKey = 'local-dev-otp-hmac-key-must-be-at-least-32-chars';
 
-    const createHandler = new CreateChallengeHandler(uow);
-    const claimHandler = new ClaimOtpDeliveryHandler(uow);
-    const verifyHandler = new VerifyChallengeHandler(uow);
+    const createHandler = new CreateChallengeHandler(challengeStore, evidenceRepo, uow, otpKey);
+    const claimHandler = new ClaimOtpDeliveryHandler(challengeStore, evidenceRepo, otpKey);
+    const verifyHandler = new VerifyChallengeHandler(challengeStore, evidenceRepo, uow, otpKey);
 
     const paymentId = randomUUID();
     const payerId = randomUUID();
@@ -365,7 +390,7 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
 
     expect(secondCreate.challengeId).toBe(firstCreate.challengeId);
 
-    // Claim OTP delivery payload once (single-claim invariant WS-1: second claim returns NOT_FOUND because claimed_at IS NOT NULL)
+    // Claim OTP delivery payload once while lease is active (second concurrent claim returns NOT_FOUND)
     const claimed1 = await claimHandler.execute({ paymentId, otpKey });
     expect(claimed1.result).toBe(ClaimOtpDeliveryResult.SUCCESS);
     expect(claimed1.otpCode).toMatch(/^\d{6}$/);
@@ -374,7 +399,7 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
     expect(claimed2.result).toBe(ClaimOtpDeliveryResult.NOT_FOUND);
     expect(claimed2.otpCode).toBe('');
 
-    // First verify succeeds
+    // First verify succeeds and persists durable PG verification evidence
     const verify1 = await verifyHandler.execute({
       paymentId,
       otpCode: claimed1.otpCode,
@@ -383,13 +408,20 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
     });
     expect(verify1.result).toBe(VerifyChallengeResult.SUCCESS);
 
-    // Encrypted OTP payload row is scrubbed after SUCCESS
-    const payloadRow = await verificationPrisma.otpDeliveryPayload.findUnique({
+    // Ephemeral Redis challenge and encrypted delivery payload keys are scrubbed after SUCCESS
+    const [chalExists, delivExists] = await Promise.all([
+      verificationRedis.exists(otpChallengeKey(paymentId)),
+      verificationRedis.exists(otpDeliveryKey(paymentId)),
+    ]);
+    expect(chalExists).toBe(0);
+    expect(delivExists).toBe(0);
+
+    // Outbox event banking.verification.otp-verified.v1 and durable verification evidence exist in PG
+    const verificationRow = await verificationPrisma.otpVerification.findUnique({
       where: { paymentId },
     });
-    expect(payloadRow).toBeNull();
+    expect(verificationRow).not.toBeNull();
 
-    // Outbox event banking.verification.otp-verified.v1 is persisted
     const outboxRow = await verificationPrisma.otpOutboxEvent.findFirst({
       where: { partitionKey: payerId, topic: 'banking.verification.events.v1' },
     });
@@ -404,7 +436,7 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
     });
     expect(verifyReplaySame.result).toBe(VerifyChallengeResult.SUCCESS);
 
-    // Replay with wrong OTP code '000000' or different idempotency key returns ALREADY_CONSUMED (F-20 / B3)
+    // Replay with wrong OTP code or different idempotency key returns ALREADY_CONSUMED (F-20 / B3)
     const verifyWrongCode = await verifyHandler.execute({
       paymentId,
       otpCode: claimed1.otpCode === '000000' ? '999999' : '000000',
@@ -420,6 +452,17 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
       verifyIdempotencyKey: 'idem-key-2',
     });
     expect(verifyDifferentKey.result).toBe(VerifyChallengeResult.ALREADY_CONSUMED);
+
+    // Reissuing or creating a fresh challenge after CONSUMED is durably blocked by otp_verifications
+    await expect(
+      createHandler.execute({
+        paymentId,
+        payerId,
+        recipientEmail: 'student@example.com',
+        amountVnd: 1_500_000n,
+        otpKey,
+      }),
+    ).rejects.toThrow(ChallengeAlreadyFinalizedError);
   });
 
   it('VER-CON-01 (WS-3 Payment): enforces Payment OCC version checks, SUCCEEDED immutability trigger, and INV-002 unique succeeded obligation index', async () => {

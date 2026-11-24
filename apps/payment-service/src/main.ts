@@ -12,8 +12,10 @@ import {
   ApiErrorFilter,
   configureHttpServerTimeouts,
   createPgPool,
+  createRedisClient,
   loadConfig,
   loadGrpcClientConstructor,
+  quitRedisClient,
   resolveContractProtoPath,
   resolveMigrationDirectory,
   runSqlMigrations,
@@ -40,6 +42,17 @@ export async function bootstrapPaymentService() {
     label: 'PaymentService',
   });
 
+  const redis = createRedisClient({
+    url: config.REDIS_URL,
+    connectTimeoutMs: config.REDIS_CONNECT_TIMEOUT_MS,
+    commandTimeoutMs: config.REDIS_COMMAND_TIMEOUT_MS,
+    maxRetriesPerRequest: config.REDIS_MAX_RETRIES_PER_REQUEST,
+    retryBaseMs: config.REDIS_RETRY_BASE_MS,
+    retryMaxMs: config.REDIS_RETRY_MAX_MS,
+    logger,
+    label: 'PaymentService',
+  });
+
   const migrationDir = resolveMigrationDirectory(
     [
       path.resolve(__dirname, 'payment/infrastructure/persistence/migrations'),
@@ -57,7 +70,7 @@ export async function bootstrapPaymentService() {
   await runSqlMigrations(pool, migrationDir);
   logger.log(`Applied SQL migrations from ${migrationDir}`);
 
-  const app = await NestFactory.create(PaymentModule.register({ pool, config }), {
+  const app = await NestFactory.create(PaymentModule.register({ pool, redis, config }), {
     logger: ['error', 'warn', 'log'],
   });
   app.useGlobalFilters(new ApiErrorFilter());
@@ -129,13 +142,14 @@ export async function bootstrapPaymentService() {
     await kafkaRunner.stop();
     await stopGrpc();
     await app.close();
+    await quitRedisClient(redis, logger, 'PaymentService');
     await pool.end();
   };
 
   process.on('SIGINT', () => void shutdown().then(() => process.exit(0)));
   process.on('SIGTERM', () => void shutdown().then(() => process.exit(0)));
 
-  return { app, grpcServer, boundPort, pool, shutdown };
+  return { app, grpcServer, boundPort, pool, redis, shutdown };
 }
 
 if (require.main === module) {

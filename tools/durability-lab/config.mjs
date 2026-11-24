@@ -10,6 +10,7 @@ const durabilityLabEnvSchema = z.object({
   VERIFICATION_DB_URL: z.string().url(),
   NOTIFICATION_DB_URL: z.string().url(),
   RECONCILIATION_DB_URL: z.string().url(),
+  REDIS_URL: z.string().min(1).optional(),
   MONGO_READ_URI: z.string().min(1),
   MONGO_READ_DB_NAME: z.string().trim().min(1).default('banking_read'),
   TUITION_BASE_URL: z.string().url(),

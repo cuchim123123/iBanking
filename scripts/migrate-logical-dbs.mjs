@@ -35,37 +35,56 @@ const migrations = [
   },
 ];
 
+function execPsql(db, user, sql) {
+  return execFileSync(
+    'docker',
+    [
+      'compose',
+      '-f',
+      'compose.microservices.yaml',
+      'exec',
+      '-T',
+      'banking-db',
+      'psql',
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-tA',
+      '-U',
+      user,
+      '-d',
+      db,
+    ],
+    { input: sql, encoding: 'utf8', stdio: ['pipe', 'pipe', 'inherit'] },
+  );
+}
+
 console.log('Applying database migrations across all 6 logical Banking databases...');
 
 for (const m of migrations) {
+  execPsql(m.db, m.user, 'CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY);');
+  const appliedRaw = execPsql(m.db, m.user, 'SELECT name FROM schema_migrations;');
+  const applied = new Set(
+    appliedRaw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0),
+  );
+
   const files = readdirSync(m.dir)
-    .filter((f) => f.endsWith('.sql'))
+    .filter((f) => /^\d+_.+\.sql$/.test(f))
     .sort((a, b) => a.localeCompare(b));
 
   for (const file of files) {
+    if (applied.has(file)) {
+      console.log(`Skipping already applied ${m.db} migration ${file}`);
+      continue;
+    }
     const filePath = join(m.dir, file);
     console.log(`Migrating ${m.db} using ${filePath}...`);
     const sql = readFileSync(filePath, 'utf8');
-
-    execFileSync(
-      'docker',
-      [
-        'compose',
-        '-f',
-        'compose.microservices.yaml',
-        'exec',
-        '-T',
-        'banking-db',
-        'psql',
-        '-v',
-        'ON_ERROR_STOP=1',
-        '-U',
-        m.user,
-        '-d',
-        m.db,
-      ],
-      { input: sql, stdio: ['pipe', 'inherit', 'inherit'] },
-    );
+    const escapedName = file.replace(/'/g, "''");
+    const transactionalSql = `BEGIN;\n${sql}\nINSERT INTO schema_migrations (name) VALUES ('${escapedName}') ON CONFLICT (name) DO NOTHING;\nCOMMIT;\n`;
+    execPsql(m.db, m.user, transactionalSql);
   }
   console.log(`Successfully migrated ${m.db}.`);
 }

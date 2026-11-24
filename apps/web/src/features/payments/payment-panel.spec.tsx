@@ -264,4 +264,88 @@ describe('<PaymentPanel /> component', () => {
     );
     expect(statusCalls).toBe(2);
   });
+
+  it('allows resending OTP code when Redis reset returns OTP_REISSUE_REQUIRED', async () => {
+    const onStatus = vi.fn().mockResolvedValue(undefined);
+    let reissueCalled = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/v1/payments') {
+        return jsonResponse(
+          {
+            paymentId,
+            status: 'PENDING_OTP',
+            amountVnd: '800000',
+            otpExpiresAt: '2026-11-15T12:00:00.000Z',
+          },
+          201,
+        );
+      }
+      if (url === `/api/v1/payments/${paymentId}/verify-otp`) {
+        if (reissueCalled === 0) {
+          return jsonResponse(
+            {
+              error: {
+                code: 'OTP_REISSUE_REQUIRED',
+                message: 'Your active OTP was cleared; request a fresh verification code.',
+              },
+            },
+            409,
+          );
+        }
+        return jsonResponse({ paymentId, status: 'PROCESSING' }, 202);
+      }
+      if (url === `/api/v1/payments/${paymentId}/otp/reissue`) {
+        reissueCalled += 1;
+        return jsonResponse(
+          {
+            paymentId,
+            status: 'PENDING_OTP',
+            amountVnd: '800000',
+            otpExpiresAt: '2026-11-15T12:05:00.000Z',
+          },
+          200,
+        );
+      }
+      if (url === `/api/v1/payments/${paymentId}`) {
+        return jsonResponse({ status: 'PROCESSING', deliveryStatus: 'ACCEPTED_BY_SMTP' }, 200);
+      }
+      throw new Error('Unexpected URL: ' + url);
+    });
+
+    const user = userEvent.setup();
+    render(
+      <PaymentPanel
+        token="jwt-1"
+        invoiceId={invoiceId}
+        studentId="DEMO001"
+        onStatus={onStatus}
+        fallbackSync={false}
+      />,
+    );
+
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: 'Email verification code' }));
+    await user.type(await screen.findByLabelText(/verification code/i), '111111');
+    await user.click(screen.getByRole('button', { name: 'Verify code' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /request a fresh verification code/i,
+    );
+
+    await user.click(screen.getByRole('button', { name: /Resend verification code/i }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      /new verification code has been emailed/i,
+    );
+    expect(reissueCalled).toBe(1);
+
+    await user.clear(screen.getByLabelText(/verification code/i));
+    await user.type(screen.getByLabelText(/verification code/i), '654321');
+    await user.click(screen.getByRole('button', { name: 'Verify code' }));
+
+    await waitFor(() => {
+      expect(onStatus).toHaveBeenCalledWith('PROCESSING');
+    });
+  });
 });

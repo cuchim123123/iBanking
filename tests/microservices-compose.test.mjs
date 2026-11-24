@@ -1395,3 +1395,172 @@ test('11. Partner Gateway Outage & Retry Recovery', async () => {
   }, 'Payment to reach SUCCEEDED after gateway recovery');
   assert.equal(finalPaymentStatus, 'SUCCEEDED');
 });
+
+// -----------------------------------------------------------------------------
+// Test 12: Redis Ephemeral Storage, Network Isolation & Restart -> OTP Reissue E2E
+// -----------------------------------------------------------------------------
+test('12. Redis Network Isolation, Dropped Ephemeral Tables & Restart -> Fail-Closed -> OTP Reissue E2E', async () => {
+  // 1. Verify obsolete ephemeral OTP PG tables are absent in verification_db and otp_issuances exists in payment_db
+  const verTables = psql(
+    'verification_user',
+    'verification_db',
+    `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('otp_challenges', 'otp_delivery_payloads', 'consumer_inbox');`,
+  );
+  assert.equal(verTables, '');
+
+  const payIssuanceTable = psql(
+    'payment_user',
+    'payment_db',
+    `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'otp_issuances';`,
+  );
+  assert.equal(payIssuanceTable, 'otp_issuances');
+
+  // 2. Verify non-authorized containers (e.g. ledger-service, notification-service, tuition) cannot reach redis:6379
+  const probeScript = `
+    const dns = require('node:dns').promises;
+    dns.lookup('redis').then(() => {
+      console.log('REACHABLE');
+    }).catch((e) => {
+      console.log('ISOLATED:' + e.code);
+    });
+  `;
+  const ledgerProbe = composeExec('ledger-service', 'node', '-e', probeScript);
+  assert.match(ledgerProbe, /^ISOLATED:/);
+  const notifProbe = composeExec('notification-service', 'node', '-e', probeScript);
+  assert.match(notifProbe, /^ISOLATED:/);
+  const tuitionProbe = composeExec('tuition', 'node', '-e', probeScript);
+  assert.match(tuitionProbe, /^ISOLATED:/);
+
+  // 3. Initiate payment -> deliver initial OTP -> restart volatile Redis -> old OTP fails closed (409 OTP_REISSUE_REQUIRED) -> reissue -> SUCCEEDED
+  const testId = crypto.randomUUID().slice(0, 8);
+  const customer = await createCustomerAccount(testId, 3000000);
+  const token = await loginCustomer(customer.username, customer.password);
+  const { studentId, obligationId } = seedStudentAndObligation(testId, 600000);
+
+  const initRes = await fetch(`${GATEWAY_BASE}/api/v1/payments`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${token}`,
+      'idempotency-key': crypto.randomUUID(),
+    },
+    body: JSON.stringify({
+      studentId,
+      invoiceId: obligationId,
+      acceptedTermsVersion: '2026.1',
+    }),
+  });
+  assert.equal(initRes.status, 201);
+  const payment = await initRes.json();
+  const initialOtp = await fetchOtpFromMailpit(payment.paymentId, customer.email);
+
+  // Restart volatile Redis (no RDB/AOF)
+  composeAction('restart', 'redis');
+  execFileSync('docker', ['compose', '-f', COMPOSE_FILE, 'up', '-d', '--wait', 'redis'], {
+    encoding: 'utf8',
+    timeout: 60000,
+  });
+  await eventually(
+    async () => {
+      const [paymentReady, accountReady] = await Promise.all([
+        fetch('http://127.0.0.1:3101/health/ready'),
+        fetch('http://127.0.0.1:3105/health/ready'),
+      ]);
+      if (!paymentReady.ok || !accountReady.ok) return false;
+      composeExec(
+        'verification-service',
+        'wget',
+        '-q',
+        '--spider',
+        'http://127.0.0.1:3108/health/ready',
+      );
+      return true;
+    },
+    'Redis clients in payment, account, and verification services did not become ready after Redis restart',
+    15000,
+    250,
+  );
+
+  // Submitting old OTP after volatile Redis restart must fail closed with 409 OTP_REISSUE_REQUIRED while keeping PENDING_OTP
+  const lostVerifyRes = await fetch(
+    `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+        'idempotency-key': crypto.randomUUID(),
+      },
+      body: JSON.stringify({ otp: initialOtp }),
+    },
+  );
+  assert.equal(lostVerifyRes.status, 409);
+  const lostVerifyBody = await lostVerifyRes.json();
+  assert.equal(lostVerifyBody.error?.code, 'OTP_REISSUE_REQUIRED');
+
+  const statusMid = psql(
+    'payment_user',
+    'payment_db',
+    `SELECT status FROM payments WHERE id = '${payment.paymentId}';`,
+  );
+  assert.equal(statusMid, 'PENDING_OTP');
+
+  // Reissue a fresh OTP challenge -> delivers a second email to Mailpit
+  const reissueRes = await fetch(
+    `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/otp/reissue`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+        'idempotency-key': crypto.randomUUID(),
+      },
+      body: '{}',
+    },
+  );
+  assert.equal(reissueRes.status, 200);
+  const reissueBody = await reissueRes.json();
+  assert.equal(reissueBody.status, 'PENDING_OTP');
+
+  // Wait for 2nd Mailpit message for this recipient and extract its 6-digit OTP
+  const reissuedOtp = await eventually(async () => {
+    const res = await fetch(`${MAILPIT_BASE}/api/v1/messages`);
+    if (!res.ok) return null;
+    const json = await res.json();
+    const matches = (json.messages ?? []).filter((m) =>
+      m.To?.some((t) => t.Address === customer.email),
+    );
+    if (matches.length < 2) return null;
+    const newest = matches[0];
+    const detailRes = await fetch(`${MAILPIT_BASE}/api/v1/message/${newest.ID}`);
+    if (!detailRes.ok) return null;
+    const detail = await detailRes.json();
+    const text = detail.Text ?? detail.HTML ?? '';
+    const otpMatch = text.match(/\b(\d{6})\b/);
+    return otpMatch ? otpMatch[1] : null;
+  }, 'Reissued OTP email arrival in Mailpit');
+
+  const verifyOkRes = await fetch(
+    `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/verify-otp`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+        'idempotency-key': crypto.randomUUID(),
+      },
+      body: JSON.stringify({ otp: reissuedOtp }),
+    },
+  );
+  assert.equal(verifyOkRes.status, 202);
+
+  const settledStatus = await eventually(() => {
+    const st = psql(
+      'payment_user',
+      'payment_db',
+      `SELECT status FROM payments WHERE id = '${payment.paymentId}';`,
+    );
+    return st === 'SUCCEEDED' ? st : null;
+  }, 'Payment settlement completion after OTP reissue');
+  assert.equal(settledStatus, 'SUCCEEDED');
+});

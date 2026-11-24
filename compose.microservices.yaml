@@ -53,6 +53,32 @@ services:
       retries: 20
       start_period: 5s
 
+  # --- Ephemeral In-Memory Redis for OTP Lifecycle & Rate Limiting (Zero RDB/AOF Persistence) ---
+  redis:
+    image: ${REDIS_IMAGE:-redis:7.4-alpine}
+    entrypoint: ['/bin/sh', '/etc/redis/entrypoint.sh']
+    environment:
+      REDIS_MAXMEMORY: ${REDIS_MAXMEMORY:-128mb}
+      REDIS_HEALTH_PASSWORD: ${REDIS_HEALTH_PASSWORD:-dev_redis_health_only}
+      REDIS_VERIFICATION_PASSWORD: ${REDIS_VERIFICATION_PASSWORD:-dev_redis_verification_only}
+      REDIS_PAYMENT_PASSWORD: ${REDIS_PAYMENT_PASSWORD:-dev_redis_payment_only}
+      REDIS_ACCOUNT_PASSWORD: ${REDIS_ACCOUNT_PASSWORD:-dev_redis_account_only}
+      REDIS_READ_PASSWORD: ${REDIS_READ_PASSWORD:-dev_redis_reader_only}
+    volumes:
+      - ./docker/redis/redis.conf:/etc/redis/redis.conf:ro
+      - ./docker/redis/entrypoint.sh:/etc/redis/entrypoint.sh:ro
+    ports: ['127.0.0.1:${REDIS_PORT:-6379}:6379']
+    networks: [banking-cache]
+    healthcheck:
+      test:
+        [
+          CMD-SHELL,
+          'REDISCLI_AUTH="$${REDIS_HEALTH_PASSWORD}" redis-cli -h 127.0.0.1 -p 6379 --user health_probe ping | grep -q PONG',
+        ]
+      interval: 2s
+      timeout: 2s
+      retries: 25
+
   kafka:
     image: apache/kafka:3.9.1
     environment:
@@ -215,18 +241,30 @@ services:
       GRPC_HOST: 0.0.0.0
       HTTP_PORT: 3108
       DATABASE_URL: postgresql://verification_user:verification_password@banking-db:5432/verification_db?schema=public
+      REDIS_URL: redis://verification_svc:${REDIS_VERIFICATION_PASSWORD:-dev_redis_verification_only}@redis:6379
+      REDIS_CONNECT_TIMEOUT_MS: ${REDIS_CONNECT_TIMEOUT_MS:-2000}
+      REDIS_COMMAND_TIMEOUT_MS: ${REDIS_COMMAND_TIMEOUT_MS:-1500}
+      REDIS_MAX_RETRIES_PER_REQUEST: ${REDIS_MAX_RETRIES_PER_REQUEST:-1}
+      REDIS_RETRY_BASE_MS: ${REDIS_RETRY_BASE_MS:-100}
+      REDIS_RETRY_MAX_MS: ${REDIS_RETRY_MAX_MS:-2000}
       OTP_HMAC_KEY: ${OTP_HMAC_KEY:-dev_otp_hmac_secret_for_local_compose_only}
+      OTP_TTL_SECONDS: ${OTP_TTL_SECONDS:-300}
+      OTP_ATTEMPT_LIMIT: ${OTP_ATTEMPT_LIMIT:-5}
+      OTP_CLAIM_LEASE_MS: ${OTP_CLAIM_LEASE_MS:-10000}
+      OTP_VERIFY_LEASE_MS: ${OTP_VERIFY_LEASE_MS:-5000}
       INTERNAL_GRPC_TOKEN: ${INTERNAL_GRPC_TOKEN:-dev_internal_grpc_token_for_local_compose_only}
       KAFKA_BROKERS: kafka:9092
       KAFKA_CLIENT_ID: ibanking-verification-service
     depends_on:
       banking-db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
       kafka:
         condition: service_healthy
       kafka-init:
         condition: service_completed_successfully
-    networks: [banking-data, internal-grpc, messaging]
+    networks: [banking-data, banking-cache, internal-grpc, messaging]
     healthcheck: *service-health
 
   ledger-service:
@@ -264,6 +302,14 @@ services:
       GRPC_PORT: 50051
       GRPC_HOST: 0.0.0.0
       DATABASE_URL: postgresql://account_user:account_password@banking-db:5432/account_db?schema=public
+      REDIS_URL: redis://account_svc:${REDIS_ACCOUNT_PASSWORD:-dev_redis_account_only}@redis:6379
+      REDIS_CONNECT_TIMEOUT_MS: ${REDIS_CONNECT_TIMEOUT_MS:-2000}
+      REDIS_COMMAND_TIMEOUT_MS: ${REDIS_COMMAND_TIMEOUT_MS:-1500}
+      REDIS_MAX_RETRIES_PER_REQUEST: ${REDIS_MAX_RETRIES_PER_REQUEST:-1}
+      REDIS_RETRY_BASE_MS: ${REDIS_RETRY_BASE_MS:-100}
+      REDIS_RETRY_MAX_MS: ${REDIS_RETRY_MAX_MS:-2000}
+      LOGIN_RATE_LIMIT_WINDOW_MS: ${LOGIN_RATE_LIMIT_WINDOW_MS:-60000}
+      LOGIN_RATE_LIMIT_MAX_ATTEMPTS: ${LOGIN_RATE_LIMIT_MAX_ATTEMPTS:-10}
       JWT_SECRET: ${BANKING_JWT_SECRET:-dev_jwt_signing_secret_for_local_compose_only}
       ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-dev_admin_api_token_for_local_compose_only}
       INTERNAL_GRPC_TOKEN: ${INTERNAL_GRPC_TOKEN:-dev_internal_grpc_token_for_local_compose_only}
@@ -274,11 +320,13 @@ services:
     depends_on:
       banking-db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
       kafka:
         condition: service_healthy
       kafka-init:
         condition: service_completed_successfully
-    networks: [banking-data, internal-grpc, messaging, edge]
+    networks: [banking-data, banking-cache, internal-grpc, messaging, edge]
     healthcheck: *service-health
 
   payment-service:
@@ -293,6 +341,12 @@ services:
       GRPC_PORT: 50053
       GRPC_HOST: 0.0.0.0
       DATABASE_URL: postgresql://payment_user:payment_password@banking-db:5432/payment_db?schema=public
+      REDIS_URL: redis://payment_svc:${REDIS_PAYMENT_PASSWORD:-dev_redis_payment_only}@redis:6379
+      REDIS_CONNECT_TIMEOUT_MS: ${REDIS_CONNECT_TIMEOUT_MS:-2000}
+      REDIS_COMMAND_TIMEOUT_MS: ${REDIS_COMMAND_TIMEOUT_MS:-1500}
+      REDIS_MAX_RETRIES_PER_REQUEST: ${REDIS_MAX_RETRIES_PER_REQUEST:-1}
+      REDIS_RETRY_BASE_MS: ${REDIS_RETRY_BASE_MS:-100}
+      REDIS_RETRY_MAX_MS: ${REDIS_RETRY_MAX_MS:-2000}
       ACCOUNT_SERVICE_GRPC: account-service:50051
       VERIFICATION_SERVICE_GRPC: verification-service:50052
       LEDGER_SERVICE_GRPC: ledger-service:50054
@@ -304,6 +358,9 @@ services:
       ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-dev_admin_api_token_for_local_compose_only}
       JWT_SECRET: ${BANKING_JWT_SECRET:-dev_jwt_signing_secret_for_local_compose_only}
       OTP_HMAC_KEY: ${OTP_HMAC_KEY:-dev_otp_hmac_secret_for_local_compose_only}
+      OTP_TTL_SECONDS: ${OTP_TTL_SECONDS:-300}
+      OTP_ISSUANCE_LIMIT: ${OTP_ISSUANCE_LIMIT:-12}
+      OTP_ISSUANCE_WINDOW_SECONDS: ${OTP_ISSUANCE_WINDOW_SECONDS:-300}
       INTERNAL_GRPC_TOKEN: ${INTERNAL_GRPC_TOKEN:-dev_internal_grpc_token_for_local_compose_only}
       KAFKA_BROKERS: kafka:9092
       KAFKA_CLIENT_ID: ibanking-payment-service
@@ -315,6 +372,8 @@ services:
     ports: ['127.0.0.1:3101:3101']
     depends_on:
       banking-db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
       kafka:
         condition: service_healthy
@@ -328,7 +387,7 @@ services:
         condition: service_started
       tuition-egress:
         condition: service_healthy
-    networks: [banking-data, internal-grpc, messaging, edge, partner-backend, banking-partner-egress]
+    networks: [banking-data, banking-cache, internal-grpc, messaging, edge, partner-backend, banking-partner-egress]
     healthcheck: *service-health
 
   notification-service:
@@ -483,6 +542,7 @@ services:
 
 networks:
   banking-data:
+  banking-cache:
   banking-read-data:
   messaging:
   internal-grpc:

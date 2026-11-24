@@ -18,6 +18,8 @@ import {
   type PaymentError,
 } from '../../application/commands/initiate-payment/initiate-payment.command';
 import { InitiatePaymentHandler } from '../../application/commands/initiate-payment/initiate-payment.handler';
+import { ReissueOtpCommand } from '../../application/commands/reissue-otp/reissue-otp.command';
+import { ReissueOtpHandler } from '../../application/commands/reissue-otp/reissue-otp.handler';
 import { VerifyOtpCommand } from '../../application/commands/verify-otp/verify-otp.command';
 import { VerifyOtpHandler } from '../../application/commands/verify-otp/verify-otp.handler';
 import { PaymentStatusHandler } from '../../application/queries/payment-status.handler';
@@ -47,11 +49,12 @@ const errors: Record<PaymentError, [number, string]> = {
   IDEMPOTENCY_KEY_CONFLICT: [409, 'Request key is already in use'],
   INSUFFICIENT_FUNDS: [422, 'Available balance is insufficient'],
   RATE_LIMITED: [429, 'Too many payment requests. Try again later.'],
-  DEPENDENCY_UNAVAILABLE: [503, 'Tuition lookup is temporarily unavailable'],
+  DEPENDENCY_UNAVAILABLE: [503, 'Service dependency is temporarily unavailable'],
   PAYMENT_NOT_FOUND: [404, 'Payment not found'],
   PAYMENT_ALREADY_FINALIZED: [409, 'This challenge is no longer awaiting verification'],
   OTP_INVALID: [422, 'The verification code is incorrect'],
   OTP_EXPIRED: [422, 'The verification code has expired'],
+  OTP_REISSUE_REQUIRED: [409, 'Verification code is no longer active. Request a new code.'],
   OTP_ATTEMPTS_EXCEEDED: [429, 'Too many attempts. Start a fresh payment.'],
 };
 
@@ -73,6 +76,7 @@ interface ResponseHeaders {
 export class PaymentController {
   constructor(
     private readonly initiateHandler: InitiatePaymentHandler,
+    private readonly reissueHandler: ReissueOtpHandler,
     private readonly verifyHandler: VerifyOtpHandler,
     private readonly statusHandler: PaymentStatusHandler,
   ) {}
@@ -94,6 +98,29 @@ export class PaymentController {
           invoiceId: body.invoiceId,
           studentId: body.studentId,
           termsVersion: body.acceptedTermsVersion,
+        }),
+      ),
+    );
+    response.setHeader('Location', '/api/v1/payments/' + pending.paymentId);
+    return pending;
+  }
+
+  @Post(':paymentId/otp/reissue')
+  @HttpCode(200)
+  async reissueOtp(
+    @CurrentUser() payerId: string,
+    @IdempotencyKey(new ZodValidationPipe(idempotencyKeySchema, 'Invalid payment request'))
+    key: string,
+    @Param('paymentId', new ZodValidationPipe(paymentIdParamSchema, 'Invalid payment request'))
+    paymentId: string,
+    @Res({ passthrough: true }) response: ResponseHeaders,
+  ) {
+    const pending = unwrap(
+      await this.reissueHandler.execute(
+        new ReissueOtpCommand({
+          payerId,
+          key,
+          paymentId,
         }),
       ),
     );

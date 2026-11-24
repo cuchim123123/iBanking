@@ -3,12 +3,16 @@ sequenceDiagram
   participant I as Banking API
   participant B as Banking Workers
   participant T as Tuition Service
-  opt OTP email fails SMTP or stalls
-    I->>I: Commit otp_challenges & encrypted<br/>otp_outbox + email outbox_events
-    B->>B: Notification worker retries<br/>(15s → 60s → banking.email.dlq.v1)
+  opt OTP email fails SMTP, Redis restarts, or OTP stalls
+    I->>I: Store active challenge in ephemeral Redis<br/>& commit durable otp_issuances + email outbox
+    B->>B: Notification worker claims Redis OTP lease<br/>& retries (15s → 60s → banking.email.dlq.v1)
+    opt Ephemeral Redis restarts while PENDING_OTP
+      P->>I: Submit old OTP → 409 OTP_REISSUE_REQUIRED (fail closed)
+      P->>I: POST /api/v1/payments/{id}/otp/reissue → new code & email
+    end
     P->>I: GET payment status & OTP delivery
     I-->>P: Current attempt & otpDeliveryStatus
-    Note over P,I: Same-key replay never re-encrypts OTP.<br/>Start a fresh attempt after expiry or lock.
+    Note over P,I: Verify commits durable otp_verifications<br/>even if post-Redis PG commit crashes (lease recovery).
   end
   Note over B,T: For an authorized attempt with a committed hold
   B->>B: Commit dispatch_permitted_at

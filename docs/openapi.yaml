@@ -667,6 +667,124 @@
         }
       }
     },
+    "/api/v1/payments/{paymentId}/otp/reissue": {
+      "post": {
+        "operationId": "reissueOtp",
+        "summary": "Reissue an OTP challenge for a PENDING_OTP payment",
+        "description": "Generates a fresh active OTP challenge in ephemeral Redis and enqueues a new verification email when a challenge was lost (e.g. Redis restart) or resent, within payer OTP quota limits.",
+        "parameters": [
+          {
+            "name": "paymentId",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingPayment"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Payment status URL",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Fresh OTP challenge issued"
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "PAYMENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PAYMENT_ALREADY_FINALIZED, OTP_REISSUE_REQUIRED, or IDEMPOTENCY_KEY_CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "DEPENDENCY_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/payments/{paymentId}/verify-otp": {
       "post": {
         "operationId": "verifyOtp",
@@ -753,7 +871,7 @@
             }
           },
           "409": {
-            "description": "PAYMENT_ALREADY_FINALIZED or IDEMPOTENCY_KEY_CONFLICT",
+            "description": "PAYMENT_ALREADY_FINALIZED, OTP_REISSUE_REQUIRED, or IDEMPOTENCY_KEY_CONFLICT",
             "content": {
               "application/json": {
                 "schema": {

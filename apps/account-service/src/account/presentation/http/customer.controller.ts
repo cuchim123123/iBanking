@@ -1,21 +1,38 @@
-import { Body, Controller, Get, HttpCode, Optional, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Inject,
+  Optional,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { apiError } from '@ibanking/runtime/http-errors';
 import { ZodValidationPipe } from '@ibanking/runtime/zod-validation.pipe';
 import { LoginHandler } from '../../application/commands/login/login.handler';
+import {
+  LOGIN_RATE_LIMITER_PORT,
+  type LoginRateLimiterPort,
+  type LoginRateLimitRequest,
+} from '../../application/ports/account.ports';
 import { CustomerQueries } from '../../application/queries/customer/customer.queries';
 import { CurrentUser } from './current-user.decorator';
 import { loginSchema, type LoginDto } from './dto/login.dto';
 import { JwtAuthGuard } from './jwt-auth.guard';
-import { LoginRateLimiter, type LoginRateLimitRequest } from './login-rate-limiter';
+import { LoginRateLimiter } from './login-rate-limiter';
 
 @Controller('api/v1')
 export class CustomerController {
-  private readonly rateLimiter: LoginRateLimiter;
+  private readonly rateLimiter: LoginRateLimiterPort;
 
   constructor(
     private readonly loginHandler: LoginHandler,
     private readonly customers: CustomerQueries,
-    @Optional() rateLimiter?: LoginRateLimiter,
+    @Optional()
+    @Inject(LOGIN_RATE_LIMITER_PORT)
+    rateLimiter?: LoginRateLimiterPort,
   ) {
     this.rateLimiter = rateLimiter ?? new LoginRateLimiter();
   }
@@ -27,12 +44,22 @@ export class CustomerController {
     body: LoginDto,
     @Req() req?: LoginRateLimitRequest,
   ) {
-    if (!this.rateLimiter.consumeAttempt(body.username, req)) {
+    let allowed: boolean;
+    try {
+      allowed = await this.rateLimiter.consumeAttempt(body.username, req);
+    } catch {
+      throw apiError(
+        503,
+        'DEPENDENCY_UNAVAILABLE',
+        'Authentication protection temporarily unavailable',
+      );
+    }
+    if (!allowed) {
       throw apiError(429, 'RATE_LIMITED', 'Too many sign-in attempts. Try again later.');
     }
     const result = await this.loginHandler.execute(body);
     if (!result) throw apiError(401, 'INVALID_CREDENTIALS', 'Invalid username or password');
-    this.rateLimiter.clearAttempts(body.username, req);
+    await this.rateLimiter.clearAttempts(body.username, req);
     return result;
   }
 

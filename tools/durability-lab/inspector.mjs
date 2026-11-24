@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import Redis from 'ioredis';
 import { MongoClient, ReadConcern, ReadPreference } from 'mongodb';
 import pg from 'pg';
 
@@ -56,9 +57,69 @@ export function createDurabilityInspector(config, deps = {}) {
   };
 
   let mongoClient = deps.mongoClient ?? null;
+  let redisClient = deps.redisClient ?? null;
   const fetchImpl = deps.fetchImpl ?? globalThis.fetch;
 
   let activeBarrier = null;
+
+  function getRedisClient() {
+    if (!config.REDIS_URL) return null;
+    if (!redisClient) {
+      redisClient = new Redis(config.REDIS_URL, {
+        connectTimeout: 1500,
+        commandTimeout: 1500,
+        maxRetriesPerRequest: 1,
+        enableOfflineQueue: false,
+      });
+      redisClient.on('error', (err) => {
+        console.warn('[durability-lab:redis] Redis error:', err.message);
+      });
+    }
+    return redisClient;
+  }
+
+  async function inspectRedisOtpChallenges(paymentId) {
+    const client = getRedisClient();
+    if (!client) return new Map();
+
+    const byPay = new Map();
+    const readOne = async (key) => {
+      const hash = await client.hgetall(key);
+      if (!hash || Object.keys(hash).length === 0) return;
+      const pid = String(hash.payment_id ?? key.replace(/^otp:challenge:/, '')).toLowerCase();
+      byPay.set(pid, {
+        payment_id: pid,
+        otp_status: hash.status ?? 'ACTIVE',
+        failed_attempts: hash.failed_attempts !== undefined ? Number(hash.failed_attempts) : 0,
+        expires_at: hash.expires_at_ms ? new Date(Number(hash.expires_at_ms)).toISOString() : null,
+      });
+    };
+
+    if (paymentId) {
+      await readOne(`otp:challenge:${paymentId.toLowerCase()}`);
+      return byPay;
+    }
+
+    let cursor = '0';
+    const keys = [];
+    do {
+      const [nextCursor, batch] = await client.scan(
+        cursor,
+        'MATCH',
+        'otp:challenge:*',
+        'COUNT',
+        '50',
+      );
+      cursor = nextCursor;
+      for (const k of batch) {
+        keys.push(k);
+        if (keys.length >= 25) break;
+      }
+    } while (cursor !== '0' && keys.length < 25);
+
+    await Promise.all(keys.map((k) => readOne(k)));
+    return byPay;
+  }
 
   async function getMongoDb() {
     if (!mongoClient) {
@@ -525,21 +586,37 @@ export function createDurabilityInspector(config, deps = {}) {
     const whereOtp = paymentId ? 'WHERE payment_id = $1::uuid' : '';
     const whereEmail = paymentId ? 'WHERE payment_id = $1::uuid' : '';
 
-    const [{ rows: otpRows }, { rows: emailRows }, { rows: outboxRows }] = await Promise.all([
-      pools.verification.query(
-        `SELECT payment_id, status AS otp_status, failed_attempts, expires_at FROM otp_challenges ${whereOtp} ORDER BY created_at DESC LIMIT 20`,
-        params,
-      ),
-      pools.notification.query(
-        `SELECT payment_id, kind, status, attempts, recipient_email, last_error, updated_at FROM email_deliveries ${whereEmail} ORDER BY updated_at DESC LIMIT 25`,
-        params,
-      ),
-      pools.notification.query(
-        `SELECT id, quarantined_at, published_at, relay_attempts, payload->>'paymentId' AS payment_id FROM notification_outbox_events ORDER BY occurred_at DESC LIMIT 30`,
-      ),
-    ]);
+    const [{ rows: verRows }, { rows: emailRows }, { rows: outboxRows }, redisChallenges] =
+      await Promise.all([
+        pools.verification.query(
+          `SELECT payment_id, result, verified_at FROM otp_verifications ${whereOtp} ORDER BY verified_at DESC LIMIT 20`,
+          params,
+        ),
+        pools.notification.query(
+          `SELECT payment_id, kind, status, attempts, recipient_email, last_error, updated_at FROM email_deliveries ${whereEmail} ORDER BY updated_at DESC LIMIT 25`,
+          params,
+        ),
+        pools.notification.query(
+          `SELECT id, quarantined_at, published_at, relay_attempts, payload->>'paymentId' AS payment_id FROM notification_outbox_events ORDER BY occurred_at DESC LIMIT 30`,
+        ),
+        inspectRedisOtpChallenges(paymentId).catch(() => new Map()),
+      ]);
 
-    const otpByPay = new Map(otpRows.map((o) => [String(o.payment_id), o]));
+    const otpByPay = new Map();
+    for (const v of verRows) {
+      const pid = String(v.payment_id).toLowerCase();
+      otpByPay.set(pid, {
+        payment_id: v.payment_id,
+        otp_status: v.result === 'LOCKED' ? 'LOCKED' : 'CONSUMED',
+        failed_attempts: v.result === 'LOCKED' ? 5 : 0,
+        expires_at: v.verified_at,
+      });
+    }
+    for (const [pid, rc] of redisChallenges.entries()) {
+      otpByPay.set(pid, rc);
+    }
+
+    const otpRows = [...otpByPay.values()];
     const outboxByPay = new Map();
     for (const ob of outboxRows) {
       if (ob.payment_id && !outboxByPay.has(String(ob.payment_id))) {
@@ -548,7 +625,7 @@ export function createDurabilityInspector(config, deps = {}) {
     }
 
     const rows = emailRows.map((e) => {
-      const otp = otpByPay.get(String(e.payment_id));
+      const otp = otpByPay.get(String(e.payment_id).toLowerCase());
       const ob = outboxByPay.get(String(e.payment_id));
       const outboxStatus = ob
         ? ob.quarantined_at
@@ -574,7 +651,11 @@ export function createDurabilityInspector(config, deps = {}) {
     });
 
     for (const otp of otpRows) {
-      if (!rows.some((r) => String(r.payment_id) === String(otp.payment_id))) {
+      if (
+        !rows.some(
+          (r) => String(r.payment_id).toLowerCase() === String(otp.payment_id).toLowerCase(),
+        )
+      ) {
         rows.push({
           payment_id: otp.payment_id,
           otp_status: otp.otp_status,
@@ -1067,6 +1148,7 @@ export function createDurabilityInspector(config, deps = {}) {
     await Promise.all([
       ...Object.values(pools).map((pool) => pool.end?.().catch(() => undefined)),
       mongoClient?.close?.().catch(() => undefined),
+      redisClient?.quit?.().catch(() => undefined),
     ]);
   }
 

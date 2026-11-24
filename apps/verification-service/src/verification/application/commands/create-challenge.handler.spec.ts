@@ -1,164 +1,223 @@
-import { describe, it, expect, vi } from 'vitest';
-import { CreateChallengeHandler } from './create-challenge.handler';
-import { OtpChallenge } from '../../domain/entities/otp-challenge.entity';
-import type { OtpChallengeRepositoryPort } from '../ports/otp-challenge.repository.port';
-import type { OtpDeliveryPayloadPort } from '../ports/otp-delivery-payload.port';
-import type { OtpOutboxPort, OtpEmailRequestedEvent } from '../ports/otp-outbox.port';
+import { describe, expect, it, vi } from 'vitest';
+import type {
+  CreateActiveChallengeInput,
+  OtpChallengeStorePort,
+} from '../ports/otp-challenge-store.port';
+import type { OtpVerificationEvidencePort } from '../ports/otp-verification-evidence.port';
+import type { OtpEmailRequestedEvent, OtpOutboxPort } from '../ports/otp-outbox.port';
 import type { VerificationUnitOfWorkPort } from '../ports/verification-unit-of-work.port';
+import { ChallengeAlreadyFinalizedError, CreateChallengeHandler } from './create-challenge.handler';
 
 describe('CreateChallengeHandler', () => {
-  it('creates active challenge, saves delivery payload, and publishes outbox event within unit of work', async () => {
-    let savedChallenge: OtpChallenge | null = null;
+  const otpKey = 'super-secret-key-32-chars-long-minimum';
+
+  it('creates active challenge in store and emits durable outbox event in PG UoW', async () => {
+    let storedInput: CreateActiveChallengeInput | null = null;
     let publishedEvent: OtpEmailRequestedEvent | null = null;
-    let savedPayload: { recipientEmail: string; encryptedOtp: Buffer; expiresAt: Date } | null =
-      null;
+    let markedPublished = false;
 
-    const mockRepo: OtpChallengeRepositoryPort = {
-      findByPaymentId: async () => null,
-      save: async (challenge) => {
-        savedChallenge = challenge;
-      },
-      recordVerification: async () => {},
-      getVerification: async () => null,
+    const store: OtpChallengeStorePort = {
+      tryCreateActiveChallenge: vi.fn(async (input) => {
+        storedInput = input;
+        return {
+          kind: 'CREATED' as const,
+          generation: 1,
+          expiresAt: new Date(Date.now() + 300_000),
+          ttlSeconds: 300,
+        };
+      }),
+      markOutboxPublished: vi.fn(async () => {
+        markedPublished = true;
+      }),
+      abortUnpublishedChallenge: vi.fn(async () => {}),
+      claimDeliveryPayload: vi.fn(),
+      evaluateAndLockAttempt: vi.fn(),
+      finalizeChallenge: vi.fn(),
     };
 
-    const mockOutbox: OtpOutboxPort = {
-      publishOtpEmailRequested: async (event) => {
+    const evidenceRepo: OtpVerificationEvidencePort = {
+      findByPaymentId: vi.fn(async () => null),
+      recordVerified: vi.fn(),
+      recordLocked: vi.fn(),
+    };
+
+    const outbox: OtpOutboxPort = {
+      publishOtpEmailRequested: vi.fn(async (event) => {
         publishedEvent = event;
-      },
+      }),
     };
 
-    const mockPayloads: OtpDeliveryPayloadPort = {
-      saveDeliveryPayload: async (_paymentId, recipientEmail, encryptedOtp, expiresAt) => {
-        savedPayload = { recipientEmail, encryptedOtp, expiresAt };
-      },
-      claimDeliveryPayload: async () => savedPayload,
+    const uow: VerificationUnitOfWorkPort = {
+      execute: async (fn) => fn({ evidenceRepo, outbox }),
     };
 
-    const mockUow: VerificationUnitOfWorkPort = {
-      execute: async (fn) => fn({ otpRepo: mockRepo, outbox: mockOutbox, payloads: mockPayloads }),
-    };
-
-    const handler = new CreateChallengeHandler(mockUow);
+    const handler = new CreateChallengeHandler(store, evidenceRepo, uow, otpKey);
     const result = await handler.execute({
-      paymentId: 'pay-123',
-      payerId: 'payer-456',
+      paymentId: 'PAY-123',
+      payerId: 'PAYER-456',
       recipientEmail: 'payer@example.com',
-      amountVnd: 2000000n,
-      otpKey: 'super-secret-key-32-chars-long-minimum',
+      amountVnd: 2_000_000n,
     });
 
     expect(result.challengeId).toBeDefined();
     expect(result.ttlSeconds).toBe(300);
-    expect(savedChallenge).not.toBeNull();
-    const challenge = savedChallenge as unknown as OtpChallenge;
-    expect(challenge.paymentId).toBe('pay-123');
-    expect(challenge.status).toBe('ACTIVE');
-
-    expect(savedPayload).not.toBeNull();
-    const payload = savedPayload as unknown as {
-      recipientEmail: string;
-      encryptedOtp: Buffer;
-      expiresAt: Date;
-    };
-    expect(payload.recipientEmail).toBe('payer@example.com');
-    expect(payload.encryptedOtp).toBeDefined();
-
+    expect(result.generation).toBe(1);
+    expect(storedInput).not.toBeNull();
+    expect(storedInput!.paymentId).toBe('pay-123');
+    expect(storedInput!.forceReissue).toBe(false);
     expect(publishedEvent).not.toBeNull();
-    const event = publishedEvent as unknown as OtpEmailRequestedEvent;
-    expect(event.recipientEmail).toBe('payer@example.com');
-    expect(event.paymentId).toBe('pay-123');
+    expect(publishedEvent!.challengeId).toBe(result.challengeId);
+    expect(publishedEvent!.paymentId).toBe('pay-123');
+    expect(markedPublished).toBe(true);
   });
 
-  it('returns existing ACTIVE challenge idempotently without re-saving or publishing duplicate email', async () => {
-    const existing = OtpChallenge.create({
-      id: 'existing-chal',
-      paymentId: 'pay-123',
-      payerId: 'payer-456',
-      fingerprint: Buffer.from('fp'),
-      ttlSeconds: 300,
-    });
+  it('recovers missing outbox row idempotently when active Redis challenge still has outboxPending=true', async () => {
+    const outboxSpy = vi.fn(async () => {});
+    const markSpy = vi.fn(async () => {});
 
-    const saveSpy = vi.fn();
-    const outboxSpy = vi.fn();
-    const mockUow: VerificationUnitOfWorkPort = {
-      execute: async (fn) =>
-        fn({
-          otpRepo: {
-            findByPaymentId: async () => existing,
-            save: saveSpy,
-            recordVerification: async () => {},
-            getVerification: async () => null,
-          },
-          outbox: {
-            publishOtpEmailRequested: outboxSpy,
-          },
-          payloads: {
-            saveDeliveryPayload: vi.fn(),
-            claimDeliveryPayload: vi.fn(),
-          },
-        }),
+    const store: OtpChallengeStorePort = {
+      tryCreateActiveChallenge: vi.fn(async () => ({
+        kind: 'ALREADY_ACTIVE' as const,
+        challenge: {
+          challengeId: 'existing-chal',
+          paymentId: 'pay-123',
+          payerId: 'payer-456',
+          expiresAt: new Date(Date.now() + 250_000),
+          ttlSeconds: 250,
+          outboxPending: true,
+          generation: 1,
+        },
+      })),
+      markOutboxPublished: markSpy,
+      abortUnpublishedChallenge: vi.fn(),
+      claimDeliveryPayload: vi.fn(),
+      evaluateAndLockAttempt: vi.fn(),
+      finalizeChallenge: vi.fn(),
     };
 
-    const handler = new CreateChallengeHandler(mockUow);
+    const evidenceRepo: OtpVerificationEvidencePort = {
+      findByPaymentId: vi.fn(async () => null),
+      recordVerified: vi.fn(),
+      recordLocked: vi.fn(),
+    };
+
+    const uow: VerificationUnitOfWorkPort = {
+      execute: async (fn) => fn({ evidenceRepo, outbox: { publishOtpEmailRequested: outboxSpy } }),
+    };
+
+    const handler = new CreateChallengeHandler(store, evidenceRepo, uow, otpKey);
     const result = await handler.execute({
       paymentId: 'PAY-123',
       payerId: 'payer-456',
       recipientEmail: 'payer@example.com',
-      amountVnd: 2000000n,
-      otpKey: 'super-secret-key-32-chars-long-minimum',
+      amountVnd: 2_000_000n,
     });
 
     expect(result.challengeId).toBe('existing-chal');
-    expect(saveSpy).not.toHaveBeenCalled();
-    expect(outboxSpy).not.toHaveBeenCalled();
+    expect(outboxSpy).toHaveBeenCalledTimes(1);
+    expect(markSpy).toHaveBeenCalledWith('pay-123', 'existing-chal');
   });
 
-  it('retries on 23505 active code collision up to 8 attempts (F-22 / B5)', async () => {
-    let attempts = 0;
-    const saveSpy = vi.fn(async () => {
-      attempts++;
-      if (attempts === 1) {
-        const collisionError = Object.assign(
-          new Error('duplicate key value violates unique constraint "otp_active_code"'),
-          {
-            code: '23505',
-          },
-        );
-        throw collisionError;
-      }
-    });
-
-    const mockUow: VerificationUnitOfWorkPort = {
-      execute: async (fn) =>
-        fn({
-          otpRepo: {
-            findByPaymentId: async () => null,
-            save: saveSpy,
-            expireStaleActiveByFingerprint: vi.fn(),
-            recordVerification: async () => {},
-            getVerification: async () => null,
-          },
-          outbox: {
-            publishOtpEmailRequested: vi.fn(),
-          },
-          payloads: {
-            saveDeliveryPayload: vi.fn(),
-            claimDeliveryPayload: vi.fn(),
-          },
-        }),
+  it('rolls back Redis challenge if PG outbox transaction fails', async () => {
+    const abortSpy = vi.fn(async () => {});
+    const store: OtpChallengeStorePort = {
+      tryCreateActiveChallenge: vi.fn(async () => ({
+        kind: 'CREATED' as const,
+        generation: 1,
+        expiresAt: new Date(Date.now() + 300_000),
+        ttlSeconds: 300,
+      })),
+      markOutboxPublished: vi.fn(),
+      abortUnpublishedChallenge: abortSpy,
+      claimDeliveryPayload: vi.fn(),
+      evaluateAndLockAttempt: vi.fn(),
+      finalizeChallenge: vi.fn(),
     };
 
-    const handler = new CreateChallengeHandler(mockUow);
-    const result = await handler.execute({
+    const evidenceRepo: OtpVerificationEvidencePort = {
+      findByPaymentId: vi.fn(async () => null),
+      recordVerified: vi.fn(),
+      recordLocked: vi.fn(),
+    };
+
+    const uow: VerificationUnitOfWorkPort = {
+      execute: async () => {
+        throw new Error('PG outbox down');
+      },
+    };
+
+    const handler = new CreateChallengeHandler(store, evidenceRepo, uow, otpKey);
+    await expect(
+      handler.execute({
+        paymentId: 'pay-pg-err',
+        payerId: 'payer-456',
+        recipientEmail: 'payer@example.com',
+        amountVnd: 1_000_000n,
+      }),
+    ).rejects.toThrow('PG outbox down');
+    expect(abortSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries up to 8 times on active code collision and rejects finalized payments', async () => {
+    let calls = 0;
+    const store: OtpChallengeStorePort = {
+      tryCreateActiveChallenge: vi.fn(async () => {
+        calls++;
+        if (calls === 1) return { kind: 'CODE_COLLISION' as const };
+        return {
+          kind: 'CREATED' as const,
+          generation: 1,
+          expiresAt: new Date(Date.now() + 300_000),
+          ttlSeconds: 300,
+        };
+      }),
+      markOutboxPublished: vi.fn(async () => {}),
+      abortUnpublishedChallenge: vi.fn(),
+      claimDeliveryPayload: vi.fn(),
+      evaluateAndLockAttempt: vi.fn(),
+      finalizeChallenge: vi.fn(),
+    };
+
+    const evidenceRepo: OtpVerificationEvidencePort = {
+      findByPaymentId: vi
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          paymentId: 'pay-final',
+          status: 'LOCKED',
+          codeHash: Buffer.alloc(0),
+          result: 'LOCKED',
+          verifyIdempotencyKey: null,
+          verifiedAt: new Date(),
+        }),
+      recordVerified: vi.fn(),
+      recordLocked: vi.fn(),
+    };
+
+    const uow: VerificationUnitOfWorkPort = {
+      execute: async (fn) =>
+        fn({ evidenceRepo, outbox: { publishOtpEmailRequested: vi.fn(async () => {}) } }),
+    };
+
+    const handler = new CreateChallengeHandler(store, evidenceRepo, uow, otpKey);
+    const created = await handler.execute({
       paymentId: 'pay-retry',
       payerId: 'payer-456',
       recipientEmail: 'payer@example.com',
-      amountVnd: 2000000n,
-      otpKey: 'super-secret-key-32-chars-long-minimum',
+      amountVnd: 2_000_000n,
     });
+    expect(created.challengeId).toBeDefined();
+    expect(calls).toBe(2);
 
-    expect(result.challengeId).toBeDefined();
-    expect(saveSpy).toHaveBeenCalledTimes(2);
+    await expect(
+      handler.execute({
+        paymentId: 'pay-final',
+        payerId: 'payer-456',
+        recipientEmail: 'payer@example.com',
+        amountVnd: 2_000_000n,
+        forceReissue: true,
+      }),
+    ).rejects.toThrow(ChallengeAlreadyFinalizedError);
   });
 });

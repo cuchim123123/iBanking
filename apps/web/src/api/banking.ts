@@ -34,6 +34,10 @@ export function shouldRefreshStatusOnVerifyError(error: unknown): boolean {
   );
 }
 
+export function isOtpReissueRequiredError(error: unknown): boolean {
+  return error instanceof BankingApiError && error.code === 'OTP_REISSUE_REQUIRED';
+}
+
 export function normalizeStudentId(studentId: string): string {
   const parsed = studentIdSchema.safeParse(studentId);
   if (!parsed.success) {
@@ -242,6 +246,14 @@ export function initiatePayment(token: string, invoiceId: string, studentId: str
       studentId: normalizeStudentId(studentId),
       acceptedTermsVersion: PAYMENT_TERMS_VERSION,
     }),
+  );
+}
+
+export function reissueOtp(token: string, paymentId: string, key: string) {
+  return request(
+    '/payments/' + paymentId + '/otp/reissue',
+    pendingSchema,
+    paymentCommand(token, key, {}),
   );
 }
 

@@ -33,6 +33,19 @@ export interface PaymentRepositoryPort {
     windowSeconds: number,
     tx?: TransactionHandle,
   ): Promise<number>;
+  recordOtpIssuance?(
+    input: { id: string; paymentId: string; payerId: string; generation: number },
+    tx: TransactionHandle,
+  ): Promise<void>;
+  listRecentIssuanceTimestamps?(
+    payerId: string,
+    windowSeconds: number,
+    tx?: TransactionHandle,
+  ): Promise<Array<{ id: string; createdAtMs: number }>>;
+}
+
+export interface OtpRateLimiterPort {
+  consumeIssuanceQuota(payerId: string, limit: number, windowSeconds: number): Promise<boolean>;
 }
 
 export interface ObligationGuardRepositoryPort {
@@ -168,6 +181,7 @@ export interface AccountClientPort {
 
 export interface VerificationClientPort {
   createChallenge(req: CreateChallengeRequest): Promise<CreateChallengeResponse>;
+  reissueChallenge?(req: CreateChallengeRequest): Promise<CreateChallengeResponse>;
   verifyChallenge(req: VerifyChallengeRequest): Promise<VerifyChallengeResponse>;
 }
 
@@ -216,5 +230,6 @@ export const UNIVERSITY_INBOX_PORT = Symbol('UNIVERSITY_INBOX_PORT');
 export const PAYMENT_STATUS_READ_PORT = Symbol('PAYMENT_STATUS_READ_PORT');
 export const ACCOUNT_CLIENT_PORT = Symbol('ACCOUNT_CLIENT_PORT');
 export const VERIFICATION_CLIENT_PORT = Symbol('VERIFICATION_CLIENT_PORT');
+export const OTP_RATE_LIMITER_PORT = Symbol('OTP_RATE_LIMITER_PORT');
 export const LEDGER_CLIENT_PORT = Symbol('LEDGER_CLIENT_PORT');
 export const UNIVERSITY_CLIENT_PORT = Symbol('UNIVERSITY_CLIENT_PORT');

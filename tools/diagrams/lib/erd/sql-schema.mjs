@@ -151,11 +151,31 @@ export async function loadSqlSchema(schema) {
         const index = stmt.IndexStmt;
         if (!index.unique) continue;
         const table = tables.get(index.relation.relname);
+        if (!table) continue;
         const columns = index.indexParams.map((param) => param.IndexElem.name);
         if (index.whereClause) {
           table.partialUniques.push({ columns, name: index.idxname });
         } else {
           table.uniques.push(columns);
+        }
+      } else if (stmt.DropStmt) {
+        const drop = stmt.DropStmt;
+        if (drop.removeType === 'OBJECT_TABLE') {
+          for (const obj of drop.objects ?? []) {
+            const items = obj.List?.items ?? [];
+            const nameNode = items[items.length - 1];
+            const tableName = nameNode?.String?.sval;
+            if (tableName) tables.delete(tableName);
+          }
+        } else if (drop.removeType === 'OBJECT_INDEX') {
+          for (const obj of drop.objects ?? []) {
+            const items = obj.List?.items ?? [];
+            const idxName = items[items.length - 1]?.String?.sval;
+            if (!idxName) continue;
+            for (const table of tables.values()) {
+              table.partialUniques = table.partialUniques.filter((pu) => pu.name !== idxName);
+            }
+          }
         }
       }
     }

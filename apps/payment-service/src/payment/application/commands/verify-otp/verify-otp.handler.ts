@@ -73,7 +73,7 @@ export class VerifyOtpHandler {
     }
 
     const payment = await this.paymentRepository.findById(paymentId);
-    if (!payment || payment.payerId !== input.payerId) {
+    if (!payment || payment.payerId !== input.payerId.toLowerCase()) {
       return { error: 'PAYMENT_NOT_FOUND' };
     }
 
@@ -115,6 +115,28 @@ export class VerifyOtpHandler {
 
     if (verificationRes.result === VerifyChallengeResult.ALREADY_CONSUMED) {
       return { error: 'PAYMENT_ALREADY_FINALIZED' };
+    }
+
+    if (verificationRes.result === VerifyChallengeResult.NOT_FOUND) {
+      // Ephemeral challenge missing in Redis: distinguish true OTP window expiry from Redis restart/loss.
+      if (payment.isOtpWindowExpired()) {
+        const expiredResponse: AuthorizationResult = { error: 'OTP_EXPIRED' };
+        const persistState = await this.persistOutcomeAndOperation(
+          payment,
+          input.payerId,
+          key,
+          fingerprint,
+          'EXPIRED',
+          expiredResponse,
+        );
+        if (persistState === 'FINALIZED') {
+          return { error: 'PAYMENT_ALREADY_FINALIZED' };
+        }
+        return expiredResponse;
+      }
+
+      // Fail closed while keeping PENDING_OTP intact so the payer can trigger OTP reissuance.
+      return { error: 'OTP_REISSUE_REQUIRED' };
     }
 
     const invalidFailure: AuthorizationResult = { error: 'OTP_INVALID' };

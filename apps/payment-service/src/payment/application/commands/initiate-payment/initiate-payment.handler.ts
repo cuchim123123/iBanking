@@ -1,10 +1,11 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { formatUtcMicrosecondIso, KAFKA_TOPICS, uuidv7 } from '@ibanking/contracts';
 import { normalizeStudentId } from '@ibanking/contracts/tuition';
 import { Payment, PaymentSaga } from '../../../domain';
 import {
   type AccountClientPort,
   type ObligationGuardRepositoryPort,
+  type OtpRateLimiterPort,
   type PaymentOperationsRepositoryPort,
   type PaymentOutboxPort,
   type PaymentRepositoryPort,
@@ -14,6 +15,15 @@ import {
   type VerificationClientPort,
 } from '../../ports/payment.ports';
 import type { Failure, InitiatePaymentCommand, Pending } from './initiate-payment.command';
+
+function isGrpcFailedPrecondition(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    (err as { code?: unknown }).code === 9
+  );
+}
 
 export class InitiatePaymentHandler {
   constructor(
@@ -29,6 +39,8 @@ export class InitiatePaymentHandler {
     private readonly expectedTermsVersion: string,
     private readonly otpIssuanceLimit: number = 3,
     private readonly otpIssuanceWindowSeconds: number = 300,
+    private readonly otpTtlSeconds: number = 300,
+    private readonly otpRateLimiter?: OtpRateLimiterPort,
   ) {}
 
   async execute({ data: input }: InitiatePaymentCommand): Promise<Pending | Failure> {
@@ -89,6 +101,9 @@ export class InitiatePaymentHandler {
     };
 
     if (resumedPayment) {
+      if (resumedPayment.status !== 'PENDING_OTP') {
+        return abortAcquisition({ error: 'PAYMENT_ALREADY_FINALIZED' });
+      }
       let challenge;
       try {
         challenge = await this.verificationClient.createChallenge({
@@ -96,8 +111,12 @@ export class InitiatePaymentHandler {
           payer_id: input.payerId,
           recipient_email: resumedPayment.recipientEmail,
           amount_vnd: resumedPayment.amountVnd.toString(),
+          ttl_seconds: this.otpTtlSeconds,
         });
-      } catch {
+      } catch (err) {
+        if (isGrpcFailedPrecondition(err)) {
+          return abortAcquisition({ error: 'PAYMENT_ALREADY_FINALIZED' });
+        }
         return abortAcquisition({ error: 'DEPENDENCY_UNAVAILABLE' });
       }
       return this.finalizeInitiation(
@@ -149,15 +168,32 @@ export class InitiatePaymentHandler {
       return abortAcquisition({ error: 'INSUFFICIENT_FUNDS' });
     }
 
-    const recentIssuanceCount = await this.paymentRepository.countRecentIssuances(
-      input.payerId,
-      this.otpIssuanceWindowSeconds,
-    );
-    if (recentIssuanceCount >= this.otpIssuanceLimit) {
-      return abortAcquisition({ error: 'RATE_LIMITED' });
+    if (this.otpRateLimiter) {
+      let allowed: boolean;
+      try {
+        allowed = await this.otpRateLimiter.consumeIssuanceQuota(
+          input.payerId,
+          this.otpIssuanceLimit,
+          this.otpIssuanceWindowSeconds,
+        );
+      } catch {
+        return abortAcquisition({ error: 'DEPENDENCY_UNAVAILABLE' });
+      }
+      if (!allowed) {
+        return abortAcquisition({ error: 'RATE_LIMITED' });
+      }
+    } else {
+      const recentIssuanceCount = await this.paymentRepository.countRecentIssuances(
+        input.payerId,
+        this.otpIssuanceWindowSeconds,
+      );
+      if (recentIssuanceCount >= this.otpIssuanceLimit) {
+        return abortAcquisition({ error: 'RATE_LIMITED' });
+      }
     }
 
     const paymentId = uuidv7();
+    const provisionalOtpExpiresAt = new Date(Date.now() + this.otpTtlSeconds * 1000);
     const payment = Payment.create({
       id: paymentId,
       payerId: input.payerId,
@@ -168,11 +204,21 @@ export class InitiatePaymentHandler {
       amountVnd: BigInt(obligation.amountVnd),
       termsVersion: termsVersion,
       recipientEmail: wallet.customer_email,
+      otpExpiresAt: provisionalOtpExpiresAt,
     });
 
     // TX 1 (Payment-First Initiation - F-18 / B1): Persist Payment & PaymentSaga before issuing OTP challenge
     await this.uow.transaction(async (client) => {
       await this.paymentRepository.save(payment, client);
+      await this.paymentRepository.recordOtpIssuance?.(
+        {
+          id: randomUUID(),
+          paymentId,
+          payerId: input.payerId,
+          generation: 1,
+        },
+        client,
+      );
 
       const saga = PaymentSaga.create({
         id: paymentId,
@@ -202,8 +248,12 @@ export class InitiatePaymentHandler {
         payer_id: input.payerId,
         recipient_email: wallet.customer_email,
         amount_vnd: obligation.amountVnd.toString(),
+        ttl_seconds: this.otpTtlSeconds,
       });
-    } catch {
+    } catch (err) {
+      if (isGrpcFailedPrecondition(err)) {
+        return abortAcquisition({ error: 'PAYMENT_ALREADY_FINALIZED' });
+      }
       return abortAcquisition({ error: 'DEPENDENCY_UNAVAILABLE' });
     }
 

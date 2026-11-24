@@ -90,7 +90,13 @@ describe('InitiatePaymentHandler', () => {
     closePayment: vi.fn(),
   };
 
-  const makeHandler = () =>
+  const makeHandler = (otpRateLimiter?: {
+    consumeIssuanceQuota: (
+      payerId: string,
+      limit: number,
+      windowSeconds: number,
+    ) => Promise<boolean>;
+  }) =>
     new InitiatePaymentHandler(
       mockPaymentRepo,
       mockGuardRepo,
@@ -103,6 +109,9 @@ describe('InitiatePaymentHandler', () => {
       mockUniversityClient,
       '2026.1',
       3,
+      300,
+      300,
+      otpRateLimiter,
     );
 
   it('successfully initiates payment, persisting payment BEFORE calling createChallenge (F-18 / B1)', async () => {
@@ -243,5 +252,33 @@ describe('InitiatePaymentHandler', () => {
     );
 
     expect('error' in result && result.error).toBe('INVOICE_ALREADY_PAID');
+  });
+
+  it('enforces Redis otpRateLimiter quota and fails closed when Redis limiter throws', async () => {
+    const consumeIssuanceQuota = vi.fn(async () => false);
+    const handler = makeHandler({ consumeIssuanceQuota });
+
+    const limited = await handler.execute(
+      new InitiatePaymentCommand({
+        payerId: 'payer-11111111-1111-1111-1111-111111111111',
+        key: 'idemp-key-redis-rl',
+        invoiceId: 'ob-11111111-1111-1111-1111-111111111111',
+        studentId: 'SV001',
+        termsVersion: '2026.1',
+      }),
+    );
+    expect('error' in limited && limited.error).toBe('RATE_LIMITED');
+
+    consumeIssuanceQuota.mockRejectedValueOnce(new Error('Redis connection refused'));
+    const failedClosed = await handler.execute(
+      new InitiatePaymentCommand({
+        payerId: 'payer-11111111-1111-1111-1111-111111111111',
+        key: 'idemp-key-redis-down',
+        invoiceId: 'ob-11111111-1111-1111-1111-111111111111',
+        studentId: 'SV001',
+        termsVersion: '2026.1',
+      }),
+    );
+    expect('error' in failedClosed && failedClosed.error).toBe('DEPENDENCY_UNAVAILABLE');
   });
 });

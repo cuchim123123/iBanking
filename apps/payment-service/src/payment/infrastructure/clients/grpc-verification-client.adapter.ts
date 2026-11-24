@@ -34,6 +34,10 @@ type RawVerificationGrpcClient = grpc.Client & {
     req: CreateChallengeRequest,
     cb: (err: grpc.ServiceError | null, res: CreateChallengeResponse) => void,
   ): void;
+  reissueChallenge(
+    req: CreateChallengeRequest,
+    cb: (err: grpc.ServiceError | null, res: CreateChallengeResponse) => void,
+  ): void;
   verifyChallenge(
     req: VerifyChallengeRequest,
     cb: (err: grpc.ServiceError | null, res: VerifyChallengeResponse) => void,
@@ -67,6 +71,15 @@ export class GrpcVerificationClientAdapter
   createChallenge(req: CreateChallengeRequest): Promise<CreateChallengeResponse> {
     return new Promise((resolve, reject) => {
       this.client.createChallenge(req, (err, res) => {
+        if (err) return reject(err);
+        resolve(res);
+      });
+    });
+  }
+
+  reissueChallenge(req: CreateChallengeRequest): Promise<CreateChallengeResponse> {
+    return new Promise((resolve, reject) => {
+      this.client.reissueChallenge(req, (err, res) => {
         if (err) return reject(err);
         resolve(res);
       });

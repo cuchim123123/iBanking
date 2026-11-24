@@ -28,10 +28,12 @@ All 6 approved audit and implementation documents have been persisted in `docs/a
 ### 3. Live Docker & Test Environment State
 
 - `ibanking-microservices-banking-db-1` (PostgreSQL 16.15) is running with loopback port `127.0.0.1:5433->5432/tcp`.
-- All 6 logical Banking databases (`account_db`, `payment_db`, `verification_db`, `ledger_db`, `notification_db`, `reconciliation_db`) have `0001_*.sql` and `0002_*.sql` applied via `node scripts/migrate-logical-dbs.mjs`.
+- `ibanking-microservices-redis-1` (Redis 7.4 Alpine, ephemeral `save ""` + `appendonly no` + `noeviction` + per-service ACLs) is running with loopback port `127.0.0.1:6379->6379/tcp`.
+- All 6 logical Banking databases have latest SQL migrations (`payment_db` through `0003_otp_issuance_audit.sql`, `verification_db` through `0004_drop_ephemeral_otp_tables.sql`) applied via idempotent `node scripts/migrate-logical-dbs.mjs`.
 - Run unit tests: `pnpm test:unit`
-- Run real-PostgreSQL integration tests: `pnpm test:integration:db`
-- Run quality gates: `pnpm prisma:generate && pnpm lint && pnpm typecheck`
+- Run real-PostgreSQL + Redis integration tests: `pnpm test:integration:db`
+- Run full compose / E2E / fault-injection suites: `pnpm test:integration`, `pnpm test:e2e`, `pnpm test:fault-injection`
+- Run quality gates: `pnpm prisma:generate && pnpm lint && pnpm typecheck && pnpm build && pnpm diagrams:validate`
 - Note: Husky `commitlint` enforces commit message headers `<= 100` characters.
 
 ---
@@ -117,6 +119,21 @@ All 6 approved audit and implementation documents have been persisted in `docs/a
   - Updated `PostgresPaymentStatusDao` (`deliveryStatus`, `otpExpiresAt`) and prevented `CqrsPaymentHistoryRouter` from silently swallowing Mongo outages (`NEW-05`).
 - **Verification**:
   - `pnpm prisma:generate`, `pnpm typecheck`, `pnpm lint`, `pnpm test:unit` (178 files, 625 tests), and `pnpm test:integration:db` (4 files, 14 tests including `phase4-notification-projection.integration.ts`) all passed.
+
+### 2026-11-24 — Authoritative Ephemeral Redis OTP Management, Rate Limiting & Cleanup
+
+- **Ephemeral Redis Infrastructure (`docker/redis/`, `packages/runtime/`, `compose.microservices.yaml`, `compose.durability.yaml`, `.env.example`)**:
+  - Deployed `redis:7.4-alpine` (`banking-cache` Docker network + loopback `127.0.0.1:6379` for host integration tests) with disk persistence explicitly disabled (`save ""`, `appendonly no`, `--dir /tmp`), `maxmemory 128mb`, `maxmemory-policy noeviction`, `user default off`, and least-privilege per-service ACL users (`health_probe`, `verification_svc` `~otp:*`, `payment_svc` `~ratelimit:otp:*`, `account_svc` `~ratelimit:login:*`, `durability_reader` read-only `~otp:challenge:*` / `~ratelimit:*`).
+  - Added `@ibanking/runtime/redis` (`createRedisClient` with `enableOfflineQueue: false`, bounded connect/command timeouts & retries, `pingRedis`, `quitRedisClient`, `RedisDependencyError`) and Zod-validated `REDIS_URL` / timeout settings in `packages/runtime/config.ts`.
+- **Verification Service (`apps/verification-service`)**:
+  - Migrated active OTP challenges (`otp:challenge:*`), global active-code uniqueness (`otp:code:*`, `INV-006`), verification attempt tracking, encrypted delivery payloads (`otp:delivery:*` + leases), and crash commit leases (`VERIFYING` / `VERIFYING_LOCK`, `OTP_VERIFY_LEASE_MS`) to `RedisOtpChallengeAdapter` + `OtpChallengeStorePort`.
+  - Retained durable verification/lockout evidence (`PostgresVerificationEvidenceRepository` -> `otp_verifications`) and `otp_outbox_events` in PostgreSQL; dropped obsolete `otp_challenges`, `otp_delivery_payloads`, and `verification.consumer_inbox` (`0004_drop_ephemeral_otp_tables.sql`, deleted dead PG repositories/ports).
+  - Added gRPC `ReissueChallenge` + `CreateChallenge` `outbox_pending` crash recovery.
+- **Payment, Account, Notification, Projection & Web (`apps/*`, `tools/durability-lab/`, `scripts/`)**:
+  - Added `RedisOtpRateLimiterAdapter` (`payment_svc`) with cold-miss / post-restart durable hydration from `payment_db.otp_issuances` (`0003_otp_issuance_audit.sql`) and fail-closed `ZCOUNT` + `ZADD`-first Lua OOM safety; added `POST /api/v1/payments/:paymentId/otp/reissue` (`ReissueOtpHandler`) and fail-closed `409 OTP_REISSUE_REQUIRED` handling in `VerifyOtpHandler` when volatile Redis loses open challenges.
+  - Updated `ProcessEmailJobHandler`, `VerificationClientPort`, and `payment-case-projection.mapper.ts` for challenge-scoped `OTP_EMAIL:{paymentId}:{challengeId}` dedupe and monotonic reissued status projection.
+  - Migrated `account-service` login rate limiting to `RedisLoginRateLimiterAdapter` (`ratelimit:login:*` + bounded in-process mirror, `LOGIN_RATE_LIMITER_PORT`, `503 DEPENDENCY_UNAVAILABLE` fail-closed) with `ZCOUNT` + `ZADD`-first OOM enforcement.
+  - Updated `apps/web` (`reissueOtp`, "Resend verification code" flow), `tools/durability-lab` (reads active OTP state from Redis + PG `otp_verifications`, added F13), `scripts/migrate-logical-dbs.mjs` (tracks `schema_migrations`), `tests/architecture-boundaries.spec.ts`, OpenAPI specs, and ERD/architecture diagrams (`40` PG tables + `Redis` validated cleanly).
 
 ### 2026-11-24 — Dedicated Partner API Gateway (`partner-gateway`) & Docker Network Isolation
 

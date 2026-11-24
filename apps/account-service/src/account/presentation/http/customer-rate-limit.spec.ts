@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { RedisDependencyError } from '@ibanking/runtime/redis';
 import type { LoginHandler } from '../../application/commands/login/login.handler';
+import type { LoginRateLimiterPort } from '../../application/ports/account.ports';
 import type { CustomerQueries } from '../../application/queries/customer/customer.queries';
 import { CustomerController } from './customer.controller';
 
@@ -46,5 +48,25 @@ describe('CustomerController login rate limiting (F-31)', () => {
         { ip: '10.0.0.5' },
       ),
     ).resolves.toMatchObject({ accessToken: 'tok' });
+  });
+
+  it('fails closed with HTTP 503 DEPENDENCY_UNAVAILABLE when Redis rate limiter is unavailable', async () => {
+    const loginHandler = {
+      execute: vi.fn(),
+    } as unknown as LoginHandler;
+    const failingLimiter: LoginRateLimiterPort = {
+      consumeAttempt: vi.fn().mockRejectedValue(new RedisDependencyError('Connection is closed')),
+      clearAttempts: vi.fn(),
+    };
+
+    const controller = new CustomerController(loginHandler, {} as CustomerQueries, failingLimiter);
+
+    await expect(
+      controller.login({ username: 'student1', password: 'secret' }, { ip: '10.0.0.5' }),
+    ).rejects.toMatchObject({
+      status: 503,
+      response: { code: 'DEPENDENCY_UNAVAILABLE' },
+    });
+    expect(loginHandler.execute).not.toHaveBeenCalled();
   });
 });

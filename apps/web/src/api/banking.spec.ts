@@ -3,6 +3,7 @@ import {
   balanceSchema,
   BankingApiError,
   describeError,
+  isOtpReissueRequiredError,
   isUnauthorizedError,
   normalizeStudentId,
   paymentSchema,
@@ -83,5 +84,13 @@ describe('Web banking API helpers and schemas', () => {
     expect(
       shouldRefreshStatusOnVerifyError(new BankingApiError('Wrong OTP', 422, 'OTP_INVALID')),
     ).toBe(false);
+    expect(
+      isOtpReissueRequiredError(
+        new BankingApiError('Needs fresh OTP', 409, 'OTP_REISSUE_REQUIRED'),
+      ),
+    ).toBe(true);
+    expect(isOtpReissueRequiredError(new BankingApiError('Wrong OTP', 422, 'OTP_INVALID'))).toBe(
+      false,
+    );
   });
 });

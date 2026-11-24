@@ -115,12 +115,14 @@ export interface CreateChallengeRequest {
   payer_id: string;
   recipient_email: string;
   amount_vnd: string | number | bigint;
+  ttl_seconds?: number;
 }
 
 export interface CreateChallengeResponse {
   challenge_id: string;
   expires_at_iso: string;
   ttl_seconds: number;
+  generation?: number;
 }
 
 export interface VerifyChallengeRequest {
@@ -144,6 +146,7 @@ export enum ClaimOtpDeliveryResult {
 
 export interface ClaimOtpDeliveryRequest {
   payment_id: string;
+  expected_challenge_id?: string;
 }
 
 export interface ClaimOtpDeliveryResponse {

@@ -1,13 +1,16 @@
 import { ClaimOtpDeliveryResult } from '@ibanking/contracts';
 import { openOtpEnvelope } from '@ibanking/runtime';
-import { type VerificationUnitOfWorkPort } from '../ports/verification-unit-of-work.port';
+import { type OtpChallengeStorePort } from '../ports/otp-challenge-store.port';
+import { type OtpVerificationEvidencePort } from '../ports/otp-verification-evidence.port';
 
 const DEFAULT_OTP_CLAIM_LEASE_MS = 10_000;
 
 export interface ClaimOtpDeliveryCommand {
   paymentId: string;
+  expectedChallengeId?: string;
   otpKey?: string;
   leaseDurationMs?: number;
+  nowMs?: number;
 }
 
 export interface ClaimOtpDeliveryOutput {
@@ -19,7 +22,8 @@ export interface ClaimOtpDeliveryOutput {
 
 export class ClaimOtpDeliveryHandler {
   constructor(
-    private readonly uow: VerificationUnitOfWorkPort,
+    private readonly store: OtpChallengeStorePort,
+    private readonly evidenceReadRepo: OtpVerificationEvidencePort,
     private readonly defaultOtpKey?: string,
     private readonly defaultLeaseMs: number = DEFAULT_OTP_CLAIM_LEASE_MS,
   ) {}
@@ -30,68 +34,78 @@ export class ClaimOtpDeliveryHandler {
       throw new Error('OTP HMAC key is required for ClaimOtpDeliveryHandler');
     }
 
-    return this.uow.execute(async ({ otpRepo, payloads }) => {
-      const normalizedPaymentId = command.paymentId.toLowerCase();
-      const challenge = await otpRepo.findByPaymentId(normalizedPaymentId);
-      if (!challenge) {
-        return {
-          result: ClaimOtpDeliveryResult.NOT_FOUND,
-          otpCode: '',
-          recipientEmail: '',
-          expiresAtIso: '',
-        };
-      }
+    const normalizedPaymentId = command.paymentId.toLowerCase();
+    const leaseDurationMs = command.leaseDurationMs ?? this.defaultLeaseMs;
 
-      const deliveryEligibility = challenge.canDeliverOtp();
-      if (deliveryEligibility === 'ALREADY_CONSUMED') {
+    const claim = await this.store.claimDeliveryPayload({
+      paymentId: normalizedPaymentId,
+      ...(command.expectedChallengeId ? { expectedChallengeId: command.expectedChallengeId } : {}),
+      leaseDurationMs,
+      ...(command.nowMs !== undefined ? { nowMs: command.nowMs } : {}),
+    });
+
+    if (claim.kind === 'ALREADY_CONSUMED' || claim.kind === 'SUPERSEDED') {
+      return {
+        result: ClaimOtpDeliveryResult.ALREADY_CONSUMED,
+        otpCode: '',
+        recipientEmail: '',
+        expiresAtIso: claim.expiresAt.toISOString(),
+      };
+    }
+
+    if (claim.kind === 'EXPIRED') {
+      return {
+        result: ClaimOtpDeliveryResult.EXPIRED,
+        otpCode: '',
+        recipientEmail: '',
+        expiresAtIso: claim.expiresAt.toISOString(),
+      };
+    }
+
+    if (claim.kind === 'LEASE_ACTIVE') {
+      return {
+        result: ClaimOtpDeliveryResult.NOT_FOUND,
+        otpCode: '',
+        recipientEmail: '',
+        expiresAtIso: '',
+      };
+    }
+
+    if (claim.kind === 'NOT_FOUND') {
+      const durable = await this.evidenceReadRepo.findByPaymentId(normalizedPaymentId);
+      if (durable) {
         return {
           result: ClaimOtpDeliveryResult.ALREADY_CONSUMED,
           otpCode: '',
           recipientEmail: '',
-          expiresAtIso: challenge.expiresAt.toISOString(),
+          expiresAtIso: durable.verifiedAt.toISOString(),
         };
       }
-
-      if (deliveryEligibility === 'EXPIRED') {
-        await otpRepo.save(challenge);
-        await payloads.scrubDeliveryPayload?.(normalizedPaymentId);
-        return {
-          result: ClaimOtpDeliveryResult.EXPIRED,
-          otpCode: '',
-          recipientEmail: '',
-          expiresAtIso: challenge.expiresAt.toISOString(),
-        };
-      }
-
-      const leaseDurationMs = command.leaseDurationMs ?? this.defaultLeaseMs;
-      const payload = await payloads.claimDeliveryPayload(normalizedPaymentId, leaseDurationMs);
-      if (!payload) {
-        return {
-          result: ClaimOtpDeliveryResult.NOT_FOUND,
-          otpCode: '',
-          recipientEmail: '',
-          expiresAtIso: '',
-        };
-      }
-
-      let otpCode: string;
-      try {
-        otpCode = openOtpEnvelope(otpKey, normalizedPaymentId, payload.encryptedOtp);
-      } catch {
-        return {
-          result: ClaimOtpDeliveryResult.NOT_FOUND,
-          otpCode: '',
-          recipientEmail: '',
-          expiresAtIso: '',
-        };
-      }
-
       return {
-        result: ClaimOtpDeliveryResult.SUCCESS,
-        otpCode,
-        recipientEmail: payload.recipientEmail,
-        expiresAtIso: payload.expiresAt.toISOString(),
+        result: ClaimOtpDeliveryResult.NOT_FOUND,
+        otpCode: '',
+        recipientEmail: '',
+        expiresAtIso: '',
       };
-    });
+    }
+
+    let otpCode: string;
+    try {
+      otpCode = openOtpEnvelope(otpKey, normalizedPaymentId, claim.encryptedOtp);
+    } catch {
+      return {
+        result: ClaimOtpDeliveryResult.NOT_FOUND,
+        otpCode: '',
+        recipientEmail: '',
+        expiresAtIso: '',
+      };
+    }
+
+    return {
+      result: ClaimOtpDeliveryResult.SUCCESS,
+      otpCode,
+      recipientEmail: claim.recipientEmail,
+      expiresAtIso: claim.expiresAt.toISOString(),
+    };
   }
 }

@@ -45,6 +45,7 @@
     "@nestjs/jwt": "^11.0.2",
     "@nestjs/platform-express": "^11",
     "@prisma/client": "6.4.1",
+    "ioredis": "^6.1.0",
     "mongodb": "^7.9.0",
     "nodemailer": "^7.0.13",
     "pg": "^8",

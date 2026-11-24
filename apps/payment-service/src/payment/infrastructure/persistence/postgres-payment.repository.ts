@@ -16,6 +16,7 @@ interface PaymentRow {
   failure_code: string | null;
   version: number;
   accept_until: Date | null;
+  otp_expires_at: Date | null;
   request_envelope: unknown;
   request_fingerprint: string | null;
   outcome_evidence: unknown;
@@ -41,6 +42,7 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
       failureCode: row.failure_code,
       version: row.version,
       acceptUntil: row.accept_until,
+      otpExpiresAt: row.otp_expires_at,
       requestEnvelope: row.request_envelope,
       requestFingerprint: row.request_fingerprint,
       outcomeEvidence: row.outcome_evidence,
@@ -54,7 +56,7 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
     const res = await db.query<PaymentRow>(
       `SELECT id, payer_id, account_id, obligation_id, obligation_version,
               student_id, amount_vnd::text, terms_version, recipient_email,
-              status, failure_code, version, accept_until,
+              status, failure_code, version, accept_until, otp_expires_at,
               request_envelope, request_fingerprint, outcome_evidence,
               created_at, completed_at
        FROM payments WHERE id = $1`,
@@ -68,7 +70,7 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
     const res = await client.query<PaymentRow>(
       `SELECT id, payer_id, account_id, obligation_id, obligation_version,
               student_id, amount_vnd::text, terms_version, recipient_email,
-              status, failure_code, version, accept_until,
+              status, failure_code, version, accept_until, otp_expires_at,
               request_envelope, request_fingerprint, outcome_evidence,
               created_at, completed_at
        FROM payments WHERE id = $1 FOR UPDATE`,
@@ -83,9 +85,9 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
       `INSERT INTO payments (
          id, payer_id, account_id, obligation_id, obligation_version,
          student_id, amount_vnd, terms_version, recipient_email,
-         status, failure_code, version, accept_until,
+         status, failure_code, version, accept_until, otp_expires_at,
          request_envelope, request_fingerprint, outcome_evidence
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
       [
         payment.id,
         payment.payerId,
@@ -100,6 +102,7 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
         payment.failureCode,
         payment.version,
         payment.acceptUntil,
+        payment.otpExpiresAt,
         payment.requestEnvelope ? JSON.stringify(payment.requestEnvelope) : null,
         payment.requestFingerprint,
         payment.outcomeEvidence ? JSON.stringify(payment.outcomeEvidence) : null,
@@ -112,17 +115,18 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
     const res = await client.query(
       `UPDATE payments
        SET status = $2, failure_code = $3, version = $4,
-           accept_until = $5, request_envelope = $6,
-           request_fingerprint = $7, outcome_evidence = $8,
+           accept_until = $5, otp_expires_at = $6, request_envelope = $7,
+           request_fingerprint = $8, outcome_evidence = $9,
            completed_at = CASE WHEN $2 IN ('SUCCEEDED', 'FAILED', 'EXPIRED') THEN clock_timestamp() ELSE completed_at END
        WHERE id = $1
-         AND version = $9`,
+         AND version = $10`,
       [
         payment.id,
         payment.status,
         payment.failureCode,
         payment.version,
         payment.acceptUntil,
+        payment.otpExpiresAt,
         payment.requestEnvelope ? JSON.stringify(payment.requestEnvelope) : null,
         payment.requestFingerprint,
         payment.outcomeEvidence ? JSON.stringify(payment.outcomeEvidence) : null,
@@ -144,14 +148,49 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
     windowSeconds: number,
     client?: PoolClient,
   ): Promise<number> {
-    const db = client ?? this.pool;
-    const res = await db.query<{ count: number }>(
-      `SELECT count(*)::int AS count
-       FROM payments
-       WHERE payer_id = $1
-         AND created_at >= clock_timestamp() - ($2 || ' seconds')::interval`,
-      [payerId, windowSeconds],
+    const timestamps = await this.listRecentIssuanceTimestamps(payerId, windowSeconds, client);
+    return timestamps.length;
+  }
+
+  async recordOtpIssuance(
+    input: { id: string; paymentId: string; payerId: string; generation: number },
+    client: PoolClient,
+  ): Promise<void> {
+    await client.query(
+      `INSERT INTO otp_issuances (id, payment_id, payer_id, generation, created_at)
+       VALUES ($1, $2, $3, $4, clock_timestamp())
+       ON CONFLICT (id) DO NOTHING`,
+      [input.id, input.paymentId.toLowerCase(), input.payerId.toLowerCase(), input.generation],
     );
-    return res.rows[0]?.count ?? 0;
+  }
+
+  async listRecentIssuanceTimestamps(
+    payerId: string,
+    windowSeconds: number,
+    client?: PoolClient,
+  ): Promise<Array<{ id: string; createdAtMs: number }>> {
+    const db = client ?? this.pool;
+    const normalizedPayerId = payerId.toLowerCase();
+    const res = await db.query<{ id: string; created_at_ms: string }>(
+      `SELECT id::text AS id,
+              ROUND(EXTRACT(EPOCH FROM created_at) * 1000)::bigint::text AS created_at_ms
+       FROM otp_issuances
+       WHERE payer_id = $1
+         AND created_at >= clock_timestamp() - ($2 || ' seconds')::interval
+       UNION ALL
+       SELECT p.id::text AS id,
+              ROUND(EXTRACT(EPOCH FROM p.created_at) * 1000)::bigint::text AS created_at_ms
+       FROM payments p
+       WHERE p.payer_id = $1
+         AND p.created_at >= clock_timestamp() - ($2 || ' seconds')::interval
+         AND NOT EXISTS (
+           SELECT 1 FROM otp_issuances i WHERE i.payment_id = p.id
+         )`,
+      [normalizedPayerId, windowSeconds],
+    );
+    return res.rows.map((r) => ({
+      id: r.id,
+      createdAtMs: Number(r.created_at_ms),
+    }));
   }
 }

@@ -42,7 +42,12 @@ export class EmailDelivery {
     this._updatedAt = updatedAt;
   }
 
-  static create(kind: DeliveryKind, paymentId: string, recipientEmail: string): EmailDelivery {
+  static create(
+    kind: DeliveryKind,
+    paymentId: string,
+    recipientEmail: string,
+    customDedupeKey?: string,
+  ): EmailDelivery {
     if (!paymentId || paymentId.trim().length === 0) {
       throw new Error('paymentId is required to create EmailDelivery');
     }
@@ -50,7 +55,7 @@ export class EmailDelivery {
       throw new Error('valid recipientEmail is required to create EmailDelivery');
     }
 
-    const dedupeKey = `${kind}:${paymentId.toLowerCase()}`;
+    const dedupeKey = customDedupeKey?.trim() || `${kind}:${paymentId.toLowerCase()}`;
     return new EmailDelivery(
       dedupeKey,
       kind,
