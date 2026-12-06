@@ -1,6 +1,26 @@
 # Implementation Progress & AI Agent Handoff Guide
 
-**Current phase:** **All Phases (`Phase 0` -> `Phase 5` / `WS-1` -> `WS-11`) Complete & Verified.** Legacy monolith retired; 7-microservice Banking architecture + REST-only University active.
+**Current milestone:** Architecture remediation Pass 1 ready for review. Full-stack verification is blocked by the local Docker engine. Pass 2 awaits approval. The earlier delivery phases and workstreams are historical.
+
+## 2026-12-06 · Architecture remediation Pass 1
+
+- Consolidated partner results into one Payment command, with domain-owned evidence and saga transitions. Removed duplicate University application paths and preserved the full authenticated result. Added atomic callback replay and stale-claim checks.
+- Fixed the University acceptance cutoff and exact obligation binding. Restricted destructive administration to disposable fixtures at the application and database boundaries. Removed unbound release and direct work-lease resets from reconciliation and lab recovery.
+- Reduced the architecture baseline from 204 to 174, with zero added entries and unchanged rules. Converted the relevant Pass 0 characterizations into positive regressions.
+- Passed 524 unit tests, lint, type checking, diagram validation, eight isolated database checks in the combined suite, targeted restricted-role and financial-path checks, and the isolated three-case Phase 3 PostgreSQL suite. See [Pass 1 results](docs/pass-1-results.md) for failure schedules, performance and the [file inventory](docs/pass-1-change-index.md).
+- The isolated Compose project built and reached healthy status. Engine HTTP 500 and seeding timeout blocked its full fault suite. Docker would also not stop that project or restart. Once the engine is available, verify the state of `ibanking-pass1-review` before reusing fixed host ports.
+- Next action is owner review and full-stack verification when Docker is restored. Pass 2 still needs the wire compatibility window and narrow PostgreSQL UoW policy.
+
+## 2026-12-06 · Architecture remediation Pass 0
+
+- Added offline reproductions for closure conflict classification, deadline sampling, incomplete ledger success and stale history. Added an opt-in Docker suite that reproduced late University acceptance under a real row lock, cascading deletion of a fixture hold and its operation, and empty MongoDB history when the authoritative payment was successful. It also measures payer-scoped status reads.
+- Replaced the regex architecture guard with resolved TypeScript dependency and use-case checks, negative fixtures, and a 204-entry debt baseline. Each later pass has both functional and architectural exit criteria.
+- Corrected the PostgreSQL and MongoDB data models and regenerated the affected previews. The current service architecture, implementation and the four pre-existing changes remain intact.
+- Passed lint, workspace typecheck, focused Pass 0 typecheck, 527 unit test executions, four isolated database checks including the benchmark, and diagram validation. Three existing canvas size warnings remain.
+- Outstanding proof covers actual Kafka handoffs, callback and worker fault scenarios, deployment-wide throughput, and the production operational choices in the roadmap. The closure and ledger checks characterize adapter and schema behavior at their local boundaries.
+- Next action is owner review of Pass 0 and of the administrative policy needed for Pass 1. See the [updated roadmap](docs/architecture-remediation-roadmap.md) and [reproduction instructions and baseline](docs/pass-0-baseline.md).
+
+Touched files include this log, `README.md`, `docs/11-implementation-plan.md`, `docs/architecture-remediation-roadmap.md`, `docs/pass-0-baseline.md`, `tests/architecture-boundaries.spec.ts`, `tests/pass0-regression.spec.ts`, `tests/pass0-database.integration.ts`, `tests/support/architecture-fitness.ts`, `tests/support/architecture-baseline.json`, `tests/support/pass0-containers.ts`, `tsconfig.pass0.json`, `vitest.pass0.config.ts`, and the two schema models, view definition, two READMEs, connector report, three SVGs and manifest under `docs/diagrams`.
 
 ---
 

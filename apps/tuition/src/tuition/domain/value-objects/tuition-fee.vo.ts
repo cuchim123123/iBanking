@@ -1,5 +1,7 @@
-import { MAX_PG_BIGINT, POSITIVE_VND_AMOUNT_REGEX } from '@ibanking/contracts';
 import { DomainInvariantViolation } from '../errors/domain-error';
+
+const MAX_TUITION_FEE = (1n << 63n) - 1n;
+const CANONICAL_AMOUNT = /^[1-9][0-9]{0,18}$/;
 
 /**
  * TuitionFee Value Object representing an immutable strictly positive tuition debt amount in VND.
@@ -14,7 +16,7 @@ export class TuitionFee {
         `Tuition fee must be positive (> 0), received: ${amount.toString()}`,
       );
     }
-    if (amount > MAX_PG_BIGINT) {
+    if (amount > MAX_TUITION_FEE) {
       throw new DomainInvariantViolation(
         `Tuition fee exceeds PostgreSQL BIGINT maximum, received: ${amount.toString()}`,
       );
@@ -36,7 +38,7 @@ export class TuitionFee {
     }
     if (typeof value === 'string') {
       const trimmed = value.trim();
-      if (!POSITIVE_VND_AMOUNT_REGEX.test(trimmed)) {
+      if (!CANONICAL_AMOUNT.test(trimmed)) {
         throw new DomainInvariantViolation(`Invalid string format for tuition fee: "${value}"`);
       }
       return new TuitionFee(BigInt(trimmed));

@@ -1,5 +1,7 @@
 # Ordered implementation plan
 
+For current codebase remediation and its review gates, see the [architecture remediation roadmap](architecture-remediation-roadmap.md). The implementation phases below record the earlier delivery plan.
+
 Pause after every phase for owner review. Implement one vertical slice at a time and record verification in PROGRESS.md.
 
 | Phase | Deliverable and exit evidence                                                                                                                                                                                                                                                                                                               |

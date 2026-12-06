@@ -14,6 +14,14 @@ Returns open unresolved discrepancies, latest terminal export cursor position (`
 
 Manual redrives (`POST /api/v1/reconciliation/redrive`) and discrepancy resolutions (`POST /api/v1/reconciliation/discrepancies/:id/resolve`) require explicit operator identity (`actor`) and reason, and record permanent audit trails in `reconciliation_db.work_redrives`.
 
+Reconciliation and Durability Lab redrive requests record audit intent and report `rescheduled: false`. They do not replace the owning worker's claim or reset its retry budget. Orphan-hold audits are observational. An `autoRelease: true` request is rejected. The Bank retains held funds until Payment applies matching terminal University evidence. Before upgrade, identify in-flight legacy capture/release steps with incomplete evidence. Drain them safely under the prior protocol or reconcile against University and participant records under operator control. Do not edit their rows to fabricate proof or clear leases.
+
+## Disposable fixture administration
+
+Hard delete, bulk clear, direct balance edit, and manual PAID are fixture operations. They require `FIXTURE_ADMIN_ENABLED=true` in the relevant nonproduction service and a persistent database opt-in. Only set that opt-in on a disposable database owned by the isolated fixture deployment. Quiesce external writers and workers before resetting fixtures.
+
+For a verified disposable database named `pass1_fixture_db`, its owner can run `ALTER DATABASE pass1_fixture_db SET ibanking.fixture_admin_enabled = 'on'`. A session-level `SET` does not qualify. Account records with financial history and Tuition obligations with admitted operations or paid evidence remain protected. Use a new disposable Compose project to rebuild a fixture that already has protected history. Existing production and shared environments leave both settings disabled.
+
 ## Manual Tuition Terminal Reconciliation
 
 ```powershell

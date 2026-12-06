@@ -82,8 +82,8 @@ Generated from [`docs/diagrams/02-erd.dbml`](docs/diagrams/02-erd.dbml) and [`do
 
 - **Three Logical Business ERDs** focused on core business entities and physical foreign keys (`banking-db`, `tuition-db`, `student-db`).
 - **Cross-Context Logical References** proving zero cross-database foreign keys across service boundaries.
-- **Physical Database Schema Appendix** covering all **45** PostgreSQL tables (business core, Banking Debezium CDC insert-only outbox & heartbeat tables, worker queues/redrives, idempotency, OTP issuance hydration log, durable verification evidence, watermarks, quarantine) plus ephemeral Redis `7.4` OTP & rate-limit state (`banking-cache`).
-- **MongoDB Consolidated Document Model** documenting all **6** collections in `banking_read` (`rs0`).
+- **Physical Database Schema Appendix** covering all **46** PostgreSQL tables (business core, Banking Debezium CDC insert-only outbox & heartbeat tables, worker queues/redrives, idempotency, OTP issuance hydration log, durable verification evidence, watermarks, quarantine) plus ephemeral Redis `7.4` OTP & rate-limit state (`banking-cache`).
+- **MongoDB Consolidated Document Model** documenting all **7** collections in `banking_read` (`rs0`).
 
 #### Banking Logical ERD (`banking-db`)
 
@@ -101,7 +101,7 @@ Generated from [`docs/diagrams/02-erd.dbml`](docs/diagrams/02-erd.dbml) and [`do
 
 ![Cross-Context Logical References](docs/diagrams/previews/02-cross-context-erd.svg)
 
-#### Physical Database Schema Appendix (All 45 Tables)
+#### Physical Database Schema Appendix (All 46 Tables)
 
 ![Physical Database Schema Appendix](docs/diagrams/previews/02-physical-erd.svg)
 

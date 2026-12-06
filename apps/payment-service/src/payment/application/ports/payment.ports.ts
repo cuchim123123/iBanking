@@ -1,3 +1,4 @@
+import type { UniversityEvidence } from '../../domain/university-evidence';
 import type {
   CaptureReservationRequest,
   CaptureReservationResponse,
@@ -173,12 +174,12 @@ export interface ConsumerInboxPort {
 }
 
 export interface UniversityInboxPort {
-  recordIfNew(
+  record(
     eventId: string,
     paymentId: string,
-    evidence: unknown,
-    tx?: TransactionHandle,
-  ): Promise<boolean>;
+    evidence: UniversityEvidence,
+    tx: TransactionHandle,
+  ): Promise<'NEW' | 'REPLAY' | 'CONFLICT'>;
 }
 
 export interface PaymentStatusView {
@@ -227,20 +228,6 @@ export interface UniversityClientPort {
   ): Promise<
     { kind: 'found'; obligation: PayableTuition } | { kind: 'missing' } | { kind: 'unavailable' }
   >;
-  submitPayment(envelope: unknown): Promise<{
-    outcome: 'ACCEPTED' | 'REJECTED' | 'CLOSED' | 'QUEUED';
-    code?: string;
-    settlementId?: string;
-  }>;
-  inquirePayment(paymentId: string): Promise<{
-    outcome: 'ACCEPTED' | 'REJECTED' | 'CLOSED' | 'QUEUED';
-    code?: string;
-    settlementId?: string;
-  } | null>;
-  closePayment(envelope: { paymentId: string; body: unknown }): Promise<{
-    outcome: 'ACCEPTED' | 'REJECTED' | 'CLOSED' | 'QUEUED';
-    code?: string;
-  }>;
 }
 
 export const PAYMENT_REPOSITORY_PORT = Symbol('PAYMENT_REPOSITORY_PORT');

@@ -49,7 +49,7 @@ describe('SubmitConfirmationHandler', () => {
       },
     };
 
-    const handler = new SubmitConfirmationHandler(uow);
+    const handler = new SubmitConfirmationHandler(uow, () => 'a'.repeat(64));
     const result = await handler.execute(
       new SubmitConfirmationCommand(bankId, paymentId, submission),
     );
@@ -81,7 +81,7 @@ describe('SubmitConfirmationHandler', () => {
       },
     };
 
-    const handler = new SubmitConfirmationHandler(uow);
+    const handler = new SubmitConfirmationHandler(uow, () => 'a'.repeat(64));
     const result = await handler.execute(
       new SubmitConfirmationCommand(bankId, paymentId, {
         ...submission,

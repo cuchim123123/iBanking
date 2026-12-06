@@ -46,6 +46,7 @@ export class ApiErrorFilter implements ExceptionFilter {
     let code = 'INTERNAL_ERROR';
     let message = 'An internal error occurred';
 
+    const dbCode = getDatabaseErrorCode(error);
     if (error instanceof HttpException) {
       status = error.getStatus();
       const details = error.getResponse();
@@ -71,6 +72,14 @@ export class ApiErrorFilter implements ExceptionFilter {
       status = 422;
       code = 'DOMAIN_INVARIANT_VIOLATION';
       message = error.message;
+    } else if (dbCode === 'P0F01') {
+      status = 403;
+      code = 'FIXTURE_ONLY';
+      message = 'This operation requires a disposable fixture database';
+    } else if (dbCode === 'P0F02') {
+      status = 409;
+      code = 'FINANCIAL_RECORD_PROTECTED';
+      message = 'The operation would modify protected financial records';
     } else if (isDatabaseTimeoutError(error)) {
       status = 503;
       code = 'DATABASE_TIMEOUT';

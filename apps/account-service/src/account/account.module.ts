@@ -29,7 +29,7 @@ import {
   PASSWORD_HASHER_PORT,
   RESERVATION_READ_PORT,
 } from './application/ports/account.ports';
-import { CustomerAdminQueries } from './application/queries/customer-admin/customer-admin.queries';
+import { ListCustomerAccountsHandler } from './application/queries/list-customer-accounts/list-customer-accounts.handler';
 import { CustomerQueries } from './application/queries/customer/customer.queries';
 import { GetReservationHandler } from './application/queries/get-reservation/get-reservation.handler';
 import { GetWalletHandler } from './application/queries/get-wallet/get-wallet.handler';
@@ -202,7 +202,14 @@ export class AccountModule {
         {
           provide: UpdateCustomerAccountHandler,
           useFactory: (uow, customers, accounts, outbox, operations) =>
-            new UpdateCustomerAccountHandler(uow, customers, accounts, outbox, operations),
+            new UpdateCustomerAccountHandler(
+              uow,
+              customers,
+              accounts,
+              outbox,
+              operations,
+              options.config.FIXTURE_ADMIN_ENABLED && options.config.NODE_ENV !== 'production',
+            ),
           inject: [
             ACCOUNT_UNIT_OF_WORK_PORT,
             CUSTOMER_REPOSITORY_PORT,
@@ -213,13 +220,22 @@ export class AccountModule {
         },
         {
           provide: DeleteCustomerAccountHandler,
-          useFactory: (uow, customers) => new DeleteCustomerAccountHandler(uow, customers),
+          useFactory: (uow, customers) =>
+            new DeleteCustomerAccountHandler(
+              uow,
+              customers,
+              options.config.FIXTURE_ADMIN_ENABLED && options.config.NODE_ENV !== 'production',
+            ),
           inject: [ACCOUNT_UNIT_OF_WORK_PORT, CUSTOMER_REPOSITORY_PORT],
         },
         {
           provide: ClearCustomerAccountsHandler,
           useFactory: (uow, customers) =>
-            new ClearCustomerAccountsHandler(uow, customers, options.config.NODE_ENV),
+            new ClearCustomerAccountsHandler(
+              uow,
+              customers,
+              options.config.FIXTURE_ADMIN_ENABLED && options.config.NODE_ENV !== 'production',
+            ),
           inject: [ACCOUNT_UNIT_OF_WORK_PORT, CUSTOMER_REPOSITORY_PORT],
         },
         {
@@ -236,8 +252,8 @@ export class AccountModule {
           ],
         },
         {
-          provide: CustomerAdminQueries,
-          useFactory: (customerAccounts) => new CustomerAdminQueries(customerAccounts),
+          provide: ListCustomerAccountsHandler,
+          useFactory: (customerAccounts) => new ListCustomerAccountsHandler(customerAccounts),
           inject: [CUSTOMER_ACCOUNT_READ_PORT],
         },
         {
@@ -261,7 +277,7 @@ export class AccountModule {
         UpdateCustomerAccountHandler,
         DeleteCustomerAccountHandler,
         ClearCustomerAccountsHandler,
-        CustomerAdminQueries,
+        ListCustomerAccountsHandler,
         CustomerQueries,
         AccountGrpcController,
       ],

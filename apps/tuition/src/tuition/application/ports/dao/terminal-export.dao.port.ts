@@ -1,4 +1,4 @@
-import type { TerminalResult } from '@ibanking/contracts/settlement';
+import type { ConfirmationEvidence } from '../../../domain/confirmation-operation';
 
 export type ExportPosition = { upper: string; after: string };
 
@@ -10,5 +10,5 @@ export interface TerminalExportReadPort {
     bankId: string,
     position: ExportPosition,
     size: number,
-  ): Promise<{ position: string; result: TerminalResult }[]>;
+  ): Promise<{ position: string; result: ConfirmationEvidence }[]>;
 }

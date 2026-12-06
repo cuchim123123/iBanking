@@ -1,3 +1,4 @@
+import { uuidv7 } from '@ibanking/contracts/uuid';
 import { type DynamicModule, Module } from '@nestjs/common';
 import type { Pool } from 'pg';
 import { AdminAuthGuard } from '@ibanking/runtime/admin-auth.guard';
@@ -152,7 +153,7 @@ export class ReconciliationModule {
       {
         provide: RedriveWorkHandler,
         useFactory: (auditRepo: ReconciliationAuditRepositoryPort) =>
-          new RedriveWorkHandler(auditRepo),
+          new RedriveWorkHandler(auditRepo, uuidv7),
         inject: [RECONCILIATION_AUDIT_PORT],
       },
       {

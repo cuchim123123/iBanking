@@ -28,11 +28,11 @@ import { AuditOrphanHoldsHandler } from '../apps/reconciliation-service/src/reco
 import { AuditOrphanHoldsCommand } from '../apps/reconciliation-service/src/reconciliation/application/commands/audit-orphan-holds/audit-orphan-holds.command';
 import type { DiscrepancyRepositoryPort } from '../apps/reconciliation-service/src/reconciliation/application/ports/repositories/discrepancy.repository.port';
 import type { Discrepancy } from '../apps/reconciliation-service/src/reconciliation/domain/entities/discrepancy.entity';
-import type {
-  GetPaymentResponse,
-  GetJournalResponse,
-  GetReservationResponse,
-} from '@ibanking/contracts/grpc';
+import type { GetPaymentResponse, GetJournalResponse } from '@ibanking/contracts/grpc';
+import {
+  acceptedUniversityEvidence,
+  prepareUniversityHold,
+} from './support/university-evidence-fixture';
 
 describe('Microservices Concurrency Control & Distributed Resilience Tests', () => {
   describe('TC-CON-01: Account Service Concurrency & Balance Protection (INV-001)', () => {
@@ -198,7 +198,7 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
       const obligationId = uuidv7();
       const payerId = uuidv7();
 
-      let currentPayment = Payment.reconstitute({
+      let currentPayment = Payment.create({
         id: paymentId,
         accountId,
         payerId,
@@ -208,11 +208,12 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
         amountVnd: 2_000_000n,
         termsVersion: '2026.1',
         recipientEmail: 'payer@example.com',
-        status: 'AWAITING_UNIVERSITY',
-        failureCode: null,
-        version: 2,
-        acceptUntil: new Date(Date.now() + 600_000),
       });
+      prepareUniversityHold(currentPayment, 'VCB_DIGITAL');
+      const evidence = acceptedUniversityEvidence(currentPayment, 'VCB_DIGITAL');
+      expect(currentPayment.recordUniversityEvidence(evidence, 'VCB_DIGITAL', true)).toBe(
+        'APPLIED',
+      );
 
       let currentSaga = PaymentSaga.reconstitute({
         id: paymentId,
@@ -315,9 +316,6 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
 
       const universityClient: UniversityClientPort = {
         lookupObligation: vi.fn().mockResolvedValue({ kind: 'unavailable' }),
-        submitPayment: vi.fn().mockResolvedValue({ outcome: 'QUEUED' }),
-        inquirePayment: vi.fn().mockResolvedValue(null),
-        closePayment: vi.fn().mockResolvedValue({ outcome: 'CLOSED' }),
       };
 
       const outboxRepo: PaymentOutboxPort = {
@@ -414,13 +412,12 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
       expect(discrepancies[0].discrepancyType).toBe('ACCOUNTING_LAG_ALERT');
     });
 
-    it('identifies and releases orphan holds (> 20m) for failed payments', async () => {
+    it('reports aged holds for failed payments without changing reservations', async () => {
       const paymentId = 'pay-orphan-hold';
-      const mockReservation: GetReservationResponse = {
-        reservation_id: 'res-orphan',
-        status: 'ACTIVE',
-        amount_vnd: '1500000',
-        created_at_iso: new Date(Date.now() - 25 * 60 * 1000).toISOString(), // 25m ago
+      const mockReservation = {
+        status: 'ACTIVE' as const,
+        amountVnd: '1500000',
+        createdAt: new Date(Date.now() - 25 * 60 * 1000).toISOString(), // 25m ago
       };
 
       const mockPayment: GetPaymentResponse = {
@@ -439,10 +436,7 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
         recipient_email: 'p@example.com',
       };
 
-      const accountClient: {
-        getReservation: (id: string) => Promise<GetReservationResponse | null>;
-        releaseReservation: (id: string, reason: string) => Promise<ReleaseResult>;
-      } = {
+      const accountClient = {
         getReservation: vi.fn().mockResolvedValue(mockReservation),
         releaseReservation: vi.fn().mockResolvedValue(ReleaseResult.SUCCESS),
       };
@@ -466,7 +460,6 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
       const universityClient = {
         read: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
         inquire: vi.fn().mockResolvedValue({ outcome: 'REJECTED' }),
-        close: vi.fn().mockResolvedValue({ outcome: 'CLOSED' }),
       };
 
       const orphanHandler = new AuditOrphanHoldsHandler(
@@ -476,26 +469,20 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
         discrepancyRepo,
       );
 
-      const result = await orphanHandler.execute(
-        new AuditOrphanHoldsCommand([paymentId], 20, true),
-      );
+      const result = await orphanHandler.execute(new AuditOrphanHoldsCommand([paymentId], 20));
 
       expect(result.orphanCount).toBe(1);
-      expect(result.releasedCount).toBe(1);
-      expect(accountClient.releaseReservation).toHaveBeenCalledWith(
-        paymentId,
-        'ORPHAN_HOLD_CLEANUP',
-      );
-      expect(discrepancies[discrepancies.length - 1].resolved).toBe(true);
+      expect(result.releasedCount).toBe(0);
+      expect(accountClient.releaseReservation).not.toHaveBeenCalled();
+      expect(discrepancies[discrepancies.length - 1].resolved).toBe(false);
     });
 
-    it('TC-AUD-02: Strictly forbids orphan-hold auto-release while University outcome is unresolved or ACCEPTED', async () => {
+    it('TC-AUD-02: retains holds while University outcome is unresolved or ACCEPTED', async () => {
       const paymentId = 'pay-ambiguous-hold';
-      const mockReservation: GetReservationResponse = {
-        reservation_id: 'res-ambiguous',
-        status: 'ACTIVE',
-        amount_vnd: '2500000',
-        created_at_iso: new Date(Date.now() - 30 * 60 * 1000).toISOString(), // 30m old
+      const mockReservation = {
+        status: 'ACTIVE' as const,
+        amountVnd: '2500000',
+        createdAt: new Date(Date.now() - 30 * 60 * 1000).toISOString(), // 30m old
       };
 
       const accountClient = {
@@ -510,7 +497,6 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
       const acceptedUniversity = {
         read: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
         inquire: vi.fn().mockResolvedValue({ outcome: 'ACCEPTED', settlementId: 'settle-999' }),
-        close: vi.fn().mockResolvedValue({ outcome: 'CLOSED' }),
       };
       const discrepancyRepo: DiscrepancyRepositoryPort = {
         save: vi.fn().mockResolvedValue(undefined),
@@ -526,7 +512,7 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
         acceptedUniversity,
         discrepancyRepo,
       );
-      const res1 = await handler1.execute(new AuditOrphanHoldsCommand([paymentId], 20, true));
+      const res1 = await handler1.execute(new AuditOrphanHoldsCommand([paymentId], 20));
       expect(res1.orphanCount).toBe(0);
       expect(res1.releasedCount).toBe(0);
       expect(accountClient.releaseReservation).not.toHaveBeenCalled();
@@ -535,7 +521,6 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
       const offlineUniversity = {
         read: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
         inquire: vi.fn().mockRejectedValue(new Error('Network timeout')),
-        close: vi.fn().mockResolvedValue({ outcome: 'CLOSED' }),
       };
       const handler2 = new AuditOrphanHoldsHandler(
         accountClient,
@@ -543,7 +528,7 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
         offlineUniversity,
         discrepancyRepo,
       );
-      const res2 = await handler2.execute(new AuditOrphanHoldsCommand([paymentId], 20, true));
+      const res2 = await handler2.execute(new AuditOrphanHoldsCommand([paymentId], 20));
       expect(res2.orphanCount).toBe(0);
       expect(res2.releasedCount).toBe(0);
       expect(accountClient.releaseReservation).not.toHaveBeenCalled();

@@ -71,6 +71,9 @@ export class TuitionAdminController {
     const result = await this.markObligationPaidHandler.execute(
       new MarkStudentObligationPaidCommand({ mssv }),
     );
+    if (result.kind === 'fixture_only') {
+      throw apiError(403, 'FIXTURE_ONLY', 'This operation requires a disposable fixture database');
+    }
     if (result.kind === 'obligation_not_found') {
       throw apiError(404, 'OBLIGATION_NOT_FOUND', 'No obligation found for student');
     }
@@ -117,6 +120,9 @@ export class TuitionAdminController {
     mssv: string,
   ): Promise<{ success: boolean; mssv: string }> {
     const result = await this.deleteSnapshotHandler.execute(new DeleteStudentSnapshotCommand(mssv));
+    if (result.kind === 'fixture_only') {
+      throw apiError(403, 'FIXTURE_ONLY', 'This operation requires a disposable fixture database');
+    }
     if (result.kind === 'not_found') {
       throw apiError(404, 'STUDENT_NOT_FOUND', 'Student not found in tuition directory');
     }
@@ -127,6 +133,9 @@ export class TuitionAdminController {
   @HttpCode(200)
   async clearAllStudents(): Promise<{ success: boolean; deletedCount: number }> {
     const result = await this.clearSnapshotsHandler.execute(new ClearStudentSnapshotsCommand());
+    if (result.kind === 'fixture_only') {
+      throw apiError(403, 'FIXTURE_ONLY', 'This operation requires a disposable fixture database');
+    }
     return { success: true, deletedCount: result.deletedCount };
   }
 
@@ -139,6 +148,9 @@ export class TuitionAdminController {
     const result = await this.deleteObligationHandler.execute(
       new DeleteStudentObligationCommand(mssv),
     );
+    if (result.kind === 'fixture_only') {
+      throw apiError(403, 'FIXTURE_ONLY', 'This operation requires a disposable fixture database');
+    }
     if (result.kind === 'not_found') {
       throw apiError(404, 'OBLIGATION_NOT_FOUND', 'No obligation found for student');
     }

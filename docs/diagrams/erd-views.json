@@ -3,7 +3,7 @@
     {
       "id": "02-banking-erd",
       "title": "Banking Microservices — Core Domain ERD",
-      "subtitle": "Core entities owned by account_db, payment_db, verification_db, and ledger_db (FundReservation belongs to Account; JournalEntry belongs to Journal; active OTP state is ephemeral in Redis). All 45 PG tables appear in 02-physical-erd.",
+      "subtitle": "Core entities owned by account_db, payment_db, verification_db, and ledger_db (FundReservation belongs to Account; JournalEntry belongs to Journal; active OTP state is ephemeral in Redis). All 46 PostgreSQL tables appear in 02-physical-erd.",
       "tables": [
         "account.customers",
         "account.accounts",
@@ -42,7 +42,7 @@
     },
     {
       "id": "02-physical-erd",
-      "title": "Physical Database Schema Appendix — All 45 PostgreSQL Tables",
+      "title": "Physical Database Schema Appendix — All 46 PostgreSQL Tables",
       "subtitle": "Complete physical schema across 6 Banking microservice logical DBs (including 5 Debezium CDC heartbeat tables; ephemeral OTP/rate-limits in Redis), tuition-db (6), and student-db (1).",
       "tables": [
         "account.customers",
@@ -52,6 +52,7 @@
         "account.account_outbox_events",
         "account.debezium_heartbeat",
         "account.consumer_inbox",
+        "account.account_watermarks",
         "payment.payments",
         "payment.obligation_guards",
         "payment.payment_sagas",
@@ -103,7 +104,8 @@
             "account.account_operations",
             "account.account_outbox_events",
             "account.debezium_heartbeat",
-            "account.consumer_inbox"
+            "account.consumer_inbox",
+            "account.account_watermarks"
           ]
         },
         {

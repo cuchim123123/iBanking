@@ -143,13 +143,8 @@ export function createDurabilityLabServer(config, inspector) {
             parsed.data.targetId,
             parsed.data.reason,
           );
-          if (!result.rescheduled) {
-            sendError(
-              res,
-              409,
-              'WORK_NOT_ELIGIBLE',
-              'Target saga or outbox item was absent or already terminal/published',
-            );
+          if (!result.recorded) {
+            sendError(res, 409, 'WORK_NOT_FOUND', 'Target saga or outbox item could not be found');
             return;
           }
           sendJson(res, 200, result);

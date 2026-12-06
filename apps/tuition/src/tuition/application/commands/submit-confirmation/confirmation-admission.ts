@@ -1,22 +1,31 @@
-import type { Submission } from '@ibanking/contracts/settlement';
-import { submissionFingerprint } from '@ibanking/runtime/partner-identity';
-import { ConfirmationOperation } from '../../../domain/confirmation-operation';
-import type {
-  Admission,
-  ConfirmationUnitOfWork,
-} from '../../ports/transactions/confirmation.unit-of-work.port';
+import {
+  ConfirmationOperation,
+  type ConfirmationRequest,
+  type ConfirmationStatus,
+} from '../../../domain/confirmation-operation';
+import type { ConfirmationUnitOfWork } from '../../ports/transactions/confirmation.unit-of-work.port';
+
+export type Admission =
+  ConfirmationStatus | { error: 'TOO_EARLY' | 'IDEMPOTENCY_CONFLICT' | 'INVALID_WINDOW' };
+
+export type ConfirmationFingerprint = (
+  bankId: string,
+  paymentId: string,
+  request: ConfirmationRequest,
+) => string;
 
 export async function processConfirmationSubmission(
   uow: ConfirmationUnitOfWork,
+  hashRequest: ConfirmationFingerprint,
   params: {
     bankId: string;
     paymentId: string;
-    submission: Submission;
+    submission: ConfirmationRequest;
     close: boolean;
   },
 ): Promise<Admission> {
   const { bankId, paymentId, submission, close } = params;
-  const fingerprint = submissionFingerprint(bankId, paymentId, submission);
+  const fingerprint = hashRequest(bankId, paymentId, submission);
 
   return uow.inSubmissionTransaction(bankId, paymentId, async (context) => {
     let locked = await context.findLocked();

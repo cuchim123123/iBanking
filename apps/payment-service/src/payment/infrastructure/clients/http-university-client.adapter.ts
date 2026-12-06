@@ -1,16 +1,22 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { z } from 'zod';
 import { tuitionLookupSchema } from '@ibanking/contracts/tuition';
-import { operationStatusSchema, type Submission } from '@ibanking/contracts/settlement';
+import { operationStatusSchema } from '@ibanking/contracts/settlement';
 import type { PayableTuition } from '../../domain';
 import type { UniversityClientPort } from '../../application/ports/payment.ports';
+
+import type {
+  UniversityGatewayPort,
+  UniversityObservation,
+} from '../../application/ports/university-gateway.port';
+import type { UniversityRequest } from '../../domain/university-evidence';
 
 const missingSchema = z.object({
   code: z.enum(['STUDENT_NOT_FOUND', 'OBLIGATION_NOT_FOUND']),
 });
 
 @Injectable()
-export class HttpUniversityClientAdapter implements UniversityClientPort {
+export class HttpUniversityClientAdapter implements UniversityClientPort, UniversityGatewayPort {
   private readonly logger = new Logger(HttpUniversityClientAdapter.name);
   private readonly maxConnections: number;
   private activeRequests = 0;
@@ -103,6 +109,7 @@ export class HttpUniversityClientAdapter implements UniversityClientPort {
             return {
               kind: 'found',
               obligation: {
+                studentId: parsed.data.studentId,
                 obligationId: parsed.data.obligationId,
                 amountVnd: BigInt(parsed.data.amountVnd),
                 version: parsed.data.version,
@@ -121,158 +128,68 @@ export class HttpUniversityClientAdapter implements UniversityClientPort {
     });
   }
 
-  async submitPayment(envelope: { paymentId: string; body: Submission }): Promise<{
-    outcome: 'ACCEPTED' | 'REJECTED' | 'CLOSED' | 'QUEUED';
-    code?: string;
-    settlementId?: string;
-  }> {
-    return this.runBounded(async () => {
-      const url = new URL(
-        `/v1/banks/${encodeURIComponent(this.partnerBankId)}/tuition-confirmations/${envelope.paymentId}`,
-        this.baseUrl,
-      );
+  submitPayment({ paymentId, body }: UniversityRequest): Promise<UniversityObservation> {
+    return this.putConfirmation(paymentId, '', body);
+  }
 
-      const res = await fetch(url, {
-        method: 'PUT',
-        headers: {
-          authorization: `Bearer ${this.bankPartnerToken}`,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify(envelope.body),
+  closePayment({ paymentId, body }: UniversityRequest): Promise<UniversityObservation> {
+    return this.putConfirmation(paymentId, '/closure', body);
+  }
+
+  inquirePayment(paymentId: string): Promise<UniversityObservation | null> {
+    return this.runBounded(async () => {
+      const response = await fetch(this.confirmationUrl(paymentId), {
+        headers: { authorization: 'Bearer ' + this.bankPartnerToken },
         signal: AbortSignal.timeout(this.timeoutMs),
         redirect: 'error',
       });
-
-      if (!res.ok) {
-        if (res.status === 409) {
-          const body: unknown = await res.json().catch(() => null);
-          if (body && typeof body === 'object') {
-            const parsed = operationStatusSchema.safeParse(body);
-            if (parsed.success) {
-              return {
-                outcome: parsed.data.outcome,
-                code: 'code' in parsed.data ? parsed.data.code : undefined,
-                settlementId: 'settlementId' in parsed.data ? parsed.data.settlementId : undefined,
-              };
-            }
-            if ('code' in body && typeof body.code === 'string') {
-              if (body.code === 'TOO_EARLY') {
-                return { outcome: 'QUEUED', code: 'TOO_EARLY' };
-              }
-              return { outcome: 'REJECTED', code: body.code };
-            }
-          }
-        }
-        await res.body?.cancel();
-        throw new Error(`University submitPayment failed with status ${res.status}`);
+      if (response.status === 404) {
+        await response.body?.cancel();
+        return null;
       }
-
-      const json = await res.json();
-      const outcome = operationStatusSchema.parse(json);
-      return {
-        outcome: outcome.outcome,
-        code: 'code' in outcome ? outcome.code : undefined,
-        settlementId: 'settlementId' in outcome ? outcome.settlementId : undefined,
-      };
+      return this.readObservation(response);
     });
   }
 
-  async inquirePayment(paymentId: string): Promise<{
-    outcome: 'ACCEPTED' | 'REJECTED' | 'CLOSED' | 'QUEUED';
-    code?: string;
-    settlementId?: string;
-  } | null> {
+  private putConfirmation(
+    paymentId: string,
+    suffix: '' | '/closure',
+    body: UniversityRequest['body'],
+  ): Promise<UniversityObservation> {
     return this.runBounded(async () => {
-      const url = new URL(
-        `/v1/banks/${encodeURIComponent(this.partnerBankId)}/tuition-confirmations/${paymentId}`,
-        this.baseUrl,
-      );
-
-      try {
-        const res = await fetch(url, {
-          headers: { authorization: `Bearer ${this.bankPartnerToken}` },
-          signal: AbortSignal.timeout(this.timeoutMs),
-          redirect: 'error',
-        });
-
-        if (res.status === 404) {
-          await res.body?.cancel();
-          return null;
-        }
-
-        if (!res.ok) {
-          await res.body?.cancel();
-          throw new Error(`University inquirePayment failed with status ${res.status}`);
-        }
-
-        const json = await res.json();
-        const outcome = operationStatusSchema.parse(json);
-        return {
-          outcome: outcome.outcome,
-          code: 'code' in outcome ? outcome.code : undefined,
-          settlementId: 'settlementId' in outcome ? outcome.settlementId : undefined,
-        };
-      } catch (err) {
-        this.logger.warn(`inquirePayment error for ${paymentId}: ${(err as Error).message}`);
-        throw err;
-      }
-    });
-  }
-
-  async closePayment(envelope: { paymentId: string; body: unknown }): Promise<{
-    outcome: 'ACCEPTED' | 'REJECTED' | 'CLOSED' | 'QUEUED';
-    code?: string;
-  }> {
-    return this.runBounded(async () => {
-      const url = new URL(
-        `/v1/banks/${encodeURIComponent(this.partnerBankId)}/tuition-confirmations/${envelope.paymentId}/closure`,
-        this.baseUrl,
-      );
-
-      const res = await fetch(url, {
+      const response = await fetch(this.confirmationUrl(paymentId, suffix), {
         method: 'PUT',
         headers: {
-          authorization: `Bearer ${this.bankPartnerToken}`,
+          authorization: 'Bearer ' + this.bankPartnerToken,
           'content-type': 'application/json',
         },
-        body: JSON.stringify(envelope.body ?? {}),
+        body: JSON.stringify(body),
         signal: AbortSignal.timeout(this.timeoutMs),
         redirect: 'error',
       });
-
-      if (!res.ok) {
-        if (res.status === 409) {
-          const body: unknown = await res.json().catch(() => null);
-          if (body && typeof body === 'object' && 'code' in body && body.code === 'TOO_EARLY') {
-            return {
-              outcome: 'QUEUED',
-              code: 'TOO_EARLY',
-            };
-          }
-          const parsed = operationStatusSchema.safeParse(body);
-          if (parsed.success) {
-            return {
-              outcome: parsed.data.outcome,
-              code: 'code' in parsed.data ? parsed.data.code : undefined,
-            };
-          }
-          if (body && typeof body === 'object' && 'code' in body && typeof body.code === 'string') {
-            return {
-              outcome: 'REJECTED',
-              code: body.code,
-            };
-          }
-        }
-        await res.body?.cancel();
-        throw new Error(`University closePayment failed with status ${res.status}`);
-      }
-
-      const json = await res.json();
-      const outcome = operationStatusSchema.parse(json);
-      return {
-        outcome: outcome.outcome,
-        code: 'code' in outcome ? outcome.code : undefined,
-      };
+      return this.readObservation(response);
     });
+  }
+
+  private confirmationUrl(paymentId: string, suffix = ''): URL {
+    const path =
+      '/v1/banks/' +
+      encodeURIComponent(this.partnerBankId) +
+      '/tuition-confirmations/' +
+      encodeURIComponent(paymentId) +
+      suffix;
+    return new URL(path, this.baseUrl);
+  }
+
+  private async readObservation(response: Response): Promise<UniversityObservation> {
+    if (response.status === 409) {
+      await response.body?.cancel();
+      return { outcome: 'UNRESOLVED' };
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error('University confirmation request failed with status ' + response.status);
+    }
+    return operationStatusSchema.parse(await response.json());
   }
 }

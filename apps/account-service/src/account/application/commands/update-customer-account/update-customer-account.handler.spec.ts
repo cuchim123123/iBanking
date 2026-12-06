@@ -35,6 +35,38 @@ describe('UpdateCustomerAccountHandler', () => {
     append: vi.fn(async () => {}),
   };
 
+  it('rejects a balance edit before opening a transaction by default', async () => {
+    const transaction = vi.fn();
+    const customers: CustomerRepositoryPort = {
+      findById: vi.fn(),
+      findByIdForUpdate: vi.fn(),
+      findByUsername: vi.fn(),
+      save: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+      deleteAll: vi.fn(),
+    };
+    const accounts: AccountRepositoryPort = {
+      findByCustomerId: vi.fn(),
+      findByIdForUpdate: vi.fn(),
+      findByCustomerIdForUpdate: vi.fn(),
+      save: vi.fn(),
+      update: vi.fn(),
+      updatePostedBalance: vi.fn(),
+    };
+    const handler = new UpdateCustomerAccountHandler(
+      { transaction },
+      customers,
+      accounts,
+      mockOutbox,
+    );
+
+    await expect(handler.execute({ customerId: 'cust-1', postedBalanceVnd: 0n })).resolves.toEqual({
+      kind: 'fixture_only',
+    });
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
   it('updates customer profile and posted balance successfully', async () => {
     const customer = createCustomer();
     const account = createAccount();
@@ -63,6 +95,8 @@ describe('UpdateCustomerAccountHandler', () => {
       mockCustomers,
       mockAccounts,
       mockOutbox,
+      undefined,
+      true,
     );
 
     const result = await handler.execute({
@@ -112,6 +146,8 @@ describe('UpdateCustomerAccountHandler', () => {
       mockCustomers,
       mockAccounts,
       mockOutbox,
+      undefined,
+      true,
     );
 
     await expect(
@@ -147,6 +183,8 @@ describe('UpdateCustomerAccountHandler', () => {
       mockCustomers,
       mockAccounts,
       mockOutbox,
+      undefined,
+      true,
     );
 
     const result = await handler.execute({

@@ -146,12 +146,8 @@ export class InitiatePaymentHandler {
     }
 
     const { obligation } = obligationRes;
-    if (obligation.studentId && normalizeStudentId(obligation.studentId) !== studentId) {
-      return abortAcquisition({ error: 'INVOICE_NOT_FOUND' });
-    }
-    if (obligation.status !== 'OPEN') {
-      return abortAcquisition({ error: 'INVOICE_ALREADY_PAID' });
-    }
+    const selection = Payment.verifyTuitionSelection(obligation, invoiceId, studentId);
+    if (selection !== 'ELIGIBLE') return abortAcquisition({ error: selection });
 
     let wallet;
     try {

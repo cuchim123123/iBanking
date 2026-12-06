@@ -832,61 +832,39 @@ export function createDurabilityInspector(config, deps = {}) {
   };
 
   async function redriveWork(kind, targetId, reason) {
-    let rescheduled = false;
-    let serviceName = 'payment-service';
-    let previousAttempts = 0;
-
+    let serviceName;
+    let observation;
     if (kind === 'saga') {
+      serviceName = 'payment-service';
       const { rows } = await pools.payment.query(
-        `
-        UPDATE payment_sagas
-        SET
-          status = 'RUNNING',
-          attempts = 0,
-          claim_token = NULL,
-          lease_until = NULL,
-          next_attempt_at = clock_timestamp(),
-          updated_at = clock_timestamp()
-        WHERE id = $1::uuid AND status IN ('STALLED', 'RUNNING')
-        RETURNING attempts, pg_notify('payment_saga_runnable', id::text)
-        `,
+        'SELECT attempts FROM payment_sagas WHERE id = $1::uuid',
         [targetId],
       );
-      if (rows.length > 0) {
-        rescheduled = true;
-        previousAttempts = Number(rows[0].attempts ?? 0);
-      }
+      observation = rows[0];
     } else {
       const target = outboxRedriveTargets[kind];
       if (!target) {
         throw new Error(`Unsupported redrive kind: ${kind}`);
       }
       serviceName = target.service;
-      // Under Debezium WAL CDC, outbox rows are insert-only and streamed from PostgreSQL WAL
-      // without polling relay columns. Verify the event exists cleanly for operator audit.
       const { rows } = await target.pool.query(
         `SELECT id FROM ${target.table} WHERE id = $1::uuid`,
         [targetId],
       );
-      if (rows.length > 0) {
-        rescheduled = true;
-        previousAttempts = 0;
-      }
+      observation = rows[0];
+    }
+    if (!observation) {
+      return { targetId, kind, recorded: false, rescheduled: false };
     }
 
-    if (rescheduled) {
-      await pools.reconciliation
-        .query(
-          `
-          INSERT INTO work_redrives (id, work_id, service_name, actor, reason, previous_attempts)
-          VALUES ($1::uuid, $2::uuid, $3, 'durability-lab', $4, $5)
-          `,
-          [randomUUID(), targetId, serviceName, reason, previousAttempts],
-        )
-        .catch(() => undefined);
-    }
-
-    return { targetId, kind, rescheduled };
+    await pools.reconciliation.query(
+      `
+      INSERT INTO work_redrives (id, work_id, service_name, actor, reason, previous_attempts)
+      VALUES ($1::uuid, $2::uuid, $3, 'durability-lab', $4, $5)
+      `,
+      [randomUUID(), targetId, serviceName, reason, Number(observation.attempts ?? 0)],
+    );
+    return { targetId, kind, recorded: true, rescheduled: false };
   }
 
   async function replayCallback(paymentId, mode) {

@@ -1,9 +1,9 @@
-import type { Submission } from '@ibanking/contracts/settlement';
+import type { ConfirmationRequest } from '../../../domain/confirmation-operation';
 
 export class SubmitConfirmationCommand {
   constructor(
     readonly bankId: string,
     readonly paymentId: string,
-    readonly submission: Submission,
+    readonly submission: ConfirmationRequest,
   ) {}
 }

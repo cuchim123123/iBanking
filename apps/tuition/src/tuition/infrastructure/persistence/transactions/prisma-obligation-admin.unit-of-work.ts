@@ -9,7 +9,7 @@ import type {
   ObligationAdminUnitOfWork,
   StudentSnapshotSyncSummary,
 } from '../../../application/ports/transactions/obligation-admin.unit-of-work.port';
-import { DomainInvariantViolation, StudentId, TuitionObligation } from '../../../domain';
+import { StudentId, TuitionObligation } from '../../../domain';
 
 type SnapshotRow = {
   mssv: string;
@@ -215,68 +215,16 @@ export class PrismaObligationAdminUnitOfWork implements ObligationAdminUnitOfWor
   async deleteStudent(studentId: StudentId): Promise<boolean> {
     return runWithDeadlockRetry(() =>
       this.prisma.$transaction(async (tx) => {
-        // Canonical lock order matching inDecisionTransaction:
-        // 1. Lock queued confirmation_operations -> 2. Lock student_snapshots & obligations FOR UPDATE
-        await tx.$queryRaw`
-          SELECT c.bank_id, c.payment_id
-          FROM confirmation_operations c
-          JOIN obligations o ON (c.request_envelope->>'obligationId')::uuid = o.id
-          WHERE o.mssv = ${studentId.value}
-            AND c.export_position IS NULL
-          FOR UPDATE OF c
-        `;
         await tx.$queryRaw`
           SELECT mssv FROM student_snapshots WHERE mssv = ${studentId.value} FOR UPDATE
         `;
-        const openObligations = await tx.$queryRaw<{ id: string }[]>`
-          SELECT id::text FROM obligations WHERE mssv = ${studentId.value} AND status = 'OPEN' FOR UPDATE
+        const obligations = await tx.$executeRaw`
+          DELETE FROM obligations WHERE mssv = ${studentId.value}
         `;
-
-        // Settlements are immutable legal records (INV-002 protection).
-        const settlements = await tx.$queryRaw<{ count: bigint }[]>`
-          SELECT COUNT(*)::bigint AS count
-          FROM settlements s
-          JOIN obligations o ON o.id = s.obligation_id
-          WHERE o.mssv = ${studentId.value}
-        `;
-        if (settlements[0] && Number(settlements[0].count) > 0) {
-          throw new DomainInvariantViolation(
-            `Cannot delete student ${studentId.value} with settled tuition records (INV-002 immutability protection).`,
-          );
-        }
-
-        if (openObligations.length > 0) {
-          const openIds = openObligations.map((obl) => obl.id);
-          await tx.$executeRaw`
-            DELETE FROM work_redrives WHERE work_id IN (
-              SELECT w.id FROM work w
-              JOIN confirmation_operations c ON c.bank_id = w.bank_id AND c.payment_id = w.payment_id
-              WHERE (c.request_envelope->>'obligationId')::uuid = ANY(${openIds}::uuid[])
-                AND c.export_position IS NULL
-            )
-          `;
-          await tx.$executeRaw`
-            DELETE FROM work WHERE (bank_id, payment_id) IN (
-              SELECT c.bank_id, c.payment_id FROM confirmation_operations c
-              WHERE (c.request_envelope->>'obligationId')::uuid = ANY(${openIds}::uuid[])
-                AND c.export_position IS NULL
-            )
-          `;
-          await tx.$executeRaw`
-            DELETE FROM confirmation_operations
-            WHERE (request_envelope->>'obligationId')::uuid = ANY(${openIds}::uuid[])
-              AND export_position IS NULL
-          `;
-        }
-
-        const obligationsDeleted = await tx.$executeRaw`
-          DELETE FROM obligations WHERE mssv = ${studentId.value} AND status = 'OPEN'
-        `;
-        const snapshotDeleted = await tx.$executeRaw`
+        const snapshots = await tx.$executeRaw`
           DELETE FROM student_snapshots WHERE mssv = ${studentId.value}
         `;
-
-        return snapshotDeleted > 0 || obligationsDeleted > 0;
+        return snapshots > 0 || obligations > 0;
       }),
     );
   }
@@ -284,87 +232,17 @@ export class PrismaObligationAdminUnitOfWork implements ObligationAdminUnitOfWor
   async clearAllStudents(): Promise<number> {
     return runWithDeadlockRetry(() =>
       this.prisma.$transaction(async (tx) => {
-        // Lock unpublished confirmation_operations first to prevent concurrent commit turning them terminal mid-delete
-        await tx.$queryRaw`
-          SELECT bank_id, payment_id FROM confirmation_operations WHERE export_position IS NULL FOR UPDATE
-        `;
-        await tx.$queryRaw`
-          SELECT id FROM obligations WHERE id NOT IN (SELECT obligation_id FROM settlements) FOR UPDATE
-        `;
-        await tx.$executeRaw`
-          DELETE FROM work_redrives WHERE work_id IN (
-            SELECT w.id FROM work w
-            JOIN confirmation_operations c ON c.bank_id = w.bank_id AND c.payment_id = w.payment_id
-            WHERE c.export_position IS NULL
-          )
-        `;
-        await tx.$executeRaw`
-          DELETE FROM work WHERE (bank_id, payment_id) IN (
-            SELECT c.bank_id, c.payment_id FROM confirmation_operations c
-            WHERE c.export_position IS NULL
-          )
-        `;
-        await tx.$executeRaw`
-          DELETE FROM confirmation_operations WHERE export_position IS NULL
-        `;
-        await tx.$executeRaw`
-          DELETE FROM obligations WHERE id NOT IN (SELECT obligation_id FROM settlements)
-        `;
-        const deleted = await tx.$executeRaw`
-          DELETE FROM student_snapshots WHERE mssv NOT IN (
-            SELECT o.mssv FROM obligations o JOIN settlements s ON s.obligation_id = o.id
-          )
-        `;
-        return deleted;
+        await tx.$queryRaw`SELECT mssv FROM student_snapshots ORDER BY mssv FOR UPDATE`;
+        await tx.$executeRaw`DELETE FROM obligations`;
+        return tx.$executeRaw`DELETE FROM student_snapshots`;
       }),
     );
   }
 
   async deleteObligation(studentId: StudentId): Promise<boolean> {
-    return runWithDeadlockRetry(() =>
-      this.prisma.$transaction(async (tx) => {
-        // Canonical lock order matching inDecisionTransaction: confirmation_operations -> obligations
-        await tx.$queryRaw`
-          SELECT c.bank_id, c.payment_id
-          FROM confirmation_operations c
-          JOIN obligations o ON (c.request_envelope->>'obligationId')::uuid = o.id
-          WHERE o.mssv = ${studentId.value}
-            AND o.status = 'OPEN'
-            AND c.export_position IS NULL
-          FOR UPDATE OF c
-        `;
-        const obligations = await tx.$queryRaw<{ id: string }[]>`
-          SELECT id::text FROM obligations WHERE mssv = ${studentId.value} AND status = 'OPEN' FOR UPDATE
-        `;
-        if (obligations.length === 0) return false;
-        const obligationId = obligations[0]!.id;
-
-        await tx.$executeRaw`
-          DELETE FROM work_redrives WHERE work_id IN (
-            SELECT w.id FROM work w
-            JOIN confirmation_operations c ON c.bank_id = w.bank_id AND c.payment_id = w.payment_id
-            WHERE (c.request_envelope->>'obligationId')::uuid = ${obligationId}::uuid
-              AND c.export_position IS NULL
-          )
-        `;
-        await tx.$executeRaw`
-          DELETE FROM work WHERE (bank_id, payment_id) IN (
-            SELECT c.bank_id, c.payment_id FROM confirmation_operations c
-            WHERE (c.request_envelope->>'obligationId')::uuid = ${obligationId}::uuid
-              AND c.export_position IS NULL
-          )
-        `;
-        await tx.$executeRaw`
-          DELETE FROM confirmation_operations
-          WHERE (request_envelope->>'obligationId')::uuid = ${obligationId}::uuid
-            AND export_position IS NULL
-        `;
-
-        const deleted = await tx.$executeRaw`
-          DELETE FROM obligations WHERE id = ${obligationId}::uuid AND status = 'OPEN'
-        `;
-        return deleted > 0;
-      }),
-    );
+    const affected = await this.prisma.$executeRaw`
+      DELETE FROM obligations WHERE mssv = ${studentId.value} AND status = 'OPEN'
+    `;
+    return affected > 0;
   }
 }

@@ -1,3 +1,7 @@
+import {
+  acceptedUniversityEvidence,
+  prepareUniversityHold,
+} from './support/university-evidence-fixture';
 import { describe, expect, it, vi } from 'vitest';
 import type { PoolClient, QueryResult } from 'pg';
 import {
@@ -19,9 +23,8 @@ import { SagaCommandDispatcher } from '../apps/payment-service/src/payment/appli
 import { ProcessSagaReplyHandler } from '../apps/payment-service/src/payment/application/commands/process-saga-reply/process-saga-reply.handler';
 import { PaymentSagaReplyConsumer } from '../apps/payment-service/src/payment/presentation/messaging/payment-saga-reply.consumer';
 import { UniversityDispatchRunner } from '../apps/payment-service/src/payment/application/saga/university-dispatch.runner';
-import { HttpUniversityGatewayAdapter } from '../apps/payment-service/src/payment/infrastructure/acl/university/adapters/http-university-gateway.adapter';
+import { ApplyUniversityOutcomeHandler } from '../apps/payment-service/src/payment/application/commands/apply-university-outcome/apply-university-outcome.handler';
 import type { UniversityGatewayPort } from '../apps/payment-service/src/payment/application/ports/university-gateway.port';
-import type { UniversityClientPort } from '../apps/payment-service/src/payment/application/ports/payment.ports';
 import type {
   AccountOperationRepositoryPort,
   AccountOutboxPort,
@@ -277,8 +280,9 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         }),
       };
 
-      const sagaRepo: PaymentSagaRepositoryPort = {
+      const sagaRepo = {
         findById: vi.fn(async () => currentSaga),
+        findByIdForUpdate: vi.fn(async () => currentSaga),
         save: vi.fn(),
         update: vi.fn(async (s: PaymentSaga) => {
           currentSaga = s;
@@ -326,13 +330,16 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       );
 
       const mockUniversityGateway: UniversityGatewayPort = {
-        lookupObligation: vi.fn(),
-        submitTuitionSettlement: vi.fn().mockResolvedValue({
-          outcome: 'CONFIRMED',
-          settlementId: 'settle-888',
-        }),
-        inquireTuitionSettlement: vi.fn(),
-        closeTuitionSettlement: vi.fn(),
+        submitPayment: vi.fn(async () => ({
+          outcome: 'ACCEPTED' as const,
+          settlementId: uuidv7(),
+          bankId: 'test-bank',
+          paymentId,
+          requestFingerprint: currentPayment.requestFingerprint!,
+          recordedAt: new Date().toISOString(),
+        })),
+        inquirePayment: vi.fn(),
+        closePayment: vi.fn(),
       };
 
       const dispatchRunner = new UniversityDispatchRunner(
@@ -340,8 +347,16 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         sagaRepo,
         paymentUow,
         mockUniversityGateway,
-        dispatcher,
-        900,
+        new ApplyUniversityOutcomeHandler(
+          paymentRepo,
+          sagaRepo,
+          paymentUow,
+          { record: vi.fn() },
+          dispatcher,
+          paymentOutbox,
+          'test-bank',
+        ),
+        20,
       );
 
       // --- EXECUTE WORKFLOW STEP BY STEP ---
@@ -375,7 +390,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       // Step 4: University Dispatch Runner executes HTTP settlement via ACL
       const dispatched = await dispatchRunner.dispatchSaga(currentSaga);
       expect(dispatched).toBe(true);
-      expect(mockUniversityGateway.submitTuitionSettlement).toHaveBeenCalled();
+      expect(mockUniversityGateway.submitPayment).toHaveBeenCalled();
       expect(currentPayment.status).toBe('PROCESSING');
       expect(currentSaga.currentStep).toBe('AWAITING_CAPTURE_REPLY');
 
@@ -649,6 +664,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
 
   describe('TC-KAFKA-SAGA-04: Definitive University Rejection & Compensation Flow', () => {
     it('dispatches ReleaseFundsCommand upon University rejection and marks payment FAILED after release acknowledgment', async () => {
+      const cutoff = new Date(Date.now() + 900_000);
       let currentPayment = Payment.reconstitute({
         id: paymentId,
         payerId: customerId,
@@ -661,7 +677,15 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         status: 'AWAITING_UNIVERSITY',
         failureCode: null,
         version: 1,
-        acceptUntil: new Date(Date.now() + 900000),
+        acceptUntil: cutoff,
+        requestEnvelope: {
+          obligationId,
+          expectedVersion: '1',
+          amountVnd: '2000000',
+          currency: 'VND',
+          acceptUntil: cutoff.toISOString(),
+        },
+        requestFingerprint: 'a'.repeat(64),
       });
 
       let currentSaga = PaymentSaga.create({
@@ -679,8 +703,9 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
           currentPayment = p;
         }),
       };
-      const sagaRepo: PaymentSagaRepositoryPort = {
+      const sagaRepo = {
         findById: vi.fn(async () => currentSaga),
+        findByIdForUpdate: vi.fn(async () => currentSaga),
         save: vi.fn(),
         update: vi.fn(async (s: PaymentSaga) => {
           currentSaga = s;
@@ -720,13 +745,16 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
 
       const dispatcher = new SagaCommandDispatcher(outbox);
       const mockUniversityGateway: UniversityGatewayPort = {
-        lookupObligation: vi.fn(),
-        submitTuitionSettlement: vi.fn().mockResolvedValue({
-          outcome: 'DEFINITIVELY_DECLINED',
-          code: 'OBLIGATION_ALREADY_PAID',
-        }),
-        inquireTuitionSettlement: vi.fn(),
-        closeTuitionSettlement: vi.fn(),
+        submitPayment: vi.fn(async () => ({
+          outcome: 'REJECTED' as const,
+          code: 'ALREADY_PAID' as const,
+          bankId: 'test-bank',
+          paymentId,
+          requestFingerprint: currentPayment.requestFingerprint!,
+          recordedAt: new Date().toISOString(),
+        })),
+        inquirePayment: vi.fn(),
+        closePayment: vi.fn(),
       };
 
       const dispatchRunner = new UniversityDispatchRunner(
@@ -734,7 +762,16 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         sagaRepo,
         uow,
         mockUniversityGateway,
-        dispatcher,
+        new ApplyUniversityOutcomeHandler(
+          paymentRepo,
+          sagaRepo,
+          uow,
+          { record: vi.fn() },
+          dispatcher,
+          outbox,
+          'test-bank',
+        ),
+        20,
       );
 
       // 1. University rejects
@@ -780,7 +817,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       await replyConsumer.handleReply(releaseReply);
 
       expect(currentPayment.status).toBe('FAILED');
-      expect(currentPayment.failureCode).toBe('OBLIGATION_ALREADY_PAID');
+      expect(currentPayment.failureCode).toBe('ALREADY_PAID');
       expect(currentSaga.status).toBe('FAILED');
       expect(guardRepo.release).toHaveBeenCalledWith(paymentId, expect.anything());
     });
@@ -797,11 +834,19 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         amountVnd: '2000000',
         termsVersion: '2026.1',
         recipientEmail: 'student@example.com',
-        status: 'AWAITING_UNIVERSITY',
+        status: 'PROCESSING',
         failureCode: null,
         version: 1,
       });
 
+      prepareUniversityHold(payment, 'test-bank');
+      expect(
+        payment.recordUniversityEvidence(
+          acceptedUniversityEvidence(payment, 'test-bank'),
+          'test-bank',
+          true,
+        ),
+      ).toBe('APPLIED');
       const saga = PaymentSaga.create({
         id: paymentId,
         payload: {},
@@ -911,365 +956,6 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       expect(payment.status).toBe('SUCCEEDED');
       expect(saga.status).toBe('COMPLETED');
       expect(saga.activeCommandId).toBeNull();
-    });
-  });
-
-  describe('TC-KAFKA-SAGA-06: Idempotent Retry vs Genuinely Conflicting Payment Safeguard', () => {
-    it('Scenario 6A: Lost response retry returning ALREADY_PAID is confirmed via authoritative inquiry and funds are captured', async () => {
-      const payment = Payment.reconstitute({
-        id: paymentId,
-        payerId: customerId,
-        accountId,
-        obligationId,
-        obligationVersion: '1',
-        amountVnd: '2000000',
-        termsVersion: '2026.1',
-        recipientEmail: 'student@example.com',
-        status: 'AWAITING_UNIVERSITY',
-        failureCode: null,
-        version: 1,
-      });
-
-      const saga = PaymentSaga.create({
-        id: paymentId,
-        payload: {},
-        initialStep: 'DISPATCH_UNIVERSITY',
-      });
-      const outboxEvents: OutboxRecord[] = [];
-
-      const paymentRepo: PaymentRepositoryPort = {
-        findById: vi.fn(async () => payment),
-        findByIdForUpdate: vi.fn(async () => payment),
-        save: vi.fn(),
-        update: vi.fn(),
-      };
-      const sagaRepo: PaymentSagaRepositoryPort = {
-        findById: vi.fn(async () => saga),
-        save: vi.fn(),
-        update: vi.fn(),
-        claimNextRunnable: vi.fn(),
-      };
-      const outbox: PaymentOutboxPort = {
-        append: vi.fn(async (e) => {
-          outboxEvents.push({
-            topic: e.topic,
-            partitionKey: e.partitionKey,
-            eventType: e.eventType,
-            payload: e.payload as Record<string, unknown>,
-          });
-        }),
-      };
-      const uow: PaymentUnitOfWorkPort = {
-        transaction: vi.fn(async <T>(work: (client: PoolClient) => Promise<T>): Promise<T> => {
-          const client = {} as PoolClient;
-          return work(client);
-        }),
-        read: vi.fn(),
-      };
-
-      const mockClient: UniversityClientPort = {
-        lookupObligation: vi.fn(),
-        // Verification inquiry confirms payment was actually accepted!
-        inquirePayment: vi.fn().mockResolvedValueOnce({
-          outcome: 'ACCEPTED',
-          settlementId: 'settle-recovered-1',
-        }),
-        // submitPayment returns ALREADY_PAID (due to lost original response)
-        submitPayment: vi.fn().mockResolvedValueOnce({
-          outcome: 'REJECTED',
-          code: 'ALREADY_PAID',
-        }),
-        closePayment: vi.fn(),
-      };
-
-      const aclGateway = new HttpUniversityGatewayAdapter(mockClient);
-      const dispatcher = new SagaCommandDispatcher(outbox);
-      const runner = new UniversityDispatchRunner(
-        paymentRepo,
-        sagaRepo,
-        uow,
-        aclGateway,
-        dispatcher,
-      );
-
-      const dispatched = await runner.dispatchSaga(saga);
-
-      expect(dispatched).toBe(true);
-      // Invariant: Because inquiry proved payment was accepted, Payment moves to PROCESSING and Saga awaits Capture reply
-      expect(payment.status).toBe('PROCESSING');
-      expect(saga.currentStep).toBe('AWAITING_CAPTURE_REPLY');
-      const captureCmd = outboxEvents.find(
-        (e) => e.eventType === 'account.command.capture-funds.v1',
-      );
-      expect(captureCmd).toBeDefined();
-
-      // Crucial Financial Invariant: NO release command is dispatched!
-      expect(outboxEvents.some((e) => e.eventType === 'account.command.release-funds.v1')).toBe(
-        false,
-      );
-      expect(saga.status).toBe('RUNNING');
-    });
-
-    it('Scenario 6B: Genuinely conflicting payment where another user paid the debt triggers compensation and releases hold', async () => {
-      const payment = Payment.reconstitute({
-        id: paymentId,
-        payerId: customerId,
-        accountId,
-        obligationId,
-        obligationVersion: '1',
-        amountVnd: '2000000',
-        termsVersion: '2026.1',
-        recipientEmail: 'student@example.com',
-        status: 'AWAITING_UNIVERSITY',
-        failureCode: null,
-        version: 1,
-      });
-
-      const saga = PaymentSaga.create({
-        id: paymentId,
-        payload: {},
-        initialStep: 'DISPATCH_UNIVERSITY',
-      });
-      const outboxEvents: OutboxRecord[] = [];
-
-      const paymentRepo: PaymentRepositoryPort = {
-        findById: vi.fn(async () => payment),
-        findByIdForUpdate: vi.fn(async () => payment),
-        save: vi.fn(),
-        update: vi.fn(),
-      };
-      const sagaRepo: PaymentSagaRepositoryPort = {
-        findById: vi.fn(async () => saga),
-        save: vi.fn(),
-        update: vi.fn(),
-        claimNextRunnable: vi.fn(),
-      };
-      const outbox: PaymentOutboxPort = {
-        append: vi.fn(async (e) => {
-          outboxEvents.push({
-            topic: e.topic,
-            partitionKey: e.partitionKey,
-            eventType: e.eventType,
-            payload: e.payload as Record<string, unknown>,
-          });
-        }),
-      };
-      const uow: PaymentUnitOfWorkPort = {
-        transaction: vi.fn(async <T>(work: (client: PoolClient) => Promise<T>): Promise<T> => {
-          const client = {} as PoolClient;
-          return work(client);
-        }),
-        read: vi.fn(),
-      };
-
-      const mockClient: UniversityClientPort = {
-        lookupObligation: vi.fn(),
-        inquirePayment: vi.fn().mockResolvedValueOnce({
-          // verification inquiry confirms this payment was rejected
-          outcome: 'REJECTED',
-          code: 'ALREADY_PAID',
-        }),
-        submitPayment: vi.fn().mockResolvedValueOnce({
-          outcome: 'REJECTED',
-          code: 'ALREADY_PAID',
-        }),
-        closePayment: vi.fn(),
-      };
-
-      const aclGateway = new HttpUniversityGatewayAdapter(mockClient);
-      const dispatcher = new SagaCommandDispatcher(outbox);
-      const runner = new UniversityDispatchRunner(
-        paymentRepo,
-        sagaRepo,
-        uow,
-        aclGateway,
-        dispatcher,
-      );
-
-      const dispatched = await runner.dispatchSaga(saga);
-
-      expect(dispatched).toBe(true);
-      // Genuinely conflicting payment: transitions to COMPENSATING and emits ReleaseFundsCommand
-      expect(saga.status).toBe('COMPENSATING');
-      const releaseCmd = outboxEvents.find(
-        (e) => e.eventType === 'account.command.release-funds.v1',
-      );
-      expect(releaseCmd).toBeDefined();
-    });
-
-    it('Scenario 6C: Inquiry failure on ALREADY_PAID retains hold as PENDING_ASYNC without releasing funds (INV-001)', async () => {
-      const payment = Payment.reconstitute({
-        id: paymentId,
-        payerId: customerId,
-        accountId,
-        obligationId,
-        obligationVersion: '1',
-        amountVnd: '2000000',
-        termsVersion: '2026.1',
-        recipientEmail: 'student@example.com',
-        status: 'AWAITING_UNIVERSITY',
-        failureCode: null,
-        version: 1,
-      });
-
-      const saga = PaymentSaga.create({
-        id: paymentId,
-        payload: {},
-        initialStep: 'DISPATCH_UNIVERSITY',
-      });
-      const outboxEvents: OutboxRecord[] = [];
-
-      const paymentRepo: PaymentRepositoryPort = {
-        findById: vi.fn(async () => payment),
-        findByIdForUpdate: vi.fn(async () => payment),
-        save: vi.fn(),
-        update: vi.fn(),
-      };
-      const sagaRepo: PaymentSagaRepositoryPort = {
-        findById: vi.fn(async () => saga),
-        save: vi.fn(),
-        update: vi.fn(),
-        claimNextRunnable: vi.fn(),
-      };
-      const outbox: PaymentOutboxPort = {
-        append: vi.fn(async (e) => {
-          outboxEvents.push({
-            topic: e.topic,
-            partitionKey: e.partitionKey,
-            eventType: e.eventType,
-            payload: e.payload as Record<string, unknown>,
-          });
-        }),
-      };
-      const uow: PaymentUnitOfWorkPort = {
-        transaction: vi.fn(async <T>(work: (client: PoolClient) => Promise<T>): Promise<T> => {
-          const client = {} as PoolClient;
-          return work(client);
-        }),
-        read: vi.fn(),
-      };
-
-      const mockClient: UniversityClientPort = {
-        lookupObligation: vi.fn(),
-        inquirePayment: vi.fn().mockRejectedValueOnce(new Error('Network timeout during inquiry')), // verification fails
-        submitPayment: vi.fn().mockResolvedValueOnce({
-          outcome: 'REJECTED',
-          code: 'ALREADY_PAID',
-        }),
-        closePayment: vi.fn(),
-      };
-
-      const aclGateway = new HttpUniversityGatewayAdapter(mockClient);
-      const dispatcher = new SagaCommandDispatcher(outbox);
-      const runner = new UniversityDispatchRunner(
-        paymentRepo,
-        sagaRepo,
-        uow,
-        aclGateway,
-        dispatcher,
-      );
-
-      const dispatched = await runner.dispatchSaga(saga);
-
-      expect(dispatched).toBe(true);
-      // Ambiguous outcome: transitions to AWAIT_UNIVERSITY, schedules retry, DOES NOT release funds!
-      expect(saga.currentStep).toBe('AWAIT_UNIVERSITY');
-      expect(saga.status).toBe('RUNNING');
-      expect(outboxEvents.some((e) => e.eventType === 'account.command.release-funds.v1')).toBe(
-        false,
-      );
-      expect(outboxEvents.some((e) => e.eventType === 'account.command.capture-funds.v1')).toBe(
-        false,
-      );
-    });
-
-    it('Scenario 6D: Inquiry returning 404 after ALREADY_PAID retains hold as PENDING_ASYNC without releasing (404 does not prove rejection)', async () => {
-      const payment = Payment.reconstitute({
-        id: paymentId,
-        payerId: customerId,
-        accountId,
-        obligationId,
-        obligationVersion: '1',
-        amountVnd: '2000000',
-        termsVersion: '2026.1',
-        recipientEmail: 'student@example.com',
-        status: 'AWAITING_UNIVERSITY',
-        failureCode: null,
-        version: 1,
-      });
-
-      const saga = PaymentSaga.create({
-        id: paymentId,
-        payload: {},
-        initialStep: 'DISPATCH_UNIVERSITY',
-      });
-      const outboxEvents: OutboxRecord[] = [];
-
-      const paymentRepo: PaymentRepositoryPort = {
-        findById: vi.fn(async () => payment),
-        findByIdForUpdate: vi.fn(async () => payment),
-        save: vi.fn(),
-        update: vi.fn(),
-      };
-      const sagaRepo: PaymentSagaRepositoryPort = {
-        findById: vi.fn(async () => saga),
-        save: vi.fn(),
-        update: vi.fn(),
-        claimNextRunnable: vi.fn(),
-      };
-      const outbox: PaymentOutboxPort = {
-        append: vi.fn(async (e) => {
-          outboxEvents.push({
-            topic: e.topic,
-            partitionKey: e.partitionKey,
-            eventType: e.eventType,
-            payload: e.payload as Record<string, unknown>,
-          });
-        }),
-      };
-      const uow: PaymentUnitOfWorkPort = {
-        transaction: vi.fn(async <T>(work: (client: PoolClient) => Promise<T>): Promise<T> => {
-          const client = {} as PoolClient;
-          return work(client);
-        }),
-        read: vi.fn(),
-      };
-
-      const mockClient: UniversityClientPort = {
-        lookupObligation: vi.fn(),
-        inquirePayment: vi
-          .fn()
-          .mockResolvedValueOnce(null) // pre-flight
-          .mockResolvedValueOnce(null), // verification inquiry returns 404 (read replica lag at University)
-        submitPayment: vi.fn().mockResolvedValueOnce({
-          outcome: 'REJECTED',
-          code: 'ALREADY_PAID',
-        }),
-        closePayment: vi.fn(),
-      };
-
-      const aclGateway = new HttpUniversityGatewayAdapter(mockClient);
-      const dispatcher = new SagaCommandDispatcher(outbox);
-      const runner = new UniversityDispatchRunner(
-        paymentRepo,
-        sagaRepo,
-        uow,
-        aclGateway,
-        dispatcher,
-      );
-
-      const dispatched = await runner.dispatchSaga(saga);
-
-      expect(dispatched).toBe(true);
-      // Invariant: 404 does NOT qualify as rejection evidence. Saga remains in AWAIT_UNIVERSITY, hold covered!
-      expect(saga.currentStep).toBe('AWAIT_UNIVERSITY');
-      expect(saga.status).toBe('RUNNING');
-      expect(outboxEvents.some((e) => e.eventType === 'account.command.release-funds.v1')).toBe(
-        false,
-      );
-      expect(outboxEvents.some((e) => e.eventType === 'account.command.capture-funds.v1')).toBe(
-        false,
-      );
     });
   });
 });

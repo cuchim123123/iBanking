@@ -21,6 +21,11 @@ import type {
   UniversityClientPort,
 } from '../apps/payment-service/src/payment/application/ports/payment.ports';
 
+import {
+  acceptedUniversityEvidence,
+  prepareUniversityHold,
+} from './support/university-evidence-fixture';
+
 type GrpcUnaryCallback<T> = (err: grpc.ServiceError | null, res?: T | null) => void;
 
 describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
@@ -151,7 +156,7 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
     };
   }
 
-  it('executes full distributed payment saga across real gRPC network sockets', async () => {
+  it('reserves funds and resumes a bound accepted payment across real gRPC sockets', async () => {
     // 1. Launch real gRPC servers for Account and Ledger services
     const accountServer = await launchMockAccountGrpcServer();
     const ledgerServer = await launchMockLedgerGrpcServer();
@@ -224,22 +229,11 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
         kind: 'found',
         obligation: {
           obligationId,
+          studentId: 'SV01',
           amountVnd: 1_000_000n,
           version: '1',
           status: 'OPEN',
         },
-      }),
-      submitPayment: async () => ({
-        outcome: 'ACCEPTED',
-        settlementId: 'settle-1',
-      }),
-      inquirePayment: async () => ({
-        outcome: 'ACCEPTED',
-        settlementId: 'settle-1',
-      }),
-      closePayment: async () => ({
-        outcome: 'CLOSED',
-        code: 'EXPIRED',
       }),
     };
 
@@ -262,10 +256,10 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
     expect(accountServer.wasReserveCalled()).toBe(true);
     expect(mockSaga.currentStep).toBe('DISPATCH_UNIVERSITY');
 
-    // Step 2: DISPATCH_UNIVERSITY -> Submits to University Tuition
-    const r2 = await orchestrator.executeStepWithSaga(mockSaga);
-    expect(r2).toBe(true);
-    expect(mockSaga.currentStep).toBe('CAPTURE_ACCOUNT');
+    // Continue a historical participant step after matching University evidence is durable.
+    const evidence = acceptedUniversityEvidence(mockPayment, 'VCB_DIGITAL');
+    expect(mockPayment.recordUniversityEvidence(evidence, 'VCB_DIGITAL', true)).toBe('APPLIED');
+    mockSaga.transitionTo('CAPTURE_ACCOUNT');
 
     // Step 3: CAPTURE_ACCOUNT -> Calls Account CaptureReservation over real gRPC
     const r3 = await orchestrator.executeStepWithSaga(mockSaga);
@@ -307,6 +301,10 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
       recipientEmail: 'payer@example.com',
     });
 
+    prepareUniversityHold(mockPayment, 'VCB_DIGITAL');
+    const evidence = acceptedUniversityEvidence(mockPayment, 'VCB_DIGITAL');
+    expect(mockPayment.recordUniversityEvidence(evidence, 'VCB_DIGITAL', true)).toBe('APPLIED');
+
     const mockSaga = PaymentSaga.create({
       id: paymentId,
       payload: {},
@@ -340,9 +338,6 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
     };
     const universityClient: UniversityClientPort = {
       lookupObligation: async () => ({ kind: 'missing' }),
-      submitPayment: async () => ({ outcome: 'ACCEPTED', settlementId: 's-1' }),
-      inquirePayment: async () => ({ outcome: 'ACCEPTED', settlementId: 's-1' }),
-      closePayment: async () => ({ outcome: 'CLOSED', code: 'EXPIRED' }),
     };
 
     const orchestrator = new PaymentSagaOrchestrator(

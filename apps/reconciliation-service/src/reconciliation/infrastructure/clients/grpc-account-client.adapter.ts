@@ -5,22 +5,16 @@ import {
   type GrpcClientAuthOptions,
   resolveContractProtoPath,
 } from '@ibanking/runtime';
+import type { GetReservationResponse } from '@ibanking/contracts/grpc';
 import type {
-  GetReservationResponse,
-  ReleaseReservationRequest,
-  ReleaseReservationResponse,
-  ReleaseResult,
-} from '@ibanking/contracts';
-import type { AccountClientPort } from '../../application/ports/clients/account-client.port';
+  AccountClientPort,
+  ReservationObservation,
+} from '../../application/ports/clients/account-client.port';
 
 type RawAccountGrpcClient = grpc.Client & {
   getReservation(
     req: { payment_id: string },
     cb: (err: grpc.ServiceError | null, res: GetReservationResponse) => void,
-  ): void;
-  releaseReservation(
-    req: ReleaseReservationRequest,
-    cb: (err: grpc.ServiceError | null, res: ReleaseReservationResponse) => void,
   ): void;
 };
 
@@ -46,7 +40,7 @@ export class GrpcAccountClientAdapter implements AccountClientPort, OnApplicatio
     this.client.close();
   }
 
-  getReservation(paymentId: string): Promise<GetReservationResponse | null> {
+  getReservation(paymentId: string): Promise<ReservationObservation | null> {
     return new Promise((resolve, reject) => {
       this.client.getReservation({ payment_id: paymentId }, (err, res) => {
         if (err) {
@@ -55,16 +49,11 @@ export class GrpcAccountClientAdapter implements AccountClientPort, OnApplicatio
           }
           return reject(err);
         }
-        resolve(res);
-      });
-    });
-  }
-
-  releaseReservation(paymentId: string, reason: string): Promise<ReleaseResult> {
-    return new Promise((resolve, reject) => {
-      this.client.releaseReservation({ payment_id: paymentId, reason }, (err, res) => {
-        if (err) return reject(err);
-        resolve(res.result);
+        resolve({
+          status: res.status,
+          amountVnd: String(res.amount_vnd),
+          createdAt: res.created_at_iso,
+        });
       });
     });
   }

@@ -1,12 +1,14 @@
-import { uuidv7 } from '@ibanking/contracts';
 import { type ReconciliationAuditRepositoryPort } from '../../ports/repositories/reconciliation-audit.repository.port';
 import type { RedriveWorkCommand } from './redrive-work.command';
 
 export class RedriveWorkHandler {
-  constructor(private readonly auditRepo: ReconciliationAuditRepositoryPort) {}
+  constructor(
+    private readonly auditRepo: Pick<ReconciliationAuditRepositoryPort, 'recordRedrive'>,
+    private readonly newRecordId: () => string,
+  ) {}
 
-  async execute(command: RedriveWorkCommand): Promise<{ redriveId: string }> {
-    const redriveId = uuidv7();
+  async execute(command: RedriveWorkCommand): Promise<{ redriveId: string; rescheduled: false }> {
+    const redriveId = this.newRecordId();
     await this.auditRepo.recordRedrive({
       id: redriveId,
       workId: command.workId,
@@ -17,10 +19,6 @@ export class RedriveWorkHandler {
       recordedAt: new Date(),
     });
 
-    console.info(
-      `[RedriveWorkHandler] Recorded work redrive ${redriveId} for service ${command.serviceName}, workId ${command.workId}`,
-    );
-
-    return { redriveId };
+    return { redriveId, rescheduled: false };
   }
 }

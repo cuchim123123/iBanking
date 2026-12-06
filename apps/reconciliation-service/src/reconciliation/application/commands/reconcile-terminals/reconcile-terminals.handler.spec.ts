@@ -50,7 +50,6 @@ describe('ReconcileTerminalsHandler', () => {
     const university: UniversityTerminalExportPort = {
       read: vi.fn().mockResolvedValue({ items: mockTerminalItems, nextCursor: 'cursor-page-2' }),
       inquire: vi.fn().mockResolvedValue({ outcome: 'NOT_FOUND' }),
-      close: vi.fn().mockResolvedValue({ outcome: 'CLOSED' }),
     };
     const paymentClient: PaymentClientPort = {
       getPayment: vi.fn().mockResolvedValue(mockPayment),
@@ -109,7 +108,6 @@ describe('ReconcileTerminalsHandler', () => {
     const university: UniversityTerminalExportPort = {
       read: vi.fn().mockResolvedValue({ items: mockTerminalItems, nextCursor: null }),
       inquire: vi.fn().mockResolvedValue({ outcome: 'NOT_FOUND' }),
-      close: vi.fn().mockResolvedValue({ outcome: 'CLOSED' }),
     };
     const paymentClient: PaymentClientPort = {
       getPayment: vi.fn().mockResolvedValue(null),
@@ -170,7 +168,6 @@ describe('ReconcileTerminalsHandler', () => {
     const university: UniversityTerminalExportPort = {
       read: vi.fn().mockResolvedValue({ items: mockTerminalItems, nextCursor: null }),
       inquire: vi.fn().mockResolvedValue({ outcome: 'NOT_FOUND' }),
-      close: vi.fn().mockResolvedValue({ outcome: 'CLOSED' }),
     };
     const paymentClient: PaymentClientPort = {
       getPayment: vi.fn().mockResolvedValue(null),

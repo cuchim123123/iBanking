@@ -1,4 +1,3 @@
-import { uuidv7 } from '@ibanking/contracts';
 import { Settlement } from '../../../domain/entities/settlement.entity';
 import type { ConfirmationUnitOfWork } from '../../ports/transactions/confirmation.unit-of-work.port';
 import type { DecideConfirmationCommand } from './decide-confirmation.command';
@@ -7,6 +6,7 @@ export class DecideConfirmationHandler {
   constructor(
     private readonly uow: ConfirmationUnitOfWork,
     private readonly bankId: string,
+    private readonly nextSettlementId: () => string,
   ) {}
 
   async execute({ paymentId }: DecideConfirmationCommand): Promise<'done'> {
@@ -14,9 +14,9 @@ export class DecideConfirmationHandler {
       const operation = await context.loadOperation();
       if (!operation || operation.isTerminal) return;
 
-      const obligation = await context.lockObligation(operation.requestEnvelope.obligationId);
-      const now = await context.now();
-      const outcome = operation.decide(obligation, now, () => uuidv7());
+      const obligation = await context.lockObligation(operation.obligationId);
+      const now = await context.decisionTime();
+      const outcome = operation.decide(obligation, now, this.nextSettlementId);
       if (outcome.kind === 'ALREADY_TERMINAL') return;
 
       if (outcome.result.outcome === 'ACCEPTED') {

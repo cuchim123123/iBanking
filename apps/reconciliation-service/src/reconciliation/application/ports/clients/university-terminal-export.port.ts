@@ -9,11 +9,4 @@ export interface UniversityTerminalExportPort {
     code?: string;
     settlementId?: string;
   } | null>;
-  close(
-    paymentId: string,
-    submission?: unknown,
-  ): Promise<{
-    outcome: 'ACCEPTED' | 'REJECTED' | 'CLOSED' | 'QUEUED';
-    code?: string;
-  }>;
 }

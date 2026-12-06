@@ -5,15 +5,20 @@ import type { MarkStudentObligationPaidCommand } from './mark-student-obligation
 
 export type MarkStudentObligationPaidResult =
   | { kind: 'updated'; student: ObligationAdminView }
+  | { kind: 'fixture_only' }
   | { kind: 'obligation_not_found' }
   | { kind: 'already_paid'; student: ObligationAdminView };
 
 export class MarkStudentObligationPaidHandler {
-  constructor(private readonly uow: ObligationAdminUnitOfWork) {}
+  constructor(
+    private readonly uow: Pick<ObligationAdminUnitOfWork, 'inObligationTransaction'>,
+    private readonly fixtureAdminEnabled = false,
+  ) {}
 
   async execute({
     data,
   }: MarkStudentObligationPaidCommand): Promise<MarkStudentObligationPaidResult> {
+    if (!this.fixtureAdminEnabled) return { kind: 'fixture_only' };
     const studentId = StudentId.from(data.mssv);
 
     return this.uow.inObligationTransaction<MarkStudentObligationPaidResult>(async (ctx) => {

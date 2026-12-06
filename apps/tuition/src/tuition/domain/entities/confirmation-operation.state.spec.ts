@@ -3,7 +3,7 @@ import { ConfirmationOperation } from './confirmation-operation.entity';
 import { DomainInvariantViolation } from '../errors/domain-error';
 import { TuitionObligation } from './tuition-obligation.entity';
 
-describe('ConfirmationOperation State Pattern transitions', () => {
+describe('ConfirmationOperation state transitions', () => {
   const baseEnvelope = {
     obligationId: 'obl-1',
     expectedVersion: '1',
@@ -12,7 +12,7 @@ describe('ConfirmationOperation State Pattern transitions', () => {
     acceptUntil: '2026-11-23T10:05:00.000Z',
   };
 
-  it('transitions from QueuedConfirmationState to ACCEPTED TerminalConfirmationState and remains idempotent on replay', () => {
+  it('uses the original acceptance on terminal replay', () => {
     const op = ConfirmationOperation.start({
       bankId: 'bank-a',
       paymentId: 'pay-state-1',
@@ -58,7 +58,7 @@ describe('ConfirmationOperation State Pattern transitions', () => {
     });
   });
 
-  it('transitions from QueuedConfirmationState to CLOSED when acceptance window elapses', () => {
+  it('closes the queued operation when the window elapses', () => {
     const op = ConfirmationOperation.start({
       bankId: 'bank-a',
       paymentId: 'pay-state-2',

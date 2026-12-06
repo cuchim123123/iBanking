@@ -29,7 +29,7 @@ export type AuditAccountingLagBodyDto = z.infer<typeof auditAccountingLagBodySch
 export const auditOrphanHoldsBodySchema = z.object({
   paymentIds: z.array(paymentIdItemSchema).max(500).default([]),
   thresholdMinutes: z.coerce.number().int().min(1).max(10080).optional().default(20),
-  autoRelease: z.boolean().optional().default(false),
+  autoRelease: z.literal(false, { error: 'This endpoint only audits reservations' }).optional(),
 });
 
 export type AuditOrphanHoldsBodyDto = z.infer<typeof auditOrphanHoldsBodySchema>;

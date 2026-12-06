@@ -1,7 +1,7 @@
-import type { OperationStatus } from '@ibanking/contracts/settlement';
+import type { ConfirmationStatus } from '../../../domain/confirmation-operation';
 
 export const CONFIRMATION_READ_PORT = Symbol('CONFIRMATION_READ_PORT');
 
 export interface ConfirmationReadPort {
-  inquire(bankId: string, paymentId: string): Promise<OperationStatus | null>;
+  inquire(bankId: string, paymentId: string): Promise<ConfirmationStatus | null>;
 }

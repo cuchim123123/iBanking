@@ -34,7 +34,7 @@ Table account.accounts {
 
 Table account.fund_reservations {
   id uuid [pk]
-  account_id uuid [not null, ref: > account.accounts.id]
+  account_id uuid [not null]
   amount_vnd bigint [not null]
   status text [not null]
   reason text
@@ -45,7 +45,7 @@ Table account.fund_reservations {
 
 Table account.account_operations {
   id uuid [pk]
-  account_id uuid [not null, ref: > account.accounts.id]
+  account_id uuid [not null]
   payment_id uuid [not null]
   type text [not null]
   amount_vnd bigint [not null]
@@ -56,6 +56,9 @@ Table account.account_operations {
     (account_id, payment_id, type) [unique]
   }
 }
+
+Ref: account.fund_reservations.account_id > account.accounts.id [delete: restrict]
+Ref: account.account_operations.account_id > account.accounts.id [delete: restrict]
 
 Table account.account_outbox_events {
   id uuid [pk]
@@ -83,6 +86,14 @@ Table account.consumer_inbox {
   indexes {
     (consumer_name, event_id) [pk]
   }
+}
+
+Table account.account_watermarks {
+  customer_id uuid [pk]
+  last_seq bigint [not null, default: 0]
+  updated_at timestamptz [not null, default: `clock_timestamp()`]
+
+  Note: 'Per-customer Account event sequence allocated with the outbox write. Independent of the Payment sequence.'
 }
 
 // =======================
@@ -518,5 +529,5 @@ Note aggregate_boundaries {
 }
 
 Note mongo_read_projection {
-  'Consolidated CQRS Read Store (MongoDB Replica Set rs0 - banking_read): 6 collections in history-projection-service driven by 4 Banking Kafka topics.'
+  'Consolidated CQRS Read Store (MongoDB Replica Set rs0 - banking_read): 7 collections in history-projection-service, which subscribes to 5 Banking Kafka topics.'
 }

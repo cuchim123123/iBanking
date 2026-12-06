@@ -1,3 +1,4 @@
+import { auditOrphanHoldsBodySchema } from './dto/reconciliation.dto';
 import { describe, expect, it, vi } from 'vitest';
 import { ReconciliationController } from './reconciliation.controller';
 import type { ReconcileTerminalsHandler } from '../../application/commands/reconcile-terminals/reconcile-terminals.handler';
@@ -23,7 +24,7 @@ describe('ReconciliationController', () => {
     } as unknown as AuditOrphanHoldsHandler;
 
     const mockRedrive = {
-      execute: vi.fn().mockResolvedValue({ redriveId: 'redrive-123' }),
+      execute: vi.fn().mockResolvedValue({ redriveId: 'redrive-123', rescheduled: false }),
     } as unknown as RedriveWorkHandler;
 
     const mockResolve = {
@@ -64,7 +65,7 @@ describe('ReconciliationController', () => {
       actor: 'operator',
       reason: 'test',
     });
-    expect(redriveRes.redriveId).toBe('redrive-123');
+    expect(redriveRes).toEqual({ redriveId: 'redrive-123', rescheduled: false });
 
     const resolveRes = await controller.resolveDiscrepancy('disc-1');
     expect(resolveRes.resolved).toBe(true);
@@ -72,10 +73,20 @@ describe('ReconciliationController', () => {
     const lagRes = await controller.auditAccountingLag({ paymentIds: ['p-1'] });
     expect(lagRes.healthyCount).toBe(1);
 
-    const orphanRes = await controller.auditOrphanHolds({ paymentIds: ['p-1'] });
+    const orphanRes = await controller.auditOrphanHolds({
+      paymentIds: ['p-1'],
+      thresholdMinutes: 20,
+    });
     expect(orphanRes.auditedCount).toBe(1);
 
     const listRes = await controller.listDiscrepancies({ limit: 10 });
     expect(listRes).toEqual([]);
+  });
+});
+describe('reconciliation hold audit input', () => {
+  it('rejects the retired auto-release flag and accepts audit-only requests', () => {
+    expect(auditOrphanHoldsBodySchema.safeParse({ autoRelease: true }).success).toBe(false);
+    expect(auditOrphanHoldsBodySchema.safeParse({ autoRelease: false }).success).toBe(true);
+    expect(auditOrphanHoldsBodySchema.safeParse({}).success).toBe(true);
   });
 });

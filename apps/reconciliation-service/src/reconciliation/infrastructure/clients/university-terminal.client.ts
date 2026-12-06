@@ -36,7 +36,7 @@ export class UniversityTerminalClient implements UniversityTerminalExportPort {
 
   async inquire(paymentId: string) {
     const url = new URL(
-      `/v1/banks/${encodeURIComponent(this.config.PARTNER_BANK_ID)}/tuition-confirmations/${paymentId}`,
+      `/v1/banks/${encodeURIComponent(this.config.PARTNER_BANK_ID)}/tuition-confirmations/${encodeURIComponent(paymentId)}`,
       this.config.TUITION_BASE_URL,
     );
 
@@ -62,36 +62,6 @@ export class UniversityTerminalClient implements UniversityTerminalExportPort {
       outcome: outcome.outcome,
       code: 'code' in outcome ? outcome.code : undefined,
       settlementId: 'settlementId' in outcome ? outcome.settlementId : undefined,
-    };
-  }
-
-  async close(paymentId: string, submission?: unknown) {
-    const url = new URL(
-      `/v1/banks/${encodeURIComponent(this.config.PARTNER_BANK_ID)}/tuition-confirmations/${paymentId}/closure`,
-      this.config.TUITION_BASE_URL,
-    );
-
-    const response = await fetch(url, {
-      method: 'PUT',
-      headers: {
-        authorization: `Bearer ${this.config.BANK_PARTNER_TOKEN}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify(submission ?? {}),
-      redirect: 'error',
-      signal: AbortSignal.timeout(this.config.TUITION_TIMEOUT_MS),
-    });
-
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error(`University closure returned HTTP ${response.status}`);
-    }
-
-    const json = await response.json();
-    const outcome = operationStatusSchema.parse(json);
-    return {
-      outcome: outcome.outcome,
-      code: 'code' in outcome ? outcome.code : undefined,
     };
   }
 }

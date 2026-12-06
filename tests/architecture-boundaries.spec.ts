@@ -1,206 +1,136 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import {
+  architectureViolations,
+  buildSourceGraph,
+  readRepositoryGraph,
+} from './support/architecture-fitness';
 
 const repoRoot = path.resolve(__dirname, '..');
 
-function collectFiles(dir: string, predicate: (filePath: string) => boolean): string[] {
-  if (!fs.existsSync(dir)) return [];
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
-  const results: string[] = [];
-  for (const entry of entries) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (entry.name === 'node_modules' || entry.name === 'dist') continue;
-      results.push(...collectFiles(full, predicate));
-    } else if (entry.isFile() && predicate(full)) {
-      results.push(full);
-    }
-  }
-  return results;
+function checkFixture(
+  sources: Record<string, string>,
+  resolve: Record<string, string> = {},
+): string[] {
+  const root = path.resolve(repoRoot, 'tests/architecture-fixture');
+  const graph = buildSourceGraph(
+    root,
+    Object.keys(sources).map((file) => path.join(root, file)),
+    (specifier, importer) => {
+      if (resolve[specifier]) return path.join(root, resolve[specifier]);
+      if (specifier.startsWith('.')) return path.resolve(path.dirname(importer), specifier + '.ts');
+      return undefined;
+    },
+    (file) => sources[path.relative(root, file).replaceAll('\\', '/')],
+  );
+  return architectureViolations(graph);
 }
 
-function extractModuleSpecifiers(source: string): string[] {
-  const matches: string[] = [];
-  const staticImportExport =
-    /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g;
-  const dynamicImport = /import\(\s*['"]([^'"]+)['"]\s*\)/g;
-  for (const match of source.matchAll(staticImportExport)) {
-    matches.push(match[1]);
-  }
-  for (const match of source.matchAll(dynamicImport)) {
-    matches.push(match[1]);
-  }
-  return matches;
-}
+describe('Architecture fitness', () => {
+  it('rejects new violations and requires removal of retired baseline entries', () => {
+    const graph = readRepositoryGraph(repoRoot);
+    const paths = [...graph.keys()];
+    expect(paths.some((file) => file.includes('/application/commands/'))).toBe(true);
+    expect(paths.some((file) => file.includes('/domain/'))).toBe(true);
 
-function rel(filePath: string): string {
-  return path.relative(repoRoot, filePath).replaceAll('\\', '/');
-}
-
-describe('Clean / Hexagonal Architecture fitness boundaries', () => {
-  const serviceRoots = [
-    path.join(repoRoot, 'apps/account-service/src'),
-    path.join(repoRoot, 'apps/payment-service/src'),
-    path.join(repoRoot, 'apps/ledger-service/src'),
-    path.join(repoRoot, 'apps/verification-service/src'),
-    path.join(repoRoot, 'apps/notification-service/src'),
-    path.join(repoRoot, 'apps/history-projection-service/src'),
-    path.join(repoRoot, 'apps/reconciliation-service/src'),
-    path.join(repoRoot, 'apps/tuition/src'),
-    path.join(repoRoot, 'apps/student-management/src'),
-  ];
-
-  it('keeps domain layers free of frameworks, persistence drivers, and outer layers', () => {
-    const domainFiles = serviceRoots.flatMap((root) =>
-      collectFiles(
-        root,
-        (file) =>
-          file.endsWith('.ts') && !file.endsWith('.spec.ts') && rel(file).includes('/domain/'),
-      ),
+    const baseline: string[] = JSON.parse(
+      fs.readFileSync(path.join(__dirname, 'support/architecture-baseline.json'), 'utf8'),
     );
-
-    expect(domainFiles.length).toBeGreaterThan(0);
-
-    const violations: string[] = [];
-    for (const file of domainFiles) {
-      const specs = extractModuleSpecifiers(fs.readFileSync(file, 'utf8'));
-      for (const spec of specs) {
-        if (
-          spec.startsWith('@nestjs/') ||
-          spec.startsWith('@prisma/') ||
-          spec === 'pg' ||
-          spec === 'ioredis' ||
-          spec === 'mongodb' ||
-          spec === 'nodemailer' ||
-          spec === 'jsonwebtoken' ||
-          spec.startsWith('@ibanking/runtime') ||
-          /(?:^|\/)(application|infrastructure|presentation|interfaces|database)(?:\/|$)/.test(spec)
-        ) {
-          violations.push(`${rel(file)} -> ${spec}`);
-        }
-      }
-    }
-    expect(violations).toEqual([]);
-  });
-
-  it('keeps application layers isolated from frameworks, DB drivers, infrastructure, and presentation', () => {
-    const appFiles = serviceRoots.flatMap((root) =>
-      collectFiles(
-        root,
-        (file) =>
-          file.endsWith('.ts') && !file.endsWith('.spec.ts') && rel(file).includes('/application/'),
-      ),
-    );
-
-    expect(appFiles.length).toBeGreaterThan(0);
-
-    const violations: string[] = [];
-    for (const file of appFiles) {
-      const specs = extractModuleSpecifiers(fs.readFileSync(file, 'utf8'));
-      for (const spec of specs) {
-        if (
-          spec.startsWith('@nestjs/') ||
-          spec.startsWith('@prisma/') ||
-          spec === 'pg' ||
-          spec === 'ioredis' ||
-          spec.startsWith('@ibanking/runtime/redis') ||
-          spec === 'mongodb' ||
-          spec === 'nodemailer' ||
-          spec === 'jsonwebtoken' ||
-          /(?:^|\/)(infrastructure|presentation|interfaces|database)(?:\/|$)/.test(spec)
-        ) {
-          violations.push(`${rel(file)} -> ${spec}`);
-        }
-      }
-    }
-    expect(violations).toEqual([]);
-  });
-
-  it('enforces bounded context isolation across all active microservices', () => {
-    const contexts = [
-      { name: 'account-service', root: path.join(repoRoot, 'apps/account-service/src') },
-      { name: 'payment-service', root: path.join(repoRoot, 'apps/payment-service/src') },
-      { name: 'ledger-service', root: path.join(repoRoot, 'apps/ledger-service/src') },
-      { name: 'verification-service', root: path.join(repoRoot, 'apps/verification-service/src') },
-      { name: 'notification-service', root: path.join(repoRoot, 'apps/notification-service/src') },
+    expect(baseline).toEqual([...new Set(baseline)].sort());
+    const current = architectureViolations(graph);
+    const known = new Set(baseline);
+    const observed = new Set(current);
+    expect(
       {
-        name: 'history-projection-service',
-        root: path.join(repoRoot, 'apps/history-projection-service/src'),
+        added: current.filter((line) => !known.has(line)),
+        resolved: baseline.filter((line) => !observed.has(line)),
+      },
+      'Resolve added violations. Remove resolved entries from the baseline.',
+    ).toEqual({ added: [], resolved: [] });
+  }, 45_000);
+
+  it('detects a dependency on infrastructure hidden behind aliased transitive exports', () => {
+    expect(
+      checkFixture(
+        {
+          'apps/bank/src/payment/domain/payment.ts': "import { amount } from '@fixture/shared';",
+          'packages/shared/index.ts': "export * from './amount';",
+          'packages/shared/amount.ts': "export type Amount = import('pg').QueryResult;",
+        },
+        { '@fixture/shared': 'packages/shared/index.ts' },
+      ),
+    ).toContain(
+      'inward-dependencies :: apps/bank/src/payment/domain/payment.ts -> packages/shared/index.ts -> packages/shared/amount.ts -> pg',
+    );
+  });
+
+  it('detects aliased cross-context dependencies and dynamic infrastructure imports', () => {
+    const violations = checkFixture(
+      {
+        'apps/bank/src/payment/application/check.ts':
+          "export const read = () => import('@fixture/store');",
+        'apps/bank/src/payment/infrastructure/store.ts':
+          "import type { Ledger } from '@fixture/ledger';",
+        'apps/ledger/src/domain/journal.ts': 'export type Ledger = { readonly id: string };',
       },
       {
-        name: 'reconciliation-service',
-        root: path.join(repoRoot, 'apps/reconciliation-service/src'),
+        '@fixture/store': 'apps/bank/src/payment/infrastructure/store.ts',
+        '@fixture/ledger': 'apps/ledger/src/domain/journal.ts',
       },
-      { name: 'tuition', root: path.join(repoRoot, 'apps/tuition/src') },
-      { name: 'student-management', root: path.join(repoRoot, 'apps/student-management/src') },
-    ];
-
-    const violations: string[] = [];
-    for (const ctx of contexts) {
-      const files = collectFiles(ctx.root, (file) => file.endsWith('.ts'));
-      const peers = contexts.filter((peer) => peer.name !== ctx.name);
-      for (const file of files) {
-        for (const spec of extractModuleSpecifiers(fs.readFileSync(file, 'utf8'))) {
-          for (const peer of peers) {
-            if (spec.includes(`apps/${peer.name}`) || spec.includes(`/${peer.name}/src`)) {
-              violations.push(`${rel(file)} -> ${spec}`);
-            }
-          }
-        }
-      }
-    }
-    expect(violations).toEqual([]);
-  });
-
-  it('forbids direct process.env access and as-any casts outside allowed bootstrap files', () => {
-    const sourceFiles = [
-      ...collectFiles(path.join(repoRoot, 'apps'), (file) => /\.(ts|tsx)$/.test(file)),
-      ...collectFiles(path.join(repoRoot, 'packages'), (file) => file.endsWith('.ts')),
-    ];
-
-    const envAllowed = new Set(['packages/runtime/config.ts', 'apps/web/vite.config.mts']);
-    const violations: string[] = [];
-
-    for (const file of sourceFiles) {
-      const relativePath = rel(file);
-      const content = fs.readFileSync(file, 'utf8');
-      if (!envAllowed.has(relativePath) && /\bprocess\.env\b/.test(content)) {
-        violations.push(`process.env in ${relativePath}`);
-      }
-      if (/\bas\s+any\b/.test(content)) {
-        violations.push(`as any in ${relativePath}`);
-      }
-    }
-    expect(violations).toEqual([]);
-  });
-
-  it('ensures no legacy *.store.ts shims or interfaces/ folders remain in apps/', () => {
-    const legacyFiles = collectFiles(
-      path.join(repoRoot, 'apps'),
-      (file) => file.endsWith('.store.ts') || rel(file).includes('/interfaces/'),
     );
-    expect(legacyFiles.map(rel)).toEqual([]);
+    expect(violations).toEqual([
+      'bounded-context :: apps/bank/src/payment/infrastructure/store.ts -> apps/ledger/src/domain/journal.ts',
+      'inward-dependencies :: apps/bank/src/payment/application/check.ts -> apps/bank/src/payment/infrastructure/store.ts',
+    ]);
   });
 
-  it('prevents presentation adapters from importing UnitOfWork, persistence adapters, or inbox hashing directly', () => {
-    const presentationFiles = collectFiles(
-      path.join(repoRoot, 'apps'),
-      (file) =>
-        file.endsWith('.ts') && !file.endsWith('.spec.ts') && rel(file).includes('/presentation/'),
-    );
-    const violations: string[] = [];
-    const forbiddenImport =
-      /from\s+['"][^'"]*(?:infrastructure\/|UnitOfWork|@ibanking\/runtime\/(?:postgres|redis)|ioredis|computeInboxPayloadHash)/;
-    const forbiddenIdentifier =
-      /\b(?:UnitOfWork|computeInboxPayloadHash|PrismaService|Postgres|Redis)\b/;
+  it('flags a missing command form, extra entry point and command-side query port', () => {
+    const command = 'apps/bank/src/payment/application/commands/post/post.handler.ts';
+    const query = 'apps/bank/src/payment/application/queries/get/get.handler.ts';
+    const violations = checkFixture({
+      [command]: 'export class PostHandler { run() {} }',
+      [query]:
+        "import type { PaymentRepositoryPort as Reader } from '../../ports/payments'; export class GetHandler { execute() {} }",
+    });
+    expect(violations).toEqual([
+      'command-pair :: ' + command + ' needs ' + command.replace('.handler.ts', '.command.ts'),
+      'handler-execute :: ' + command + ' :: PostHandler',
+      'handler-extra-entry :: ' + command + ' :: run',
+      'query-write-port :: ' + query + ' :: PaymentRepositoryPort',
+    ]);
+  });
 
-    for (const file of presentationFiles) {
-      const content = fs.readFileSync(file, 'utf8');
-      if (forbiddenImport.test(content) || forbiddenIdentifier.test(content)) {
-        violations.push(rel(file));
-      }
-    }
-    expect(violations).toEqual([]);
+  it('permits a paired command and a query using an inward read port', () => {
+    expect(
+      checkFixture({
+        'apps/bank/src/payment/application/commands/post/post.command.ts':
+          'export class PostCommand {}',
+        'apps/bank/src/payment/application/commands/post/post.handler.ts':
+          "import type { PostCommand } from './post.command'; export class PostHandler { execute(command: PostCommand) { return command } }",
+        'apps/bank/src/payment/application/queries/get/get.handler.ts':
+          "import type { PaymentReadPort } from '../../ports/payment-read.port'; export class GetHandler { execute() {} }",
+        'apps/bank/src/payment/application/ports/payment-read.port.ts':
+          'export interface PaymentReadPort {}',
+      }),
+    ).toEqual([]);
+  });
+
+  it('detects environment and time access while ignoring comments and string examples', () => {
+    expect(
+      checkFixture({
+        'apps/bank/src/payment/domain/payment.ts': [
+          '// process.env and Date.now are prohibited',
+          'export const documentation = "process.env as any new Date()";',
+          'export const currency = process["env"].CURRENCY;',
+          'export const createdAt = new Date();',
+          'export const unchecked = currency as any;',
+        ].join('\n'),
+      }),
+    ).toEqual([
+      'deterministic-domain :: new Date() :: apps/bank/src/payment/domain/payment.ts',
+      'environment-bootstrap :: apps/bank/src/payment/domain/payment.ts',
+      'unsafe-any-cast :: apps/bank/src/payment/domain/payment.ts',
+    ]);
   });
 });

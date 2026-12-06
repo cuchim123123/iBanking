@@ -189,8 +189,10 @@ export class ProcessSagaReplyHandler {
 
     if (reply.status === 'SUCCESS') {
       if (payment.status === 'AWAITING_UNIVERSITY') {
-        payment.confirmUniversity(reply.payload);
-        await this.paymentRepository.update(payment, tx);
+        this.logger.error(
+          'Ignoring capture reply received before bound University acceptance for ' + payment.id,
+        );
+        return false;
       }
       saga.transitionTo('AWAITING_LEDGER_REPLY', { capture: reply.payload });
       await this.commandDispatcher.dispatchPostJournal(payment, saga, tx);

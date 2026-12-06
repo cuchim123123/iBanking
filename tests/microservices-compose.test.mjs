@@ -1086,6 +1086,19 @@ test('9. Live Reconciliation Drill: Automated Accounting Lag & Settlement Verifi
   const orphanResult = await orphanAuditRes.json();
   assert.equal(orphanResult.orphanCount, 0, 'No orphan holds for fully settled payment');
   assert.equal(orphanResult.releasedCount, 0, 'No holds released');
+
+  const autoReleaseRes = await fetch(
+    `${ADMIN_GATEWAY_BASE}/api/v1/reconciliation/audit/orphan-holds`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${ADMIN_TOKEN}`,
+      },
+      body: JSON.stringify({ paymentIds: [payment.paymentId], autoRelease: true }),
+    },
+  );
+  assert.equal(autoReleaseRes.status, 400, 'Reconciliation cannot request direct release');
 });
 
 // -----------------------------------------------------------------------------

@@ -44,7 +44,7 @@ describe('CloseConfirmationHandler', () => {
       },
     };
 
-    const handler = new CloseConfirmationHandler(uow);
+    const handler = new CloseConfirmationHandler(uow, submissionFingerprint);
     const result = await handler.execute(
       new CloseConfirmationCommand(bankId, paymentId, submission),
     );
@@ -87,7 +87,7 @@ describe('CloseConfirmationHandler', () => {
       },
     };
 
-    const handler = new CloseConfirmationHandler(uow);
+    const handler = new CloseConfirmationHandler(uow, submissionFingerprint);
     const result = await handler.execute(
       new CloseConfirmationCommand(bankId, paymentId, submission),
     );

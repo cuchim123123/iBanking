@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.services.json",
+  "compilerOptions": { "noEmit": true },
+  "include": [
+    "tests/architecture-boundaries.spec.ts",
+    "tests/pass0-regression.spec.ts",
+    "tests/pass0-database.integration.ts",
+    "vitest.pass0.config.ts"
+  ]
+}

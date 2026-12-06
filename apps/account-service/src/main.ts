@@ -102,7 +102,16 @@ export async function bootstrapAccountService() {
         ReleaseReservation: (
           call: grpc.ServerUnaryCall<ReleaseReservationRequest, ReleaseReservationResponse>,
           callback: grpc.sendUnaryData<ReleaseReservationResponse>,
-        ) => controller.releaseReservation(call, callback),
+        ) => {
+          if (!env.INTERNAL_GRPC_TOKEN?.trim()) {
+            callback({
+              code: grpc.status.UNAUTHENTICATED,
+              message: 'Release requires internal authentication',
+            });
+            return;
+          }
+          controller.releaseReservation(call, callback);
+        },
         GetReservation: (
           call: grpc.ServerUnaryCall<GetReservationRequest, GetReservationResponse>,
           callback: grpc.sendUnaryData<GetReservationResponse>,
@@ -114,7 +123,7 @@ export async function bootstrapAccountService() {
           GetWallet: ['payment-service', 'history-projection-service', 'reconciliation-service'],
           ReserveFunds: ['payment-service'],
           CaptureReservation: ['payment-service'],
-          ReleaseReservation: ['payment-service', 'reconciliation-service'],
+          ReleaseReservation: ['payment-service'],
           GetReservation: ['payment-service', 'reconciliation-service'],
         },
       },

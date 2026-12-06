@@ -29,6 +29,8 @@ import { PrismaService } from './prisma.service';
 function makeConfig(): TuitionConfig {
   return {
     PORT: 3102,
+    NODE_ENV: 'test',
+    FIXTURE_ADMIN_ENABLED: false,
     DATABASE_URL: 'postgresql://user:pass@localhost:5432/tuition',
     DATABASE_TIMEOUT_MS: 5000,
     DATABASE_POOL_MAX: 10,

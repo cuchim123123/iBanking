@@ -21,6 +21,15 @@ import type {
   UniversityClientPort,
 } from '../apps/payment-service/src/payment/application/ports/payment.ports';
 
+import { ApplyUniversityOutcomeHandler } from '../apps/payment-service/src/payment/application/commands/apply-university-outcome/apply-university-outcome.handler';
+import { SagaCommandDispatcher } from '../apps/payment-service/src/payment/application/saga/saga-command.dispatcher';
+import { UniversityDispatchRunner } from '../apps/payment-service/src/payment/application/saga/university-dispatch.runner';
+import type { UniversityGatewayPort } from '../apps/payment-service/src/payment/application/ports/university-gateway.port';
+import {
+  acceptedUniversityEvidence,
+  prepareUniversityHold,
+} from './support/university-evidence-fixture';
+
 type GrpcUnaryCallback<T> = (err: grpc.ServiceError | null, res?: T | null) => void;
 
 describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () => {
@@ -158,7 +167,7 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
     };
   }
 
-  it('Scenario 1: Happy Path Distributed Payment Traversing All Remote Boundaries', async () => {
+  it('Scenario 1: Historical gRPC participant steps complete after bound acceptance', async () => {
     const accountServer = await launchMockAccountGrpcServer();
     const ledgerServer = await launchMockLedgerGrpcServer();
 
@@ -172,11 +181,11 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
       payerId,
       accountId: uuidv7(),
       studentId: 'STU-001',
-      invoiceId: 'INV-001',
+      termsVersion: '2026.1',
       amountVnd: 1_000_000n,
       recipientEmail: 'payer@example.com',
       obligationId: 'obl-001',
-      obligationVersion: 1,
+      obligationVersion: '1',
     });
     mockPayment.markProcessing();
 
@@ -223,14 +232,12 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
         kind: 'found',
         obligation: {
           obligationId: 'obl-001',
+          studentId: 'STU-001',
           amountVnd: 1_000_000n,
-          version: 1,
-          status: 'UNPAID',
+          version: '1',
+          status: 'OPEN',
         },
       }),
-      submitPayment: async () => ({ outcome: 'ACCEPTED', settlementId: 'stl-1' }),
-      inquirePayment: async () => ({ outcome: 'ACCEPTED' }),
-      closePayment: async () => ({ outcome: 'CLOSED' }),
     };
 
     const orchestrator = new PaymentSagaOrchestrator(
@@ -252,10 +259,10 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
     expect(mockSaga.currentStep).toBe('DISPATCH_UNIVERSITY');
     expect(accountServer.getCounts().reservedCalled).toBe(1);
 
-    // Step 2: DISPATCH_UNIVERSITY -> Submits to University Tuition
-    const r2 = await orchestrator.executeStepWithSaga(mockSaga);
-    expect(r2).toBe(true);
-    expect(mockSaga.currentStep).toBe('CAPTURE_ACCOUNT');
+    // Recover the historical capture step after the bound University result.
+    const evidence = acceptedUniversityEvidence(mockPayment, 'ibanking');
+    expect(mockPayment.recordUniversityEvidence(evidence, 'ibanking', true)).toBe('APPLIED');
+    mockSaga.transitionTo('CAPTURE_ACCOUNT');
 
     // Step 3: CAPTURE_ACCOUNT -> Captures hold via Account gRPC
     const r3 = await orchestrator.executeStepWithSaga(mockSaga);
@@ -295,13 +302,17 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
       payerId: uuidv7(),
       accountId: uuidv7(),
       studentId: 'STU-002',
-      invoiceId: 'INV-002',
+      termsVersion: '2026.1',
       amountVnd: 1_500_000n,
       recipientEmail: 'payer2@example.com',
       obligationId: 'obl-002',
-      obligationVersion: 1,
+      obligationVersion: '1',
     });
     mockPayment.markProcessing();
+
+    prepareUniversityHold(mockPayment, 'ibanking');
+    const evidence = acceptedUniversityEvidence(mockPayment, 'ibanking');
+    expect(mockPayment.recordUniversityEvidence(evidence, 'ibanking', true)).toBe('APPLIED');
 
     // Saga is at POST_LEDGER step after Account capture succeeded
     const mockSaga = PaymentSaga.reconstitute({
@@ -352,13 +363,10 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
         obligation: {
           obligationId: 'obl-002',
           amountVnd: 1_500_000n,
-          version: 1,
-          status: 'UNPAID',
+          version: '1',
+          status: 'OPEN',
         },
       }),
-      submitPayment: async () => ({ outcome: 'ACCEPTED' }),
-      inquirePayment: async () => ({ outcome: 'ACCEPTED' }),
-      closePayment: async () => ({ outcome: 'CLOSED' }),
     };
 
     const orchestrator = new PaymentSagaOrchestrator(
@@ -396,129 +404,74 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
     expect(mockPayment.status).toBe('SUCCEEDED');
   });
 
-  it('Scenario 3: Delayed Acknowledgments (QUEUED) & Never Release Hold Without Closure', async () => {
-    const accountServer = await launchMockAccountGrpcServer();
-    const ledgerServer = await launchMockLedgerGrpcServer();
-
-    const accountClient = new GrpcAccountClientAdapter(accountServer.endpoint);
-    const ledgerClient = new GrpcLedgerClientAdapter(ledgerServer.endpoint);
-
-    const paymentId = uuidv7();
-    const mockPayment = Payment.create({
-      id: paymentId,
+  it('Scenario 3: delayed University acceptance publishes a single capture intent and no release', async () => {
+    const id = uuidv7();
+    const bankId = 'ibanking';
+    const payment = Payment.create({
+      id,
       payerId: uuidv7(),
       accountId: uuidv7(),
       studentId: 'STU-003',
-      invoiceId: 'INV-003',
+      obligationId: uuidv7(),
+      obligationVersion: '1',
+      termsVersion: '2026.1',
       amountVnd: 2_000_000n,
       recipientEmail: 'payer3@example.com',
-      obligationId: 'obl-003',
-      obligationVersion: 1,
     });
-    mockPayment.markProcessing();
-
-    const mockSaga = PaymentSaga.create({
-      id: paymentId,
-      initialStep: 'DISPATCH_UNIVERSITY',
-      payload: {},
-    });
-
-    const paymentRepo: PaymentRepositoryPort = {
-      findById: async () => mockPayment,
-      findByIdForUpdate: async () => mockPayment,
-      findByPayerAndId: async () => mockPayment,
+    prepareUniversityHold(payment, bankId);
+    const saga = PaymentSaga.create({ id, initialStep: 'DISPATCH_UNIVERSITY', payload: {} });
+    const payments = {
+      findById: async () => payment,
+      findByIdForUpdate: async () => payment,
       save: async () => {},
       update: async () => {},
     };
-
-    const guardRepo: ObligationGuardRepositoryPort = {
-      claim: async () => true,
-      release: async () => true,
-      findByObligationId: async () => null,
-      findByPaymentId: async () => null,
-    };
-
-    const sagaRepo: PaymentSagaRepositoryPort = {
-      findById: async () => mockSaga,
+    const sagas = {
+      findById: async () => saga,
+      findByIdForUpdate: async () => saga,
       save: async () => {},
       update: async () => {},
       claimNextRunnable: async () => null,
     };
-
-    const outbox: PaymentOutboxPort = { append: async () => {} };
-    const uow: PaymentUnitOfWorkPort = { transaction: async (w) => w({} as never) };
-
-    let universityCalls = 0;
-    const univClient: UniversityClientPort = {
-      lookupObligation: async () => ({
-        kind: 'found',
-        obligation: {
-          obligationId: 'obl-003',
-          amountVnd: 2_000_000n,
-          version: 1,
-          status: 'UNPAID',
-        },
-      }),
-      submitPayment: async () => {
-        universityCalls++;
-        return { outcome: 'QUEUED' };
+    const events: string[] = [];
+    const outbox: PaymentOutboxPort = {
+      append: async (event) => {
+        events.push(event.eventType);
       },
-      inquirePayment: async () => {
-        universityCalls++;
-        // On second inquiry, University transitions to ACCEPTED
-        if (universityCalls > 2) {
-          return { outcome: 'ACCEPTED' };
-        }
-        return { outcome: 'QUEUED' };
-      },
-      closePayment: async () => ({ outcome: 'CLOSED' }),
     };
-
-    const orchestrator = new PaymentSagaOrchestrator(
-      paymentRepo,
-      guardRepo,
-      sagaRepo,
-      outbox,
+    const uow: PaymentUnitOfWorkPort = { transaction: async (work) => work({} as never) };
+    const accepted = acceptedUniversityEvidence(payment, bankId);
+    let inquiries = 0;
+    const gateway: UniversityGatewayPort = {
+      submitPayment: async () => ({ outcome: 'QUEUED' }),
+      inquirePayment: async () => (++inquiries === 1 ? { outcome: 'QUEUED' } : accepted),
+      closePayment: async () => {
+        throw new Error('Open acceptance window must not initiate closure');
+      },
+    };
+    const handler = new ApplyUniversityOutcomeHandler(
+      payments,
+      sagas,
       uow,
-      accountClient,
-      ledgerClient,
-      univClient,
-      'ibanking',
-      900,
+      { record: async () => 'NEW' },
+      new SagaCommandDispatcher(outbox),
+      outbox,
+      bankId,
     );
+    const runner = new UniversityDispatchRunner(payments, sagas, uow, gateway, handler, 20);
 
-    // Step 1: Submit returns QUEUED -> transitions to AWAIT_UNIVERSITY
-    const res1 = await orchestrator.executeStepWithSaga(mockSaga);
-    expect(res1).toBe(true);
-    expect(mockSaga.currentStep).toBe('AWAIT_UNIVERSITY');
-    expect(accountServer.getCounts().releaseCalled).toBe(0);
-
-    // Step 2: Next inquiry still QUEUED -> remain in AWAIT_UNIVERSITY
-    const res2 = await orchestrator.executeStepWithSaga(mockSaga);
-    expect(res2).toBe(false);
-    expect(mockSaga.currentStep).toBe('AWAIT_UNIVERSITY');
-    expect(accountServer.getCounts().releaseCalled).toBe(0);
-
-    // Step 3: University confirms ACCEPTED -> transitions to CAPTURE_ACCOUNT
-    const res3 = await orchestrator.executeStepWithSaga(mockSaga);
-    expect(res3).toBe(true);
-    expect(mockSaga.currentStep).toBe('CAPTURE_ACCOUNT');
-    expect(accountServer.getCounts().releaseCalled).toBe(0);
-
-    // Step 4: Account Capture
-    await orchestrator.executeStepWithSaga(mockSaga);
-    expect(mockSaga.currentStep).toBe('POST_LEDGER');
-    expect(accountServer.getCounts().captureCalled).toBe(1);
-
-    // Step 5: Post Ledger
-    await orchestrator.executeStepWithSaga(mockSaga);
-    expect(mockSaga.currentStep).toBe('FINALIZATION');
-
-    // Step 6: Finalization
-    await orchestrator.executeStepWithSaga(mockSaga);
-    expect(mockSaga.status).toBe('COMPLETED');
-    expect(mockPayment.status).toBe('SUCCEEDED');
-    expect(accountServer.getCounts().releaseCalled).toBe(0);
+    expect(await runner.dispatchSaga(saga)).toBe(false);
+    expect(saga.currentStep).toBe('AWAIT_UNIVERSITY');
+    expect(await runner.dispatchSaga(saga)).toBe(false);
+    expect(events).toEqual([]);
+    expect(await runner.dispatchSaga(saga)).toBe(true);
+    expect(saga.currentStep).toBe('AWAITING_CAPTURE_REPLY');
+    expect(events).toEqual([
+      'banking.payment.university-confirmed.v1',
+      'account.command.capture-funds.v1',
+    ]);
+    expect(await runner.dispatchSaga(saga)).toBe(false);
+    expect(events).toHaveLength(2);
   });
 
   it('Scenario 4: Saga Lease Fencing Strictly Rejects Stale Worker Updates', () => {

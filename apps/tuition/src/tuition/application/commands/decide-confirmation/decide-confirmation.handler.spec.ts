@@ -63,7 +63,7 @@ describe('DecideConfirmationHandler', () => {
         expect(txBankId).toBe(bankId);
         expect(txPaymentId).toBe(paymentId);
         return work({
-          now: async () => now,
+          decisionTime: async () => now,
           loadOperation: async () => operation,
           lockObligation: async (id) => {
             expect(id).toBe(obligationId);
@@ -75,7 +75,7 @@ describe('DecideConfirmationHandler', () => {
       },
     };
 
-    const handler = new DecideConfirmationHandler(uow, bankId);
+    const handler = new DecideConfirmationHandler(uow, bankId, () => 'settlement');
     await handler.execute(new DecideConfirmationCommand(paymentId));
 
     expect(obligation.status).toBe('PAID');
@@ -122,7 +122,7 @@ describe('DecideConfirmationHandler', () => {
       },
       async inDecisionTransaction(_txBankId, _txPaymentId, work) {
         return work({
-          now: async () => now,
+          decisionTime: async () => now,
           loadOperation: async () => operation,
           lockObligation: async () => null,
           markObligationPaid,
@@ -131,7 +131,7 @@ describe('DecideConfirmationHandler', () => {
       },
     };
 
-    const handler = new DecideConfirmationHandler(uow, bankId);
+    const handler = new DecideConfirmationHandler(uow, bankId, () => 'settlement');
     await handler.execute(new DecideConfirmationCommand(paymentId));
 
     expect(markObligationPaid).not.toHaveBeenCalled();

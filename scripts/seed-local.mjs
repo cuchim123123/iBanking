@@ -44,7 +44,7 @@ VALUES ('8ac7c32e-5440-4fb9-afd3-e6b6f494186a', 'demo', '${hash}', 'Demo Payer',
 ON CONFLICT (id) DO NOTHING;
 INSERT INTO accounts (id, customer_id, account_number, role, posted_balance_vnd)
 VALUES ('4c6fec81-dc9d-4491-bdcf-0a88946a28c9', '8ac7c32e-5440-4fb9-afd3-e6b6f494186a', 'VND-DEMO-0001', 'PAYER', 1000000)
-ON CONFLICT (customer_id) DO UPDATE SET posted_balance_vnd = 1000000, reserved_vnd = 0;
+ON CONFLICT (customer_id) DO NOTHING;
 COMMIT;
 `,
 );
@@ -76,19 +76,9 @@ VALUES
   ('DEMO002', 'Student Without Tuition', 'Information Systems', 'ACTIVE', 1)
 ON CONFLICT (mssv) DO NOTHING;
 
-DELETE FROM confirmation_operations
-WHERE export_position IS NULL
-  AND request_envelope::text LIKE '%DEMO001%'
-  AND NOT EXISTS (
-    SELECT 1 FROM settlements s
-    WHERE s.bank_id = confirmation_operations.bank_id
-      AND s.payment_id = confirmation_operations.payment_id
-  );
 INSERT INTO obligations (id, mssv, amount_vnd, version, status, tuition_version)
 VALUES ('fbf6a0bf-33ad-460a-938a-f348ae5f56f5', 'DEMO001', 800000, '1', 'OPEN', 1)
-ON CONFLICT (id) DO UPDATE
-  SET status = 'OPEN', tuition_version = 1, amount_vnd = 800000, version = '1'
-  WHERE obligations.status = 'OPEN';
+ON CONFLICT DO NOTHING;
 COMMIT;
 `,
 );

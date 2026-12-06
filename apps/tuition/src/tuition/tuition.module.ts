@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { uuidv7 } from '@ibanking/contracts/uuid';
+import { submissionFingerprint } from '@ibanking/runtime/partner-identity';
 import { AdminAuthGuard } from '@ibanking/runtime/admin-auth.guard';
 import { SERVICE_CONFIG, type TuitionConfig } from '@ibanking/runtime/config';
 import { Postgres } from '@ibanking/runtime/postgres';
@@ -105,12 +107,14 @@ export const TUITION_WORK_RUNNERS = {
     { provide: STUDENT_DIRECTORY_PORT, useExisting: StudentDirectoryClient },
     {
       provide: SubmitConfirmationHandler,
-      useFactory: (uow: ConfirmationUnitOfWork) => new SubmitConfirmationHandler(uow),
+      useFactory: (uow: ConfirmationUnitOfWork) =>
+        new SubmitConfirmationHandler(uow, submissionFingerprint),
       inject: [CONFIRMATION_UOW_PORT],
     },
     {
       provide: CloseConfirmationHandler,
-      useFactory: (uow: ConfirmationUnitOfWork) => new CloseConfirmationHandler(uow),
+      useFactory: (uow: ConfirmationUnitOfWork) =>
+        new CloseConfirmationHandler(uow, submissionFingerprint),
       inject: [CONFIRMATION_UOW_PORT],
     },
     {
@@ -137,23 +141,39 @@ export const TUITION_WORK_RUNNERS = {
     },
     {
       provide: DeleteStudentSnapshotHandler,
-      useFactory: (uow: ObligationAdminUnitOfWork) => new DeleteStudentSnapshotHandler(uow),
-      inject: [OBLIGATION_ADMIN_UOW_PORT],
+      useFactory: (uow: ObligationAdminUnitOfWork, config: TuitionConfig) =>
+        new DeleteStudentSnapshotHandler(
+          uow,
+          config.FIXTURE_ADMIN_ENABLED && config.NODE_ENV !== 'production',
+        ),
+      inject: [OBLIGATION_ADMIN_UOW_PORT, SERVICE_CONFIG],
     },
     {
       provide: ClearStudentSnapshotsHandler,
-      useFactory: (uow: ObligationAdminUnitOfWork) => new ClearStudentSnapshotsHandler(uow),
-      inject: [OBLIGATION_ADMIN_UOW_PORT],
+      useFactory: (uow: ObligationAdminUnitOfWork, config: TuitionConfig) =>
+        new ClearStudentSnapshotsHandler(
+          uow,
+          config.FIXTURE_ADMIN_ENABLED && config.NODE_ENV !== 'production',
+        ),
+      inject: [OBLIGATION_ADMIN_UOW_PORT, SERVICE_CONFIG],
     },
     {
       provide: DeleteStudentObligationHandler,
-      useFactory: (uow: ObligationAdminUnitOfWork) => new DeleteStudentObligationHandler(uow),
-      inject: [OBLIGATION_ADMIN_UOW_PORT],
+      useFactory: (uow: ObligationAdminUnitOfWork, config: TuitionConfig) =>
+        new DeleteStudentObligationHandler(
+          uow,
+          config.FIXTURE_ADMIN_ENABLED && config.NODE_ENV !== 'production',
+        ),
+      inject: [OBLIGATION_ADMIN_UOW_PORT, SERVICE_CONFIG],
     },
     {
       provide: MarkStudentObligationPaidHandler,
-      useFactory: (uow: ObligationAdminUnitOfWork) => new MarkStudentObligationPaidHandler(uow),
-      inject: [OBLIGATION_ADMIN_UOW_PORT],
+      useFactory: (uow: ObligationAdminUnitOfWork, config: TuitionConfig) =>
+        new MarkStudentObligationPaidHandler(
+          uow,
+          config.FIXTURE_ADMIN_ENABLED && config.NODE_ENV !== 'production',
+        ),
+      inject: [OBLIGATION_ADMIN_UOW_PORT, SERVICE_CONFIG],
     },
     {
       provide: SyncStudentSnapshotsHandler,
@@ -169,7 +189,7 @@ export const TUITION_WORK_RUNNERS = {
     {
       provide: TUITION_WORK_RUNNERS.DECIDE,
       useFactory: (db: Postgres, config: TuitionConfig, uow: ConfirmationUnitOfWork) => {
-        const handler = new DecideConfirmationHandler(uow, config.PARTNER_BANK_ID);
+        const handler = new DecideConfirmationHandler(uow, config.PARTNER_BANK_ID, uuidv7);
         return new WorkRunner(db, config, 'work', ['DECIDE'], (item) =>
           handler.execute(new DecideConfirmationCommand(item.payment_id)),
         );

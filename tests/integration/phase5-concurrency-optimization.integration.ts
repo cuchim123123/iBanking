@@ -270,10 +270,6 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
         true,
       );
     }
-
-    await accountPool.query(`DELETE FROM customers WHERE id = ANY($1::uuid[])`, [
-      [accA.account.customerId, accB.account.customerId],
-    ]);
   });
 
   it('ObligationGuard: blocks concurrent claim under READ COMMITTED when P1 commits SUCCEEDED', async () => {

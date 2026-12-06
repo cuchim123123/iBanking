@@ -1,3 +1,4 @@
+import { UniversityDispatchRunner } from '../apps/payment-service/src/payment/application/saga/university-dispatch.runner';
 import { describe, expect, it, vi } from 'vitest';
 import {
   CaptureResult,
@@ -26,8 +27,8 @@ import { SagaCommandDispatcher } from '../apps/payment-service/src/payment/appli
 import { ProcessSagaReplyHandler } from '../apps/payment-service/src/payment/application/commands/process-saga-reply/process-saga-reply.handler';
 import { PaymentSagaReplyConsumer } from '../apps/payment-service/src/payment/presentation/messaging/payment-saga-reply.consumer';
 import { PaymentSagaOrchestrator } from '../apps/payment-service/src/payment/application/saga/payment-saga.orchestrator';
-import { ReceiveUniversityOutcomeHandler } from '../apps/payment-service/src/payment/application/commands/receive-university-outcome/receive-university-outcome.handler';
-import { ReceiveUniversityOutcomeCommand } from '../apps/payment-service/src/payment/application/commands/receive-university-outcome/receive-university-outcome.command';
+import { ApplyUniversityOutcomeHandler } from '../apps/payment-service/src/payment/application/commands/apply-university-outcome/apply-university-outcome.handler';
+import { ApplyUniversityOutcomeCommand } from '../apps/payment-service/src/payment/application/commands/apply-university-outcome/apply-university-outcome.command';
 import type {
   AccountClientPort,
   ConsumerInboxPort as PaymentConsumerInboxPort,
@@ -39,7 +40,6 @@ import type {
   PaymentUnitOfWorkPort,
   TransactionHandle,
   UniversityClientPort,
-  UniversityInboxPort,
 } from '../apps/payment-service/src/payment/application/ports/payment.ports';
 import { PostCaptureJournalHandler } from '../apps/ledger-service/src/ledger/application/commands/post-capture-journal/post-capture-journal.handler';
 import type {
@@ -54,7 +54,6 @@ import { AuditOrphanHoldsCommand } from '../apps/reconciliation-service/src/reco
 import type { DiscrepancyRepositoryPort } from '../apps/reconciliation-service/src/reconciliation/application/ports/repositories/discrepancy.repository.port';
 import type { Discrepancy } from '../apps/reconciliation-service/src/reconciliation/domain/entities/discrepancy.entity';
 import type { PaymentClientPort as ReconPaymentClientPort } from '../apps/reconciliation-service/src/reconciliation/application/ports/clients/payment-client.port';
-import type { AccountClientPort as ReconAccountClientPort } from '../apps/reconciliation-service/src/reconciliation/application/ports/clients/account-client.port';
 import type { UniversityTerminalExportPort } from '../apps/reconciliation-service/src/reconciliation/application/ports/clients/university-terminal-export.port';
 import { Journal } from '../apps/ledger-service/src/ledger/domain/entities/journal.entity';
 
@@ -306,6 +305,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       const obligationId = uuidv7();
       const dummyTx: TransactionHandle = {};
 
+      const cutoff = new Date(Date.now() + 60_000);
       const payment = Payment.reconstitute({
         id: paymentId,
         payerId: uuidv7(),
@@ -319,7 +319,14 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         status: 'AWAITING_UNIVERSITY',
         failureCode: null,
         version: 2,
-        requestEnvelope: { obligationId, amountVnd: '2000000' },
+        acceptUntil: cutoff,
+        requestEnvelope: {
+          obligationId,
+          amountVnd: '2000000',
+          expectedVersion: '1',
+          currency: 'VND',
+          acceptUntil: cutoff.toISOString(),
+        },
         requestFingerprint: 'f'.repeat(64),
       });
 
@@ -337,8 +344,9 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         countRecentIssuances: vi.fn(async () => 0),
       };
 
-      const sagaRepo: PaymentSagaRepositoryPort = {
+      const sagaRepo = {
         findById: vi.fn(async () => saga),
+        findByIdForUpdate: vi.fn(async () => saga),
         save: vi.fn(),
         update: vi.fn(),
         claimNextRunnable: vi.fn(),
@@ -358,8 +366,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         transaction: vi.fn(async (work) => work(dummyTx)),
       };
 
-      const universityClient: UniversityClientPort = {
-        lookupObligation: vi.fn(),
+      const universityClient = {
         submitPayment: vi.fn(async () => {
           // Simulate 504 Gateway Timeout
           throw new Error('504 Gateway Timeout: University ACL did not respond');
@@ -375,22 +382,26 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         dispatchPostJournal: vi.fn(),
       } as unknown as SagaCommandDispatcher;
 
-      const orchestrator = new PaymentSagaOrchestrator(
+      const callbackHandler = new ApplyUniversityOutcomeHandler(
         paymentRepo,
-        guardRepo,
         sagaRepo,
-        outboxRepo,
         uow,
-        {} as AccountClientPort,
-        {} as LedgerClientPort,
-        universityClient,
-        'test-bank',
-        900,
+        { record: vi.fn(async () => 'NEW' as const) },
         dispatcher,
+        outboxRepo,
+        'test-bank',
+      );
+      const runner = new UniversityDispatchRunner(
+        paymentRepo,
+        sagaRepo,
+        uow,
+        universityClient,
+        callbackHandler,
+        20,
       );
 
       // Step 1: Submit times out
-      const stepSuccess = await orchestrator.executeStep(paymentId);
+      const stepSuccess = await runner.dispatchSaga(saga);
       expect(stepSuccess).toBe(false);
       expect(saga.currentStep).toBe('AWAIT_UNIVERSITY');
       // Crucial: Funds must NOT be released, payment must NOT be marked failed!
@@ -398,24 +409,10 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       expect(guardRepo.release).not.toHaveBeenCalled();
 
       // Step 2: Delayed webhook callback arrives from University reporting ACCEPTED
-      const universityInbox: UniversityInboxPort = {
-        recordIfNew: vi.fn(async () => true),
-      };
-
-      const callbackHandler = new ReceiveUniversityOutcomeHandler(
-        paymentRepo,
-        sagaRepo,
-        uow,
-        universityInbox,
-        orchestrator,
-        'test-bank',
-        dispatcher,
-      );
-
       const callbackHandled = await callbackHandler.execute(
-        new ReceiveUniversityOutcomeCommand({
-          eventId: uuidv7(),
-          result: {
+        new ApplyUniversityOutcomeCommand(
+          paymentId,
+          {
             outcome: 'ACCEPTED',
             bankId: 'test-bank',
             paymentId,
@@ -423,10 +420,11 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
             recordedAt: new Date().toISOString(),
             requestFingerprint: 'f'.repeat(64),
           },
-        }),
+          { kind: 'CALLBACK', eventId: uuidv7() },
+        ),
       );
 
-      expect(callbackHandled).toBe(true);
+      expect(callbackHandled).toBe('APPLIED');
       expect(payment.status).toBe('PROCESSING');
       expect(saga.currentStep).toBe('AWAITING_CAPTURE_REPLY');
       expect(dispatcher.dispatchCaptureFunds).toHaveBeenCalledWith(payment, saga, dummyTx);
@@ -1270,12 +1268,11 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         })),
       };
 
-      const accountClient: ReconAccountClientPort = {
+      const accountClient = {
         getReservation: vi.fn(async () => ({
-          reservation_id: paymentId,
           status: 'ACTIVE' as const,
-          amount_vnd: '2000000',
-          created_at_iso: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
+          amountVnd: '2000000',
+          createdAt: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
         })),
         releaseReservation: vi.fn(async () => ReleaseResult.SUCCESS),
       };
@@ -1286,7 +1283,6 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
           outcome: 'ACCEPTED' as const,
           settlementId: uuidv7(),
         })),
-        close: vi.fn(),
       };
 
       const handler = new AuditOrphanHoldsHandler(
@@ -1296,7 +1292,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         discrepancyRepo,
       );
 
-      const result = await handler.execute(new AuditOrphanHoldsCommand([paymentId], 20, true));
+      const result = await handler.execute(new AuditOrphanHoldsCommand([paymentId], 20));
 
       // Accepted settlement at University: MUST NOT automatically release the hold! (INV-001)
       expect(result.releasedCount).toBe(0);

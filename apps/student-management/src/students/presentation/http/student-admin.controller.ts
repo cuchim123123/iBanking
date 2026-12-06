@@ -100,6 +100,9 @@ export class StudentAdminController {
     mssv: string,
   ): Promise<{ success: boolean; mssv: string }> {
     const result = await this.deleteStudentHandler.execute(new DeleteStudentCommand(mssv));
+    if (result.kind === 'fixture_only') {
+      throw apiError(403, 'FIXTURE_ONLY', 'This operation requires a disposable fixture database');
+    }
     if (result.kind === 'not_found') {
       throw apiError(404, 'STUDENT_NOT_FOUND', 'Student does not exist');
     }
@@ -110,6 +113,9 @@ export class StudentAdminController {
   @HttpCode(200)
   async clearAll(): Promise<{ success: boolean; deletedCount: number }> {
     const result = await this.clearStudentsHandler.execute(new ClearStudentsCommand());
+    if (result.kind === 'fixture_only') {
+      throw apiError(403, 'FIXTURE_ONLY', 'This operation requires a disposable fixture database');
+    }
     return { success: true, deletedCount: result.deletedCount };
   }
 }

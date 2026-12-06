@@ -53,15 +53,15 @@ export class PaymentSagaOrchestrator {
             this.commandDispatcher!.dispatchReserveFunds(p, s, tx, this.tuitionWindowSeconds),
           ),
       ],
-      ['DISPATCH_UNIVERSITY', (saga) => this.stepDispatchUniversity(saga)],
-      ['AWAIT_UNIVERSITY', (saga) => this.stepAwaitUniversity(saga)],
       ['CAPTURE_ACCOUNT', (saga) => this.stepCaptureAccount(saga)],
       [
         'AWAITING_CAPTURE_REPLY',
         (saga) =>
-          this.retryDispatchedCommand(saga, (p, s, tx) =>
-            this.commandDispatcher!.dispatchCaptureFunds(p, s, tx),
-          ),
+          this.retryDispatchedCommand(saga, (p, s, tx) => {
+            if (!p.hasBoundUniversityAcceptance(this.partnerBankId))
+              throw new Error('University acceptance evidence is required for capture');
+            return this.commandDispatcher!.dispatchCaptureFunds(p, s, tx);
+          }),
       ],
       ['POST_LEDGER', (saga) => this.stepPostLedger(saga)],
       [
@@ -76,14 +76,11 @@ export class PaymentSagaOrchestrator {
       [
         'AWAITING_RELEASE_REPLY',
         (saga) =>
-          this.retryDispatchedCommand(saga, (p, s, tx) =>
-            this.commandDispatcher!.dispatchReleaseFunds(
-              p,
-              s,
-              (s.payload.reason as string) ?? 'SETTLEMENT_REJECTED',
-              tx,
-            ),
-          ),
+          this.retryDispatchedCommand(saga, (p, s, tx) => {
+            const reason = p.authorizedUniversityReleaseReason(this.partnerBankId);
+            if (!reason) throw new Error('University rejection evidence is required for release');
+            return this.commandDispatcher!.dispatchReleaseFunds(p, s, reason, tx);
+          }),
       ],
     ]);
   }
@@ -330,140 +327,16 @@ export class PaymentSagaOrchestrator {
     return true;
   }
 
-  private async stepDispatchUniversity(saga: PaymentSaga): Promise<boolean> {
-    const payment = await this.paymentRepository.findById(saga.id);
-    if (!payment) return false;
-
-    const payload = payment.requestEnvelope as Submission;
-    let submitOutcome;
-    try {
-      submitOutcome = await this.universityClient.submitPayment({
-        paymentId: payment.id,
-        body: payload,
-      });
-    } catch (err) {
-      this.logger.warn(`University submitPayment timed out or failed: ${(err as Error).message}`);
-      await this.uow.transaction(async (client) => {
-        saga.transitionTo('AWAIT_UNIVERSITY', { error: (err as Error).message });
-        saga.scheduleRetry(3000);
-        await this.sagaRepository.update(saga, client);
-      });
-      return false;
-    }
-
-    if (submitOutcome.outcome === 'ACCEPTED') {
-      await this.uow.transaction(async (client) => {
-        const lockedPayment =
-          (await this.paymentRepository.findByIdForUpdate(payment.id, client)) ?? payment;
-        if (lockedPayment.status === 'AWAITING_UNIVERSITY') {
-          lockedPayment.confirmUniversity(submitOutcome);
-          await this.paymentRepository.update(lockedPayment, client);
-          await this.outbox.append(
-            PaymentOutboxEventFactory.universityConfirmed(
-              lockedPayment,
-              submitOutcome.settlementId,
-            ),
-            client,
-          );
-        }
-        saga.transitionTo('CAPTURE_ACCOUNT', { outcome: submitOutcome });
-        await this.sagaRepository.update(saga, client);
-      });
-      return true;
-    }
-
-    if (submitOutcome.outcome === 'REJECTED' || submitOutcome.outcome === 'CLOSED') {
-      await this.uow.transaction(async (client) => {
-        saga.markCompensating(submitOutcome.code ?? submitOutcome.outcome);
-        await this.sagaRepository.update(saga, client);
-      });
-      return true;
-    }
-
-    await this.uow.transaction(async (client) => {
-      saga.transitionTo('AWAIT_UNIVERSITY', { outcome: submitOutcome });
-      saga.scheduleRetry(2000);
-      await this.sagaRepository.update(saga, client);
-    });
-    return true;
-  }
-
-  private async stepAwaitUniversity(saga: PaymentSaga): Promise<boolean> {
-    const payment = await this.paymentRepository.findById(saga.id);
-    if (!payment) return false;
-
-    let inquiry;
-    try {
-      inquiry = await this.universityClient.inquirePayment(payment.id);
-    } catch (err) {
-      this.logger.warn(`University inquirePayment error: ${(err as Error).message}`);
-      await this.uow.transaction(async (client) => {
-        saga.scheduleRetry(3000);
-        await this.sagaRepository.update(saga, client);
-      });
-      return false;
-    }
-
-    if (!inquiry || inquiry.outcome === 'QUEUED') {
-      if (payment.isAcceptWindowExpired()) {
-        try {
-          const closureRes = await this.universityClient.closePayment({
-            paymentId: payment.id,
-            body: payment.requestEnvelope,
-          });
-          if (closureRes.outcome === 'CLOSED' || closureRes.outcome === 'REJECTED') {
-            await this.uow.transaction(async (client) => {
-              saga.markCompensating(closureRes.code ?? closureRes.outcome);
-              await this.sagaRepository.update(saga, client);
-            });
-            return true;
-          }
-        } catch (err) {
-          this.logger.warn(
-            `University closure failed or window still open: ${(err as Error).message}`,
-          );
-        }
-      }
-
-      await this.uow.transaction(async (client) => {
-        saga.scheduleRetry(2000);
-        await this.sagaRepository.update(saga, client);
-      });
-      return false;
-    }
-
-    if (inquiry.outcome === 'ACCEPTED') {
-      await this.uow.transaction(async (client) => {
-        const lockedPayment =
-          (await this.paymentRepository.findByIdForUpdate(payment.id, client)) ?? payment;
-        if (lockedPayment.status === 'AWAITING_UNIVERSITY') {
-          lockedPayment.confirmUniversity(inquiry);
-          await this.paymentRepository.update(lockedPayment, client);
-          await this.outbox.append(
-            PaymentOutboxEventFactory.universityConfirmed(lockedPayment, inquiry.settlementId),
-            client,
-          );
-        }
-        saga.transitionTo('CAPTURE_ACCOUNT', { outcome: inquiry });
-        await this.sagaRepository.update(saga, client);
-      });
-      return true;
-    }
-
-    if (inquiry.outcome === 'REJECTED' || inquiry.outcome === 'CLOSED') {
-      await this.uow.transaction(async (client) => {
-        saga.markCompensating(inquiry.code ?? inquiry.outcome);
-        await this.sagaRepository.update(saga, client);
-      });
-      return true;
-    }
-
-    return false;
-  }
-
   private async stepCaptureAccount(saga: PaymentSaga): Promise<boolean> {
     const payment = await this.paymentRepository.findById(saga.id);
     if (!payment) return false;
+    if (!payment.hasBoundUniversityAcceptance(this.partnerBankId)) {
+      await this.uow.transaction(async (tx) => {
+        saga.markStalled('UNVERIFIED_UNIVERSITY_CAPTURE');
+        await this.sagaRepository.update(saga, tx);
+      });
+      return false;
+    }
 
     if (this.commandDispatcher) {
       if (saga.activeCommandId) {
@@ -587,7 +460,14 @@ export class PaymentSagaOrchestrator {
     const payment = await this.paymentRepository.findById(saga.id);
     if (!payment) return false;
 
-    const reason = (saga.payload.reason as string) ?? 'SETTLEMENT_REJECTED';
+    const reason = payment.authorizedUniversityReleaseReason(this.partnerBankId);
+    if (!reason) {
+      await this.uow.transaction(async (tx) => {
+        saga.markStalled('UNVERIFIED_UNIVERSITY_RELEASE');
+        await this.sagaRepository.update(saga, tx);
+      });
+      return false;
+    }
 
     if (this.commandDispatcher) {
       if (saga.activeCommandId) {
@@ -606,7 +486,7 @@ export class PaymentSagaOrchestrator {
     try {
       await this.accountClient.releaseReservation({
         payment_id: payment.id,
-        reason: 'UNIVERSITY_DECLINED',
+        reason,
       });
     } catch (err) {
       this.logger.error(`Account releaseReservation RPC failed: ${(err as Error).message}`);

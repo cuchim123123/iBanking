@@ -14,7 +14,6 @@ export interface PaymentStateContext {
   readonly hasUniversityOutcome: boolean;
   transitionToProcessing(): void;
   transitionToAwaitingUniversity(deadline: Date, envelope: unknown, fingerprint: string): void;
-  transitionToProcessingAfterUniversity(evidence: unknown): void;
   transitionToFailed(failureCode: string, completedAt: Date): void;
   transitionToExpired(completedAt: Date): void;
   transitionToSucceeded(evidence: unknown, completedAt: Date): void;
@@ -23,14 +22,12 @@ export interface PaymentStateContext {
 export interface PaymentState {
   readonly status: PaymentStatus;
   readonly isTerminal: boolean;
-  readonly canReceiveUniversityCallback: boolean;
   markProcessing(ctx: PaymentStateContext): void;
   revalidateTuition(
     ctx: PaymentStateContext,
     current: PayableTuition | null,
   ): TuitionRevalidationOutcome;
   placeHold(ctx: PaymentStateContext, deadline: Date, envelope: unknown, fingerprint: string): void;
-  confirmUniversity(ctx: PaymentStateContext, evidence: unknown): void;
   markFailed(ctx: PaymentStateContext, failureCode: string, now: Date): void;
   markExpired(ctx: PaymentStateContext, now: Date): void;
   markSucceeded(ctx: PaymentStateContext, evidence: unknown, now: Date): void;
@@ -43,7 +40,6 @@ function fail(message: string): never {
 class PendingOtpPaymentState implements PaymentState {
   readonly status: PaymentStatus = 'PENDING_OTP';
   readonly isTerminal = false;
-  readonly canReceiveUniversityCallback = false;
 
   markProcessing(ctx: PaymentStateContext): void {
     ctx.transitionToProcessing();
@@ -53,9 +49,6 @@ class PendingOtpPaymentState implements PaymentState {
     fail('Only a PROCESSING payment can revalidate tuition');
 
   placeHold = (): void => fail('Only a PROCESSING payment can place a hold');
-
-  confirmUniversity = (): void =>
-    fail('Only an AWAITING_UNIVERSITY payment can confirm university outcome');
 
   markFailed(ctx: PaymentStateContext, failureCode: string, now: Date): void {
     ctx.transitionToFailed(failureCode, now);
@@ -71,7 +64,6 @@ class PendingOtpPaymentState implements PaymentState {
 class ProcessingPaymentState implements PaymentState {
   readonly status: PaymentStatus = 'PROCESSING';
   readonly isTerminal = false;
-  readonly canReceiveUniversityCallback = true;
 
   markProcessing = (): void =>
     fail(`Cannot transition to PROCESSING from current status ${this.status}`);
@@ -106,12 +98,6 @@ class ProcessingPaymentState implements PaymentState {
     ctx.transitionToAwaitingUniversity(deadline, envelope, fingerprint);
   }
 
-  confirmUniversity(ctx: PaymentStateContext): void {
-    if (!ctx.hasUniversityOutcome) {
-      fail('Only an AWAITING_UNIVERSITY payment can confirm university outcome');
-    }
-  }
-
   markFailed(ctx: PaymentStateContext, failureCode: string, now: Date): void {
     ctx.transitionToFailed(failureCode, now);
   }
@@ -126,7 +112,6 @@ class ProcessingPaymentState implements PaymentState {
 class AwaitingUniversityPaymentState implements PaymentState {
   readonly status: PaymentStatus = 'AWAITING_UNIVERSITY';
   readonly isTerminal = false;
-  readonly canReceiveUniversityCallback = true;
 
   markProcessing = (): void =>
     fail(`Cannot transition to PROCESSING from current status ${this.status}`);
@@ -135,10 +120,6 @@ class AwaitingUniversityPaymentState implements PaymentState {
     fail('Only a PROCESSING payment can revalidate tuition');
 
   placeHold = (): void => fail('Only a PROCESSING payment can place a hold');
-
-  confirmUniversity(ctx: PaymentStateContext, evidence: unknown): void {
-    ctx.transitionToProcessingAfterUniversity(evidence);
-  }
 
   markFailed(ctx: PaymentStateContext, failureCode: string, now: Date): void {
     ctx.transitionToFailed(failureCode, now);
@@ -154,10 +135,7 @@ class AwaitingUniversityPaymentState implements PaymentState {
 class TerminalPaymentState implements PaymentState {
   readonly isTerminal = true;
 
-  constructor(
-    readonly status: Extract<PaymentStatus, 'SUCCEEDED' | 'FAILED' | 'EXPIRED'>,
-    readonly canReceiveUniversityCallback: boolean,
-  ) {}
+  constructor(readonly status: Extract<PaymentStatus, 'SUCCEEDED' | 'FAILED' | 'EXPIRED'>) {}
 
   markProcessing = (): void =>
     fail(`Cannot transition to PROCESSING from current status ${this.status}`);
@@ -166,9 +144,6 @@ class TerminalPaymentState implements PaymentState {
     fail('Only a PROCESSING payment can revalidate tuition');
 
   placeHold = (): void => fail('Only a PROCESSING payment can place a hold');
-
-  confirmUniversity = (): void =>
-    fail(`Cannot confirm university outcome on terminal ${this.status} payment`);
 
   markFailed = (): void => fail(`Cannot fail an already ${this.status} payment`);
 
@@ -181,9 +156,9 @@ const PAYMENT_STATES: Record<PaymentStatus, PaymentState> = {
   PENDING_OTP: new PendingOtpPaymentState(),
   PROCESSING: new ProcessingPaymentState(),
   AWAITING_UNIVERSITY: new AwaitingUniversityPaymentState(),
-  SUCCEEDED: new TerminalPaymentState('SUCCEEDED', true),
-  FAILED: new TerminalPaymentState('FAILED', true),
-  EXPIRED: new TerminalPaymentState('EXPIRED', false),
+  SUCCEEDED: new TerminalPaymentState('SUCCEEDED'),
+  FAILED: new TerminalPaymentState('FAILED'),
+  EXPIRED: new TerminalPaymentState('EXPIRED'),
 };
 
 export function resolvePaymentState(status: PaymentStatus): PaymentState {

@@ -133,64 +133,56 @@ export function evaluateAccountingLag(
   return { kind: 'WITHIN_THRESHOLD' };
 }
 
-export type OrphanHoldEvaluation =
-  | { readonly kind: 'SKIP' }
-  | { readonly kind: 'ACCEPTED_CONFLICT'; readonly details: Record<string, unknown> }
-  | { readonly kind: 'QUEUED_RETAIN' }
-  | { readonly kind: 'UNRESOLVED_RETAIN'; readonly paymentStatus: string }
-  | {
-      readonly kind: 'PROVEN_ORPHAN';
-      readonly ageMinutes: number;
-      readonly details: Record<string, unknown>;
-    };
+export type OrphanHoldAlert = {
+  readonly type: 'UNRESOLVED_SETTLEMENT_MISMATCH' | 'ORPHAN_HOLD_ALERT';
+  readonly details: Record<string, unknown>;
+};
 
 export function evaluateOrphanHold(input: {
   ageMs: number;
   thresholdMinutes: number;
-  amountVnd: string | number | bigint;
+  amountVnd: string;
   paymentStatus: string | null;
-  uniOutcome: 'ACCEPTED' | 'REJECTED' | 'CLOSED' | 'QUEUED' | null;
-}): OrphanHoldEvaluation {
-  const { ageMs, thresholdMinutes, paymentStatus, uniOutcome } = input;
-  const amountVnd = String(input.amountVnd);
-  if (ageMs < thresholdMinutes * 60 * 1000) {
-    return { kind: 'SKIP' };
-  }
+  universityOutcome: 'ACCEPTED' | 'REJECTED' | 'CLOSED' | 'QUEUED' | 'UNAVAILABLE' | null;
+}): OrphanHoldAlert | null {
+  const { ageMs, thresholdMinutes, paymentStatus, universityOutcome } = input;
+  const details = {
+    ageMinutes: Math.floor(ageMs / 60_000),
+    thresholdMinutes,
+    amountVnd: input.amountVnd,
+    paymentStatus: paymentStatus ?? 'NOT_FOUND',
+    universityOutcome: universityOutcome ?? 'NOT_FOUND_404',
+  };
 
-  if (uniOutcome === 'ACCEPTED') {
+  if (universityOutcome === 'ACCEPTED') {
     return {
-      kind: 'ACCEPTED_CONFLICT',
-      details: {
-        reason: 'PAYMENT_STATUS_CONFLICT_UNIVERSITY_ACCEPTED',
-        universityOutcome: uniOutcome,
-        amountVnd,
-      },
+      type: 'UNRESOLVED_SETTLEMENT_MISMATCH',
+      details: { ...details, reason: 'ACTIVE_HOLD_WITH_ACCEPTANCE_OBSERVED' },
     };
   }
 
-  if (uniOutcome === 'QUEUED') {
-    return { kind: 'QUEUED_RETAIN' };
+  if (universityOutcome === 'REJECTED' || universityOutcome === 'CLOSED') {
+    return {
+      type: 'ORPHAN_HOLD_ALERT',
+      details: { ...details, reason: 'TERMINAL_OUTCOME_REQUIRES_PAYMENT_VERIFICATION' },
+    };
   }
 
-  const provenOrphan =
-    uniOutcome === 'REJECTED' ||
-    uniOutcome === 'CLOSED' ||
-    (uniOutcome === null && (paymentStatus === 'FAILED' || paymentStatus === 'EXPIRED'));
-
-  if (!provenOrphan) {
-    return { kind: 'UNRESOLVED_RETAIN', paymentStatus: paymentStatus ?? 'NOT_FOUND' };
+  if (universityOutcome === null && (paymentStatus === 'FAILED' || paymentStatus === 'EXPIRED')) {
+    return {
+      type: 'ORPHAN_HOLD_ALERT',
+      details: { ...details, reason: 'UNIVERSITY_OUTCOME_MISSING' },
+    };
   }
 
-  const ageMinutes = Math.floor(ageMs / 60000);
-  return {
-    kind: 'PROVEN_ORPHAN',
-    ageMinutes,
-    details: {
-      ageMinutes,
-      thresholdMinutes,
-      amountVnd,
-      paymentStatus: paymentStatus ?? 'NOT_FOUND',
-      universityOutcome: uniOutcome ?? 'NOT_FOUND_404',
-    },
-  };
+  return null;
+}
+
+export function agedHoldMs(
+  createdAt: string,
+  nowMs: number,
+  thresholdMinutes: number,
+): number | null {
+  const ageMs = nowMs - Date.parse(createdAt);
+  return Number.isFinite(ageMs) && ageMs >= thresholdMinutes * 60_000 ? ageMs : null;
 }

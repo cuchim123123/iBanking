@@ -284,14 +284,14 @@ async function triggerReplay(mode) {
 
 async function triggerRedrive(kind, targetId) {
   state.error = '';
-  state.actionStatus = `Re-driving ${kind} ${targetId}...`;
+  state.actionStatus = `Recording a recovery request for ${kind} ${targetId}…`;
   render();
   try {
     await apiRequest('/api/durability/redrive', state.token, {
       method: 'POST',
       body: JSON.stringify({ kind, targetId }),
     });
-    state.actionStatus = `Re-drove ${kind} ${targetId}.`;
+    state.actionStatus = `Recovery request recorded for ${kind} ${targetId}. The work schedule is unchanged.`;
     await runInspection(state.token, state.activeDataset);
   } catch (err) {
     handleApiError(err, true);
@@ -783,7 +783,7 @@ function renderWorkspace() {
                                             redriveTarget.targetId,
                                           ),
                                       },
-                                      'Re-drive',
+                                      'Record Recovery Request',
                                     )
                                   : el('span', { className: 'durability-null' }, '—'),
                               ])

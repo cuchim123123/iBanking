@@ -147,6 +147,8 @@ export function parseKafkaBrokers(raw: string | undefined): string[] {
 }
 
 const tuitionSchema = workerServiceSchema.extend({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  FIXTURE_ADMIN_ENABLED: booleanEnvSchema(false),
   BANKING_BASE_URL: z.url({ protocol: /^https?$/ }),
   PARTNER_HTTP_TIMEOUT_MS: z.coerce.number().int().positive(),
   TUITION_MAX_WINDOW_SECONDS: z.coerce.number().int().positive(),
@@ -157,6 +159,8 @@ const tuitionSchema = workerServiceSchema.extend({
 });
 
 const studentSchema = baseServiceSchema.extend({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  FIXTURE_ADMIN_ENABLED: booleanEnvSchema(false),
   TUITION_BASE_URL: z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
     z.url({ protocol: /^https?$/ }).optional(),
@@ -219,6 +223,7 @@ const ledgerSchema = z.object({
 });
 
 const accountSchema = z.object({
+  FIXTURE_ADMIN_ENABLED: booleanEnvSchema(false),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   ...pgPoolDefaults,
   ...redisPoolDefaults,

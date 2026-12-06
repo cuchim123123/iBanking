@@ -66,6 +66,7 @@ function emptyTable(name) {
     uniques: [],
     partialUniques: [],
     foreignKeys: [],
+    uniqueConstraints: new Map(),
   };
 }
 
@@ -81,6 +82,19 @@ function addColumn(table, def) {
   }
 }
 
+function generatedConstraintName(tableName, columns, suffix) {
+  // The unquoted identifiers used in the migrations are ASCII. PostgreSQL reserves
+  // room for both separators and the suffix, trimming the longer component first.
+  const columnNames = columns.join('_');
+  let tableLength = tableName.length;
+  let columnLength = columnNames.length;
+  while (tableLength + columnLength + suffix.length + 2 > 63) {
+    if (tableLength > columnLength) tableLength--;
+    else columnLength--;
+  }
+  return [tableName.slice(0, tableLength), columnNames.slice(0, columnLength), suffix].join('_');
+}
+
 function applyConstraint(table, constraint, ownColumns) {
   switch (constraint.contype) {
     case 'CONSTR_NOTNULL':
@@ -92,13 +106,18 @@ function applyConstraint(table, constraint, ownColumns) {
       for (const key of keys) table.columns.get(key).notNull = true;
       break;
     }
-    case 'CONSTR_UNIQUE':
-      table.uniques.push(constraint.keys ? names(constraint.keys) : ownColumns);
+    case 'CONSTR_UNIQUE': {
+      const columns = constraint.keys ? names(constraint.keys) : ownColumns;
+      table.uniques.push(columns);
+      const name = constraint.conname ?? generatedConstraintName(table.name, columns, 'key');
+      table.uniqueConstraints.set(name, columns);
       break;
+    }
     case 'CONSTR_FOREIGN': {
       const columns = constraint.fk_attrs?.length ? names(constraint.fk_attrs) : ownColumns;
       table.foreignKeys.push({
         columns,
+        name: constraint.conname ?? generatedConstraintName(table.name, columns, 'fkey'),
         refTable: constraint.pktable.relname,
         refColumns: constraint.pk_attrs?.length ? names(constraint.pk_attrs) : null,
       });
@@ -142,7 +161,12 @@ export async function loadSqlSchema(schema) {
           } else if (cmd.subtype === 'AT_DropNotNull') {
             table.columns.get(cmd.name).notNull = false;
           } else if (cmd.subtype === 'AT_DropConstraint') {
-            table.uniques = table.uniques.filter((cols) => !cmd.name?.includes(cols[0]));
+            const columns = table.uniqueConstraints.get(cmd.name);
+            if (columns) {
+              table.uniques = table.uniques.filter((keys) => keys !== columns);
+              table.uniqueConstraints.delete(cmd.name);
+            }
+            table.foreignKeys = table.foreignKeys.filter((fk) => fk.name !== cmd.name);
           } else if (cmd.subtype === 'AT_AddConstraint') {
             applyConstraint(table, cmd.def.Constraint, []);
           } else if (cmd.subtype === 'AT_DropColumn') {

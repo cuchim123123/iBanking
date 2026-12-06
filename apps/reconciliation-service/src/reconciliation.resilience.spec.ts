@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TerminalResult } from '@ibanking/contracts/settlement';
 import { ReleaseResult } from '@ibanking/contracts/grpc';
-import type { GetPaymentResponse, GetReservationResponse } from '@ibanking/contracts/grpc';
+import type { GetPaymentResponse } from '@ibanking/contracts/grpc';
 import { ReconcileTerminalsCommand } from './reconciliation/application/commands/reconcile-terminals/reconcile-terminals.command';
 import { ReconcileTerminalsHandler } from './reconciliation/application/commands/reconcile-terminals/reconcile-terminals.handler';
 import { AuditAccountingLagCommand } from './reconciliation/application/commands/audit-accounting-lag/audit-accounting-lag.command';
@@ -11,7 +11,6 @@ import { AuditOrphanHoldsHandler } from './reconciliation/application/commands/a
 import { ReconciliationRunner } from './reconciliation/infrastructure/scheduling/reconciliation.runner';
 import type { UniversityTerminalExportPort } from './reconciliation/application/ports/clients/university-terminal-export.port';
 import type { PaymentClientPort } from './reconciliation/application/ports/clients/payment-client.port';
-import type { AccountClientPort } from './reconciliation/application/ports/clients/account-client.port';
 import type { LedgerClientPort } from './reconciliation/application/ports/clients/ledger-client.port';
 import type {
   QuarantineItem,
@@ -59,7 +58,6 @@ describe('Reconciliation Service Resilience & Distributed Drift Audit', () => {
     const university: UniversityTerminalExportPort = {
       read: vi.fn().mockResolvedValue({ items: pageItems, nextCursor: 'cur-page-2' }),
       inquire: vi.fn().mockResolvedValue({ outcome: 'NOT_FOUND' }),
-      close: vi.fn().mockResolvedValue({ outcome: 'CLOSED' }),
     };
 
     const paymentClient: PaymentClientPort = {
@@ -135,7 +133,6 @@ describe('Reconciliation Service Resilience & Distributed Drift Audit', () => {
     const university: UniversityTerminalExportPort = {
       read: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
       inquire: vi.fn().mockResolvedValue({ outcome: 'NOT_FOUND' }),
-      close: vi.fn().mockResolvedValue({ outcome: 'CLOSED' }),
     };
     const paymentClient: PaymentClientPort = {
       getPayment: vi.fn().mockResolvedValue(null),
@@ -246,14 +243,13 @@ describe('Reconciliation Service Resilience & Distributed Drift Audit', () => {
 
     // Now orphan hold audit
     const orphanPaymentId = 'pay-orphan-1';
-    const mockReservation: GetReservationResponse = {
-      reservation_id: 'res-1',
-      status: 'ACTIVE',
-      amount_vnd: '2000000',
-      created_at_iso: new Date(Date.now() - 30 * 60 * 1000).toISOString(),
+    const mockReservation = {
+      status: 'ACTIVE' as const,
+      amountVnd: '2000000',
+      createdAt: new Date(Date.now() - 30 * 60 * 1000).toISOString(),
     };
 
-    const accountClient: AccountClientPort = {
+    const accountClient = {
       getReservation: vi.fn().mockResolvedValue(mockReservation),
       releaseReservation: vi.fn().mockResolvedValue(ReleaseResult.SUCCESS),
     };
@@ -281,7 +277,6 @@ describe('Reconciliation Service Resilience & Distributed Drift Audit', () => {
     const mockUniversityClient: UniversityTerminalExportPort = {
       read: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
       inquire: vi.fn().mockResolvedValue({ outcome: 'CLOSED', code: 'ACCEPTANCE_WINDOW_ELAPSED' }),
-      close: vi.fn().mockResolvedValue({ outcome: 'CLOSED', code: 'EXPIRED' }),
     };
 
     const orphanHandler = new AuditOrphanHoldsHandler(
@@ -292,14 +287,11 @@ describe('Reconciliation Service Resilience & Distributed Drift Audit', () => {
     );
 
     const orphanResult = await orphanHandler.execute(
-      new AuditOrphanHoldsCommand([orphanPaymentId], 20, true),
+      new AuditOrphanHoldsCommand([orphanPaymentId], 20),
     );
 
     expect(orphanResult.orphanCount).toBe(1);
-    expect(orphanResult.releasedCount).toBe(1);
-    expect(accountClient.releaseReservation).toHaveBeenCalledWith(
-      orphanPaymentId,
-      'ORPHAN_HOLD_CLEANUP',
-    );
+    expect(orphanResult.releasedCount).toBe(0);
+    expect(accountClient.releaseReservation).not.toHaveBeenCalled();
   });
 });

@@ -104,6 +104,7 @@ describe('Durability Lab (Separated Tool)', () => {
       redriveWork: vi.fn().mockResolvedValue({
         targetId: SAMPLE_UUID,
         kind: 'saga',
+        recorded: false,
         rescheduled: false,
       }),
       replayCallback: vi.fn().mockResolvedValue({
@@ -217,6 +218,26 @@ describe('Durability Lab (Separated Tool)', () => {
     });
     expect(redriveNotEligible.status).toBe(409);
 
+    stubInspector.redriveWork.mockResolvedValueOnce({
+      targetId: SAMPLE_UUID,
+      kind: 'saga',
+      recorded: true,
+      rescheduled: false,
+    });
+    const recoveryRequest = await fetch(`${baseUrl}/api/durability/redrive`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${TEST_TOKEN}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ kind: 'saga', targetId: SAMPLE_UUID }),
+    });
+    expect(recoveryRequest.status).toBe(200);
+    await expect(recoveryRequest.json()).resolves.toMatchObject({
+      recorded: true,
+      rescheduled: false,
+    });
+
     const replayOk = await fetch(`${baseUrl}/api/durability/replay-callback`, {
       method: 'POST',
       headers: {
@@ -271,10 +292,10 @@ describe('Durability Lab (Separated Tool)', () => {
     expect(stubInspector.fireConcurrentRace).toHaveBeenCalledTimes(1);
   });
 
-  it('reschedules stalled sagas/outbox safely and gracefully reports unreachable dependencies', async () => {
+  it('records recovery requests without modifying saga claims and reports unreachable dependencies', async () => {
     const pools = makeStubPools();
     pools.payment.query
-      .mockResolvedValueOnce({ rows: [{ attempts: 12 }] }) // redrive saga
+      .mockResolvedValueOnce({ rows: [{ attempts: 12 }] }) // observe saga without changing its claim
       .mockResolvedValueOnce({
         rows: [
           {
@@ -325,8 +346,20 @@ describe('Durability Lab (Separated Tool)', () => {
     });
 
     const redriveResult = await inspector.redriveWork('saga', SAMPLE_UUID, 'Retry stuck saga');
-    expect(redriveResult).toEqual({ targetId: SAMPLE_UUID, kind: 'saga', rescheduled: true });
-    expect(pools.reconciliation.query).toHaveBeenCalledTimes(1);
+    expect(redriveResult).toEqual({
+      targetId: SAMPLE_UUID,
+      kind: 'saga',
+      recorded: true,
+      rescheduled: false,
+    });
+    expect(pools.payment.query).toHaveBeenCalledExactlyOnceWith(
+      'SELECT attempts FROM payment_sagas WHERE id = $1::uuid',
+      [SAMPLE_UUID],
+    );
+    expect(pools.reconciliation.query).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('INSERT INTO work_redrives'),
+      [expect.any(String), SAMPLE_UUID, 'payment-service', 'Retry stuck saga', 12],
+    );
 
     const tuitionOut = await inspector.inspect('university', SAMPLE_UUID);
     expect(tuitionOut.columns).toEqual(['tuition_status', 'message']);

@@ -1,4 +1,9 @@
 import {
+  sameUniversityEvidence,
+  type UniversityEvidence,
+  type UniversityRequest,
+} from './university-evidence';
+import {
   resolvePaymentState,
   type PaymentState,
   type PaymentStateContext,
@@ -25,16 +30,6 @@ export class OptimisticConcurrencyError extends Error {
   }
 }
 
-export interface UniversityEvidence {
-  paymentId: string;
-  bankId: string;
-  outcome: 'ACCEPTED' | 'REJECTED' | 'CLOSED' | 'QUEUED';
-  code: string | null;
-  settlementId?: string;
-  recordedAt: string;
-  requestFingerprint?: string;
-}
-
 export interface PayableTuition {
   obligationId: string;
   studentId?: string;
@@ -44,6 +39,19 @@ export interface PayableTuition {
 }
 
 export class Payment {
+  static verifyTuitionSelection(
+    tuition: PayableTuition,
+    obligationId: string,
+    studentId: string,
+  ): 'ELIGIBLE' | 'INVOICE_NOT_FOUND' | 'INVOICE_ALREADY_PAID' {
+    if (
+      tuition.obligationId.toLowerCase() !== obligationId.toLowerCase() ||
+      tuition.studentId?.trim().toUpperCase() !== studentId
+    )
+      return 'INVOICE_NOT_FOUND';
+    return tuition.status === 'OPEN' ? 'ELIGIBLE' : 'INVOICE_ALREADY_PAID';
+  }
+
   private _persistedVersion: number;
   private _state: PaymentState;
   private readonly _money: Money;
@@ -245,17 +253,103 @@ export class Payment {
     return this._state.isTerminal;
   }
 
-  canReceiveUniversityCallback(): boolean {
-    return this._state.canReceiveUniversityCallback;
+  universityRequest(): UniversityRequest | null {
+    if (
+      this._status !== 'AWAITING_UNIVERSITY' ||
+      !this._requestFingerprint ||
+      !this._acceptUntil ||
+      !this._requestEnvelope ||
+      typeof this._requestEnvelope !== 'object'
+    )
+      return null;
+    const envelope = { ...this._requestEnvelope } as Record<string, unknown>;
+    if (
+      envelope.obligationId !== this.obligationId ||
+      envelope.expectedVersion !== this.obligationVersion ||
+      envelope.amountVnd !== this.amountVnd.toString() ||
+      envelope.currency !== 'VND' ||
+      envelope.acceptUntil !== this._acceptUntil.toISOString()
+    )
+      return null;
+    return {
+      paymentId: this.id,
+      body: {
+        obligationId: this.obligationId,
+        expectedVersion: this.obligationVersion,
+        amountVnd: this.amountVnd.toString(),
+        currency: 'VND',
+        acceptUntil: this._acceptUntil.toISOString(),
+      },
+    };
   }
 
-  matchesRequestFingerprint(fingerprint?: string | null): boolean {
-    if (!this._requestFingerprint) return true;
-    return this._requestFingerprint === fingerprint;
+  recordUniversityEvidence(
+    evidence: UniversityEvidence,
+    expectedBankId: string,
+    canDecide: boolean,
+  ): 'APPLIED' | 'REPLAY' | 'CONFLICT' {
+    if (
+      evidence.bankId !== expectedBankId ||
+      evidence.paymentId.toLowerCase() !== this.id.toLowerCase() ||
+      !this._requestFingerprint ||
+      evidence.requestFingerprint !== this._requestFingerprint
+    )
+      return 'CONFLICT';
+
+    if (this._outcomeEvidence) {
+      return sameUniversityEvidence(this._outcomeEvidence, evidence) ? 'REPLAY' : 'CONFLICT';
+    }
+
+    if (!canDecide || !this.universityRequest() || !this._acceptUntil) return 'CONFLICT';
+    const recordedAt = Date.parse(evidence.recordedAt);
+    const cutoff = this._acceptUntil.getTime();
+    if (
+      !Number.isFinite(recordedAt) ||
+      (evidence.outcome === 'CLOSED' ? recordedAt < cutoff : recordedAt >= cutoff)
+    )
+      return 'CONFLICT';
+
+    this._outcomeEvidence = { ...evidence };
+    if (evidence.outcome === 'ACCEPTED') {
+      this._status = 'PROCESSING';
+      this._state = resolvePaymentState('PROCESSING');
+    }
+    this._version += 1;
+    return 'APPLIED';
   }
 
-  isAcceptWindowExpired(now: Date = new Date()): boolean {
-    return Boolean(this._acceptUntil && now.getTime() >= this._acceptUntil.getTime());
+  hasBoundUniversityAcceptance(bankId: string): boolean {
+    const evidence = this.boundUniversityOutcome(bankId);
+    return (
+      this._status === 'PROCESSING' &&
+      evidence?.outcome === 'ACCEPTED' &&
+      typeof evidence.settlementId === 'string' &&
+      evidence.settlementId.length > 0
+    );
+  }
+
+  authorizedUniversityReleaseReason(bankId: string): string | null {
+    const evidence = this.boundUniversityOutcome(bankId);
+    if (
+      this._status !== 'AWAITING_UNIVERSITY' ||
+      !evidence ||
+      (evidence.outcome !== 'REJECTED' && evidence.outcome !== 'CLOSED')
+    )
+      return null;
+    return typeof evidence.code === 'string' ? evidence.code : null;
+  }
+
+  private boundUniversityOutcome(bankId: string): Record<string, unknown> | null {
+    if (!this._outcomeEvidence || typeof this._outcomeEvidence !== 'object') return null;
+    const evidence = { ...this._outcomeEvidence } as Record<string, unknown>;
+    if (
+      !this._requestFingerprint ||
+      evidence.bankId !== bankId ||
+      evidence.paymentId !== this.id ||
+      evidence.requestFingerprint !== this._requestFingerprint
+    )
+      return null;
+    return evidence;
   }
 
   isOtpWindowExpired(now: Date = new Date()): boolean {
@@ -291,12 +385,6 @@ export class Payment {
         this._requestFingerprint = fingerprint;
         this._version += 1;
       },
-      transitionToProcessingAfterUniversity: (evidence) => {
-        this._status = 'PROCESSING';
-        this._state = resolvePaymentState('PROCESSING');
-        this._outcomeEvidence = evidence;
-        this._version += 1;
-      },
       transitionToFailed: (failureCode, completedAt) => {
         this._status = 'FAILED';
         this._state = resolvePaymentState('FAILED');
@@ -313,7 +401,7 @@ export class Payment {
       transitionToSucceeded: (evidence, completedAt) => {
         this._status = 'SUCCEEDED';
         this._state = resolvePaymentState('SUCCEEDED');
-        this._outcomeEvidence = evidence;
+        this._outcomeEvidence ??= evidence;
         this._completedAt = completedAt;
         this._version += 1;
       },
@@ -330,10 +418,6 @@ export class Payment {
 
   placeHold(deadline: Date, envelope: unknown, fingerprint: string): void {
     this._state.placeHold(this.stateContext, deadline, envelope, fingerprint);
-  }
-
-  confirmUniversity(evidence: unknown): void {
-    this._state.confirmUniversity(this.stateContext, evidence);
   }
 
   markFailed(failureCode: string, now: Date = new Date()): void {

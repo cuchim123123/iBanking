@@ -1,27 +1,21 @@
 import type { AccountUnitOfWorkPort, CustomerRepositoryPort } from '../../ports/account.ports';
-
-export class ForbiddenClearInProductionError extends Error {
-  constructor() {
-    super('Bulk customer account deletion is disabled in production');
-    this.name = 'ForbiddenClearInProductionError';
-    Object.setPrototypeOf(this, ForbiddenClearInProductionError.prototype);
-  }
-}
+import type { ClearCustomerAccountsCommand } from './clear-customer-accounts.command';
 
 export class ClearCustomerAccountsHandler {
   constructor(
     private readonly uow: AccountUnitOfWorkPort,
-    private readonly customers: CustomerRepositoryPort,
-    private readonly nodeEnv: string = 'development',
+    private readonly customers: Pick<CustomerRepositoryPort, 'deleteAll'>,
+    private readonly fixtureAdminEnabled = false,
   ) {}
 
-  async execute(): Promise<{ deletedCount: number }> {
-    if (this.nodeEnv === 'production') {
-      throw new ForbiddenClearInProductionError();
-    }
-    return this.uow.transaction(async (client) => {
-      const deletedCount = await this.customers.deleteAll(client);
-      return { deletedCount };
-    });
+  async execute(
+    _command: ClearCustomerAccountsCommand,
+  ): Promise<{ kind: 'deleted'; deletedCount: number } | { kind: 'fixture_only' }> {
+    void _command;
+    if (!this.fixtureAdminEnabled) return { kind: 'fixture_only' };
+    return this.uow.transaction(async (client) => ({
+      kind: 'deleted',
+      deletedCount: await this.customers.deleteAll(client),
+    }));
   }
 }

@@ -1,8 +1,11 @@
-import type { GetReservationResponse, ReleaseResult } from '@ibanking/contracts/grpc';
-
 export const ACCOUNT_CLIENT_PORT = Symbol('ACCOUNT_CLIENT_PORT');
 
+export interface ReservationObservation {
+  readonly status: 'ACTIVE' | 'CAPTURED' | 'RELEASED';
+  readonly amountVnd: string;
+  readonly createdAt: string;
+}
+
 export interface AccountClientPort {
-  getReservation(paymentId: string): Promise<GetReservationResponse | null>;
-  releaseReservation(paymentId: string, reason: string): Promise<ReleaseResult>;
+  getReservation(paymentId: string): Promise<ReservationObservation | null>;
 }

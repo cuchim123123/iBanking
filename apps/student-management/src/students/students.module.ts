@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { SERVICE_CONFIG, type StudentConfig } from '@ibanking/runtime/config';
 import {
   STUDENT_READ_PORT,
   type StudentReadPort,
@@ -61,13 +62,21 @@ import { StudentController } from './presentation/http/student.controller';
     },
     {
       provide: DeleteStudentHandler,
-      inject: [STUDENT_UOW_PORT],
-      useFactory: (uow: StudentUnitOfWork) => new DeleteStudentHandler(uow),
+      inject: [STUDENT_UOW_PORT, SERVICE_CONFIG],
+      useFactory: (uow: StudentUnitOfWork, config: StudentConfig) =>
+        new DeleteStudentHandler(
+          uow,
+          config.FIXTURE_ADMIN_ENABLED && config.NODE_ENV !== 'production',
+        ),
     },
     {
       provide: ClearStudentsHandler,
-      inject: [STUDENT_UOW_PORT],
-      useFactory: (uow: StudentUnitOfWork) => new ClearStudentsHandler(uow),
+      inject: [STUDENT_UOW_PORT, SERVICE_CONFIG],
+      useFactory: (uow: StudentUnitOfWork, config: StudentConfig) =>
+        new ClearStudentsHandler(
+          uow,
+          config.FIXTURE_ADMIN_ENABLED && config.NODE_ENV !== 'production',
+        ),
     },
   ],
 })

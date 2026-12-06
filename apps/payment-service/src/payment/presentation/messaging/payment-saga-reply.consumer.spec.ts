@@ -159,8 +159,34 @@ describe('PaymentSagaReplyConsumer', () => {
     );
   });
 
-  it('handles capture SUCCESS reply: transitions payment to PROCESSING, saga to AWAITING_LEDGER_REPLY, and dispatches PostJournal command', async () => {
-    const payment = createPayment('AWAITING_UNIVERSITY');
+  it('handles capture success after University acceptance and dispatches PostJournal', async () => {
+    const payment = createPayment();
+    const cutoff = new Date(Date.now() + 60_000);
+    payment.placeHold(
+      cutoff,
+      {
+        obligationId: payment.obligationId,
+        expectedVersion: '1',
+        amountVnd: '2000000',
+        currency: 'VND',
+        acceptUntil: cutoff.toISOString(),
+      },
+      'a'.repeat(64),
+    );
+    expect(
+      payment.recordUniversityEvidence(
+        {
+          outcome: 'ACCEPTED',
+          bankId: 'test-bank',
+          paymentId: payment.id,
+          requestFingerprint: 'a'.repeat(64),
+          recordedAt: new Date().toISOString(),
+          settlementId: sampleUuid,
+        },
+        'test-bank',
+        true,
+      ),
+    ).toBe('APPLIED');
     const saga = PaymentSaga.create({
       id: sampleUuid,
       payload: {},

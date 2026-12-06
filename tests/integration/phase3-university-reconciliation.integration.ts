@@ -9,9 +9,14 @@ import { PostgresPaymentSagaRepository } from '../../apps/payment-service/src/pa
 import { PostgresObligationGuardRepository } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-obligation-guard.repository';
 import { PostgresUniversityInboxRepository } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-university-inbox.repository';
 import { PostgresPaymentUnitOfWork } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-payment.unit-of-work';
-import { ReceiveUniversityOutcomeCommand } from '../../apps/payment-service/src/payment/application/commands/receive-university-outcome/receive-university-outcome.command';
-import { ReceiveUniversityOutcomeHandler } from '../../apps/payment-service/src/payment/application/commands/receive-university-outcome/receive-university-outcome.handler';
-import type { PaymentSagaOrchestrator } from '../../apps/payment-service/src/payment/application/saga/payment-saga.orchestrator';
+import { ApplyUniversityOutcomeCommand } from '../../apps/payment-service/src/payment/application/commands/apply-university-outcome/apply-university-outcome.command';
+import { ApplyUniversityOutcomeHandler } from '../../apps/payment-service/src/payment/application/commands/apply-university-outcome/apply-university-outcome.handler';
+import { SagaCommandDispatcher } from '../../apps/payment-service/src/payment/application/saga/saga-command.dispatcher';
+import { PostgresPaymentOutboxRepository } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-payment-outbox.repository';
+import {
+  acceptedUniversityEvidence,
+  prepareUniversityHold,
+} from '../support/university-evidence-fixture';
 import { PostgresDiscrepancyRepository } from '../../apps/reconciliation-service/src/reconciliation/infrastructure/persistence/postgres-discrepancy.repository';
 import { PostgresReconciliationAuditRepository } from '../../apps/reconciliation-service/src/reconciliation/infrastructure/persistence/postgres-reconciliation-audit.repository';
 import { ReconcileTerminalsCommand } from '../../apps/reconciliation-service/src/reconciliation/application/commands/reconcile-terminals/reconcile-terminals.command';
@@ -64,16 +69,14 @@ describe('Phase 3 Real PostgreSQL University ACL & Reconciliation Suite (WS-6 & 
     const sagaRepo = new PostgresPaymentSagaRepository(paymentPool);
     const inboxRepo = new PostgresUniversityInboxRepository(paymentPool);
     const uow = new PostgresPaymentUnitOfWork(paymentPool);
-    const mockOrchestrator = {
-      executeStep: vi.fn().mockResolvedValue(true),
-    } as unknown as PaymentSagaOrchestrator;
-
-    const handler = new ReceiveUniversityOutcomeHandler(
+    const outbox = new PostgresPaymentOutboxRepository();
+    const handler = new ApplyUniversityOutcomeHandler(
       paymentRepo,
       sagaRepo,
       uow,
       inboxRepo,
-      mockOrchestrator,
+      new SagaCommandDispatcher(outbox),
+      outbox,
       'test-bank',
     );
 
@@ -89,8 +92,8 @@ describe('Phase 3 Real PostgreSQL University ACL & Reconciliation Suite (WS-6 & 
       termsVersion: '2026-v1',
       recipientEmail: 'cb@example.com',
     });
-    payment.markProcessing();
-    payment.placeHold(new Date(Date.now() + 60_000), {}, 'f'.repeat(64));
+    prepareUniversityHold(payment, 'test-bank');
+    const evidence = acceptedUniversityEvidence(payment, 'test-bank');
 
     const saga = PaymentSaga.create({
       id: paymentId,
@@ -104,28 +107,37 @@ describe('Phase 3 Real PostgreSQL University ACL & Reconciliation Suite (WS-6 & 
       await sagaRepo.save(saga, client);
     });
 
-    const badEventId = randomUUID();
-    const badCmd = new ReceiveUniversityOutcomeCommand({
-      eventId: badEventId,
-      result: {
-        outcome: 'ACCEPTED',
-        bankId: 'test-bank',
-        paymentId,
-        settlementId: randomUUID(),
-        recordedAt: new Date().toISOString(),
-        requestFingerprint: '0'.repeat(64), // Mismatched!
-      },
-    });
-
-    // Attempt 1 AND Attempt 2 must BOTH return false (never 204!) and leave university_inbox empty
-    expect(await handler.execute(badCmd)).toBe(false);
-    expect(await handler.execute(badCmd)).toBe(false);
-
-    const inboxCount = await paymentPool.query<{ count: string }>(
-      'SELECT COUNT(*)::text AS count FROM university_inbox WHERE event_id = $1',
-      [badEventId],
+    const eventId = randomUUID();
+    const callback = { kind: 'CALLBACK', eventId } as const;
+    const invalid = new ApplyUniversityOutcomeCommand(
+      paymentId,
+      { ...evidence, requestFingerprint: '0'.repeat(64) },
+      callback,
     );
-    expect(Number(inboxCount.rows[0]!.count)).toBe(0);
+    expect(await handler.execute(invalid)).toBe('CONFLICT');
+    expect(await handler.execute(invalid)).toBe('CONFLICT');
+    const inboxCount = () =>
+      paymentPool.query<{ count: string }>(
+        'SELECT COUNT(*)::text AS count FROM university_inbox WHERE event_id = $1',
+        [eventId],
+      );
+    expect((await inboxCount()).rows[0].count).toBe('0');
+
+    const valid = new ApplyUniversityOutcomeCommand(paymentId, evidence, callback);
+    expect((await Promise.all([handler.execute(valid), handler.execute(valid)])).sort()).toEqual([
+      'APPLIED',
+      'REPLAY',
+    ]);
+    expect((await inboxCount()).rows[0].count).toBe('1');
+
+    const effects = await paymentPool.query<{ event_type: string }>(
+      'SELECT event_type FROM payment_outbox_events WHERE aggregate_id = $1 ORDER BY event_type',
+      [paymentId],
+    );
+    expect(effects.rows.map((row) => row.event_type)).toEqual([
+      'account.command.capture-funds.v1',
+      'banking.payment.university-confirmed.v1',
+    ]);
   });
 
   it('WS-6 (F-27/D4): obligationGuardRepository.claim blocks claiming an obligation already settled by a SUCCEEDED payment', async () => {

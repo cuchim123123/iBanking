@@ -34,7 +34,7 @@ import { ProcessSagaReplyHandler } from './application/commands/process-saga-rep
 import { ProcessVerificationEventHandler } from './application/commands/process-verification-event/process-verification-event.handler';
 import { ReissueOtpHandler } from './application/commands/reissue-otp/reissue-otp.handler';
 import { VerifyOtpHandler } from './application/commands/verify-otp/verify-otp.handler';
-import { ReceiveUniversityOutcomeHandler } from './application/commands/receive-university-outcome/receive-university-outcome.handler';
+import { ApplyUniversityOutcomeHandler } from './application/commands/apply-university-outcome/apply-university-outcome.handler';
 import { AuthoritativePaymentQueries } from './application/queries/authoritative-payment/authoritative-payment.queries';
 import { LookupStudentTuitionHandler } from './application/queries/lookup-student-tuition/lookup-student-tuition.handler';
 import { PaymentStatusHandler } from './application/queries/payment-status.handler';
@@ -55,7 +55,6 @@ import { GrpcVerificationClientAdapter } from './infrastructure/clients/grpc-ver
 import { GrpcLedgerClientAdapter } from './infrastructure/clients/grpc-ledger-client.adapter';
 import { HttpUniversityClientAdapter } from './infrastructure/clients/http-university-client.adapter';
 import { UNIVERSITY_GATEWAY_PORT } from './application/ports/university-gateway.port';
-import { HttpUniversityGatewayAdapter } from './infrastructure/acl/university/adapters/http-university-gateway.adapter';
 import { PostgresSagaWakeUpAdapter } from './infrastructure/messaging/postgres-saga-wakeup.adapter';
 import { SagaCommandDispatcher } from './application/saga/saga-command.dispatcher';
 import { UniversityDispatchRunner } from './application/saga/university-dispatch.runner';
@@ -134,7 +133,7 @@ export class PaymentModule {
         },
         {
           provide: UNIVERSITY_INBOX_PORT,
-          useFactory: () => new PostgresUniversityInboxRepository(options.pool),
+          useFactory: () => new PostgresUniversityInboxRepository(),
         },
         {
           provide: ACCOUNT_CLIENT_PORT,
@@ -185,7 +184,7 @@ export class PaymentModule {
         },
         {
           provide: UNIVERSITY_GATEWAY_PORT,
-          useClass: HttpUniversityGatewayAdapter,
+          useExisting: UNIVERSITY_CLIENT_PORT,
         },
         {
           provide: SagaCommandDispatcher,
@@ -194,24 +193,21 @@ export class PaymentModule {
         },
         {
           provide: UniversityDispatchRunner,
-          useFactory: (paymentRepo, sagaRepo, uow, gateway, dispatcher, outbox) =>
+          useFactory: (payments, sagas, uow, gateway, applyOutcome) =>
             new UniversityDispatchRunner(
-              paymentRepo,
-              sagaRepo,
+              payments,
+              sagas,
               uow,
               gateway,
-              dispatcher,
-              options.config.TUITION_WINDOW_SECONDS,
+              applyOutcome,
               options.config.SAGA_MAX_ATTEMPTS,
-              outbox,
             ),
           inject: [
             PAYMENT_REPOSITORY_PORT,
             PAYMENT_SAGA_REPOSITORY_PORT,
             PAYMENT_UNIT_OF_WORK_PORT,
             UNIVERSITY_GATEWAY_PORT,
-            SagaCommandDispatcher,
-            PAYMENT_OUTBOX_PORT,
+            ApplyUniversityOutcomeHandler,
           ],
         },
         {
@@ -427,36 +423,23 @@ export class PaymentModule {
           ],
         },
         {
-          provide: ReceiveUniversityOutcomeHandler,
-          useFactory: (
-            paymentRepo,
-            sagaRepo,
-            uow,
-            universityInbox,
-            orchestrator,
-            commandDispatcher,
-            sagaWakeUp: SagaWakeUpPort,
-            outbox,
-          ) =>
-            new ReceiveUniversityOutcomeHandler(
-              paymentRepo,
-              sagaRepo,
+          provide: ApplyUniversityOutcomeHandler,
+          useFactory: (payments, sagas, uow, inbox, dispatcher, outbox) =>
+            new ApplyUniversityOutcomeHandler(
+              payments,
+              sagas,
               uow,
-              universityInbox,
-              orchestrator,
-              options.config.PARTNER_BANK_ID,
-              commandDispatcher,
-              sagaWakeUp,
+              inbox,
+              dispatcher,
               outbox,
+              options.config.PARTNER_BANK_ID,
             ),
           inject: [
             PAYMENT_REPOSITORY_PORT,
             PAYMENT_SAGA_REPOSITORY_PORT,
             PAYMENT_UNIT_OF_WORK_PORT,
             UNIVERSITY_INBOX_PORT,
-            PaymentSagaOrchestrator,
             SagaCommandDispatcher,
-            SAGA_WAKEUP_PORT,
             PAYMENT_OUTBOX_PORT,
           ],
         },
@@ -529,7 +512,7 @@ export class PaymentModule {
         InitiatePaymentHandler,
         ReissueOtpHandler,
         VerifyOtpHandler,
-        ReceiveUniversityOutcomeHandler,
+        ApplyUniversityOutcomeHandler,
         PaymentStatusHandler,
         LookupStudentTuitionHandler,
         AuthoritativePaymentQueries,

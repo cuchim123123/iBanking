@@ -1,24 +1,20 @@
 import { formatUtcMicrosecondIso, uuidv7 } from '@ibanking/contracts';
 import { AccountOperation, CustomerDomainViolation } from '../../../domain';
-import type { CustomerAccountSummary } from '../create-customer-account/create-customer-account.handler';
 import type {
   AccountOperationRepositoryPort,
   AccountOutboxPort,
   AccountRepositoryPort,
   AccountUnitOfWorkPort,
   CustomerRepositoryPort,
+  CustomerAccountReadSummary,
 } from '../../ports/account.ports';
 
-export interface UpdateCustomerAccountCommand {
-  customerId: string;
-  fullName?: string;
-  phone?: string;
-  email?: string;
-  postedBalanceVnd?: bigint | string | number;
-}
+import type { UpdateCustomerAccountCommand } from './update-customer-account.command';
 
 export type UpdateCustomerAccountResult =
-  { kind: 'updated'; account: CustomerAccountSummary } | { kind: 'not_found' };
+  | { kind: 'updated'; account: CustomerAccountReadSummary }
+  | { kind: 'not_found' }
+  | { kind: 'fixture_only' };
 
 export class UpdateCustomerAccountHandler {
   constructor(
@@ -27,9 +23,13 @@ export class UpdateCustomerAccountHandler {
     private readonly accounts: AccountRepositoryPort,
     private readonly outbox: AccountOutboxPort,
     private readonly operations?: AccountOperationRepositoryPort,
+    private readonly fixtureAdminEnabled = false,
   ) {}
 
   async execute(command: UpdateCustomerAccountCommand): Promise<UpdateCustomerAccountResult> {
+    if (command.postedBalanceVnd !== undefined && !this.fixtureAdminEnabled) {
+      return { kind: 'fixture_only' };
+    }
     return this.uow.transaction(async (client) => {
       // Canonical lock order: customers FOR UPDATE -> accounts FOR UPDATE (matches DeleteCustomerAccount cascade)
       const customer = await this.customers.findByIdForUpdate(command.customerId, client);

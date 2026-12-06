@@ -8,7 +8,8 @@ describe('ConfirmationOperation Aggregate Root', () => {
   const paymentId = 'a11d4fae-7dec-11d0-a765-00a0c91e6bf1';
   const bankId = 'BANK_TDTU';
   const fingerprint = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
-  const acceptUntil = new Date(Date.now() + 15 * 60 * 1000); // 15 mins in future
+  const now = new Date('2026-12-06T00:00:00Z');
+  const acceptUntil = new Date('2026-12-06T00:15:00Z');
 
   const sampleEnvelope = {
     obligationId,
@@ -87,7 +88,7 @@ describe('ConfirmationOperation Aggregate Root', () => {
       });
 
       const obligation = createOpenObligation();
-      const outcome = op.decide(obligation, new Date(), () => 'settle-2');
+      const outcome = op.decide(obligation, now, () => 'settle-2');
 
       expect(outcome.kind).toBe('ALREADY_TERMINAL');
       expect(outcome.result.outcome).toBe('ACCEPTED');
@@ -95,7 +96,7 @@ describe('ConfirmationOperation Aggregate Root', () => {
     });
 
     it('closes operation when current time is past acceptUntil window', () => {
-      const pastDeadline = new Date(Date.now() - 1000);
+      const pastDeadline = new Date(now.getTime() - 1000);
       const op = ConfirmationOperation.start({
         bankId,
         paymentId,
@@ -108,7 +109,7 @@ describe('ConfirmationOperation Aggregate Root', () => {
       });
 
       const obligation = createOpenObligation();
-      const outcome = op.decide(obligation, new Date(), () => 'settle-1');
+      const outcome = op.decide(obligation, now, () => 'settle-1');
 
       expect(outcome.kind).toBe('DECIDED');
       expect(outcome.result).toEqual({
@@ -128,7 +129,7 @@ describe('ConfirmationOperation Aggregate Root', () => {
         requestEnvelope: sampleEnvelope,
       });
 
-      const outcome = op.decide(null, new Date(), () => 'settle-1');
+      const outcome = op.decide(null, now, () => 'settle-1');
 
       expect(outcome.kind).toBe('DECIDED');
       expect(outcome.result).toEqual({
@@ -155,7 +156,7 @@ describe('ConfirmationOperation Aggregate Root', () => {
         status: 'PAID',
       });
 
-      const outcome = op.decide(alreadyPaidObligation, new Date(), () => 'settle-1');
+      const outcome = op.decide(alreadyPaidObligation, now, () => 'settle-1');
 
       expect(outcome.kind).toBe('DECIDED');
       expect(outcome.result).toEqual({
@@ -178,7 +179,7 @@ describe('ConfirmationOperation Aggregate Root', () => {
       });
 
       const obligation = createOpenObligation();
-      const outcome = op.decide(obligation, new Date(), () => 'settle-1');
+      const outcome = op.decide(obligation, now, () => 'settle-1');
 
       expect(outcome.kind).toBe('DECIDED');
       expect(outcome.result).toEqual({
@@ -201,7 +202,7 @@ describe('ConfirmationOperation Aggregate Root', () => {
       });
 
       const obligation = createOpenObligation();
-      const outcome = op.decide(obligation, new Date(), () => 'settle-1');
+      const outcome = op.decide(obligation, now, () => 'settle-1');
 
       expect(outcome.kind).toBe('DECIDED');
       expect(outcome.result).toEqual({
@@ -221,7 +222,7 @@ describe('ConfirmationOperation Aggregate Root', () => {
       });
 
       const obligation = createOpenObligation();
-      const outcome = op.decide(obligation, new Date(), () => 'settle-xyz-123');
+      const outcome = op.decide(obligation, now, () => 'settle-xyz-123');
 
       expect(outcome.kind).toBe('DECIDED');
       expect(outcome.result).toEqual({
@@ -235,6 +236,48 @@ describe('ConfirmationOperation Aggregate Root', () => {
   });
 
   describe('admit, assessSubmission, and closeElapsed domain policies', () => {
+    it('rejects the wrong obligation even when amount and version match', () => {
+      const op = ConfirmationOperation.start({
+        bankId,
+        paymentId,
+        fingerprint,
+        acceptUntil,
+        requestEnvelope: sampleEnvelope,
+      });
+      const unrelated = TuitionObligation.create({
+        id: 'unrelated-obligation',
+        studentId: '21120001',
+        amount: sampleEnvelope.amountVnd,
+        version: sampleEnvelope.expectedVersion,
+      });
+
+      expect(op.decide(unrelated, now, () => 'unexpected')).toEqual({
+        kind: 'DECIDED',
+        result: { outcome: 'REJECTED', code: 'OBLIGATION_CHANGED' },
+      });
+      expect(unrelated.isPayable()).toBe(true);
+    });
+
+    it('cannot extend a pinned deadline by mutating the source Date or request', () => {
+      const sourceDeadline = new Date(acceptUntil);
+      const requestEnvelope = { ...sampleEnvelope };
+      const op = ConfirmationOperation.start({
+        bankId,
+        paymentId,
+        fingerprint,
+        acceptUntil: sourceDeadline,
+        requestEnvelope,
+      });
+      sourceDeadline.setTime(sourceDeadline.getTime() + 1_000);
+      requestEnvelope.acceptUntil = sourceDeadline.toISOString();
+      op.acceptUntil.setTime(sourceDeadline.getTime());
+
+      expect(op.decide(createOpenObligation(), acceptUntil, () => 'unexpected')).toEqual({
+        kind: 'DECIDED',
+        result: { outcome: 'CLOSED', code: 'ACCEPTANCE_WINDOW_ELAPSED' },
+      });
+    });
+
     it('admits a valid pending operation within the configured University window', () => {
       const now = new Date('2026-11-15T08:00:00.000Z');
       const admission = ConfirmationOperation.admit({

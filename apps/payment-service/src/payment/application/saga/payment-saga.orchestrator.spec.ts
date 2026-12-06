@@ -118,18 +118,6 @@ describe('PaymentSagaOrchestrator', () => {
           status: 'OPEN' as const,
         },
       })),
-      submitPayment: vi.fn(async () => ({
-        outcome: 'ACCEPTED' as const,
-        settlementId: 'settle-1',
-      })),
-      inquirePayment: vi.fn(async () => ({
-        outcome: 'ACCEPTED' as const,
-        settlementId: 'settle-1',
-      })),
-      closePayment: vi.fn(async () => ({
-        outcome: 'CLOSED' as const,
-        code: 'EXPIRED',
-      })),
     };
 
     const orchestrator = new PaymentSagaOrchestrator(
@@ -158,7 +146,7 @@ describe('PaymentSagaOrchestrator', () => {
     };
   };
 
-  it('executes complete end-to-end happy path across all steps to SUCCEEDED', async () => {
+  it('resumes the historical capture and ledger steps with bound acceptance', async () => {
     const services = createMockServices();
     const saga = PaymentSaga.create({
       id: 'pay-11111111-1111-1111-1111-111111111111',
@@ -173,11 +161,22 @@ describe('PaymentSagaOrchestrator', () => {
     expect(services.guardRepo.claim).toHaveBeenCalled();
     expect(services.accountClient.reserveFunds).toHaveBeenCalled();
 
-    // Step 2: DISPATCH_UNIVERSITY -> CAPTURE_ACCOUNT
-    const step2 = await services.orchestrator.executeStepWithSaga(saga);
-    expect(step2).toBe(true);
-    expect(saga.currentStep).toBe('CAPTURE_ACCOUNT');
-    expect(services.universityClient.submitPayment).toHaveBeenCalled();
+    const accepted = services.getPayment();
+    expect(
+      accepted.recordUniversityEvidence(
+        {
+          outcome: 'ACCEPTED',
+          settlementId: 'fixture-settlement',
+          paymentId: accepted.id,
+          bankId: 'test-bank',
+          requestFingerprint: accepted.requestFingerprint!,
+          recordedAt: new Date().toISOString(),
+        },
+        'test-bank',
+        true,
+      ),
+    ).toBe('APPLIED');
+    saga.transitionTo('CAPTURE_ACCOUNT');
 
     // Step 3: CAPTURE_ACCOUNT -> POST_LEDGER (Account-first capture!)
     const step3 = await services.orchestrator.executeStepWithSaga(saga);
@@ -240,21 +239,28 @@ describe('PaymentSagaOrchestrator', () => {
 
   it('compensates and releases reservation when University rejects settlement', async () => {
     const services = createMockServices();
-    vi.mocked(services.universityClient.submitPayment).mockResolvedValueOnce({
-      outcome: 'REJECTED',
-      code: 'ALREADY_PAID',
-    });
-
     const saga = PaymentSaga.create({
-      id: 'pay-11111111-1111-1111-1111-111111111111',
+      id: services.getPayment().id,
       payload: {},
-      initialStep: 'DISPATCH_UNIVERSITY',
+      initialStep: 'REVALIDATE',
     });
-
-    // Step 1: DISPATCH -> COMPENSATE_RELEASE
     await services.orchestrator.executeStepWithSaga(saga);
-    expect(saga.status).toBe('COMPENSATING');
-    expect(saga.currentStep).toBe('COMPENSATE_RELEASE');
+    const rejected = services.getPayment();
+    expect(
+      rejected.recordUniversityEvidence(
+        {
+          outcome: 'REJECTED',
+          code: 'ALREADY_PAID',
+          paymentId: rejected.id,
+          bankId: 'test-bank',
+          requestFingerprint: rejected.requestFingerprint!,
+          recordedAt: new Date().toISOString(),
+        },
+        'test-bank',
+        true,
+      ),
+    ).toBe('APPLIED');
+    saga.markCompensating('ALREADY_PAID');
 
     // Step 2: COMPENSATE_RELEASE -> FAILED
     await services.orchestrator.executeStepWithSaga(saga);
@@ -293,21 +299,15 @@ describe('PaymentSagaOrchestrator', () => {
     expect(services.getPayment().status).toBe('SUCCEEDED');
   });
 
-  it('retains hold and schedules retry on QUEUED University response without premature release', async () => {
+  it('stalls legacy capture without bound University evidence', async () => {
     const services = createMockServices();
-    vi.mocked(services.universityClient.submitPayment).mockResolvedValueOnce({
-      outcome: 'QUEUED',
-    });
-
     const saga = PaymentSaga.create({
-      id: 'pay-11111111-1111-1111-1111-111111111111',
+      id: services.getPayment().id,
       payload: {},
-      initialStep: 'DISPATCH_UNIVERSITY',
+      initialStep: 'CAPTURE_ACCOUNT',
     });
-
-    await services.orchestrator.executeStepWithSaga(saga);
-    expect(saga.currentStep).toBe('AWAIT_UNIVERSITY');
-    expect(saga.status).toBe('RUNNING');
-    expect(services.accountClient.releaseReservation).not.toHaveBeenCalled();
+    expect(await services.orchestrator.executeStepWithSaga(saga)).toBe(false);
+    expect(saga.status).toBe('STALLED');
+    expect(services.accountClient.captureReservation).not.toHaveBeenCalled();
   });
 });

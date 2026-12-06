@@ -2,7 +2,7 @@
   "database": "banking_read",
   "deployment": "MongoDB 7 Replica Set rs0 (w:majority, j:true multi-document transactions)",
   "title": "MongoDB Consolidated CQRS Read Model (banking_read · rs0)",
-  "subtitle": "Six collections maintained transactionally by history-projection-service from 4 Banking Kafka topics; queried when maxContiguousSeq >= payer_watermarks.last_seq.",
+  "subtitle": "Seven collections owned by history-projection-service. The projector subscribes to five Banking Kafka topics. Payment and balance sequences are independent.",
   "collections": [
     {
       "name": "payment_history_cases",
@@ -88,6 +88,23 @@
       ]
     },
     {
+      "name": "account_balance_snapshots",
+      "role": "Latest projected account balances by customer for SSE catch-up",
+      "sourceTopics": ["banking.customer.events.v1", "banking.account.events.v1"],
+      "indexes": ["idx_balance_snapshot_updated (updatedAt: -1)"],
+      "fields": [
+        { "name": "_id", "type": "String (= customerId)", "badge": "PK" },
+        { "name": "customerId", "type": "String" },
+        { "name": "accountId", "type": "String" },
+        { "name": "postedBalanceVnd", "type": "String" },
+        { "name": "reservedVnd", "type": "String" },
+        { "name": "availableBalanceVnd", "type": "String" },
+        { "name": "balanceSeq", "type": "BSON Long" },
+        { "name": "updatedAtIso", "type": "String" },
+        { "name": "updatedAt", "type": "Date" }
+      ]
+    },
+    {
       "name": "student_snapshots",
       "role": "Optional student cache / rebuild view (no University Kafka CDC topic)",
       "sourceTopics": [],
@@ -126,12 +143,8 @@
     },
     {
       "name": "payer_projection_watermarks",
-      "role": "Contiguous per-payer Kafka projection watermark compared against banking-db",
-      "sourceTopics": [
-        "banking.payment.events.v1",
-        "banking.customer.events.v1",
-        "banking.email.events.v1"
-      ],
+      "role": "Contiguous projected Payment sequence per payer",
+      "sourceTopics": ["banking.payment.events.v1"],
       "indexes": ["idx_watermark_updated (updatedAt: -1)"],
       "fields": [
         { "name": "_id", "type": "String (= payerId)", "badge": "PK" },
@@ -145,10 +158,10 @@
     {
       "name": "processed_events",
       "role": "Idempotent consumer inbox deduplicating replayed Kafka events",
-      "sourceTopics": ["All 4 Banking projection topics"],
+      "sourceTopics": ["All 5 Banking projection topics"],
       "indexes": ["idx_processed_at (processedAt: -1)"],
       "fields": [
-        { "name": "_id", "type": "String (= topic:eventId)", "badge": "PK" },
+        { "name": "_id", "type": "String (= eventId)", "badge": "PK" },
         { "name": "eventType", "type": "String" },
         { "name": "processedAt", "type": "Date" }
       ]
@@ -185,7 +198,7 @@
       "fromField": "payerId",
       "toCollection": "payer_projection_watermarks",
       "toField": "_id",
-      "label": "gated by maxContiguousSeq"
+      "label": "tracks Payment coverage"
     },
     {
       "id": "m5",

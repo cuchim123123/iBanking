@@ -1,3 +1,4 @@
+import type { UniversityEvidence } from './university-evidence';
 import { DomainInvariantViolation } from './payment.entity';
 
 export class StaleWorkerError extends Error {
@@ -350,6 +351,25 @@ export class PaymentSaga {
         ...this._payload,
         [this._currentStep.toLowerCase()]: stepResult,
       };
+    }
+  }
+
+  awaitsUniversityEvidence(): boolean {
+    return (
+      (this._status === 'RUNNING' || this._status === 'STALLED') &&
+      (this._currentStep === 'DISPATCH_UNIVERSITY' || this._currentStep === 'AWAIT_UNIVERSITY')
+    );
+  }
+
+  applyUniversityDecision(evidence: UniversityEvidence, now: Date): void {
+    if (!this.awaitsUniversityEvidence()) {
+      throw new DomainInvariantViolation('Saga is outside the University decision step');
+    }
+    if (evidence.outcome === 'ACCEPTED') {
+      this.transitionTo('AWAITING_CAPTURE_REPLY', evidence, now);
+    } else {
+      this.markCompensating(evidence.code, now);
+      this.transitionTo('AWAITING_RELEASE_REPLY', evidence, now);
     }
   }
 

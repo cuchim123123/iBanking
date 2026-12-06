@@ -34,6 +34,7 @@ import {
   listDiscrepanciesQuerySchema,
   reconcileTerminalsBodySchema,
   redriveWorkBodySchema,
+  type AuditOrphanHoldsBodyDto,
   type ReconcileTerminalsBodyDto,
 } from './dto/reconciliation.dto';
 
@@ -110,18 +111,10 @@ export class ReconciliationController {
   @HttpCode(HttpStatus.OK)
   async auditOrphanHolds(
     @Body(new ZodValidationPipe(auditOrphanHoldsBodySchema))
-    body: {
-      paymentIds: string[];
-      thresholdMinutes?: number;
-      autoRelease?: boolean;
-    },
+    body: AuditOrphanHoldsBodyDto,
   ) {
     return this.auditOrphanHoldsHandler.execute(
-      new AuditOrphanHoldsCommand(
-        body.paymentIds,
-        body.thresholdMinutes ?? 20,
-        body.autoRelease ?? false,
-      ),
+      new AuditOrphanHoldsCommand(body.paymentIds, body.thresholdMinutes),
     );
   }
 

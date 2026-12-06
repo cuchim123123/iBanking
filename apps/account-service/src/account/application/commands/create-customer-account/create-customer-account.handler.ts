@@ -5,33 +5,14 @@ import type {
   AccountRepositoryPort,
   AccountUnitOfWorkPort,
   CustomerRepositoryPort,
+  CustomerAccountReadSummary,
   PasswordHasherPort,
 } from '../../ports/account.ports';
 
-export interface CreateCustomerAccountCommand {
-  username: string;
-  password?: string;
-  passwordHash?: string;
-  fullName: string;
-  phone: string;
-  email: string;
-  postedBalanceVnd?: bigint | string | number;
-}
-
-export interface CustomerAccountSummary {
-  customerId: string;
-  accountId: string;
-  username: string;
-  fullName: string;
-  phone: string;
-  email: string;
-  postedBalanceVnd: string;
-  reservedVnd: string;
-  availableBalanceVnd: string;
-}
+import type { CreateCustomerAccountCommand } from './create-customer-account.command';
 
 export type CreateCustomerAccountResult =
-  { kind: 'created'; account: CustomerAccountSummary } | { kind: 'username_taken' };
+  { kind: 'created'; account: CustomerAccountReadSummary } | { kind: 'username_taken' };
 
 export class CreateCustomerAccountHandler {
   constructor(

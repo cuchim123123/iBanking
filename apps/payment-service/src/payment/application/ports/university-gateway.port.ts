@@ -1,42 +1,12 @@
-import type { Submission } from '@ibanking/contracts/settlement';
-import type { PayableTuition } from '../../domain';
+import type { UniversityEvidence, UniversityRequest } from '../../domain/university-evidence';
 
-export type SettlementOutcome = 'CONFIRMED' | 'PENDING_ASYNC' | 'DEFINITIVELY_DECLINED';
-
-export interface UniversitySettlementDecision {
-  outcome: SettlementOutcome;
-  code?: string;
-  settlementId?: string;
-  declineReason?: string;
-  rawEvidenceHash?: string;
-}
+export type UniversityObservation =
+  UniversityEvidence | { readonly outcome: 'QUEUED' } | { readonly outcome: 'UNRESOLVED' };
 
 export const UNIVERSITY_GATEWAY_PORT = Symbol('UNIVERSITY_GATEWAY_PORT');
 
 export interface UniversityGatewayPort {
-  lookupObligation(
-    obligationId: string,
-  ): Promise<
-    { kind: 'found'; obligation: PayableTuition } | { kind: 'missing' } | { kind: 'unavailable' }
-  >;
-
-  submitTuitionSettlement(input: {
-    paymentId: string;
-    obligationId: string;
-    obligationVersion: string;
-    amountVnd: bigint;
-    acceptUntil: Date;
-    requestEnvelope?: Submission;
-  }): Promise<UniversitySettlementDecision>;
-
-  inquireTuitionSettlement(paymentId: string): Promise<UniversitySettlementDecision | null>;
-
-  closeTuitionSettlement(input: {
-    paymentId: string;
-    obligationId: string;
-    obligationVersion: string;
-    amountVnd: bigint;
-    acceptUntil: Date;
-    requestEnvelope?: Submission;
-  }): Promise<UniversitySettlementDecision>;
+  submitPayment(request: UniversityRequest): Promise<UniversityObservation>;
+  inquirePayment(paymentId: string): Promise<UniversityObservation | null>;
+  closePayment(request: UniversityRequest): Promise<UniversityObservation>;
 }

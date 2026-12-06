@@ -1,25 +1,29 @@
-import { Injectable } from '@nestjs/common';
-import type { Pool, PoolClient } from 'pg';
+import type { PoolClient } from 'pg';
 import type { UniversityInboxPort, TransactionHandle } from '../../application/ports/payment.ports';
+import type { UniversityEvidence } from '../../domain/university-evidence';
 
-@Injectable()
 export class PostgresUniversityInboxRepository implements UniversityInboxPort {
-  constructor(private readonly pool: Pool) {}
-
-  async recordIfNew(
+  async record(
     eventId: string,
     paymentId: string,
-    evidence: unknown,
-    tx?: TransactionHandle,
-  ): Promise<boolean> {
-    const client = (tx as PoolClient) ?? this.pool;
-    const res = await client.query<{ event_id: string }>(
+    evidence: UniversityEvidence,
+    tx: TransactionHandle,
+  ) {
+    const client = tx as PoolClient;
+    const values = [eventId, paymentId, JSON.stringify(evidence)];
+    const inserted = await client.query(
       `INSERT INTO university_inbox (event_id, payment_id, evidence)
        VALUES ($1, $2, $3)
-       ON CONFLICT (event_id) DO NOTHING
-       RETURNING event_id`,
-      [eventId, paymentId, JSON.stringify(evidence)],
+       ON CONFLICT (event_id) DO NOTHING`,
+      values,
     );
-    return res.rows.length > 0;
+    if (inserted.rowCount === 1) return 'NEW';
+    const {
+      rows: [receipt],
+    } = await client.query<{ matches: boolean }>(
+      'SELECT payment_id = $2 AND evidence = $3::jsonb AS matches FROM university_inbox WHERE event_id = $1',
+      values,
+    );
+    return receipt?.matches ? 'REPLAY' : 'CONFLICT';
   }
 }

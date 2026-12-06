@@ -9,7 +9,7 @@ import {
   SubmitConfirmationCommand,
   SubmitConfirmationHandler,
 } from '../../application/commands';
-import type { Admission } from '../../application/ports/transactions/confirmation.unit-of-work.port';
+import type { Admission } from '../../application/commands/submit-confirmation/confirmation-admission';
 import { ConfirmationStatusHandler } from '../../application/queries/confirmation-status.handler';
 import { TerminalExportHandler } from '../../application/queries/terminal-export.handler';
 import {

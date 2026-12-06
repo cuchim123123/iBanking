@@ -79,15 +79,13 @@ describe('InitiatePaymentHandler', () => {
     lookupObligation: vi.fn(async () => ({
       kind: 'found' as const,
       obligation: {
+        studentId: 'SV001',
         obligationId: 'ob-11111111-1111-1111-1111-111111111111',
         amountVnd: 2000000n,
         version: '1',
         status: 'OPEN' as const,
       },
     })),
-    submitPayment: vi.fn(),
-    inquirePayment: vi.fn(),
-    closePayment: vi.fn(),
   };
 
   const makeHandler = (otpRateLimiter?: {
@@ -113,6 +111,37 @@ describe('InitiatePaymentHandler', () => {
       300,
       otpRateLimiter,
     );
+
+  it.each([undefined, 'SV002'])(
+    'rejects unbound student identity %s before issuance',
+    async (studentId) => {
+      vi.mocked(mockPaymentRepo.save).mockClear();
+      vi.mocked(mockVerificationClient.createChallenge).mockClear();
+      vi.mocked(mockUniversityClient.lookupObligation).mockResolvedValueOnce({
+        kind: 'found',
+        obligation: {
+          studentId,
+          obligationId: 'ob-11111111-1111-1111-1111-111111111111',
+          amountVnd: 2_000_000n,
+          version: '1',
+          status: 'OPEN',
+        },
+      });
+      const handler = makeHandler();
+      const result = await handler.execute(
+        new InitiatePaymentCommand({
+          payerId: 'payer-11111111-1111-1111-1111-111111111111',
+          key: 'wrong-student',
+          invoiceId: 'ob-11111111-1111-1111-1111-111111111111',
+          studentId: 'SV001',
+          termsVersion: '2026.1',
+        }),
+      );
+      expect(result).toEqual({ error: 'INVOICE_NOT_FOUND' });
+      expect(mockPaymentRepo.save).not.toHaveBeenCalled();
+      expect(mockVerificationClient.createChallenge).not.toHaveBeenCalled();
+    },
+  );
 
   it('successfully initiates payment, persisting payment BEFORE calling createChallenge (F-18 / B1)', async () => {
     const callOrder: string[] = [];

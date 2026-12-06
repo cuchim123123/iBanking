@@ -20,7 +20,6 @@ describe('Payment State Pattern transitions & invariants', () => {
     const completedAt = new Date('2026-11-23T10:02:00.000Z');
 
     expect(payment.isTerminal()).toBe(false);
-    expect(payment.canReceiveUniversityCallback()).toBe(false);
     expect(() => payment.placeHold(deadline, {}, 'fp-1')).toThrow(DomainInvariantViolation);
 
     payment.markProcessing();
@@ -35,11 +34,33 @@ describe('Payment State Pattern transitions & invariants', () => {
     });
     expect(check).toBe('ELIGIBLE');
 
-    payment.placeHold(deadline, { obligationId: baseCreate.obligationId }, 'fp-1');
+    payment.placeHold(
+      deadline,
+      {
+        obligationId: baseCreate.obligationId,
+        amountVnd: '1500000',
+        expectedVersion: '1',
+        currency: 'VND',
+        acceptUntil: deadline.toISOString(),
+      },
+      'fp-1',
+    );
     expect(payment.status).toBe('AWAITING_UNIVERSITY');
-    expect(payment.canReceiveUniversityCallback()).toBe(true);
 
-    payment.confirmUniversity({ outcome: 'ACCEPTED', settlementId: 'settle-1' });
+    expect(
+      payment.recordUniversityEvidence(
+        {
+          outcome: 'ACCEPTED',
+          settlementId: 'settle-1',
+          bankId: 'bank',
+          paymentId: payment.id,
+          requestFingerprint: 'fp-1',
+          recordedAt: completedAt.toISOString(),
+        },
+        'bank',
+        true,
+      ),
+    ).toBe('APPLIED');
     expect(payment.status).toBe('PROCESSING');
     expect(() =>
       payment.placeHold(deadline, { obligationId: baseCreate.obligationId }, 'fp-1'),

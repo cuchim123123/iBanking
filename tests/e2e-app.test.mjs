@@ -672,9 +672,40 @@ test(
       );
       assert.equal(holdSse.data.reservedVnd, '1200000');
 
-      // Commit external settlement on University obligation so University rejects with ALREADY_PAID
+      // Seed the competing accepted operation and its settlement in the fixture transaction.
+      const settledPaymentId = crypto.randomUUID();
+      const settlementId = crypto.randomUUID();
+      const recordedAt = new Date();
+      const acceptUntil = new Date(recordedAt.getTime() + 60_000).toISOString();
+      const envelope = {
+        obligationId,
+        amountVnd: '1200000',
+        currency: 'VND',
+        expectedVersion: '1',
+        acceptUntil,
+      };
+      const fingerprint = crypto
+        .createHash('sha256')
+        .update(JSON.stringify(envelope))
+        .digest('hex');
+      const evidence = {
+        bankId: 'fixture-bank',
+        paymentId: settledPaymentId,
+        settlementId,
+        requestFingerprint: fingerprint,
+        outcome: 'ACCEPTED',
+        recordedAt: recordedAt.toISOString(),
+      };
       locker.stdin.write(
-        `UPDATE obligations SET status = 'PAID' WHERE id = '${obligationId}';\nCOMMIT;\n\\q\n`,
+        `INSERT INTO confirmation_operations (bank_id,payment_id,fingerprint,accept_until,request_envelope,outcome,result)
+           VALUES ('fixture-bank','${settledPaymentId}','${fingerprint}','${acceptUntil}',
+             '${JSON.stringify(envelope)}','ACCEPTED','${JSON.stringify(evidence)}');
+         INSERT INTO settlements (id,obligation_id,bank_id,payment_id,accepted_at)
+           VALUES ('${settlementId}','${obligationId}','fixture-bank','${settledPaymentId}','${evidence.recordedAt}');
+         UPDATE obligations SET status = 'PAID' WHERE id = '${obligationId}';
+         COMMIT;
+         \\q
+`,
       );
       locker.stdin.end();
 

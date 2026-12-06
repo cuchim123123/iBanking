@@ -3,12 +3,12 @@ import type { ClearCustomerAccountsHandler } from '../../application/commands/cl
 import type { CreateCustomerAccountHandler } from '../../application/commands/create-customer-account/create-customer-account.handler';
 import type { DeleteCustomerAccountHandler } from '../../application/commands/delete-customer-account/delete-customer-account.handler';
 import type { UpdateCustomerAccountHandler } from '../../application/commands/update-customer-account/update-customer-account.handler';
-import type { CustomerAdminQueries } from '../../application/queries/customer-admin/customer-admin.queries';
+import type { ListCustomerAccountsHandler } from '../../application/queries/list-customer-accounts/list-customer-accounts.handler';
 import { CustomerAdminController } from './customer-admin.controller';
 
 describe('CustomerAdminController', () => {
-  const mockQueries: Partial<CustomerAdminQueries> = {
-    listAccounts: vi.fn(async () => [
+  const mockQueries: Partial<ListCustomerAccountsHandler> = {
+    execute: vi.fn(async () => [
       {
         customerId: 'cust-1',
         accountId: 'acc-1',
@@ -68,17 +68,17 @@ describe('CustomerAdminController', () => {
   };
 
   const mockDelete: Partial<DeleteCustomerAccountHandler> = {
-    execute: vi.fn(async (id) =>
-      id === 'cust-missing' ? { kind: 'not_found' as const } : { kind: 'deleted' as const },
+    execute: vi.fn(async ({ customerId }) =>
+      customerId === 'cust-missing' ? { kind: 'not_found' as const } : { kind: 'deleted' as const },
     ),
   };
 
   const mockClear: Partial<ClearCustomerAccountsHandler> = {
-    execute: vi.fn(async () => ({ deletedCount: 5 })),
+    execute: vi.fn(async () => ({ kind: 'deleted' as const, deletedCount: 5 })),
   };
 
   const controller = new CustomerAdminController(
-    mockQueries as CustomerAdminQueries,
+    mockQueries as ListCustomerAccountsHandler,
     mockCreate as CreateCustomerAccountHandler,
     mockUpdate as UpdateCustomerAccountHandler,
     mockDelete as DeleteCustomerAccountHandler,

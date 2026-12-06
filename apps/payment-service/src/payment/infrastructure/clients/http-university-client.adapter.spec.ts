@@ -1,173 +1,83 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HttpUniversityClientAdapter } from './http-university-client.adapter';
 
-describe('HttpUniversityClientAdapter', () => {
-  const baseUrl = 'http://university.local';
-  const partnerBankId = 'banking';
-  const bankPartnerToken = 'secret-partner-token';
-  const adapter = new HttpUniversityClientAdapter(baseUrl, partnerBankId, bankPartnerToken, 1000);
+const paymentId = '01933df5-0000-7000-8000-000000000001';
+const obligationId = '01933df5-0000-7000-8000-000000000002';
+const request = {
+  paymentId,
+  body: {
+    obligationId,
+    expectedVersion: '1',
+    amountVnd: '100',
+    currency: 'VND',
+    acceptUntil: '2026-12-06T10:00:00.000Z',
+  },
+} as const;
+const accepted = {
+  outcome: 'ACCEPTED',
+  bankId: 'banking',
+  paymentId,
+  requestFingerprint: 'a'.repeat(64),
+  recordedAt: '2026-12-06T09:59:00.000Z',
+  settlementId: '01933df5-0000-7000-8000-000000000003',
+};
+const adapter = new HttpUniversityClientAdapter(
+  'http://university.example.test',
+  'banking',
+  'test-token',
+);
 
-  const originalFetch = globalThis.fetch;
+afterEach(() => vi.restoreAllMocks());
 
-  beforeEach(() => {
-    vi.restoreAllMocks();
+describe('University HTTP observations', () => {
+  it.each(['submit', 'inquire', 'close'])(
+    'retains full terminal evidence for %s',
+    async (route) => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(accepted));
+      const observation =
+        route === 'submit'
+          ? adapter.submitPayment(request)
+          : route === 'close'
+            ? adapter.closePayment(request)
+            : adapter.inquirePayment(paymentId);
+      expect(await observation).toEqual(accepted);
+    },
+  );
+
+  it.each(['ALREADY_PAID', 'IDEMPOTENCY_CONFLICT', 'TOO_EARLY'])(
+    'treats bare 409 %s as unresolved',
+    async (code) => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ code }, { status: 409 }));
+      expect(await adapter.submitPayment(request)).toEqual({ outcome: 'UNRESOLVED' });
+    },
+  );
+
+  it('distinguishes absence, outage and malformed terminal evidence', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 500 }))
+      .mockResolvedValueOnce(
+        Response.json({ outcome: 'CLOSED', code: 'ACCEPTANCE_WINDOW_ELAPSED' }),
+      );
+    await expect(adapter.inquirePayment(paymentId)).resolves.toBeNull();
+    await expect(adapter.inquirePayment(paymentId)).rejects.toThrow('status 500');
+    await expect(adapter.closePayment(request)).rejects.toThrow();
   });
 
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-  });
-
-  describe('submitPayment', () => {
-    it('returns ACCEPTED on HTTP 200 with terminal result', async () => {
-      globalThis.fetch = vi.fn().mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          outcome: 'ACCEPTED',
-          bankId: 'banking',
-          paymentId: '01933df5-0000-7000-8000-000000000001',
-          requestFingerprint: 'a'.repeat(64),
-          recordedAt: new Date().toISOString(),
-          settlementId: '01933df5-0000-7000-8000-000000000002',
-        }),
-      });
-
-      const res = await adapter.submitPayment({
-        paymentId: '01933df5-0000-7000-8000-000000000001',
-        body: {
-          obligationId: '01933df5-0000-7000-8000-000000000003',
-          expectedVersion: 'v1',
-          amountVnd: '5000000',
-          currency: 'VND',
-          acceptUntil: new Date(Date.now() + 60000).toISOString(),
-        },
-      });
-
-      expect(res.outcome).toBe('ACCEPTED');
-      expect(res.settlementId).toBe('01933df5-0000-7000-8000-000000000002');
-    });
-
-    it('gracefully parses HTTP 409 business rejection with code ALREADY_PAID', async () => {
-      globalThis.fetch = vi.fn().mockResolvedValueOnce({
-        ok: false,
-        status: 409,
-        json: async () => ({
-          code: 'ALREADY_PAID',
-          message: 'Tuition obligation is already settled',
-        }),
-      });
-
-      const res = await adapter.submitPayment({
-        paymentId: '01933df5-0000-7000-8000-000000000001',
-        body: {
-          obligationId: '01933df5-0000-7000-8000-000000000003',
-          expectedVersion: 'v1',
-          amountVnd: '5000000',
-          currency: 'VND',
-          acceptUntil: new Date(Date.now() + 60000).toISOString(),
-        },
-      });
-
-      expect(res.outcome).toBe('REJECTED');
-      expect(res.code).toBe('ALREADY_PAID');
-    });
-
-    it('gracefully parses HTTP 409 TOO_EARLY as QUEUED', async () => {
-      globalThis.fetch = vi.fn().mockResolvedValueOnce({
-        ok: false,
-        status: 409,
-        json: async () => ({
-          code: 'TOO_EARLY',
-          message: 'Acceptance window has not elapsed',
-        }),
-      });
-
-      const res = await adapter.submitPayment({
-        paymentId: '01933df5-0000-7000-8000-000000000001',
-        body: {
-          obligationId: '01933df5-0000-7000-8000-000000000003',
-          expectedVersion: 'v1',
-          amountVnd: '5000000',
-          currency: 'VND',
-          acceptUntil: new Date(Date.now() + 60000).toISOString(),
-        },
-      });
-
-      expect(res.outcome).toBe('QUEUED');
-      expect(res.code).toBe('TOO_EARLY');
-    });
-
-    it('throws on non-409 HTTP errors (e.g. 500)', async () => {
-      globalThis.fetch = vi.fn().mockResolvedValueOnce({
-        ok: false,
-        status: 500,
-        body: { cancel: vi.fn() },
-      });
-
-      await expect(
-        adapter.submitPayment({
-          paymentId: '01933df5-0000-7000-8000-000000000001',
-          body: {
-            obligationId: '01933df5-0000-7000-8000-000000000003',
-            expectedVersion: 'v1',
-            amountVnd: '5000000',
-            currency: 'VND',
-            acceptUntil: new Date(Date.now() + 60000).toISOString(),
-          },
-        }),
-      ).rejects.toThrow('University submitPayment failed with status 500');
-    });
-  });
-
-  describe('inquirePayment', () => {
-    it('returns null when University returns 404', async () => {
-      globalThis.fetch = vi.fn().mockResolvedValueOnce({
-        ok: false,
-        status: 404,
-        body: { cancel: vi.fn() },
-      });
-
-      const res = await adapter.inquirePayment('01933df5-0000-7000-8000-000000000001');
-      expect(res).toBeNull();
-    });
-
-    it('returns ACCEPTED terminal result on HTTP 200', async () => {
-      globalThis.fetch = vi.fn().mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          outcome: 'ACCEPTED',
-          bankId: 'banking',
-          paymentId: '01933df5-0000-7000-8000-000000000001',
-          requestFingerprint: 'b'.repeat(64),
-          recordedAt: new Date().toISOString(),
-          settlementId: '01933df5-0000-7000-8000-000000000009',
-        }),
-      });
-
-      const res = await adapter.inquirePayment('01933df5-0000-7000-8000-000000000001');
-      expect(res?.outcome).toBe('ACCEPTED');
-      expect(res?.settlementId).toBe('01933df5-0000-7000-8000-000000000009');
-    });
-  });
-
-  describe('closePayment', () => {
-    it('handles HTTP 409 TOO_EARLY and returns QUEUED', async () => {
-      globalThis.fetch = vi.fn().mockResolvedValueOnce({
-        ok: false,
-        status: 409,
-        json: async () => ({
-          code: 'TOO_EARLY',
-        }),
-      });
-
-      const res = await adapter.closePayment({
-        paymentId: '01933df5-0000-7000-8000-000000000001',
-        body: {},
-      });
-
-      expect(res.outcome).toBe('QUEUED');
-      expect(res.code).toBe('TOO_EARLY');
+  it('retains the authoritative student identifier during obligation lookup', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json({
+        studentId: 'SV001',
+        fullName: 'Fixture',
+        obligationId,
+        amountVnd: '100',
+        version: '1',
+        status: 'OPEN',
+      }),
+    );
+    expect(await adapter.lookupObligation(obligationId)).toMatchObject({
+      kind: 'found',
+      obligation: { studentId: 'SV001' },
     });
   });
 });
