@@ -37,6 +37,14 @@ See the [change index](pass-1-change-index.md) for the file-by-file inventory.
 
 The former Pass 0 tests for unbound closure, late acceptance and cascading deletion now assert the required safe behavior. The incomplete ledger reply and stale history tests document remaining defects.
 
+## Verification follow-up
+
+The Pass 1 commit `e986f98` was pushed separately. With the updated browser fixture, all three end-to-end scenarios passed on images built from that commit. The fault suite passed the first three scenarios. The fourth scenario lost its database connection when several isolated containers exited together. The failure interrupted the assertion, and the container records had no OOM kill flag. Both scoped Compose projects have no running or stopped containers. Their named volumes were retained.
+
+### December 17 retest
+
+The exact Pass 1 runtime images passed all four University fault scenarios with direct reads in the Payment, Account, Ledger and University databases. The final closure case kept the hold across the cutoff, applied the durable closure, released once and rejected contradictory late acceptance. The Chromium test completed sign-in, OTP, tuition payment, balance refresh and transaction history. The three HTTP and SSE scenarios had passed on the same runtime images during the earlier retest.
+
 ## Local performance
 
 The Pass 0 PostgreSQL status read workload was rerun at the same fixture sizes and concurrency. The status DAO is unchanged.
@@ -54,4 +62,4 @@ These samples do not show a consistent status-read regression. The confirmation 
 - Fixture opt-in belongs to a disposable, quiesced deployment. A local database can protect its own durable admissions and financial records. It cannot prove the absence of pre-admission work in another service.
 - The existing shared internal credential still limits identity assurance between service peers. This pass narrows release calls and fails closed when their credential is missing. Production credential changes remain separate.
 - Ledger and other participant reply proof, broader lease recovery, redrive execution, reconciliation cursor repair and stale history routing remain in their scheduled passes. The ledger and history characterization tests still expose those defects.
-- Pass 2 awaits review. Decide the supported wire compatibility window and whether to retain narrowly scoped pg units of work for lock-sensitive flows.
+- The owner conditionally approved Pass 1 and approved the narrow PostgreSQL transaction and Expand–Contract policies for Pass 2.

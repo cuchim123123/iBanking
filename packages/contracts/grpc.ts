@@ -94,6 +94,9 @@ export interface GetReservationResponse {
   status: 'ACTIVE' | 'CAPTURED' | 'RELEASED';
   amount_vnd: string | number | bigint;
   created_at_iso: string;
+  account_id?: string;
+  resolved_at_iso?: string;
+  release_reason?: string;
 }
 
 // ==========================================

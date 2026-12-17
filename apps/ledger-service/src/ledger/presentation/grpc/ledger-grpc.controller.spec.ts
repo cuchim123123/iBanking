@@ -1,3 +1,4 @@
+import { randomUUID as journalId } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import * as grpc from '@grpc/grpc-js';
 import type {
@@ -25,6 +26,7 @@ describe('LedgerGrpcController', () => {
       findByPaymentId: vi.fn().mockResolvedValue(null),
       save: vi.fn(async (j) => {
         savedJournal = j;
+        return true;
       }),
     };
 
@@ -34,12 +36,18 @@ describe('LedgerGrpcController', () => {
 
     const mockUow: LedgerUnitOfWorkPort = {
       executeInTransaction: vi.fn(async (fn) =>
-        fn({ journals: mockJournals, accounts: mockAccounts }),
+        fn({
+          journals: mockJournals,
+          accounts: mockAccounts,
+          inbox: { claim: vi.fn(), saveAndPublish: vi.fn(), publish: vi.fn() },
+        }),
       ),
     };
 
-    const postCaptureHandler = new PostCaptureJournalHandler(mockUow);
-    const getJournalHandler = new GetJournalHandler(mockJournals);
+    const postCaptureHandler = new PostCaptureJournalHandler(mockUow, journalId, () => new Date());
+    const getJournalHandler = new GetJournalHandler({
+      findByPaymentId: vi.fn().mockResolvedValue(null),
+    });
     const controller = new LedgerGrpcController(postCaptureHandler, getJournalHandler);
 
     const call = {
@@ -64,17 +72,14 @@ describe('LedgerGrpcController', () => {
   });
 
   it('coordinates getJournal query and returns NOT_FOUND when missing', async () => {
-    const mockJournals: JournalRepositoryPort = {
-      findByPaymentId: vi.fn().mockResolvedValue(null),
-      save: vi.fn(),
-    };
-
     const mockUow: LedgerUnitOfWorkPort = {
       executeInTransaction: vi.fn(),
     };
 
-    const postCaptureHandler = new PostCaptureJournalHandler(mockUow);
-    const getJournalHandler = new GetJournalHandler(mockJournals);
+    const postCaptureHandler = new PostCaptureJournalHandler(mockUow, journalId, () => new Date());
+    const getJournalHandler = new GetJournalHandler({
+      findByPaymentId: vi.fn().mockResolvedValue(null),
+    });
     const controller = new LedgerGrpcController(postCaptureHandler, getJournalHandler);
 
     const call = {

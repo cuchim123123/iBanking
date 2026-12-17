@@ -1,3 +1,6 @@
+import { recordPostedPayment } from './record-posted-payment';
+import { confirmsLedgerCapture, confirmsReservationState } from '../../domain/participant-evidence';
+import type { ParticipantEvidencePort } from '../ports/participant-evidence.port';
 import { randomUUID } from 'node:crypto';
 import { submissionFingerprint } from '@ibanking/runtime/partner-identity';
 import type { Submission } from '@ibanking/contracts/settlement';
@@ -12,7 +15,7 @@ import {
   type TransactionHandle,
   type UniversityClientPort,
 } from '../ports/payment.ports';
-import type { Payment, PaymentSaga, SagaStepName } from '../../domain';
+import { StaleWorkerError, type Payment, type PaymentSaga, type SagaStepName } from '../../domain';
 import { CaptureResult, ReservationResult } from '@ibanking/contracts';
 import { PaymentOutboxEventFactory } from '../events/payment-outbox-event.factory';
 import { SagaCommandDispatcher } from './saga-command.dispatcher';
@@ -43,6 +46,7 @@ export class PaymentSagaOrchestrator {
     private readonly tuitionWindowSeconds: number = 900,
     private readonly commandDispatcher?: SagaCommandDispatcher,
     private readonly maxAttempts: number = 20,
+    private readonly owners?: ParticipantEvidencePort,
   ) {
     this.stepRegistry = new Map<SagaStepName, SagaStepHandler>([
       ['REVALIDATE', (saga) => this.stepRevalidate(saga)],
@@ -64,13 +68,7 @@ export class PaymentSagaOrchestrator {
           }),
       ],
       ['POST_LEDGER', (saga) => this.stepPostLedger(saga)],
-      [
-        'AWAITING_LEDGER_REPLY',
-        (saga) =>
-          this.retryDispatchedCommand(saga, (p, s, tx) =>
-            this.commandDispatcher!.dispatchPostJournal(p, s, tx),
-          ),
-      ],
+      ['AWAITING_LEDGER_REPLY', (saga) => this.retryLedger(saga)],
       ['FINALIZATION', (saga) => this.stepFinalization(saga)],
       ['COMPENSATE_RELEASE', (saga) => this.stepCompensateRelease(saga)],
       [
@@ -118,14 +116,20 @@ export class PaymentSagaOrchestrator {
         `Error executing saga ${saga.id} step ${saga.currentStep}: ${(err as Error).message}`,
         (err as Error).stack,
       );
-      if (!(err as Error).message.includes('Stale worker') && saga.isRunnable()) {
+      if (!(err instanceof StaleWorkerError) && saga.isRunnable()) {
         const expectedClaimToken = saga.heldClaimToken;
         await this.uow.transaction(async (client) => {
           const fresh = this.sagaRepository.findByIdForUpdate
             ? await this.sagaRepository.findByIdForUpdate(saga.id, client)
             : null;
-          const target = fresh && fresh.claimToken === expectedClaimToken ? fresh : saga;
-          if (!target.isRunnable()) return;
+          if (
+            !fresh ||
+            fresh.claimToken !== expectedClaimToken ||
+            fresh.version !== saga.version ||
+            !fresh.isRunnable()
+          )
+            return;
+          const target = fresh;
           if (target.attempts >= this.maxAttempts) {
             target.markStalled(`MAX_ATTEMPTS_EXCEEDED:${(err as Error).message.slice(0, 120)}`);
           } else {
@@ -374,7 +378,7 @@ export class PaymentSagaOrchestrator {
       (captureRes.result as unknown) === 'CAPTURE_RESULT_SUCCESS' ||
       (captureRes.result as unknown) === 'CAPTURE_RESULT_ALREADY_CAPTURED';
 
-    if (captureOk) {
+    if (captureOk && String(captureRes.captured_amount_vnd) === payment.amountVnd.toString()) {
       await this.uow.transaction(async (client) => {
         saga.transitionTo('POST_LEDGER', { capture: captureRes });
         await this.sagaRepository.update(saga, client);
@@ -390,9 +394,29 @@ export class PaymentSagaOrchestrator {
     return false;
   }
 
+  private async hasProvenCapture(payment: Payment): Promise<boolean> {
+    if (!payment.hasBoundUniversityAcceptance(this.partnerBankId)) return false;
+    const capture = await this.owners?.inquire(payment.id, 'CAPTURE');
+    return confirmsReservationState(payment, capture ?? null, 'CAPTURED');
+  }
+
+  private async retryLedger(saga: PaymentSaga): Promise<boolean> {
+    const payment = await this.paymentRepository.findById(saga.id);
+    if (!payment) return false;
+    if (!(await this.hasProvenCapture(payment))) {
+      return this.stallUnverified(saga, 'UNVERIFIED_ACCOUNT_CAPTURE');
+    }
+    return this.retryDispatchedCommand(saga, (p, s, tx) =>
+      this.commandDispatcher!.dispatchPostJournal(p, s, tx),
+    );
+  }
+
   private async stepPostLedger(saga: PaymentSaga): Promise<boolean> {
     const payment = await this.paymentRepository.findById(saga.id);
     if (!payment) return false;
+    if (!(await this.hasProvenCapture(payment))) {
+      return this.stallUnverified(saga, 'UNVERIFIED_LEGACY_CAPTURE');
+    }
 
     if (this.commandDispatcher) {
       if (saga.activeCommandId) {
@@ -432,28 +456,55 @@ export class PaymentSagaOrchestrator {
   }
 
   private async stepFinalization(saga: PaymentSaga): Promise<boolean> {
-    const now = new Date();
-    await this.uow.transaction(async (client) => {
+    const [capture, journal] = await Promise.all([
+      this.owners?.inquire(saga.id, 'CAPTURE'),
+      this.owners?.inquire(saga.id, 'POST_LEDGER'),
+    ]);
+    if (journal?.kind !== 'JOURNAL') return this.stallUnverified(saga, 'UNVERIFIED_LEGACY_JOURNAL');
+    return this.uow.transaction(async (client) => {
       const payment = await this.paymentRepository.findByIdForUpdate(saga.id, client);
-      if (!payment) return;
-
-      payment.markSucceeded(saga.payload, now);
-      await this.paymentRepository.update(payment, client);
-      // Keep obligation_guards row permanently on SUCCEEDED (INV-002).
-      saga.complete(now);
-      await this.sagaRepository.update(saga, client);
-
-      const journalId =
-        (saga.payload.ledger as { journal_id?: string; journalId?: string })?.journal_id ||
-        (saga.payload.ledger as { journal_id?: string; journalId?: string })?.journalId ||
-        (saga.payload.journalId as string) ||
-        payment.id;
-
-      await this.outbox.append(PaymentOutboxEventFactory.captured(payment, journalId, now), client);
-      await this.outbox.append(PaymentOutboxEventFactory.receiptRequested(payment, now), client);
+      const lockedSaga = await this.sagaRepository.findByIdForUpdate?.(saga.id, client);
+      if (
+        !lockedSaga ||
+        lockedSaga.claimToken !== saga.heldClaimToken ||
+        lockedSaga.version !== saga.version ||
+        lockedSaga.currentStep !== 'FINALIZATION'
+      )
+        return false;
+      const now = new Date();
+      if (
+        !payment ||
+        !payment.hasBoundUniversityAcceptance(this.partnerBankId) ||
+        !confirmsReservationState(payment, capture ?? null, 'CAPTURED') ||
+        !confirmsLedgerCapture(payment, journal)
+      ) {
+        lockedSaga.markStalled('UNVERIFIED_LEGACY_JOURNAL', now);
+        await this.sagaRepository.update(lockedSaga, client);
+        return false;
+      }
+      await recordPostedPayment(
+        {
+          savePayment: (updated) => this.paymentRepository.update(updated, client),
+          saveSaga: (updated) => this.sagaRepository.update(updated, client),
+          append: (event) => this.outbox.append(event, client),
+        },
+        payment,
+        lockedSaga,
+        capture ?? null,
+        journal,
+        this.partnerBankId,
+        now,
+      );
+      return true;
     });
+  }
 
-    return true;
+  private async stallUnverified(saga: PaymentSaga, reason: string): Promise<false> {
+    await this.uow.transaction(async (client) => {
+      saga.markStalled(reason);
+      await this.sagaRepository.update(saga, client);
+    });
+    return false;
   }
 
   private async stepCompensateRelease(saga: PaymentSaga): Promise<boolean> {
@@ -497,6 +548,10 @@ export class PaymentSagaOrchestrator {
       return false;
     }
 
+    const release = await this.owners?.inquire(payment.id, 'RELEASE');
+    if (!confirmsReservationState(payment, release ?? null, 'RELEASED')) {
+      return this.stallUnverified(saga, 'UNVERIFIED_LEGACY_RELEASE');
+    }
     await this.failAndEmit(payment, saga, reason, true);
     return true;
   }

@@ -21,7 +21,7 @@ import {
 } from '@ibanking/runtime';
 import { LedgerModule } from './ledger/ledger.module';
 import { LedgerGrpcController } from './ledger/presentation/grpc/ledger-grpc.controller';
-import { LedgerCommandConsumer } from './ledger/presentation/messaging/ledger-command.consumer';
+import { LedgerCommandConsumer } from './ledger/infrastructure/messaging/ledger-command.consumer';
 import { LedgerKafkaRunner } from './ledger/infrastructure/messaging/ledger-kafka.runner';
 
 export async function bootstrapLedgerService() {

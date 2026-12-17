@@ -16,7 +16,6 @@ export interface PaymentStateContext {
   transitionToAwaitingUniversity(deadline: Date, envelope: unknown, fingerprint: string): void;
   transitionToFailed(failureCode: string, completedAt: Date): void;
   transitionToExpired(completedAt: Date): void;
-  transitionToSucceeded(evidence: unknown, completedAt: Date): void;
 }
 
 export interface PaymentState {
@@ -30,7 +29,6 @@ export interface PaymentState {
   placeHold(ctx: PaymentStateContext, deadline: Date, envelope: unknown, fingerprint: string): void;
   markFailed(ctx: PaymentStateContext, failureCode: string, now: Date): void;
   markExpired(ctx: PaymentStateContext, now: Date): void;
-  markSucceeded(ctx: PaymentStateContext, evidence: unknown, now: Date): void;
 }
 
 function fail(message: string): never {
@@ -57,8 +55,6 @@ class PendingOtpPaymentState implements PaymentState {
   markExpired(ctx: PaymentStateContext, now: Date): void {
     ctx.transitionToExpired(now);
   }
-
-  markSucceeded = (): void => fail(`Cannot succeed payment from current status ${this.status}`);
 }
 
 class ProcessingPaymentState implements PaymentState {
@@ -103,10 +99,6 @@ class ProcessingPaymentState implements PaymentState {
   }
 
   markExpired = (): void => fail('Only a PENDING_OTP payment can expire');
-
-  markSucceeded(ctx: PaymentStateContext, evidence: unknown, now: Date): void {
-    ctx.transitionToSucceeded(evidence, now);
-  }
 }
 
 class AwaitingUniversityPaymentState implements PaymentState {
@@ -126,10 +118,6 @@ class AwaitingUniversityPaymentState implements PaymentState {
   }
 
   markExpired = (): void => fail('Only a PENDING_OTP payment can expire');
-
-  markSucceeded(ctx: PaymentStateContext, evidence: unknown, now: Date): void {
-    ctx.transitionToSucceeded(evidence, now);
-  }
 }
 
 class TerminalPaymentState implements PaymentState {
@@ -148,8 +136,6 @@ class TerminalPaymentState implements PaymentState {
   markFailed = (): void => fail(`Cannot fail an already ${this.status} payment`);
 
   markExpired = (): void => fail('Only a PENDING_OTP payment can expire');
-
-  markSucceeded = (): void => fail(`Cannot succeed payment from current status ${this.status}`);
 }
 
 const PAYMENT_STATES: Record<PaymentStatus, PaymentState> = {

@@ -1,5 +1,6 @@
+import { reserveAccountFunds } from '../../../../../../../tests/support/fund-reservation-fixture';
 import { describe, expect, it } from 'vitest';
-import { Account, FundReservation } from '../../../domain';
+import { Account } from '../../../domain';
 import { AccountOutboxEventFactory } from './account-outbox-event.factory';
 
 describe('AccountOutboxEventFactory', () => {
@@ -10,12 +11,7 @@ describe('AccountOutboxEventFactory', () => {
       accountNumber: 'ACC-001',
       postedBalanceVnd: 10_000_000n,
     });
-    account.reserve(1_500_000n);
-    const reservation = FundReservation.create({
-      id: '33333333-3333-4333-8333-333333333333',
-      accountId: account.id,
-      amountVnd: 1_500_000n,
-    });
+    const reservation = reserveAccountFunds(account, 1_500_000n);
 
     const reservedEvt = AccountOutboxEventFactory.fundsReserved(account, reservation);
     expect(reservedEvt.payload).toMatchObject({
@@ -24,7 +20,11 @@ describe('AccountOutboxEventFactory', () => {
       resultingAvailableVnd: '8500000',
     });
 
-    account.capture(1_500_000n);
+    account.captureForPayment({
+      reservation,
+      requestedAmount: reservation.amount,
+      operationId: 'capture-1',
+    });
     const capturedEvt = AccountOutboxEventFactory.fundsCaptured(
       account,
       reservation.id,
@@ -37,8 +37,12 @@ describe('AccountOutboxEventFactory', () => {
       resultingAvailableVnd: '8500000',
     });
 
-    account.reserve(2_000_000n);
-    account.release(2_000_000n);
+    const releasedReservation = reserveAccountFunds(account, 2_000_000n);
+    account.releaseForPayment({
+      reservation: releasedReservation,
+      reason: 'UNIVERSITY_REJECTED',
+      operationId: 'release-2',
+    });
     const releasedEvt = AccountOutboxEventFactory.fundsReleased(
       account,
       '44444444-4444-4444-8444-444444444444',

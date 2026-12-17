@@ -30,7 +30,7 @@ import {
 } from '@ibanking/runtime';
 import { AccountModule } from './account/account.module';
 import { AccountGrpcController } from './account/presentation/grpc/account-grpc.controller';
-import { AccountCommandConsumer } from './account/presentation/messaging/account-command.consumer';
+import { AccountCommandConsumer } from './account/infrastructure/messaging/account-command.consumer';
 import { AccountKafkaRunner } from './account/infrastructure/messaging/account-kafka.runner';
 
 export async function bootstrapAccountService() {

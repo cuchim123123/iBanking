@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Journal } from '../../../domain/entities/journal.entity';
-import type { JournalRepositoryPort } from '../../ports/journal.repository.port';
+import type { JournalReadPort, JournalReadView } from '../../ports/journal-read.port';
 import { GetJournalHandler } from './get-journal.handler';
 
 describe('GetJournalHandler', () => {
@@ -10,17 +9,19 @@ describe('GetJournalHandler', () => {
   const clearingAccountId = '00000000-0000-4000-8000-000000000001';
 
   it('returns formatted journal details when journal exists', async () => {
-    const journal = Journal.createCapture({
-      id: journalId,
+    const journal: JournalReadView = {
+      journalId,
       paymentId,
-      payerAccountId,
-      clearingAccountId,
-      amountVnd: 500_000n,
-    });
+      operation: 'CAPTURE',
+      postedAtIso: '2026-11-18T12:00:00.000Z',
+      entries: [
+        { accountId: payerAccountId, signedAmountVnd: '-500000' },
+        { accountId: clearingAccountId, signedAmountVnd: '500000' },
+      ],
+    };
 
-    const mockRepo: JournalRepositoryPort = {
+    const mockRepo: JournalReadPort = {
       findByPaymentId: vi.fn().mockResolvedValue(journal),
-      save: vi.fn(),
     };
 
     const handler = new GetJournalHandler(mockRepo);
@@ -34,9 +35,8 @@ describe('GetJournalHandler', () => {
   });
 
   it('returns null when journal does not exist', async () => {
-    const mockRepo: JournalRepositoryPort = {
+    const mockRepo: JournalReadPort = {
       findByPaymentId: vi.fn().mockResolvedValue(null),
-      save: vi.fn(),
     };
 
     const handler = new GetJournalHandler(mockRepo);

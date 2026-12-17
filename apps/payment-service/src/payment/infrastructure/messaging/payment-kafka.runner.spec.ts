@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
 import { PaymentKafkaRunner } from './payment-kafka.runner';
-import type { PaymentSagaReplyConsumer } from '../../presentation/messaging/payment-saga-reply.consumer';
+import type { PaymentSagaReplyConsumer } from './payment-saga-reply.consumer';
 
 describe('PaymentKafkaRunner', () => {
   it('instantiates and does not start if brokers are omitted', async () => {

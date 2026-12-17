@@ -1,3 +1,4 @@
+import { completeFixturePayment } from '../../../../../tests/support/university-evidence-fixture';
 import { describe, expect, it } from 'vitest';
 import { DomainInvariantViolation, Payment } from './payment.entity';
 import { PaymentSaga } from './payment-saga.entity';
@@ -21,11 +22,7 @@ describe('Payment Aggregate Root', () => {
     payment.markProcessing();
     expect(payment.status).toBe('PROCESSING');
 
-    payment.placeHold(new Date(Date.now() + 900_000), { amount: '2500000' }, 'fp-123');
-    expect(payment.status).toBe('AWAITING_UNIVERSITY');
-    expect(payment.requestFingerprint).toBe('fp-123');
-
-    payment.markSucceeded({ outcome: 'ACCEPTED', settlementId: 'set-1' });
+    completeFixturePayment(payment);
     expect(payment.status).toBe('SUCCEEDED');
 
     expect(() => payment.markFailed('ERROR')).toThrow(DomainInvariantViolation);

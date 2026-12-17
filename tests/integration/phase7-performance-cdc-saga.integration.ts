@@ -1,3 +1,4 @@
+import { randomUUID as settlementId } from 'node:crypto';
 import * as path from 'node:path';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -58,7 +59,7 @@ describe('Phase 7 Real PostgreSQL Performance, N+1 Elimination, Wake-Up & Bulkhe
   it('1. Ledger PostgresJournalRepository.save() & findByPaymentId() execute in 1 SQL round-trip each (eliminates N+1 inserts)', async () => {
     PostgresLedgerAccountRepository.clearCache();
     const uow = new PostgresLedgerUnitOfWork(ledgerPool);
-    const handler = new PostCaptureJournalHandler(uow);
+    const handler = new PostCaptureJournalHandler(uow, settlementId, () => new Date());
     const paymentId = uuidv7();
     const payerAccountId = uuidv7();
 

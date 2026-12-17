@@ -1,3 +1,4 @@
+import { randomUUID as journalId } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { Journal, JournalConflictError } from '../../../domain/entities/journal.entity';
 import type { JournalRepositoryPort } from '../../ports/journal.repository.port';
@@ -31,13 +32,12 @@ describe('PostCaptureJournalHandler', () => {
         fn({
           journals: mockJournals,
           accounts: mockAccounts,
-          inbox: { recordIfNew: vi.fn() },
-          outbox: { append: vi.fn() },
+          inbox: { claim: vi.fn(), saveAndPublish: vi.fn(), publish: vi.fn() },
         }),
       ),
     };
 
-    const handler = new PostCaptureJournalHandler(mockUow);
+    const handler = new PostCaptureJournalHandler(mockUow, journalId, () => new Date());
     const result = await handler.execute({
       paymentId,
       payerAccountId,
@@ -75,13 +75,12 @@ describe('PostCaptureJournalHandler', () => {
         fn({
           journals: mockJournals,
           accounts: mockAccounts,
-          inbox: { recordIfNew: vi.fn() },
-          outbox: { append: vi.fn() },
+          inbox: { claim: vi.fn(), saveAndPublish: vi.fn(), publish: vi.fn() },
         }),
       ),
     };
 
-    const handler = new PostCaptureJournalHandler(mockUow);
+    const handler = new PostCaptureJournalHandler(mockUow, journalId, () => new Date());
     const result = await handler.execute({
       paymentId,
       payerAccountId,
@@ -117,13 +116,12 @@ describe('PostCaptureJournalHandler', () => {
         fn({
           journals: mockJournals,
           accounts: mockAccounts,
-          inbox: { recordIfNew: vi.fn() },
-          outbox: { append: vi.fn() },
+          inbox: { claim: vi.fn(), saveAndPublish: vi.fn(), publish: vi.fn() },
         }),
       ),
     };
 
-    const handler = new PostCaptureJournalHandler(mockUow);
+    const handler = new PostCaptureJournalHandler(mockUow, journalId, () => new Date());
     await expect(
       handler.execute({
         paymentId,
@@ -158,13 +156,12 @@ describe('PostCaptureJournalHandler', () => {
         fn({
           journals: mockJournals,
           accounts: mockAccounts,
-          inbox: { recordIfNew: vi.fn() },
-          outbox: { append: vi.fn() },
+          inbox: { claim: vi.fn(), saveAndPublish: vi.fn(), publish: vi.fn() },
         }),
       ),
     };
 
-    const handler = new PostCaptureJournalHandler(mockUow);
+    const handler = new PostCaptureJournalHandler(mockUow, journalId, () => new Date());
     const result = await handler.execute({
       paymentId,
       payerAccountId,
@@ -190,13 +187,12 @@ describe('PostCaptureJournalHandler', () => {
         fn({
           journals: mockJournals,
           accounts: mockAccounts,
-          inbox: { recordIfNew: vi.fn() },
-          outbox: { append: vi.fn() },
+          inbox: { claim: vi.fn(), saveAndPublish: vi.fn(), publish: vi.fn() },
         }),
       ),
     };
 
-    const handler = new PostCaptureJournalHandler(mockUow);
+    const handler = new PostCaptureJournalHandler(mockUow, journalId, () => new Date());
     await expect(
       handler.execute({
         paymentId,

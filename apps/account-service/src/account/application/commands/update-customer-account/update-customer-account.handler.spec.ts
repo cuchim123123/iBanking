@@ -1,3 +1,4 @@
+import { reserveAccountFunds } from '../../../../../../../tests/support/fund-reservation-fixture';
 import { describe, expect, it, vi } from 'vitest';
 import { Account, Customer, CustomerDomainViolation } from '../../../domain';
 import type {
@@ -120,7 +121,7 @@ describe('UpdateCustomerAccountHandler', () => {
   it('fails to reduce posted balance below active reserved funds (INV-001)', async () => {
     const customer = createCustomer();
     const account = createAccount();
-    account.reserve(3_000_000n);
+    reserveAccountFunds(account, 3_000_000n);
 
     const mockCustomers: CustomerRepositoryPort = {
       findById: vi.fn(async () => customer),

@@ -1,3 +1,9 @@
+import { uuidv7 } from '@ibanking/contracts/uuid';
+import {
+  ACCOUNT_SETTLEMENT_UNIT_OF_WORK,
+  type AccountSettlementUnitOfWork,
+} from './application/ports/account-settlement.port';
+import { PostgresAccountSettlementUnitOfWork } from './infrastructure/persistence/postgres-account-settlement.unit-of-work';
 import { Logger, Module, type DynamicModule } from '@nestjs/common';
 import { Pool } from 'pg';
 import { AdminAuthGuard } from '@ibanking/runtime/admin-auth.guard';
@@ -13,7 +19,7 @@ import { DeleteCustomerAccountHandler } from './application/commands/delete-cust
 import { LoginHandler } from './application/commands/login/login.handler';
 import { UpdateCustomerAccountHandler } from './application/commands/update-customer-account/update-customer-account.handler';
 import { CaptureReservationHandler } from './application/commands/capture-reservation/capture-reservation.handler';
-import { ProcessAccountSagaCommandHandler } from './application/commands/process-saga-command/process-account-saga-command.handler';
+import { ProcessAccountSagaCommandHandler } from './application/commands/process-account-saga-command/process-account-saga-command.handler';
 import { ReleaseReservationHandler } from './application/commands/release-reservation/release-reservation.handler';
 import { ReserveFundsHandler } from './application/commands/reserve-funds/reserve-funds.handler';
 import {
@@ -22,7 +28,6 @@ import {
   ACCOUNT_REPOSITORY_PORT,
   ACCOUNT_UNIT_OF_WORK_PORT,
   AUTHENTICATION_PORT,
-  CONSUMER_INBOX_PORT,
   CUSTOMER_ACCOUNT_READ_PORT,
   CUSTOMER_REPOSITORY_PORT,
   LOGIN_RATE_LIMITER_PORT,
@@ -35,9 +40,9 @@ import { GetReservationHandler } from './application/queries/get-reservation/get
 import { GetWalletHandler } from './application/queries/get-wallet/get-wallet.handler';
 import { PostgresAccountOperationRepository } from './infrastructure/persistence/postgres-account-operation.repository';
 import { PostgresAccountOutboxRepository } from './infrastructure/persistence/postgres-account-outbox.repository';
+import { PostgresReservationDao } from './infrastructure/persistence/postgres-reservation.dao';
 import { PostgresAccountRepository } from './infrastructure/persistence/postgres-account.repository';
 import { PostgresAccountUnitOfWork } from './infrastructure/persistence/postgres-account.unit-of-work';
-import { PostgresConsumerInboxRepository } from './infrastructure/persistence/postgres-consumer-inbox.repository';
 import { PostgresCustomerAccountDao } from './infrastructure/persistence/postgres-customer-account.dao';
 import { PostgresCustomerRepository } from './infrastructure/persistence/postgres-customer.repository';
 import { RedisLoginRateLimiterAdapter } from './infrastructure/rate-limit/redis-login-rate-limiter.adapter';
@@ -48,7 +53,7 @@ import { CustomerAdminController } from './presentation/http/customer-admin.cont
 import { CustomerController } from './presentation/http/customer.controller';
 import { JwtAuthGuard } from './presentation/http/jwt-auth.guard';
 import { LoginRateLimiter } from './presentation/http/login-rate-limiter';
-import { AccountCommandConsumer } from './presentation/messaging/account-command.consumer';
+import { AccountCommandConsumer } from './infrastructure/messaging/account-command.consumer';
 
 export interface AccountModuleOptions {
   pool: Pool;
@@ -91,7 +96,7 @@ export class AccountModule {
         },
         {
           provide: RESERVATION_READ_PORT,
-          useExisting: ACCOUNT_REPOSITORY_PORT,
+          useFactory: () => new PostgresReservationDao(options.pool),
         },
         {
           provide: CUSTOMER_REPOSITORY_PORT,
@@ -108,10 +113,6 @@ export class AccountModule {
         {
           provide: ACCOUNT_OUTBOX_PORT,
           useClass: PostgresAccountOutboxRepository,
-        },
-        {
-          provide: CONSUMER_INBOX_PORT,
-          useFactory: () => new PostgresConsumerInboxRepository(options.pool),
         },
         {
           provide: PASSWORD_HASHER_PORT,
@@ -140,37 +141,26 @@ export class AccountModule {
         },
         // Handlers
         {
+          provide: ACCOUNT_SETTLEMENT_UNIT_OF_WORK,
+          useFactory: () => new PostgresAccountSettlementUnitOfWork(options.pool),
+        },
+        {
           provide: ReserveFundsHandler,
-          useFactory: (uow, accounts, operations, outbox) =>
-            new ReserveFundsHandler(uow, accounts, operations, outbox),
-          inject: [
-            ACCOUNT_UNIT_OF_WORK_PORT,
-            ACCOUNT_REPOSITORY_PORT,
-            ACCOUNT_OPERATION_REPOSITORY_PORT,
-            ACCOUNT_OUTBOX_PORT,
-          ],
+          useFactory: (uow: AccountSettlementUnitOfWork) =>
+            new ReserveFundsHandler(uow, uuidv7, () => new Date()),
+          inject: [ACCOUNT_SETTLEMENT_UNIT_OF_WORK],
         },
         {
           provide: CaptureReservationHandler,
-          useFactory: (uow, accounts, operations, outbox) =>
-            new CaptureReservationHandler(uow, accounts, operations, outbox),
-          inject: [
-            ACCOUNT_UNIT_OF_WORK_PORT,
-            ACCOUNT_REPOSITORY_PORT,
-            ACCOUNT_OPERATION_REPOSITORY_PORT,
-            ACCOUNT_OUTBOX_PORT,
-          ],
+          useFactory: (uow: AccountSettlementUnitOfWork) =>
+            new CaptureReservationHandler(uow, uuidv7, () => new Date()),
+          inject: [ACCOUNT_SETTLEMENT_UNIT_OF_WORK],
         },
         {
           provide: ReleaseReservationHandler,
-          useFactory: (uow, accounts, operations, outbox) =>
-            new ReleaseReservationHandler(uow, accounts, operations, outbox),
-          inject: [
-            ACCOUNT_UNIT_OF_WORK_PORT,
-            ACCOUNT_REPOSITORY_PORT,
-            ACCOUNT_OPERATION_REPOSITORY_PORT,
-            ACCOUNT_OUTBOX_PORT,
-          ],
+          useFactory: (uow: AccountSettlementUnitOfWork) =>
+            new ReleaseReservationHandler(uow, uuidv7, () => new Date()),
+          inject: [ACCOUNT_SETTLEMENT_UNIT_OF_WORK],
         },
         {
           provide: GetReservationHandler,
@@ -240,16 +230,9 @@ export class AccountModule {
         },
         {
           provide: ProcessAccountSagaCommandHandler,
-          useFactory: (uow, outbox, inbox, reserve, capture, release) =>
-            new ProcessAccountSagaCommandHandler(uow, outbox, inbox, reserve, capture, release),
-          inject: [
-            ACCOUNT_UNIT_OF_WORK_PORT,
-            ACCOUNT_OUTBOX_PORT,
-            CONSUMER_INBOX_PORT,
-            ReserveFundsHandler,
-            CaptureReservationHandler,
-            ReleaseReservationHandler,
-          ],
+          useFactory: (uow: AccountSettlementUnitOfWork) =>
+            new ProcessAccountSagaCommandHandler(uow, uuidv7, () => new Date()),
+          inject: [ACCOUNT_SETTLEMENT_UNIT_OF_WORK],
         },
         {
           provide: ListCustomerAccountsHandler,

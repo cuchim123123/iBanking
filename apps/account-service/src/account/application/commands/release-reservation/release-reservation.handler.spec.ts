@@ -1,5 +1,11 @@
+import {
+  reserveAccountFunds,
+  capturedReservation,
+  releasedReservation,
+} from '../../../../../../../tests/support/fund-reservation-fixture';
+import { randomUUID as settlementId } from 'node:crypto';
+import { accountSettlementFixture } from '../../../../../../../tests/support/account-settlement-fixture';
 import { describe, expect, it, vi } from 'vitest';
-import { ReleaseResult } from '@ibanking/contracts';
 import { Account, FundReservation } from '../../../domain';
 import type {
   AccountOperationRepositoryPort,
@@ -47,29 +53,32 @@ describe('ReleaseReservationHandler', () => {
       accountNumber: 'ACC-100',
       postedBalanceVnd: 5_000_000n,
     });
-    account.reserve(2_000_000n);
-
-    const reservation = FundReservation.create({
-      id: 'pay-1',
-      accountId: 'acc-1',
-      amountVnd: 2_000_000n,
-    });
+    const reservation = reserveAccountFunds(account, 2_000_000n, 'pay-1');
 
     const accounts = createMockAccounts(account, reservation);
-    const handler = new ReleaseReservationHandler(mockUow, accounts, mockOperations, mockOutbox);
+    const handler = new ReleaseReservationHandler(
+      accountSettlementFixture(mockUow, accounts, mockOperations, mockOutbox),
+      settlementId,
+      () => new Date(),
+    );
 
     const result = await handler.execute({
       paymentId: 'pay-1',
       reason: 'Tuition confirmation expired',
     });
 
-    expect(result.result).toBe(ReleaseResult.SUCCESS);
+    expect(result.result).toBe('SUCCESS');
     expect(account.postedBalanceVnd).toBe(5_000_000n);
     expect(account.reservedVnd).toBe(0n);
     expect(account.availableBalanceVnd).toBe(5_000_000n);
-    expect(reservation.status).toBe('RELEASED');
-    expect(reservation.reason).toBe('Tuition confirmation expired');
-    expect(accounts.updateReservation).toHaveBeenCalled();
+    expect(accounts.updateReservation).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'RELEASED' }),
+      expect.anything(),
+    );
+    expect(accounts.updateReservation).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: 'Tuition confirmation expired' }),
+      expect.anything(),
+    );
     expect(mockOperations.record).toHaveBeenCalled();
     expect(mockOutbox.append).toHaveBeenCalled();
   });
@@ -81,22 +90,28 @@ describe('ReleaseReservationHandler', () => {
       accountNumber: 'ACC-100',
       postedBalanceVnd: 5_000_000n,
     });
-    const reservation = FundReservation.create({
-      id: 'pay-1',
-      accountId: 'acc-1',
-      amountVnd: 2_000_000n,
-    });
-    reservation.release('Already cancelled');
+    const reservation = releasedReservation(
+      FundReservation.create({
+        id: 'pay-1',
+        accountId: 'acc-1',
+        amountVnd: 2_000_000n,
+      }),
+      'Already cancelled',
+    );
 
     const accounts = createMockAccounts(account, reservation);
-    const handler = new ReleaseReservationHandler(mockUow, accounts, mockOperations, mockOutbox);
+    const handler = new ReleaseReservationHandler(
+      accountSettlementFixture(mockUow, accounts, mockOperations, mockOutbox),
+      settlementId,
+      () => new Date(),
+    );
 
     const result = await handler.execute({
       paymentId: 'pay-1',
-      reason: 'Duplicate call',
+      reason: 'Already cancelled',
     });
 
-    expect(result.result).toBe(ReleaseResult.ALREADY_RELEASED);
+    expect(result.result).toBe('ALREADY_RELEASED');
   });
 
   it('returns ALREADY_CAPTURED if reservation was captured (cannot release captured funds)', async () => {
@@ -106,21 +121,26 @@ describe('ReleaseReservationHandler', () => {
       accountNumber: 'ACC-100',
       postedBalanceVnd: 5_000_000n,
     });
-    const reservation = FundReservation.create({
-      id: 'pay-1',
-      accountId: 'acc-1',
-      amountVnd: 2_000_000n,
-    });
-    reservation.capture();
+    const reservation = capturedReservation(
+      FundReservation.create({
+        id: 'pay-1',
+        accountId: 'acc-1',
+        amountVnd: 2_000_000n,
+      }),
+    );
 
     const accounts = createMockAccounts(account, reservation);
-    const handler = new ReleaseReservationHandler(mockUow, accounts, mockOperations, mockOutbox);
+    const handler = new ReleaseReservationHandler(
+      accountSettlementFixture(mockUow, accounts, mockOperations, mockOutbox),
+      settlementId,
+      () => new Date(),
+    );
 
     const result = await handler.execute({
       paymentId: 'pay-1',
       reason: 'Should fail',
     });
 
-    expect(result.result).toBe(ReleaseResult.ALREADY_CAPTURED);
+    expect(result.result).toBe('ALREADY_CAPTURED');
   });
 });

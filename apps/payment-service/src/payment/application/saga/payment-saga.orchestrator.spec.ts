@@ -1,3 +1,8 @@
+import {
+  acceptedUniversityEvidence,
+  participantOwnerFixture,
+  prepareUniversityHold,
+} from '../../../../../../tests/support/university-evidence-fixture';
 import { describe, expect, it, vi } from 'vitest';
 import type { PoolClient } from 'pg';
 import { CaptureResult, ReservationResult } from '@ibanking/contracts';
@@ -50,6 +55,7 @@ describe('PaymentSagaOrchestrator', () => {
 
   const createMockServices = () => {
     let currentPayment = createPayment('PROCESSING');
+    let currentSaga: PaymentSaga | null = null;
 
     const paymentRepo: PaymentRepositoryPort = {
       findById: vi.fn(async () => currentPayment),
@@ -70,9 +76,14 @@ describe('PaymentSagaOrchestrator', () => {
     };
 
     const sagaRepo: PaymentSagaRepositoryPort = {
-      findById: vi.fn(async () => null),
-      save: vi.fn(async () => {}),
-      update: vi.fn(async () => {}),
+      findById: vi.fn(async () => currentSaga),
+      findByIdForUpdate: vi.fn(async () => currentSaga),
+      save: vi.fn(async (saga) => {
+        currentSaga = saga;
+      }),
+      update: vi.fn(async (saga) => {
+        currentSaga = saga;
+      }),
       claimNextRunnable: vi.fn(async () => null),
     };
 
@@ -120,6 +131,7 @@ describe('PaymentSagaOrchestrator', () => {
       })),
     };
 
+    const owners = { inquire: vi.fn(participantOwnerFixture(currentPayment).inquire) };
     const orchestrator = new PaymentSagaOrchestrator(
       paymentRepo,
       guardRepo,
@@ -131,6 +143,9 @@ describe('PaymentSagaOrchestrator', () => {
       universityClient,
       'test-bank',
       900,
+      undefined,
+      20,
+      owners,
     );
 
     return {
@@ -142,6 +157,7 @@ describe('PaymentSagaOrchestrator', () => {
       accountClient,
       ledgerClient,
       universityClient,
+      owners,
       getPayment: () => currentPayment,
     };
   };
@@ -272,6 +288,13 @@ describe('PaymentSagaOrchestrator', () => {
 
   it('forward recovers after crash between Account capture and Ledger posting', async () => {
     const services = createMockServices();
+    const payment = services.getPayment();
+    prepareUniversityHold(payment, 'test-bank');
+    payment.recordUniversityEvidence(
+      acceptedUniversityEvidence(payment, 'test-bank'),
+      'test-bank',
+      true,
+    );
     // Simulate crash after Account capture: saga state was persisted at POST_LEDGER
     const saga = PaymentSaga.reconstitute({
       id: 'pay-11111111-1111-1111-1111-111111111111',
@@ -297,6 +320,57 @@ describe('PaymentSagaOrchestrator', () => {
     expect(step2).toBe(true);
     expect(saga.status).toBe('COMPLETED');
     expect(services.getPayment().status).toBe('SUCCEEDED');
+  });
+
+  it('does not borrow the replacement lease when an older worker fails', async () => {
+    const services = createMockServices();
+    const original = PaymentSaga.create({
+      id: services.getPayment().id,
+      payload: {},
+      initialStep: 'REVALIDATE',
+    });
+    original.acquireLease('original-worker', 1000, new Date('2026-12-06T10:00:00Z'));
+    original.commitVersion();
+    const replacement = PaymentSaga.create({
+      id: original.id,
+      payload: {},
+      initialStep: 'REVALIDATE',
+    });
+    replacement.acquireLease('replacement-worker', 1000, new Date('2026-12-06T10:00:10Z'));
+    replacement.commitVersion();
+    replacement.commitVersion();
+    await services.sagaRepo.save(replacement, dummyClient);
+    vi.mocked(services.universityClient.lookupObligation).mockRejectedValueOnce(
+      new Error('lost reply'),
+    );
+
+    expect(await services.orchestrator.executeStepWithSaga(original)).toBe(false);
+    expect(services.sagaRepo.update).not.toHaveBeenCalled();
+    expect(replacement.claimToken).toBe('replacement-worker');
+    expect(replacement.status).toBe('RUNNING');
+  });
+
+  it('stalls a persisted ledger retry until Account can prove capture', async () => {
+    const services = createMockServices();
+    const payment = services.getPayment();
+    prepareUniversityHold(payment, 'test-bank');
+    payment.recordUniversityEvidence(
+      acceptedUniversityEvidence(payment, 'test-bank'),
+      'test-bank',
+      true,
+    );
+    const saga = PaymentSaga.create({
+      id: payment.id,
+      payload: {},
+      initialStep: 'AWAITING_LEDGER_REPLY',
+    });
+    saga.recordDispatchedCommand('legacy-ledger');
+    services.owners.inquire.mockResolvedValue(null);
+
+    expect(await services.orchestrator.executeStepWithSaga(saga)).toBe(false);
+    expect(saga.status).toBe('STALLED');
+    expect(saga.activeCommandId).toBe('legacy-ledger');
+    expect(services.ledgerClient.postCaptureJournal).not.toHaveBeenCalled();
   });
 
   it('stalls legacy capture without bound University evidence', async () => {

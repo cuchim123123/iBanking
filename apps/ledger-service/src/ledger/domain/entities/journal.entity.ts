@@ -13,7 +13,10 @@ export interface JournalEntryProps {
 }
 
 export class JournalEntry {
-  constructor(private readonly props: JournalEntryProps) {
+  private readonly props: JournalEntryProps;
+
+  constructor(props: JournalEntryProps) {
+    this.props = { ...props, occurredAt: new Date(props.occurredAt) };
     if (props.signedAmountVnd === 0n) {
       throw new Error('Journal entry signedAmountVnd cannot be zero');
     }
@@ -31,7 +34,7 @@ export class JournalEntry {
   }
 
   get occurredAt(): Date {
-    return this.props.occurredAt;
+    return new Date(this.props.occurredAt);
   }
 }
 
@@ -44,7 +47,11 @@ export interface JournalProps {
 }
 
 export class Journal {
-  private constructor(private readonly props: JournalProps) {}
+  private readonly props: JournalProps;
+
+  private constructor(props: JournalProps) {
+    this.props = { ...props, postedAt: new Date(props.postedAt), entries: [...props.entries] };
+  }
 
   static createCapture(input: {
     id: string;
@@ -114,11 +121,11 @@ export class Journal {
   }
 
   get postedAt(): Date {
-    return this.props.postedAt;
+    return new Date(this.props.postedAt);
   }
 
   get entries(): ReadonlyArray<JournalEntry> {
-    return this.props.entries;
+    return [...this.props.entries];
   }
 
   isBalanced(): boolean {
@@ -135,6 +142,15 @@ export class Journal {
     clearingAccountId?: string;
     amountVnd: bigint;
   }): void {
+    if (
+      this.props.paymentId !== expected.paymentId ||
+      this.props.entries.length !== 2 ||
+      expected.amountVnd <= 0n
+    ) {
+      throw new JournalConflictError(
+        'Journal payment identity or capture leg count does not match',
+      );
+    }
     if (this.props.operation !== 'CAPTURE') {
       throw new JournalConflictError(
         `Journal conflict for payment ${expected.paymentId}: existing operation is ${this.props.operation}, expected CAPTURE`,

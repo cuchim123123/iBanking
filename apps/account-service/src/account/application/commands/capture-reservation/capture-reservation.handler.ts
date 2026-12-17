@@ -1,104 +1,93 @@
-import { CaptureResult, uuidv7 } from '@ibanking/contracts';
 import { Money } from '../../../domain';
 import type {
-  AccountOperationRepositoryPort,
-  AccountOutboxPort,
-  AccountReservationPort,
-  AccountUnitOfWorkPort,
-  TransactionHandle,
-} from '../../ports/account.ports';
+  AccountSettlementUnitOfWork,
+  AccountReservationTransaction,
+} from '../../ports/account-settlement.port';
 import { AccountOutboxEventFactory } from '../shared/account-outbox-event.factory';
-
-export interface CaptureReservationCommand {
-  paymentId: string;
-  amountVnd: bigint | string | number;
-  operationReference?: string;
-}
-
-export interface CaptureReservationResult {
-  result: CaptureResult;
-  capturedAmountVnd: bigint;
-  capturedAtIso: string;
-}
+import type {
+  CaptureReservationCommand,
+  CaptureReservationResult,
+} from './capture-reservation.command';
 
 export class CaptureReservationHandler {
   constructor(
-    private readonly uow: AccountUnitOfWorkPort,
-    private readonly accounts: AccountReservationPort,
-    private readonly operations: AccountOperationRepositoryPort,
-    private readonly outbox: AccountOutboxPort,
+    private readonly uow: AccountSettlementUnitOfWork,
+    private readonly newId: () => string,
+    private readonly now: () => Date,
   ) {}
 
-  async execute(command: CaptureReservationCommand): Promise<CaptureReservationResult> {
-    return this.uow.transaction((client) => this.executeWithinTransaction(command, client));
+  execute(command: CaptureReservationCommand): Promise<CaptureReservationResult> {
+    return this.uow.transaction((tx) => captureReservation(command, tx, this.newId, this.now()));
+  }
+}
+
+export async function captureReservation(
+  command: CaptureReservationCommand,
+  tx: AccountReservationTransaction,
+  newId: () => string,
+  now: Date,
+): Promise<CaptureReservationResult> {
+  const requestedAmount = Money.from(command.amountVnd, 'amountVnd');
+  if (requestedAmount.isZero()) {
+    return {
+      result: 'INVALID_AMOUNT',
+      capturedAmountVnd: 0n,
+      capturedAtIso: '',
+    };
   }
 
-  async executeWithinTransaction(
-    command: CaptureReservationCommand,
-    client: TransactionHandle,
-  ): Promise<CaptureReservationResult> {
-    const requestedAmount = Money.from(command.amountVnd, 'amountVnd');
-    if (requestedAmount.isZero()) {
-      return {
-        result: CaptureResult.INVALID_AMOUNT,
-        capturedAmountVnd: 0n,
-        capturedAtIso: '',
-      };
-    }
-
-    const scope = await this.accounts.findByReservationIdForUpdate(command.paymentId, client);
-    if (!scope) {
-      return {
-        result: CaptureResult.RESERVATION_NOT_FOUND,
-        capturedAmountVnd: 0n,
-        capturedAtIso: '',
-      };
-    }
-
-    const { account, reservation } = scope;
-    const now = new Date();
-    const outcome = account.captureForPayment({
-      reservation,
-      requestedAmount,
-      operationId: uuidv7(),
-      now,
-    });
-
-    if (outcome.kind === 'AMOUNT_MISMATCH') {
-      return { result: CaptureResult.AMOUNT_MISMATCH, capturedAmountVnd: 0n, capturedAtIso: '' };
-    }
-    if (outcome.kind === 'ALREADY_CAPTURED') {
-      return {
-        result: CaptureResult.ALREADY_CAPTURED,
-        capturedAmountVnd: outcome.capturedAmountVnd,
-        capturedAtIso: outcome.capturedAtIso,
-      };
-    }
-    if (outcome.kind === 'RESERVATION_RELEASED') {
-      return {
-        result: CaptureResult.RESERVATION_RELEASED,
-        capturedAmountVnd: 0n,
-        capturedAtIso: '',
-      };
-    }
-
-    await this.accounts.update(account, client);
-    await this.accounts.updateReservation(reservation, client);
-    await this.operations.record(outcome.operation, client);
-    await this.outbox.append(
-      AccountOutboxEventFactory.fundsCaptured(
-        account,
-        command.paymentId,
-        outcome.capturedAmountVnd,
-        now,
-      ),
-      client,
-    );
-
+  const scope = await tx.lockByReservation(command.paymentId);
+  if (!scope) {
     return {
-      result: CaptureResult.SUCCESS,
+      result: 'RESERVATION_NOT_FOUND',
+      capturedAmountVnd: 0n,
+      capturedAtIso: '',
+    };
+  }
+
+  const { account, reservation } = scope;
+  reservation.assertOwner({ accountId: command.accountId, paymentId: command.paymentId });
+
+  const outcome = account.captureForPayment({
+    reservation,
+    requestedAmount,
+    operationId: newId(),
+    now,
+  });
+
+  if (outcome.kind === 'AMOUNT_MISMATCH') {
+    return { result: 'AMOUNT_MISMATCH', capturedAmountVnd: 0n, capturedAtIso: '' };
+  }
+  if (outcome.kind === 'ALREADY_CAPTURED') {
+    return {
+      result: 'ALREADY_CAPTURED',
       capturedAmountVnd: outcome.capturedAmountVnd,
       capturedAtIso: outcome.capturedAtIso,
     };
   }
+  if (outcome.kind === 'RESERVATION_RELEASED') {
+    return {
+      result: 'RESERVATION_RELEASED',
+      capturedAmountVnd: 0n,
+      capturedAtIso: '',
+    };
+  }
+
+  await tx.updateAccount(account);
+  await tx.updateReservation(outcome.reservation);
+  await tx.recordOperation(outcome.operation);
+  await tx.appendAccountEvent(
+    AccountOutboxEventFactory.fundsCaptured(
+      account,
+      command.paymentId,
+      outcome.capturedAmountVnd,
+      now,
+    ),
+  );
+
+  return {
+    result: 'SUCCESS',
+    capturedAmountVnd: outcome.capturedAmountVnd,
+    capturedAtIso: outcome.capturedAtIso,
+  };
 }

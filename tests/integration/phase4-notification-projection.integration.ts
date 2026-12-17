@@ -208,8 +208,6 @@ describe('Phase 4 Real PostgreSQL Notification Outbox & Watermark Suite (WS-8 & 
     expect(wmRes.rows[0]?.last_seq).toBe('2');
 
     const statusView = await statusDao.findStatus(payerId, paymentId);
-    expect(statusView).not.toBeNull();
-    expect(statusView?.deliveryStatus).toBe('REQUESTED');
-    expect(statusView?.amountVnd).toBe('1200000');
+    expect(statusView).toMatchObject({ deliveryStatus: 'REQUESTED', amountVnd: '1200000' });
   });
 });

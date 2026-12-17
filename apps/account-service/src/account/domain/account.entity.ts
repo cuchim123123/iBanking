@@ -18,13 +18,20 @@ export type AccountCaptureOutcome =
       kind: 'CAPTURED';
       capturedAmountVnd: bigint;
       capturedAtIso: string;
+      reservation: FundReservation;
       operation: AccountOperation;
     };
 
 export type AccountReleaseOutcome =
   | { kind: 'ALREADY_RELEASED'; releasedAtIso: string }
   | { kind: 'ALREADY_CAPTURED' }
-  | { kind: 'RELEASED'; amountVnd: bigint; releasedAtIso: string; operation: AccountOperation };
+  | {
+      kind: 'RELEASED';
+      amountVnd: bigint;
+      releasedAtIso: string;
+      reservation: FundReservation;
+      operation: AccountOperation;
+    };
 
 export class Account {
   private constructor(
@@ -62,8 +69,8 @@ export class Account {
       currency,
       posted,
       0n,
-      now,
-      now,
+      new Date(now),
+      new Date(now),
     );
   }
 
@@ -88,8 +95,8 @@ export class Account {
       input.currency,
       posted,
       reserved,
-      input.createdAt,
-      input.updatedAt,
+      new Date(input.createdAt),
+      new Date(input.updatedAt),
     );
   }
 
@@ -126,11 +133,11 @@ export class Account {
   }
 
   get createdAt(): Date {
-    return this._createdAt;
+    return new Date(this._createdAt);
   }
 
   get updatedAt(): Date {
-    return this._updatedAt;
+    return new Date(this._updatedAt);
   }
 
   canCover(amountVnd: bigint): boolean {
@@ -225,12 +232,7 @@ export class Account {
       recordedAt: now,
     });
 
-    return {
-      kind: 'CAPTURED',
-      capturedAmountVnd: decision.capturedAmountVnd,
-      capturedAtIso: decision.capturedAtIso,
-      operation,
-    };
+    return { ...decision, operation };
   }
 
   /**
@@ -267,37 +269,20 @@ export class Account {
       recordedAt: now,
     });
 
-    return {
-      kind: 'RELEASED',
-      amountVnd: decision.amountVnd,
-      releasedAtIso: decision.releasedAtIso,
-      operation,
-    };
+    return { ...decision, operation };
   }
 
-  tryReserve(amountVnd: bigint, now: Date = new Date()): boolean {
+  private tryReserve(amountVnd: bigint, now: Date): boolean {
     if (amountVnd <= 0n || this.availableBalanceVnd < amountVnd) {
       return false;
     }
     this._reservedVnd += amountVnd;
-    this._updatedAt = now;
+    this._updatedAt = new Date(now);
     this.assertInvariants();
     return true;
   }
 
-  reserve(amountVnd: bigint): void {
-    if (amountVnd <= 0n) {
-      throw new CustomerDomainViolation('Reservation amount must be strictly positive');
-    }
-    if (this.availableBalanceVnd < amountVnd) {
-      throw new CustomerDomainViolation('Insufficient available balance to cover reservation');
-    }
-    this._reservedVnd += amountVnd;
-    this._updatedAt = new Date();
-    this.assertInvariants();
-  }
-
-  capture(amountVnd: bigint, now: Date = new Date()): void {
+  private capture(amountVnd: bigint, now: Date): void {
     if (amountVnd <= 0n) {
       throw new CustomerDomainViolation('Capture amount must be strictly positive');
     }
@@ -309,11 +294,11 @@ export class Account {
     }
     this._postedBalanceVnd -= amountVnd;
     this._reservedVnd -= amountVnd;
-    this._updatedAt = now;
+    this._updatedAt = new Date(now);
     this.assertInvariants();
   }
 
-  release(amountVnd: bigint, now: Date = new Date()): void {
+  private release(amountVnd: bigint, now: Date): void {
     if (amountVnd <= 0n) {
       throw new CustomerDomainViolation('Release amount must be strictly positive');
     }
@@ -321,28 +306,7 @@ export class Account {
       throw new CustomerDomainViolation('Release amount cannot exceed currently reserved funds');
     }
     this._reservedVnd -= amountVnd;
-    this._updatedAt = now;
-    this.assertInvariants();
-  }
-
-  credit(amountVnd: bigint): void {
-    if (amountVnd <= 0n) {
-      throw new CustomerDomainViolation('Credit amount must be strictly positive');
-    }
-    this._postedBalanceVnd += amountVnd;
-    this._updatedAt = new Date();
-    this.assertInvariants();
-  }
-
-  debit(amountVnd: bigint): void {
-    if (amountVnd <= 0n) {
-      throw new CustomerDomainViolation('Debit amount must be strictly positive');
-    }
-    if (this.availableBalanceVnd < amountVnd) {
-      throw new CustomerDomainViolation('Insufficient available balance to debit');
-    }
-    this._postedBalanceVnd -= amountVnd;
-    this._updatedAt = new Date();
+    this._updatedAt = new Date(now);
     this.assertInvariants();
   }
 

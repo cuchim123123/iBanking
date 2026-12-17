@@ -13,6 +13,8 @@ import type {
   ReserveFundsRequest,
   ReserveFundsResponse,
 } from '@ibanking/contracts';
+import { CaptureResult, ReleaseResult, ReservationResult } from '@ibanking/contracts/grpc';
+import { ReservationIdentityConflict } from '../../domain/fund-reservation.entity';
 import { CustomerDomainViolation } from '../../domain';
 import { CaptureReservationHandler } from '../../application/commands/capture-reservation/capture-reservation.handler';
 import { ReleaseReservationHandler } from '../../application/commands/release-reservation/release-reservation.handler';
@@ -21,6 +23,15 @@ import { GetReservationHandler } from '../../application/queries/get-reservation
 import { GetWalletHandler } from '../../application/queries/get-wallet/get-wallet.handler';
 
 function mapGrpcError(err: unknown, fallbackMessage: string): grpc.ServiceError {
+  if (err instanceof ReservationIdentityConflict) {
+    return {
+      name: 'ServiceError',
+      message: err.message,
+      code: grpc.status.FAILED_PRECONDITION,
+      details: err.message,
+      metadata: new grpc.Metadata(),
+    };
+  }
   if (err instanceof CustomerDomainViolation) {
     return {
       name: 'ServiceError',
@@ -106,7 +117,7 @@ export class AccountGrpcController {
       });
 
       callback(null, {
-        result: result.result,
+        result: ReservationResult[result.result],
         reservation_id: result.reservationId,
         resulting_available_vnd: result.resultingAvailableVnd.toString(),
       });
@@ -128,7 +139,7 @@ export class AccountGrpcController {
       });
 
       callback(null, {
-        result: result.result,
+        result: CaptureResult[result.result],
         captured_amount_vnd: result.capturedAmountVnd.toString(),
         captured_at_iso: result.capturedAtIso,
       });
@@ -152,7 +163,7 @@ export class AccountGrpcController {
       });
 
       callback(null, {
-        result: result.result,
+        result: ReleaseResult[result.result],
         released_at_iso: result.releasedAtIso,
       });
     } catch (err) {
@@ -180,7 +191,10 @@ export class AccountGrpcController {
 
       callback(null, {
         reservation_id: result.reservationId,
-        status: result.status as 'ACTIVE' | 'CAPTURED' | 'RELEASED',
+        status: result.status,
+        account_id: result.accountId,
+        resolved_at_iso: result.resolvedAtIso ?? undefined,
+        release_reason: result.releaseReason ?? undefined,
         amount_vnd: result.amountVnd.toString(),
         created_at_iso: result.createdAtIso,
       });

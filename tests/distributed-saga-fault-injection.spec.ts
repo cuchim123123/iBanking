@@ -27,6 +27,7 @@ import { UniversityDispatchRunner } from '../apps/payment-service/src/payment/ap
 import type { UniversityGatewayPort } from '../apps/payment-service/src/payment/application/ports/university-gateway.port';
 import {
   acceptedUniversityEvidence,
+  participantOwnerFixture,
   prepareUniversityHold,
 } from './support/university-evidence-fixture';
 
@@ -211,6 +212,7 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
 
     const sagaRepo: PaymentSagaRepositoryPort = {
       findById: async () => mockSaga,
+      findByIdForUpdate: async () => mockSaga,
       save: async () => {},
       update: async () => {},
       claimNextRunnable: async () => null,
@@ -251,6 +253,9 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
       univClient,
       'ibanking',
       900,
+      undefined,
+      20,
+      participantOwnerFixture(mockPayment),
     );
 
     // Step 1: REVALIDATE -> Reserves funds via Account gRPC
@@ -347,8 +352,10 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
     let sagaRetriesScheduled = 0;
     const sagaRepo: PaymentSagaRepositoryPort = {
       findById: async () => mockSaga,
+      findByIdForUpdate: async () => mockSaga,
       save: async () => {},
-      update: async () => {
+      update: async (saga) => {
+        saga.commitVersion();
         sagaRetriesScheduled++;
       },
       claimNextRunnable: async () => null,
@@ -380,6 +387,9 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
       univClient,
       'ibanking',
       900,
+      undefined,
+      20,
+      participantOwnerFixture(mockPayment),
     );
 
     // First attempt: Ledger crashes/disconnects with UNAVAILABLE

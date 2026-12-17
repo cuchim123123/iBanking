@@ -97,4 +97,7 @@ message GetReservationResponse {
   string status = 2; // ACTIVE, CAPTURED, RELEASED
   int64 amount_vnd = 3;
   string created_at_iso = 4;
+  string account_id = 5;
+  string resolved_at_iso = 6;
+  string release_reason = 7;
 }

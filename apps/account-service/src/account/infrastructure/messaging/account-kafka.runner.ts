@@ -3,7 +3,7 @@ import type { Pool } from 'pg';
 import {
   SAGA_COMMAND_TOPICS,
   sagaCommandEnvelopeSchema,
-  type SagaCommandEnvelope,
+  type ValidatedSagaCommandEnvelope,
 } from '@ibanking/contracts';
 import {
   createKafkaClient,
@@ -13,7 +13,7 @@ import {
   TransactionalKafkaConsumer,
   type KafkaProducer,
 } from '@ibanking/runtime';
-import { AccountCommandConsumer } from '../../presentation/messaging/account-command.consumer';
+import { AccountCommandConsumer } from './account-command.consumer';
 
 export interface AccountKafkaRunnerOptions {
   pool: Pool;
@@ -29,7 +29,8 @@ export interface AccountKafkaRunnerOptions {
 export class AccountKafkaRunner {
   private readonly logger = new Logger(AccountKafkaRunner.name);
   private producer: KafkaProducer | null = null;
-  private transactionalConsumer: TransactionalKafkaConsumer<SagaCommandEnvelope> | null = null;
+  private transactionalConsumer: TransactionalKafkaConsumer<ValidatedSagaCommandEnvelope> | null =
+    null;
   private outboxPruner: OutboxRetentionPruner | null = null;
   private running = false;
 
@@ -86,8 +87,8 @@ export class AccountKafkaRunner {
         dlqTopic: SAGA_COMMAND_TOPICS.SAGA_DLQ,
         schema: sagaCommandEnvelopeSchema,
         loggerName: 'AccountKafkaConsumer',
-        onMessage: async (envelope) => {
-          await this.options.consumer.handleCommand(envelope);
+        onMessage: async (envelope, context) => {
+          await this.options.consumer.handleCommand(envelope, context.key);
         },
       });
       await this.transactionalConsumer.start();

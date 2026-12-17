@@ -65,6 +65,7 @@ model ConsumerInbox {
   eventId       String   @map("event_id") @db.Uuid
   eventType     String   @map("event_type")
   payloadHash   Bytes?   @map("payload_hash")
+  identityHash  Bytes?   @map("identity_hash")
   replyEnvelope Json?    @map("reply_envelope")
   processedAt   DateTime @default(now()) @map("processed_at") @db.Timestamptz
 

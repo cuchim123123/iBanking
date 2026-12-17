@@ -1,10 +1,16 @@
+import { capturedReservation } from './support/fund-reservation-fixture';
+import { accountSettlementFixture } from './support/account-settlement-fixture';
+import { makeSagaReplyFixture } from './support/saga-reply-fixture';
+import {
+  acceptedUniversityEvidence,
+  prepareUniversityHold,
+} from './support/university-evidence-fixture';
 import { UniversityDispatchRunner } from '../apps/payment-service/src/payment/application/saga/university-dispatch.runner';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  CaptureResult,
+  formatUtcMicrosecondIso,
   KAFKA_TOPICS,
   ReleaseResult,
-  ReservationResult,
   uuidv7,
   type SagaCommandEnvelope,
   type SagaReplyEnvelope,
@@ -13,8 +19,8 @@ import { Account, FundReservation } from '../apps/account-service/src/account/do
 import { ReserveFundsHandler } from '../apps/account-service/src/account/application/commands/reserve-funds/reserve-funds.handler';
 import { CaptureReservationHandler } from '../apps/account-service/src/account/application/commands/capture-reservation/capture-reservation.handler';
 import { ReleaseReservationHandler } from '../apps/account-service/src/account/application/commands/release-reservation/release-reservation.handler';
-import { ProcessAccountSagaCommandHandler } from '../apps/account-service/src/account/application/commands/process-saga-command/process-account-saga-command.handler';
-import { AccountCommandConsumer } from '../apps/account-service/src/account/presentation/messaging/account-command.consumer';
+import { ProcessAccountSagaCommandHandler } from '../apps/account-service/src/account/application/commands/process-account-saga-command/process-account-saga-command.handler';
+import { AccountCommandConsumer } from '../apps/account-service/src/account/infrastructure/messaging/account-command.consumer';
 import type {
   AccountOperationRepositoryPort,
   AccountOutboxPort,
@@ -24,8 +30,6 @@ import type {
 } from '../apps/account-service/src/account/application/ports/account.ports';
 import { Payment, PaymentSaga } from '../apps/payment-service/src/payment/domain';
 import { SagaCommandDispatcher } from '../apps/payment-service/src/payment/application/saga/saga-command.dispatcher';
-import { ProcessSagaReplyHandler } from '../apps/payment-service/src/payment/application/commands/process-saga-reply/process-saga-reply.handler';
-import { PaymentSagaReplyConsumer } from '../apps/payment-service/src/payment/presentation/messaging/payment-saga-reply.consumer';
 import { PaymentSagaOrchestrator } from '../apps/payment-service/src/payment/application/saga/payment-saga.orchestrator';
 import { ApplyUniversityOutcomeHandler } from '../apps/payment-service/src/payment/application/commands/apply-university-outcome/apply-university-outcome.handler';
 import { ApplyUniversityOutcomeCommand } from '../apps/payment-service/src/payment/application/commands/apply-university-outcome/apply-university-outcome.command';
@@ -42,11 +46,9 @@ import type {
   UniversityClientPort,
 } from '../apps/payment-service/src/payment/application/ports/payment.ports';
 import { PostCaptureJournalHandler } from '../apps/ledger-service/src/ledger/application/commands/post-capture-journal/post-capture-journal.handler';
-import type {
-  JournalRepositoryPort,
-  LedgerAccountRepositoryPort,
-  LedgerUnitOfWorkPort,
-} from '../apps/ledger-service/src/ledger/application/ports/ledger-unit-of-work.port';
+import type { JournalRepositoryPort } from '../apps/ledger-service/src/ledger/application/ports/journal.repository.port';
+import type { LedgerAccountRepositoryPort } from '../apps/ledger-service/src/ledger/application/ports/ledger-account.repository.port';
+import type { LedgerUnitOfWorkPort } from '../apps/ledger-service/src/ledger/application/ports/ledger-unit-of-work.port';
 import { AuditAccountingLagHandler } from '../apps/reconciliation-service/src/reconciliation/application/commands/audit-accounting-lag/audit-accounting-lag.handler';
 import { AuditAccountingLagCommand } from '../apps/reconciliation-service/src/reconciliation/application/commands/audit-accounting-lag/audit-accounting-lag.command';
 import { AuditOrphanHoldsHandler } from '../apps/reconciliation-service/src/reconciliation/application/commands/audit-orphan-holds/audit-orphan-holds.handler';
@@ -143,18 +145,11 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         transaction: vi.fn(async (work) => work({} as never)),
       };
 
-      const reserveHandler = new ReserveFundsHandler(uow, accountRepo, opRepo, outboxRepo);
-      const captureHandler = new CaptureReservationHandler(uow, accountRepo, opRepo, outboxRepo);
-      const releaseHandler = new ReleaseReservationHandler(uow, accountRepo, opRepo, outboxRepo);
-
       const consumer = new AccountCommandConsumer(
         new ProcessAccountSagaCommandHandler(
-          uow,
-          outboxRepo,
-          inboxRepo,
-          reserveHandler,
-          captureHandler,
-          releaseHandler,
+          accountSettlementFixture(uow, accountRepo, opRepo, outboxRepo, inboxRepo),
+          uuidv7,
+          () => new Date(),
         ),
       );
 
@@ -164,7 +159,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         sagaId: paymentId,
         sagaStep: 'RESERVE',
         commandType: 'account.command.reserve-funds.v1',
-        timestamp: new Date().toISOString(),
+        timestamp: formatUtcMicrosecondIso(new Date()),
         payload: {
           accountId,
           paymentId,
@@ -174,7 +169,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       };
 
       // 1. First delivery executes successfully and commits locally to account_db
-      const reply1 = await consumer.handleCommand(command);
+      const reply1 = await consumer.handleCommand(command, accountId);
       expect(reply1.status).toBe('SUCCESS');
       expect(currentAccount.reservedVnd).toBe(2_000_000n);
       expect(currentAccount.availableBalanceVnd).toBe(3_000_000n);
@@ -186,10 +181,10 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       ]);
 
       // 2. Simulating crash before Kafka offset commit: Kafka broker redelivers the exact same command
-      const reply2 = await consumer.handleCommand(command);
+      const reply2 = await consumer.handleCommand(command, accountId);
 
       // Invariant assertions:
-      expect(reply2.status).toBe('SUCCESS');
+      expect(reply2).toEqual(reply1);
       // Balance must NOT be reserved a second time (INV-001)
       expect(currentAccount.reservedVnd).toBe(2_000_000n);
       expect(currentAccount.availableBalanceVnd).toBe(3_000_000n);
@@ -263,39 +258,36 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       const mockOutbox: AccountOutboxPort = {
         append: vi.fn(),
       };
-      const mockReserveHandler = {
-        execute: vi.fn(async () => {
-          // Simulate serialization failure / deadlock error from Postgres
-          const pgError = new Error(
-            'could not serialize access due to concurrent update (code 40001)',
-          );
-          throw pgError;
+      const accountId = uuidv7();
+      const paymentId = uuidv7();
+      const accountRepo = {
+        findByIdWithReservationForUpdate: vi.fn(async () => {
+          throw new Error('could not serialize access due to concurrent update (code 40001)');
         }),
-      } as unknown as ReserveFundsHandler;
-
+      } as unknown as AccountReservationPort;
+      const operations: AccountOperationRepositoryPort = { record: vi.fn() };
       const consumer = new AccountCommandConsumer(
         new ProcessAccountSagaCommandHandler(
-          mockUow,
-          mockOutbox,
-          mockInbox,
-          mockReserveHandler,
-          {} as never,
-          {} as never,
+          accountSettlementFixture(mockUow, accountRepo, operations, mockOutbox, mockInbox),
+          uuidv7,
+          () => new Date(),
         ),
       );
 
       const command: SagaCommandEnvelope = {
         commandId: uuidv7(),
-        correlationId: uuidv7(),
-        sagaId: uuidv7(),
+        correlationId: paymentId,
+        sagaId: paymentId,
         sagaStep: 'RESERVE',
         commandType: 'account.command.reserve-funds.v1',
-        timestamp: new Date().toISOString(),
-        payload: { accountId: uuidv7(), amountVnd: '1000000' },
+        timestamp: formatUtcMicrosecondIso(new Date()),
+        payload: { accountId, paymentId, amountVnd: '1000000' },
       };
 
-      await expect(consumer.handleCommand(command)).rejects.toThrow(/concurrent update/);
+      await expect(consumer.handleCommand(command, accountId)).rejects.toThrow(/concurrent update/);
       expect(aborted).toBe(true);
+      expect(mockInbox.recordIfNew).toHaveBeenCalledOnce();
+      expect(operations.record).not.toHaveBeenCalled();
       expect(mockOutbox.append).not.toHaveBeenCalled();
     });
 
@@ -445,12 +437,29 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         amountVnd: '2000000',
         termsVersion: '2026.1',
         recipientEmail: 'payer@example.com',
-        status: 'AWAITING_UNIVERSITY',
+        status: 'PROCESSING',
         failureCode: null,
         version: 3,
       });
 
-      // Saga reached POST_LEDGER (University accepted + Account captured)
+      prepareUniversityHold(payment, 'test-bank');
+      expect(
+        payment.recordUniversityEvidence(
+          acceptedUniversityEvidence(payment, 'test-bank'),
+          'test-bank',
+          true,
+        ),
+      ).toBe('APPLIED');
+      const reservation = capturedReservation(
+        FundReservation.create({
+          id: paymentId,
+          accountId,
+          amountVnd: payment.amountVnd,
+          ttlSeconds: 900,
+        }),
+      );
+
+      // Saga reached POST_LEDGER after both owners committed their effects.
       const saga = PaymentSaga.create({
         id: paymentId,
         payload: { capture: { capturedAmountVnd: '2000000' } },
@@ -486,6 +495,19 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         'test-bank',
         900,
         dispatcher,
+        20,
+        {
+          inquire: async (id, step) =>
+            id === reservation.id && step === 'CAPTURE'
+              ? {
+                  kind: 'RESERVATION',
+                  paymentId: reservation.id,
+                  accountId: reservation.accountId,
+                  amountVnd: reservation.amountVnd,
+                  status: reservation.status,
+                }
+              : null,
+        },
       );
 
       // Replacement orchestrator executes recovery step
@@ -521,55 +543,67 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         }),
       };
 
-      const mockReserveHandler = {
-        execute: vi.fn(async (_cmd, tx) => {
+      const accountId = uuidv7();
+      const paymentId = uuidv7();
+      const account = Account.create({
+        id: accountId,
+        customerId: uuidv7(),
+        accountNumber: 'VND-TX-01',
+        postedBalanceVnd: 5_000_000n,
+      });
+      const accountRepo = {
+        findByIdWithReservationForUpdate: vi.fn(async (_accountId, _paymentId, tx) => {
           passedTransactions.push(tx);
-          return {
-            result: ReservationResult.SUCCESS,
-            reservationId: 'resv-tx-1',
-            resultingAvailableVnd: 3_000_000n,
-          };
+          return { account, reservation: null };
         }),
-      } as unknown as ReserveFundsHandler;
-
+        saveReservation: vi.fn(async (_reservation, tx) => {
+          passedTransactions.push(tx);
+          return true;
+        }),
+        update: vi.fn(async (_account, tx) => {
+          passedTransactions.push(tx);
+        }),
+      } as unknown as AccountReservationPort;
+      const operations: AccountOperationRepositoryPort = {
+        record: vi.fn(async (_operation, tx) => {
+          passedTransactions.push(tx);
+        }),
+      };
       const consumer = new AccountCommandConsumer(
         new ProcessAccountSagaCommandHandler(
-          mockUow,
-          mockOutbox,
-          mockInbox,
-          mockReserveHandler,
-          {} as never,
-          {} as never,
+          accountSettlementFixture(mockUow, accountRepo, operations, mockOutbox, mockInbox),
+          uuidv7,
+          () => new Date(),
         ),
       );
 
       const command: SagaCommandEnvelope = {
         commandId: uuidv7(),
-        correlationId: uuidv7(),
-        sagaId: uuidv7(),
+        correlationId: paymentId,
+        sagaId: paymentId,
         sagaStep: 'RESERVE',
         commandType: 'account.command.reserve-funds.v1',
-        timestamp: new Date().toISOString(),
+        timestamp: formatUtcMicrosecondIso(new Date()),
         payload: {
-          accountId: uuidv7(),
-          paymentId: uuidv7(),
+          accountId,
+          paymentId,
           amountVnd: '2000000',
         },
       };
 
-      const reply = await consumer.handleCommand(command);
+      const reply = await consumer.handleCommand(command, accountId);
       expect(reply.status).toBe('SUCCESS');
 
       // Assert that inbox, handler mutation, and outbox write all shared the identical transaction handle
-      expect(passedTransactions).toHaveLength(3);
-      expect(passedTransactions[0]).toBe(dummyTx);
-      expect(passedTransactions[1]).toBe(dummyTx);
-      expect(passedTransactions[2]).toBe(dummyTx);
+      expect(passedTransactions).toHaveLength(7);
+      for (const tx of passedTransactions) expect(tx).toBe(dummyTx);
+      expect(account.reservedVnd).toBe(2_000_000n);
     });
 
     it('TC-TX-02: Zero duplicate debits / journal postings under retried PostJournalCommand (INV-003)', async () => {
       const paymentId = uuidv7();
       const payerAccountId = uuidv7();
+      const clearingAccountId = uuidv7();
       const amountVnd = 2_000_000n;
 
       let postedJournal: Journal | null = null;
@@ -588,7 +622,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       };
 
       const mockAccounts: LedgerAccountRepositoryPort = {
-        findClearingAccountId: vi.fn(async () => 'sys-account-1'),
+        findClearingAccountId: vi.fn(async () => clearingAccountId),
       };
 
       const mockUow: LedgerUnitOfWorkPort = {
@@ -596,13 +630,12 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
           return work({
             journals: mockJournals,
             accounts: mockAccounts,
-            inbox: { recordIfNew: vi.fn(async () => true) },
-            outbox: { append: vi.fn() },
+            inbox: { claim: vi.fn(), saveAndPublish: vi.fn(), publish: vi.fn() },
           });
         }),
       };
 
-      const handler = new PostCaptureJournalHandler(mockUow);
+      const handler = new PostCaptureJournalHandler(mockUow, uuidv7, () => new Date());
 
       // Attempt 1: First delivery posts journal
       const res1 = await handler.execute({ paymentId, payerAccountId, amountVnd });
@@ -637,17 +670,29 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         amountVnd: '2000000',
         termsVersion: '2026.1',
         recipientEmail: 'payer@example.com',
-        status: 'AWAITING_UNIVERSITY',
+        status: 'PROCESSING',
         failureCode: null,
         version: 2,
       });
 
       const saga = PaymentSaga.create({
         id: paymentId,
-        payload: { reason: 'UNIVERSITY_TIMEOUT' },
-        initialStep: 'COMPENSATE_RELEASE',
+        payload: {},
+        initialStep: 'AWAIT_UNIVERSITY',
       });
-      saga.markCompensating('UNIVERSITY_TIMEOUT');
+      prepareUniversityHold(payment, 'test-bank');
+      const rejection = {
+        outcome: 'REJECTED',
+        code: 'ALREADY_PAID',
+        bankId: 'test-bank',
+        paymentId,
+        requestFingerprint: payment.requestFingerprint!,
+        recordedAt: new Date().toISOString(),
+      } as const;
+      expect(payment.recordUniversityEvidence(rejection, 'test-bank', true)).toBe('APPLIED');
+      saga.applyUniversityDecision(rejection, new Date());
+      const releaseCommandId = uuidv7();
+      saga.recordDispatchedCommand(releaseCommandId);
 
       const paymentRepo: PaymentRepositoryPort = {
         findById: vi.fn(async () => payment),
@@ -682,30 +727,28 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         recordIfNew: vi.fn(async () => true),
       };
 
-      const consumer = new PaymentSagaReplyConsumer(
-        new ProcessSagaReplyHandler(
-          paymentRepo,
-          sagaRepo,
-          guardRepo,
-          outboxRepo,
-          uow,
-          inboxRepo,
-          {} as SagaCommandDispatcher,
-        ),
+      const consumer = makeSagaReplyFixture(
+        paymentRepo,
+        sagaRepo,
+        guardRepo,
+        outboxRepo,
+        uow,
+        inboxRepo,
+        { inquire: async () => null },
       );
 
-      // Account Service replies with FAILED (e.g. temporary database lock error)
+      // Account cannot confirm release and reports that it cannot find the reservation.
       const failedReleaseReply: SagaReplyEnvelope = {
         replyId: uuidv7(),
-        commandId: uuidv7(),
+        commandId: releaseCommandId,
         correlationId: paymentId,
         sagaId: paymentId,
         sagaStep: 'RELEASE',
         replyType: 'account.reply.release-funds.v1',
-        status: 'FAILED',
-        code: 'LOCK_TIMEOUT',
-        timestamp: new Date().toISOString(),
-        payload: { error: 'Database lock timeout' },
+        status: 'REJECTED',
+        code: 'RESERVATION_NOT_FOUND',
+        timestamp: formatUtcMicrosecondIso(new Date()),
+        payload: { result: 'RESERVATION_NOT_FOUND', releasedAtIso: '' },
       };
 
       const handled = await consumer.handleReply(failedReleaseReply);
@@ -715,6 +758,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       expect(payment.status).toBe('AWAITING_UNIVERSITY');
       expect(guardRepo.release).not.toHaveBeenCalled();
       expect(outboxRepo.append).not.toHaveBeenCalled();
+      expect(sagaRepo.update).toHaveBeenCalledOnce();
       expect(saga.status).toBe('COMPENSATING'); // Still in compensating retry loop
     });
   });
@@ -817,7 +861,11 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       };
 
       const mockOutbox: AccountOutboxPort = { append: vi.fn() };
-      const handler = new ReserveFundsHandler(uow, accountRepo, opRepo, mockOutbox);
+      const handler = new ReserveFundsHandler(
+        accountSettlementFixture(uow, accountRepo, opRepo, mockOutbox),
+        uuidv7,
+        () => new Date(),
+      );
 
       // 4 concurrent reservation requests of 2,000,000 VND each against a 5,000,000 VND balance
       const attempts = Array.from({ length: 4 }, () =>
@@ -830,8 +878,8 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       );
 
       const results = await Promise.all(attempts);
-      const successes = results.filter((r) => r.result === ReservationResult.SUCCESS);
-      const failures = results.filter((r) => r.result === ReservationResult.INSUFFICIENT_FUNDS);
+      const successes = results.filter((r) => r.result === 'SUCCESS');
+      const failures = results.filter((r) => r.result === 'INSUFFICIENT_FUNDS');
 
       expect(successes).toHaveLength(2); // 2 * 2,000,000 = 4,000,000 VND reserved
       expect(failures).toHaveLength(2); // 3rd & 4th exceeded balance
@@ -906,8 +954,9 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       };
 
       const mockOutbox: AccountOutboxPort = { append: vi.fn() };
-      const captureHandler = new CaptureReservationHandler(uow, accountRepo, opRepo, mockOutbox);
-      const releaseHandler = new ReleaseReservationHandler(uow, accountRepo, opRepo, mockOutbox);
+      const settlement = accountSettlementFixture(uow, accountRepo, opRepo, mockOutbox);
+      const captureHandler = new CaptureReservationHandler(settlement, uuidv7, () => new Date());
+      const releaseHandler = new ReleaseReservationHandler(settlement, uuidv7, () => new Date());
 
       // Race capture vs release
       const [captureRes, releaseRes] = await Promise.all([
@@ -917,11 +966,9 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
 
       // Exactly one must succeed with SUCCESS, and one must encounter terminal conflict (ALREADY_CAPTURED or RESERVATION_RELEASED)
       const isCaptureFirst =
-        captureRes.result === CaptureResult.SUCCESS &&
-        releaseRes.result === ReleaseResult.ALREADY_CAPTURED;
+        captureRes.result === 'SUCCESS' && releaseRes.result === 'ALREADY_CAPTURED';
       const isReleaseFirst =
-        releaseRes.result === ReleaseResult.SUCCESS &&
-        captureRes.result === CaptureResult.RESERVATION_RELEASED;
+        releaseRes.result === 'SUCCESS' && captureRes.result === 'RESERVATION_RELEASED';
 
       expect(isCaptureFirst || isReleaseFirst).toBe(true);
       // Reservation must be in a clean terminal state (CAPTURED or RELEASED)
@@ -1006,6 +1053,8 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         payload: {},
         initialStep: 'POST_LEDGER',
       });
+      const commandId = uuidv7();
+      saga.recordDispatchedCommand(commandId);
 
       const paymentRepo: PaymentRepositoryPort = {
         findById: vi.fn(async () => payment),
@@ -1022,29 +1071,27 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         claimNextRunnable: vi.fn(),
       };
 
-      const consumer = new PaymentSagaReplyConsumer(
-        new ProcessSagaReplyHandler(
-          paymentRepo,
-          sagaRepo,
-          {} as ObligationGuardRepositoryPort,
-          {} as PaymentOutboxPort,
-          { transaction: vi.fn(async (w) => w(dummyTx)) } as unknown as PaymentUnitOfWorkPort,
-          { recordIfNew: vi.fn(async () => true) } as unknown as PaymentConsumerInboxPort,
-          {} as SagaCommandDispatcher,
-        ),
+      const consumer = makeSagaReplyFixture(
+        paymentRepo,
+        sagaRepo,
+        {} as ObligationGuardRepositoryPort,
+        {} as PaymentOutboxPort,
+        { transaction: vi.fn(async (work) => work(dummyTx)) } as PaymentUnitOfWorkPort,
+        { recordIfNew: vi.fn(async () => true) },
+        { inquire: async () => null },
       );
 
       // Delayed reserve reply arrives while saga is in POST_LEDGER
       const lateReserveReply: SagaReplyEnvelope = {
         replyId: uuidv7(),
-        commandId: uuidv7(),
+        commandId,
         correlationId: paymentId,
         sagaId: paymentId,
         sagaStep: 'RESERVE',
         replyType: 'account.reply.reserve-funds.v1',
         status: 'SUCCESS',
-        timestamp: new Date().toISOString(),
-        payload: { reservationId: 'resv-late' },
+        timestamp: formatUtcMicrosecondIso(new Date()),
+        payload: { result: 'SUCCESS', reservationId: paymentId, resultingAvailableVnd: '100' },
       };
 
       const handled = await consumer.handleReply(lateReserveReply);
@@ -1078,7 +1125,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       const saga = PaymentSaga.create({
         id: paymentId,
         payload: {},
-        initialStep: 'REVALIDATE',
+        initialStep: 'AWAITING_RESERVE_REPLY',
       });
       saga.recordDispatchedCommand(currentCommandId);
 
@@ -1097,16 +1144,14 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         claimNextRunnable: vi.fn(),
       };
 
-      const consumer = new PaymentSagaReplyConsumer(
-        new ProcessSagaReplyHandler(
-          paymentRepo,
-          sagaRepo,
-          {} as ObligationGuardRepositoryPort,
-          {} as PaymentOutboxPort,
-          { transaction: vi.fn(async (w) => w(dummyTx)) } as unknown as PaymentUnitOfWorkPort,
-          { recordIfNew: vi.fn(async () => true) } as unknown as PaymentConsumerInboxPort,
-          {} as SagaCommandDispatcher,
-        ),
+      const consumer = makeSagaReplyFixture(
+        paymentRepo,
+        sagaRepo,
+        {} as ObligationGuardRepositoryPort,
+        {} as PaymentOutboxPort,
+        { transaction: vi.fn(async (work) => work(dummyTx)) } as PaymentUnitOfWorkPort,
+        { recordIfNew: vi.fn(async () => true) },
+        { inquire: async () => null },
       );
 
       // Reply references stale command ID
@@ -1118,13 +1163,13 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         sagaStep: 'RESERVE',
         replyType: 'account.reply.reserve-funds.v1',
         status: 'SUCCESS',
-        timestamp: new Date().toISOString(),
-        payload: {},
+        timestamp: formatUtcMicrosecondIso(new Date()),
+        payload: { result: 'SUCCESS', reservationId: paymentId, resultingAvailableVnd: '100' },
       };
 
       const handled = await consumer.handleReply(staleReply);
       expect(handled).toBe(true);
-      expect(saga.currentStep).toBe('REVALIDATE');
+      expect(saga.currentStep).toBe('AWAITING_RESERVE_REPLY');
       expect(paymentRepo.update).not.toHaveBeenCalled();
     });
 

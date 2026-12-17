@@ -1,6 +1,31 @@
 # Implementation Progress & AI Agent Handoff Guide
 
-**Current milestone:** Architecture remediation Pass 1 ready for review. Full-stack verification is blocked by the local Docker engine. Pass 2 awaits approval. The earlier delivery phases and workstreams are historical.
+**Current milestone:** Architecture remediation Pass 2 verification passed and is ready for owner review. Pass 1 was conditionally approved and pushed as `e986f98`. The earlier delivery phases and workstreams are historical.
+
+## 2026-12-17 · Live verification resumed
+
+- Started Docker normally after confirming its WSL distribution was stopped. The fresh VM reported roughly 6.7 GiB available and unused swap. Reused the scoped fixture subnets and smaller Java heaps.
+- The exact Pass 1 images passed all four University fault scenarios with authoritative database checks and one Chromium payment and history test. The three HTTP and SSE tests passed in the earlier run.
+- The mixed-version test kept Pass 1 Payment and upgraded Account and Ledger in the isolated fixture. Chromium settlement and the authoritative owner-store checks passed.
+- Pass 2 passed four University fault cases, four end-to-end cases including Chromium, and all 13 live Compose checks. Recovery assertions cover wallet and reservation state, immutable obligation ownership, balanced accounting, duplicate callback effects and the matching University decision.
+- Workspace gates include 555 unit and simulated failure tests, 30 PostgreSQL and Redis integration tests, and 13 isolated PostgreSQL and MongoDB checks. The architecture check remains at 141 violations, down from 174 in Pass 1.
+- Next action is owner review of Pass 2. The rollout still requires a live legacy-retention and backlog inventory. Measure settlement latency, throughput, database waits, owner-inquiry cost and event lag under a matched load.
+
+## 2026-12-07 · Pass 2 recovery and verification
+
+- Added a real Chromium tuition payment and history scenario to the existing HTTP and SSE suite. Headless Chromium launched successfully. The isolated browser run is pending.
+- Added direct checks across Payment, Account, Ledger and University to all four University fault cases and the live Banking recovery drills. The closure test replays the exact committed evidence and checks that a contradictory callback returns HTTP 409 without changing the financial state.
+- All 30 existing PostgreSQL and Redis checks across seven suites passed. All 13 isolated PostgreSQL and MongoDB checks passed, including real participant evidence, mixed legacy and identity-bound replay, interrupted completion, conflicting replies and stale lease takeover. The lease test and closure fault use their owner databases’ clocks. Lint, integration type checks and 86 focused contract and fitness tests passed.
+- Mapped all 16 active Docker tasks to the isolated Pass 2 fixture before the approved normal restart. The initial shutdown command timed out, then Desktop stopped gracefully. One normal startup restored the Linux engine. The disposable database project was removed after testing. The reviewed candidate is staged and the separate Pass 2 commit and push await the live suites. Isolated bridge creation initially exhausted Docker’s default subnet pools. Checked fixture-only subnets resolved that error. The next startup stalled after Debezium Connect started, with roughly 47 MiB available in the VM and all 2 GiB of swap used. A subsequent ownership-checked normal recovery tried smaller Kafka and Debezium heaps and CDC-last startup. The VM reached 78,352 KiB available with no free swap before CDC or Banking Web started. The startup client was canceled. Docker HTTP 500 then blocked the ownership check for a scoped stop, so the partial fixture was preserved. The remaining tests require a host with enough headroom to run the complete fixture.
+
+## 2026-12-06 · Architecture remediation Pass 2
+
+- Payment now validates the routed reply, current command, bound University decision and durable participant effect before advancing. The reply, aggregate updates, guard ownership and outbox events are coordinated through a locked transaction scope. Historical completion uses the authoritative journal.
+- Account and Ledger separate transport mapping from paired commands and domain behavior. Their transactional inboxes reject conflicting payloads and replay identical command results. Reservation ownership and journal capture semantics are enforced by the domain.
+- Architecture violations fell from 174 to 141, with none added and unchanged fitness rules. Kept existing saga writers compatible, added the Account inquiry fields and expanded participant inboxes without overwriting legacy hashes. Retirement requires a live rollout and replay inventory. See the [rollout plan](docs/pass-2-wire-compatibility.md) and [review results](docs/pass-2-results.md).
+- Passed lint, workspace and Pass 0 typechecks, 555 unit tests across 142 suites, and both Prisma validations. The isolated PostgreSQL and MongoDB regression suite passed 12 checks, including participant rollback, concurrent replay, legacy hash compatibility, Payment guard retention and one captured event and receipt after retry. The status-read benchmark recorded one slower eight-reader sample and two near the Pass 1 range. Diagram validation passed with three existing canvas warnings.
+- Pass 1 follow-up passed all three HTTP and SSE scenarios on the committed images with the corrected test fixture and three of four full-stack faults. The Docker engine interrupted the fourth scenario before verification. The two isolated Pass 1 projects have zero remaining containers. Their volumes were retained.
+- All 13 Pass 2 images built in an isolated project. Engine HTTP 500 during startup blocked both live suites and four subsequent socket probes. See the December 7 entry for the approved restart and expanded verification gates.
 
 ## 2026-12-06 · Architecture remediation Pass 1
 
@@ -9,7 +34,7 @@
 - Reduced the architecture baseline from 204 to 174, with zero added entries and unchanged rules. Converted the relevant Pass 0 characterizations into positive regressions.
 - Passed 524 unit tests, lint, type checking, diagram validation, eight isolated database checks in the combined suite, targeted restricted-role and financial-path checks, and the isolated three-case Phase 3 PostgreSQL suite. See [Pass 1 results](docs/pass-1-results.md) for failure schedules, performance and the [file inventory](docs/pass-1-change-index.md).
 - The isolated Compose project built and reached healthy status. Engine HTTP 500 and seeding timeout blocked its full fault suite. Docker would also not stop that project or restart. Once the engine is available, verify the state of `ibanking-pass1-review` before reusing fixed host ports.
-- Next action is owner review and full-stack verification when Docker is restored. Pass 2 still needs the wire compatibility window and narrow PostgreSQL UoW policy.
+- The owner conditionally approved this pass and authorized the narrow PostgreSQL UoW and Expand–Contract policies. See the Pass 2 entry for the isolation cleanup and verification follow-up.
 
 ## 2026-12-06 · Architecture remediation Pass 0
 

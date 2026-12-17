@@ -1,5 +1,6 @@
-import { CustomerDomainViolation } from './customer.entity';
 import { Money } from './value-objects/money.vo';
+
+export class ReservationIdentityConflict extends Error {}
 
 export type ReservationStatus = 'ACTIVE' | 'CAPTURED' | 'RELEASED';
 
@@ -13,12 +14,17 @@ export type CaptureAttemptDecision =
   | { kind: 'AMOUNT_MISMATCH' }
   | { kind: 'ALREADY_CAPTURED'; capturedAmountVnd: bigint; capturedAtIso: string }
   | { kind: 'RESERVATION_RELEASED' }
-  | { kind: 'CAPTURED'; capturedAmountVnd: bigint; capturedAtIso: string };
+  | {
+      kind: 'CAPTURED';
+      capturedAmountVnd: bigint;
+      capturedAtIso: string;
+      reservation: FundReservation;
+    };
 
 export type ReleaseAttemptDecision =
   | { kind: 'ALREADY_RELEASED'; releasedAtIso: string }
   | { kind: 'ALREADY_CAPTURED' }
-  | { kind: 'RELEASED'; amountVnd: bigint; releasedAtIso: string };
+  | { kind: 'RELEASED'; amountVnd: bigint; releasedAtIso: string; reservation: FundReservation };
 
 /**
  * Child entity owned by the `Account` aggregate root representing a payment hold.
@@ -30,11 +36,11 @@ export class FundReservation {
     private readonly _id: string,
     private readonly _accountId: string,
     private readonly _amount: Money,
-    private _status: ReservationStatus,
-    private _reason: string | null,
+    private readonly _status: ReservationStatus,
+    private readonly _reason: string | null,
     private readonly _createdAt: Date,
     private readonly _expiresAt: Date,
-    private _resolvedAt: Date | null,
+    private readonly _resolvedAt: Date | null,
   ) {}
 
   static create(input: {
@@ -55,7 +61,7 @@ export class FundReservation {
       amount,
       'ACTIVE',
       null,
-      now,
+      new Date(now),
       expiresAt,
       null,
     );
@@ -72,15 +78,20 @@ export class FundReservation {
     resolvedAt: Date | null;
   }): FundReservation {
     const amount = Money.positive(input.amountVnd, 'amountVnd');
+    if ((input.status === 'ACTIVE') !== (input.resolvedAt === null)) {
+      throw new ReservationIdentityConflict(
+        'Reservation state does not match its durable resolution',
+      );
+    }
     return new FundReservation(
       input.id.toLowerCase(),
       input.accountId.toLowerCase(),
       amount,
       input.status,
       input.reason,
-      input.createdAt,
-      input.expiresAt,
-      input.resolvedAt,
+      new Date(input.createdAt),
+      new Date(input.expiresAt),
+      input.resolvedAt && new Date(input.resolvedAt),
     );
   }
 
@@ -109,19 +120,60 @@ export class FundReservation {
   }
 
   get createdAt(): Date {
-    return this._createdAt;
+    return new Date(this._createdAt);
   }
 
   get expiresAt(): Date {
-    return this._expiresAt;
+    return new Date(this._expiresAt);
   }
 
   get resolvedAt(): Date | null {
-    return this._resolvedAt;
+    return this._resolvedAt && new Date(this._resolvedAt);
   }
 
   isExpired(now: Date = new Date()): boolean {
     return this._status === 'ACTIVE' && now.getTime() >= this._expiresAt.getTime();
+  }
+
+  assertOwner(input: { paymentId: string; accountId?: string; amountVnd?: string }): void {
+    if (
+      this._id !== input.paymentId.toLowerCase() ||
+      (input.accountId !== undefined && this._accountId !== input.accountId.toLowerCase()) ||
+      (input.amountVnd !== undefined &&
+        !this._amount.equals(Money.from(input.amountVnd, 'amountVnd')))
+    ) {
+      throw new ReservationIdentityConflict('Reservation does not match the command identity');
+    }
+  }
+
+  private requiredResolvedAt(): string {
+    if (!this._resolvedAt)
+      throw new ReservationIdentityConflict('Missing durable reservation resolution time');
+    return this._resolvedAt.toISOString();
+  }
+
+  assertCapturedEvidence(amountVnd: bigint, capturedAtIso: string): void {
+    if (
+      this._status !== 'CAPTURED' ||
+      this._amount.toBigInt() !== amountVnd ||
+      this._resolvedAt?.getTime() !== Date.parse(capturedAtIso)
+    ) {
+      throw new ReservationIdentityConflict(
+        'Cached capture reply disagrees with the durable reservation',
+      );
+    }
+  }
+
+  assertReleasedEvidence(reason: string, releasedAtIso: string): void {
+    if (
+      this._status !== 'RELEASED' ||
+      this._reason !== reason ||
+      this._resolvedAt?.getTime() !== Date.parse(releasedAtIso)
+    ) {
+      throw new ReservationIdentityConflict(
+        'Cached release reply disagrees with the durable reservation',
+      );
+    }
   }
 
   evaluateDuplicateReserve(accountId: string, amount: Money): ReserveEvaluation {
@@ -147,17 +199,25 @@ export class FundReservation {
         return {
           kind: 'ALREADY_CAPTURED',
           capturedAmountVnd: this._amount.toBigInt(),
-          capturedAtIso: (this._resolvedAt ?? now).toISOString(),
+          capturedAtIso: this.requiredResolvedAt(),
         };
       case 'RELEASED':
         return { kind: 'RESERVATION_RELEASED' };
       case 'ACTIVE':
-        this._status = 'CAPTURED';
-        this._resolvedAt = now;
         return {
           kind: 'CAPTURED',
           capturedAmountVnd: this._amount.toBigInt(),
           capturedAtIso: now.toISOString(),
+          reservation: new FundReservation(
+            this._id,
+            this._accountId,
+            this._amount,
+            'CAPTURED',
+            null,
+            this._createdAt,
+            this._expiresAt,
+            new Date(now),
+          ),
         };
     }
   }
@@ -165,42 +225,30 @@ export class FundReservation {
   tryRelease(reason: string, now: Date = new Date()): ReleaseAttemptDecision {
     switch (this._status) {
       case 'RELEASED':
+        if (this._reason !== reason)
+          throw new ReservationIdentityConflict('Release reason differs from the committed reason');
         return {
           kind: 'ALREADY_RELEASED',
-          releasedAtIso: (this._resolvedAt ?? now).toISOString(),
+          releasedAtIso: this.requiredResolvedAt(),
         };
       case 'CAPTURED':
         return { kind: 'ALREADY_CAPTURED' };
       case 'ACTIVE':
-        this._status = 'RELEASED';
-        this._reason = reason;
-        this._resolvedAt = now;
         return {
           kind: 'RELEASED',
           amountVnd: this._amount.toBigInt(),
           releasedAtIso: now.toISOString(),
+          reservation: new FundReservation(
+            this._id,
+            this._accountId,
+            this._amount,
+            'RELEASED',
+            reason,
+            this._createdAt,
+            this._expiresAt,
+            new Date(now),
+          ),
         };
     }
-  }
-
-  capture(now: Date = new Date()): void {
-    if (this._status !== 'ACTIVE') {
-      throw new CustomerDomainViolation(
-        `Cannot capture reservation in status ${this._status}; must be ACTIVE`,
-      );
-    }
-    this._status = 'CAPTURED';
-    this._resolvedAt = now;
-  }
-
-  release(reason: string, now: Date = new Date()): void {
-    if (this._status !== 'ACTIVE') {
-      throw new CustomerDomainViolation(
-        `Cannot release reservation in status ${this._status}; must be ACTIVE`,
-      );
-    }
-    this._status = 'RELEASED';
-    this._reason = reason;
-    this._resolvedAt = now;
   }
 }

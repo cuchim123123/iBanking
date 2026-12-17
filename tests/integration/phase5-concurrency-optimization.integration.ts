@@ -1,11 +1,10 @@
+import { randomUUID as settlementId } from 'node:crypto';
+import { accountSettlementFixture } from '../support/account-settlement-fixture';
+import { completeFixturePayment } from '../support/university-evidence-fixture';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import {
-  ReservationResult,
-  VerifyChallengeResult,
-  ClaimOtpDeliveryResult,
-} from '@ibanking/contracts';
+import { VerifyChallengeResult, ClaimOtpDeliveryResult } from '@ibanking/contracts';
 import {
   createRedisClient,
   quitRedisClient,
@@ -39,6 +38,7 @@ import {
 import { ClaimOtpDeliveryHandler } from '../../apps/verification-service/src/verification/application/commands/claim-otp-delivery.handler';
 import { VerifyChallengeHandler } from '../../apps/verification-service/src/verification/application/commands/verify-challenge.handler';
 import { PostgresVerificationEvidenceRepository } from '../../apps/verification-service/src/verification/infrastructure/persistence/postgres-verification-evidence.repository';
+import type { VerificationUnitOfWorkPort } from '../../apps/verification-service/src/verification/application/ports/verification-unit-of-work.port';
 import { PostgresVerificationUnitOfWork } from '../../apps/verification-service/src/verification/infrastructure/persistence/postgres-verification.unit-of-work';
 import {
   otpDeliveryKey,
@@ -96,7 +96,7 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
     ]);
   });
 
-  it('Account: handles concurrent registration, profile/balance updates vs delete without deadlock or 23505', async () => {
+  it('Account: serializes registration, profile updates, and fixture deletion without deadlock or 23505', async () => {
     const uow = new PostgresAccountUnitOfWork(accountPool);
     const customers = new PostgresCustomerRepository(accountPool);
     const accounts = new PostgresAccountRepository(accountPool);
@@ -112,7 +112,8 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
       outbox,
     );
     const updateHandler = new UpdateCustomerAccountHandler(uow, customers, accounts, outbox, ops);
-    const deleteHandler = new DeleteCustomerAccountHandler(uow, customers);
+    const fixtureAdmin = process.env.PG_TEST_FIXTURE_ADMIN === 'true';
+    const deleteHandler = new DeleteCustomerAccountHandler(uow, customers, fixtureAdmin);
 
     const username = `conc_user_${randomUUID().slice(0, 8)}`;
     const regResults = await Promise.all(
@@ -136,12 +137,11 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
     const customerId = created[0]!.kind === 'created' ? created[0]!.account.customerId : '';
     expect(customerId).toBeTruthy();
 
-    // Concurrent updates on profile + postedBalance must serialize via customers -> accounts FOR UPDATE without lost updates
+    // Profile edits must serialize via customers -> accounts FOR UPDATE without lost updates.
     const [updA, updB] = await Promise.all([
       updateHandler.execute({
         customerId,
         fullName: 'Updated Name',
-        postedBalanceVnd: 6_000_000n,
       }),
       updateHandler.execute({
         customerId,
@@ -154,16 +154,23 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
     expect(latestCustomer?.fullName).toBe('Updated Name');
     expect(latestCustomer?.email).toBe('updated@example.com');
 
-    // Race UpdateCustomerAccount against DeleteCustomerAccount: canonical lock order prevents AB-BA deadlock (40P01)
+    await expect(
+      updateHandler.execute({ customerId, postedBalanceVnd: 6_000_000n }),
+    ).resolves.toEqual({
+      kind: 'fixture_only',
+    });
+
+    // The disposable fixture explicitly permits deletion of a fresh, financially unused account.
     const outcomes = await Promise.all([
       updateHandler.execute({
         customerId,
         fullName: 'Race Name',
       }),
-      deleteHandler.execute(customerId),
+      deleteHandler.execute({ customerId }),
     ]);
 
-    expect(outcomes.some((o) => o.kind === 'deleted')).toBe(true);
+    expect(outcomes[1].kind).toBe(fixtureAdmin ? 'deleted' : 'fixture_only');
+    if (fixtureAdmin) expect(await customers.findById(customerId)).toBeNull();
   });
 
   it('Account ReserveFunds: prevents duplicate/cross-account paymentId conflict and false INSUFFICIENT_FUNDS under exhaustion', async () => {
@@ -181,7 +188,11 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
       hasher,
       outbox,
     );
-    const reserveHandler = new ReserveFundsHandler(uow, accounts, ops, outbox);
+    const reserveHandler = new ReserveFundsHandler(
+      accountSettlementFixture(uow, accounts, ops, outbox),
+      settlementId,
+      () => new Date(),
+    );
 
     const accA = await createHandler.execute({
       username: `res_a_${randomUUID().slice(0, 8)}`,
@@ -220,8 +231,8 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
         amountVnd: 1_500_000n,
       }),
     ]);
-    expect(crossResults.filter((r) => r.result === ReservationResult.SUCCESS)).toHaveLength(1);
-    expect(crossResults.filter((r) => r.result === ReservationResult.CONFLICT)).toHaveLength(1);
+    expect(crossResults.filter((r) => r.result === 'SUCCESS')).toHaveLength(1);
+    expect(crossResults.filter((r) => r.result === 'CONFLICT')).toHaveLength(1);
 
     // 2. Concurrent same-account duplicate replays after balance reaches low watermark must return ALREADY_RESERVED (never false INSUFFICIENT_FUNDS)
     const pReplay = randomUUID();
@@ -230,7 +241,7 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
       paymentId: pReplay,
       amountVnd: 1_500_000n,
     });
-    if (first.result === ReservationResult.SUCCESS) {
+    if (first.result === 'SUCCESS') {
       // Fill remaining balance on B then replay pReplay concurrently
       await Promise.all(
         Array.from({ length: 4 }, () =>
@@ -250,7 +261,7 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
           }),
         ),
       );
-      expect(replays.every((r) => r.result === ReservationResult.ALREADY_RESERVED)).toBe(true);
+      expect(replays.every((r) => r.result === 'ALREADY_RESERVED')).toBe(true);
     }
 
     // Verify reserved_vnd == sum(ACTIVE fund_reservations) on both accounts
@@ -289,8 +300,6 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
       recipientEmail: 'guard@example.com',
     });
     payment1.markProcessing();
-    payment1.placeHold(new Date(Date.now() + 60_000), {}, 'a'.repeat(64));
-
     await runPoolTransaction(paymentPool, async (tx) => {
       await paymentRepo.save(payment1, tx);
       await guardRepo.claim(obligationId, payment1.id, tx);
@@ -302,7 +311,7 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
     try {
       await tx1Client.query('BEGIN');
       const lockedP1 = await paymentRepo.findByIdForUpdate(payment1.id, tx1Client);
-      lockedP1!.markSucceeded({ outcome: 'ACCEPTED' });
+      completeFixturePayment(lockedP1!);
       await paymentRepo.update(lockedP1!, tx1Client);
 
       await tx2Client.query('BEGIN');
@@ -416,9 +425,6 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
             status: 'OPEN' as const,
           },
         })),
-        submitPayment: vi.fn(),
-        inquirePayment: vi.fn(),
-        closePayment: vi.fn(),
       },
       '2026.1',
     );
@@ -524,8 +530,8 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
     const pgUow = new PostgresVerificationUnitOfWork(verificationPool);
     // Keep synthetic ClaimOtpDelivery outbox events local to this test so the background Docker
     // notification-service container does not consume them from Kafka and steal the 10s Redis lease.
-    const isolatedUow = {
-      execute: <T>(fn: Parameters<PostgresVerificationUnitOfWork['execute']>[0]): Promise<T> =>
+    const isolatedUow: VerificationUnitOfWorkPort = {
+      execute: (fn) =>
         pgUow.execute(({ evidenceRepo: repo }) =>
           fn({
             evidenceRepo: repo,

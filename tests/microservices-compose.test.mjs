@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { test } from 'node:test';
+import { assertFinancialState } from './support/assert-financial-state.mjs';
 
 const COMPOSE_FILE = 'compose.microservices.yaml';
 const GATEWAY_BASE = 'http://127.0.0.1:8080';
@@ -85,6 +86,27 @@ function tuitionDb(query) {
     '-At',
     '-c',
     query,
+  );
+}
+
+async function assertRecoveredSettlement(
+  customer,
+  paymentId,
+  obligation,
+  initialBalance,
+  amountVnd,
+) {
+  await assertFinancialState(
+    { queryBanking: psql, queryUniversity: tuitionDb, bankId: 'test-bank' },
+    {
+      paymentId,
+      payerId: customer.customerId,
+      accountId: customer.accountId,
+      ...obligation,
+      initialBalance,
+      amountVnd,
+    },
+    'SUCCEEDED',
   );
 }
 
@@ -481,6 +503,16 @@ test('4. Live Chaos Drill 1: Temporary participant outage (account-service) & Ka
       'Payment must stay in PROCESSING while participant is offline',
     );
 
+    assert.equal(
+      psql(
+        'account_user',
+        'account_db',
+        `SELECT posted_balance_vnd || ':' || reserved_vnd FROM accounts WHERE id = '${customer.accountId}';`,
+      ),
+      '5000000:0',
+      'An offline Account must leave the wallet untouched before processing its queued command',
+    );
+
     // Restart account-service container
     composeAction('start', 'account-service');
 
@@ -500,6 +532,13 @@ test('4. Live Chaos Drill 1: Temporary participant outage (account-service) & Ka
     );
 
     assert.equal(finalStatus.status, 'SUCCEEDED');
+    await assertRecoveredSettlement(
+      customer,
+      payment.paymentId,
+      { studentId, obligationId },
+      5000000n,
+      500000n,
+    );
   } finally {
     composeAction('start', 'account-service');
     // Ensure account-service is ready for subsequent test steps
@@ -579,6 +618,25 @@ test('5. Live Chaos Drill 2: Point-of-No-Return Ledger Outage & Forward Recovery
       500,
     );
 
+    assert.equal(
+      psql(
+        'ledger_user',
+        'ledger_db',
+        `SELECT count(*) FROM journals WHERE payment_id = '${payment.paymentId}';`,
+      ),
+      '0',
+      'Ledger outage must leave the captured payment awaiting its journal',
+    );
+    assert.equal(
+      psql(
+        'payment_user',
+        'payment_db',
+        `SELECT status FROM payments WHERE id = '${payment.paymentId}';`,
+      ),
+      'PROCESSING',
+      'The capture may precede accounting, while Payment completion requires the durable journal',
+    );
+
     // Restart ledger-service to execute forward recovery
     composeAction('start', 'ledger-service');
 
@@ -605,6 +663,13 @@ test('5. Live Chaos Drill 2: Point-of-No-Return Ledger Outage & Forward Recovery
       `SELECT count(*) FROM journals j JOIN journal_entries e ON j.id = e.journal_id WHERE j.payment_id = '${payment.paymentId}';`,
     );
     assert.equal(journalCount, '2');
+    await assertRecoveredSettlement(
+      customer,
+      payment.paymentId,
+      { studentId, obligationId },
+      5000000n,
+      500000n,
+    );
   } finally {
     composeAction('start', 'ledger-service');
   }
@@ -676,6 +741,13 @@ test('6. Live Chaos Drill 3: Orchestrator Crash & Saga Lease Recovery', async ()
     );
 
     assert.equal(finalStatus.status, 'SUCCEEDED');
+    await assertRecoveredSettlement(
+      customer,
+      payment.paymentId,
+      { studentId, obligationId },
+      5000000n,
+      500000n,
+    );
   } finally {
     composeAction('start', 'payment-service');
   }
@@ -1301,6 +1373,14 @@ test('10. Partner Gateway: Isolation, Auth, Route Allowlist, Rate Limit & Duplic
     'Duplicate authorized callbacks via partner-gateway must return idempotent 204',
   );
 
+  await assertRecoveredSettlement(
+    customer,
+    payment.paymentId,
+    { studentId, obligationId },
+    3000000n,
+    450000n,
+  );
+
   // Verify zero duplicate capture / ledger entries
   assert.equal(
     psql(
@@ -1400,7 +1480,17 @@ test('11. Partner Gateway Outage & Retry Recovery', async () => {
   } finally {
     execFileSync(
       'docker',
-      ['compose', '-f', COMPOSE_FILE, 'up', '-d', '--wait', 'partner-gateway'],
+      [
+        'compose',
+        '-f',
+        COMPOSE_FILE,
+        'up',
+        '-d',
+        '--no-deps',
+        '--no-build',
+        '--wait',
+        'partner-gateway',
+      ],
       { encoding: 'utf8', timeout: 60000 },
     );
   }
@@ -1422,6 +1512,13 @@ test('11. Partner Gateway Outage & Retry Recovery', async () => {
     return st === 'SUCCEEDED' ? st : null;
   }, 'Payment to reach SUCCEEDED after gateway recovery');
   assert.equal(finalPaymentStatus, 'SUCCEEDED');
+  await assertRecoveredSettlement(
+    customer,
+    payment.paymentId,
+    { studentId, obligationId },
+    3000000n,
+    400000n,
+  );
 });
 
 // -----------------------------------------------------------------------------
@@ -1591,6 +1688,13 @@ test('12. Redis Network Isolation, Dropped Ephemeral Tables & Restart -> Fail-Cl
     return st === 'SUCCEEDED' ? st : null;
   }, 'Payment settlement completion after OTP reissue');
   assert.equal(settledStatus, 'SUCCEEDED');
+  await assertRecoveredSettlement(
+    customer,
+    payment.paymentId,
+    { studentId, obligationId },
+    3000000n,
+    600000n,
+  );
 });
 
 // =============================================================================
@@ -1717,4 +1821,11 @@ test('13. Debezium WAL CDC: 5 Banking Connectors RUNNING, Zero University CDC & 
     return st === 'SUCCEEDED' ? st : null;
   }, 'Payment settlement via restored Debezium WAL CDC after Connect restart');
   assert.equal(finalStatus, 'SUCCEEDED');
+  await assertRecoveredSettlement(
+    customer,
+    payment.paymentId,
+    { studentId, obligationId },
+    3000000n,
+    500000n,
+  );
 });

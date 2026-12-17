@@ -1,0 +1,2 @@
+# Linux shell entrypoints are bind-mounted by Compose from Windows checkouts.
+*.sh text eol=lf

@@ -5,7 +5,7 @@ import {
   SAGA_COMMAND_TOPICS,
   sagaReplyEnvelopeSchema,
   verificationEventEnvelopeSchema,
-  type SagaReplyEnvelope,
+  type ValidatedSagaReplyEnvelope,
   type VerificationEventEnvelope,
 } from '@ibanking/contracts';
 import {
@@ -17,7 +17,7 @@ import {
   type KafkaProducer,
 } from '@ibanking/runtime';
 import { PaymentSagaRunner } from '../../application/saga/payment-saga.runner';
-import { PaymentSagaReplyConsumer } from '../../presentation/messaging/payment-saga-reply.consumer';
+import { PaymentSagaReplyConsumer } from './payment-saga-reply.consumer';
 import { VerificationEventConsumer } from '../../presentation/messaging/verification-event.consumer';
 
 export interface PaymentKafkaRunnerOptions {
@@ -36,7 +36,7 @@ export interface PaymentKafkaRunnerOptions {
 export class PaymentKafkaRunner {
   private readonly logger = new Logger(PaymentKafkaRunner.name);
   private producer: KafkaProducer | null = null;
-  private replyConsumer: TransactionalKafkaConsumer<SagaReplyEnvelope> | null = null;
+  private replyConsumer: TransactionalKafkaConsumer<ValidatedSagaReplyEnvelope> | null = null;
   private verificationConsumer: TransactionalKafkaConsumer<VerificationEventEnvelope> | null = null;
   private outboxPruner: OutboxRetentionPruner | null = null;
   private running = false;
@@ -98,8 +98,8 @@ export class PaymentKafkaRunner {
         dlqTopic: SAGA_COMMAND_TOPICS.SAGA_DLQ,
         schema: sagaReplyEnvelopeSchema,
         loggerName: 'PaymentSagaReplyKafkaConsumer',
-        onMessage: async (envelope) => {
-          await this.options.consumer.handleReply(envelope);
+        onMessage: async (envelope, source) => {
+          await this.options.consumer.handleReply(envelope, source);
         },
       });
       await this.replyConsumer.start();

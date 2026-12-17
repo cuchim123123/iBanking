@@ -44,7 +44,7 @@ describe('TransactionalKafkaConsumer', () => {
 
     expect(onMessage).toHaveBeenCalledWith(
       { commandId: 'cmd-1', amount: 100 },
-      expect.objectContaining({ topic: 'test.topic', partition: 2, offset: '41' }),
+      expect.objectContaining({ topic: 'test.topic', partition: 2, offset: '41', key: 'key-1' }),
     );
     expect(commitOffsets).toHaveBeenCalledWith([
       { topic: 'test.topic', partition: 2, offset: '42' },

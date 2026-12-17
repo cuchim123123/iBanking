@@ -23,6 +23,7 @@ import type {
 
 import {
   acceptedUniversityEvidence,
+  participantOwnerFixture,
   prepareUniversityHold,
 } from './support/university-evidence-fixture';
 
@@ -210,6 +211,7 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
 
     const sagaRepo: PaymentSagaRepositoryPort = {
       findById: async () => mockSaga,
+      findByIdForUpdate: async () => mockSaga,
       save: async () => {},
       update: async () => {},
       claimNextRunnable: async () => null,
@@ -248,6 +250,9 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
       universityClient,
       'VCB_DIGITAL',
       900,
+      undefined,
+      20,
+      participantOwnerFixture(mockPayment),
     );
 
     // Step 1: REVALIDATE -> Calls Account ReserveFunds over real gRPC
@@ -327,6 +332,7 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
     };
     const sagaRepo: PaymentSagaRepositoryPort = {
       findById: async () => mockSaga,
+      findByIdForUpdate: async () => mockSaga,
       save: async () => {},
       update: async () => {},
       claimNextRunnable: async () => null,
@@ -351,6 +357,9 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
       universityClient,
       'VCB_DIGITAL',
       900,
+      undefined,
+      20,
+      participantOwnerFixture(mockPayment),
     );
 
     // Attempt POST_LEDGER with failing Ledger service

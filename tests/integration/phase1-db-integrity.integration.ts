@@ -1,3 +1,6 @@
+import { randomUUID as settlementId } from 'node:crypto';
+import { accountSettlementFixture } from '../support/account-settlement-fixture';
+import { completeFixturePayment } from '../support/university-evidence-fixture';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -5,12 +8,7 @@ import { PrismaClient as AccountPrismaClient } from '@prisma/client-account';
 import { PrismaClient as LedgerPrismaClient } from '@prisma/client-ledger';
 import { PrismaClient as VerificationPrismaClient } from '@prisma/client-verification';
 import { PrismaClient as PaymentPrismaClient } from '@prisma/client-payment';
-import {
-  CaptureResult,
-  ClaimOtpDeliveryResult,
-  ReservationResult,
-  VerifyChallengeResult,
-} from '@ibanking/contracts';
+import { ClaimOtpDeliveryResult, VerifyChallengeResult } from '@ibanking/contracts';
 import {
   createRedisClient,
   quitRedisClient,
@@ -30,10 +28,8 @@ import { PostgresAccountUnitOfWork } from '../../apps/account-service/src/accoun
 import { ScryptPasswordHasher } from '../../apps/account-service/src/account/infrastructure/security/scrypt-password-hasher';
 import { Account } from '../../apps/account-service/src/account/domain/account.entity';
 import { Customer } from '../../apps/account-service/src/account/domain/customer.entity';
-import {
-  JournalConflictError,
-  PostCaptureJournalHandler,
-} from '../../apps/ledger-service/src/ledger/application/commands/post-capture-journal/post-capture-journal.handler';
+import { PostCaptureJournalHandler } from '../../apps/ledger-service/src/ledger/application/commands/post-capture-journal/post-capture-journal.handler';
+import { JournalConflictError } from '../../apps/ledger-service/src/ledger/domain/entities/journal.entity';
 import { PostgresLedgerUnitOfWork } from '../../apps/ledger-service/src/ledger/infrastructure/persistence/postgres-ledger.unit-of-work';
 import {
   ChallengeAlreadyFinalizedError,
@@ -160,11 +156,11 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
     expect(ledgerSystemCount).toBeGreaterThanOrEqual(1);
   });
 
-  it('VER-CON-01 (WS-2 Account): preserves reserved_vnd under concurrent UpdateCustomerAccount & ReserveFunds and enforces terminal hold statuses', async () => {
+  it('VER-CON-01 (WS-2 Account): coordinates profile updates and reserves, enforces terminal holds and rejects non-fixture balance edits', async () => {
     const customerRepo = new PostgresCustomerRepository(accountPool);
     const accountRepo = new PostgresAccountRepository(accountPool);
-    const operationRepo = new PostgresAccountOperationRepository(accountPool);
-    const outboxRepo = new PostgresAccountOutboxRepository(accountPool);
+    const operationRepo = new PostgresAccountOperationRepository();
+    const outboxRepo = new PostgresAccountOutboxRepository();
     const uow = new PostgresAccountUnitOfWork(accountPool);
     const hasher = new ScryptPasswordHasher();
 
@@ -196,7 +192,11 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
       );
     });
 
-    const reserveHandler = new ReserveFundsHandler(uow, accountRepo, operationRepo, outboxRepo);
+    const reserveHandler = new ReserveFundsHandler(
+      accountSettlementFixture(uow, accountRepo, operationRepo, outboxRepo),
+      settlementId,
+      () => new Date(),
+    );
     const updateCustomerHandler = new UpdateCustomerAccountHandler(
       uow,
       customerRepo,
@@ -205,22 +205,19 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
       operationRepo,
     );
     const captureHandler = new CaptureReservationHandler(
-      uow,
-      accountRepo,
-      operationRepo,
-      outboxRepo,
+      accountSettlementFixture(uow, accountRepo, operationRepo, outboxRepo),
+      settlementId,
+      () => new Date(),
     );
     const releaseHandler = new ReleaseReservationHandler(
-      uow,
-      accountRepo,
-      operationRepo,
-      outboxRepo,
+      accountSettlementFixture(uow, accountRepo, operationRepo, outboxRepo),
+      settlementId,
+      () => new Date(),
     );
 
     const paymentId1 = randomUUID();
     const paymentId2 = randomUUID();
 
-    // Run ReserveFunds(3,000,000) and UpdateCustomerAccount(postedBalanceVnd: 15,000,000) concurrently
     const [reserveRes, updateRes] = await Promise.all([
       reserveHandler.execute({
         accountId,
@@ -230,32 +227,37 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
       }),
       updateCustomerHandler.execute({
         customerId,
-        postedBalanceVnd: 15_000_000n,
+        fullName: 'Updated Integration Test User',
       }),
     ]);
 
-    expect(reserveRes.result).toBe(ReservationResult.SUCCESS);
+    expect(reserveRes.result).toBe('SUCCESS');
     expect(updateRes.kind).toBe('updated');
 
-    // Verify reserved_vnd is strictly 3,000,000 and posted_balance_vnd is 15,000,000 (zero lost update!)
     const dbAccount = await accountPrisma.account.findUniqueOrThrow({ where: { id: accountId } });
-    expect(dbAccount.postedBalanceVnd).toBe(15_000_000n);
+    expect(dbAccount.postedBalanceVnd).toBe(10_000_000n);
     expect(dbAccount.reservedVnd).toBe(3_000_000n);
 
-    // Reject admin balance reduction below reserved_vnd (3,000,000)
     await expect(
       updateCustomerHandler.execute({
         customerId,
         postedBalanceVnd: 2_000_000n,
       }),
-    ).rejects.toThrow(/active fund reservations/);
+    ).resolves.toEqual({ kind: 'fixture_only' });
+    await expect(
+      accountPool.query('UPDATE accounts SET posted_balance_vnd = 15000000 WHERE id = $1', [
+        accountId,
+      ]),
+    ).rejects.toThrow(
+      /Operation requires a disposable fixture database|Account has protected payment activity/,
+    );
 
     // Capture with mismatched amount returns typed AMOUNT_MISMATCH without mutating balance
     const mismatchCapture = await captureHandler.execute({
       paymentId: paymentId1,
       amountVnd: 9_999_999n,
     });
-    expect(mismatchCapture.result).toBe(CaptureResult.AMOUNT_MISMATCH);
+    expect(mismatchCapture.result).toBe('AMOUNT_MISMATCH');
 
     // Release paymentId1, then attempt ReserveFunds on same paymentId1 -> ALREADY_RELEASED
     await releaseHandler.execute({
@@ -268,7 +270,7 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
       amountVnd: 3_000_000n,
       ttlSeconds: 300,
     });
-    expect(replayAfterRelease.result).toBe(ReservationResult.ALREADY_RELEASED);
+    expect(replayAfterRelease.result).toBe('ALREADY_RELEASED');
 
     // Reserve and capture paymentId2, then attempt ReserveFunds on paymentId2 -> ALREADY_CAPTURED
     await reserveHandler.execute({
@@ -281,7 +283,7 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
       paymentId: paymentId2,
       amountVnd: 4_000_000n,
     });
-    expect(capRes.result).toBe(CaptureResult.SUCCESS);
+    expect(capRes.result).toBe('SUCCESS');
 
     const replayAfterCapture = await reserveHandler.execute({
       accountId,
@@ -289,24 +291,23 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
       amountVnd: 4_000_000n,
       ttlSeconds: 300,
     });
-    expect(replayAfterCapture.result).toBe(ReservationResult.ALREADY_CAPTURED);
+    expect(replayAfterCapture.result).toBe('ALREADY_CAPTURED');
   });
 
   it('VER-INV-01 (WS-2 Ledger): handles 5 concurrent PostCaptureJournal calls without 23503, rejects conflicting replays, and enforces PG immutability & balance triggers', async () => {
     const uow = new PostgresLedgerUnitOfWork(ledgerPool);
-    const handler = new PostCaptureJournalHandler(uow);
+    const handler = new PostCaptureJournalHandler(uow, settlementId, () => new Date());
 
     const paymentId = randomUUID();
     const payerAccountId = randomUUID();
 
     // 5 concurrent calls for the same paymentId
     const results = await Promise.all(
-      Array.from({ length: 5 }, (_, idx) =>
+      Array.from({ length: 5 }, () =>
         handler.execute({
           paymentId,
           payerAccountId,
           amountVnd: 2_500_000n,
-          correlationId: `corr-${idx}`,
         }),
       ),
     );
@@ -325,7 +326,6 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
         paymentId,
         payerAccountId,
         amountVnd: 9_999_999n,
-        correlationId: 'corr-conflict',
       }),
     ).rejects.toThrow(JournalConflictError);
 
@@ -466,7 +466,7 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
   });
 
   it('VER-CON-01 (WS-3 Payment): enforces Payment OCC version checks, SUCCEEDED immutability trigger, and INV-002 unique succeeded obligation index', async () => {
-    const paymentRepo = new PostgresPaymentRepository();
+    const paymentRepo = new PostgresPaymentRepository(paymentPool);
     const paymentId = randomUUID();
     const payerId = randomUUID();
     const obligationId = randomUUID();
@@ -503,11 +503,7 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
     ).rejects.toThrow(OptimisticConcurrencyError);
 
     // Transition copy1 to SUCCEEDED
-    copy1!.placeHold(new Date(Date.now() + 60_000), {}, 'fp-1');
-    copy1!.markSucceeded({
-      status: 'ACCEPTED',
-      settlementReference: `SET-${paymentId.slice(0, 8)}`,
-    });
+    completeFixturePayment(copy1!);
     await runPoolTransaction(paymentPool, (client) => paymentRepo.update(copy1!, client));
 
     // PostgreSQL trigger blocks mutating a SUCCEEDED payment back to FAILED
@@ -528,21 +524,17 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
       recipientEmail: 'payer@example.com',
     });
     secondPayment.markProcessing();
-    secondPayment.placeHold(new Date(Date.now() + 60_000), {}, 'fp-2');
-    secondPayment.markSucceeded({
-      status: 'ACCEPTED',
-      settlementReference: `SET-2-${paymentId.slice(0, 8)}`,
-    });
+    completeFixturePayment(secondPayment);
     await expect(
       runPoolTransaction(paymentPool, (client) => paymentRepo.save(secondPayment, client)),
     ).rejects.toThrow(/uq_payments_succeeded_obligation/);
   });
 
-  it('VER-ACC-OUTBOX-01: generates monotonic account_watermarks payerSeq and complete balance triples across reserve, release, capture, and adjustment', async () => {
+  it('VER-ACC-OUTBOX-01: generates monotonic payerSeq and complete settlement balance triples', async () => {
     const outboxRepo = new PostgresAccountOutboxRepository();
-    const accountsRepo = new PostgresAccountRepository();
+    const accountsRepo = new PostgresAccountRepository(accountPool);
     const opsRepo = new PostgresAccountOperationRepository();
-    const customersRepo = new PostgresCustomerRepository();
+    const customersRepo = new PostgresCustomerRepository(accountPool);
     const uow = new PostgresAccountUnitOfWork(accountPool);
 
     const customerId = randomUUID();
@@ -569,9 +561,21 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
       await accountsRepo.save(account, c);
     });
 
-    const reserveHandler = new ReserveFundsHandler(uow, accountsRepo, opsRepo, outboxRepo);
-    const releaseHandler = new ReleaseReservationHandler(uow, accountsRepo, opsRepo, outboxRepo);
-    const captureHandler = new CaptureReservationHandler(uow, accountsRepo, opsRepo, outboxRepo);
+    const reserveHandler = new ReserveFundsHandler(
+      accountSettlementFixture(uow, accountsRepo, opsRepo, outboxRepo),
+      settlementId,
+      () => new Date(),
+    );
+    const releaseHandler = new ReleaseReservationHandler(
+      accountSettlementFixture(uow, accountsRepo, opsRepo, outboxRepo),
+      settlementId,
+      () => new Date(),
+    );
+    const captureHandler = new CaptureReservationHandler(
+      accountSettlementFixture(uow, accountsRepo, opsRepo, outboxRepo),
+      settlementId,
+      () => new Date(),
+    );
     const updateHandler = new UpdateCustomerAccountHandler(
       uow,
       customersRepo,
@@ -584,7 +588,12 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
     await releaseHandler.execute({ paymentId: payment1, reason: 'SAGA_COMPENSATION' });
     await reserveHandler.execute({ accountId, paymentId: payment2, amountVnd: 2_000_000n });
     await captureHandler.execute({ paymentId: payment2, amountVnd: 2_000_000n });
-    await updateHandler.execute({ customerId, postedBalanceVnd: 12_500_000n });
+    await expect(
+      updateHandler.execute({ customerId, fullName: 'Updated Watermark Test' }),
+    ).resolves.toMatchObject({
+      kind: 'updated',
+      account: { postedBalanceVnd: '8000000', reservedVnd: '0', availableBalanceVnd: '8000000' },
+    });
 
     const { rows } = await accountPool.query<{
       event_type: string;
@@ -594,9 +603,6 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
           resultingPostedVnd?: string;
           resultingReservedVnd?: string;
           resultingAvailableVnd?: string;
-          postedBalanceVnd?: string;
-          reservedVnd?: string;
-          availableBalanceVnd?: string;
         };
       };
     }>(
@@ -604,14 +610,13 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
       [customerId],
     );
 
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(5);
     expect(rows.map((r) => [r.event_type, r.payload.payerSeq])).toEqual([
       ['banking.account.funds-reserved.v1', '1'],
       ['banking.account.funds-released.v1', '2'],
       ['banking.account.funds-reserved.v1', '3'],
       ['banking.account.funds-captured.v1', '4'],
       ['banking.customer.updated.v1', '5'],
-      ['banking.customer.balance-updated.v1', '6'],
     ]);
 
     // Every event carries complete balance triple (never partial or missing)
@@ -634,11 +639,6 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
       resultingPostedVnd: '8000000',
       resultingReservedVnd: '0',
       resultingAvailableVnd: '8000000',
-    });
-    expect(rows[5]!.payload.payload).toMatchObject({
-      postedBalanceVnd: '12500000',
-      reservedVnd: '0',
-      availableBalanceVnd: '12500000',
     });
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
 import { AccountKafkaRunner } from './account-kafka.runner';
-import type { AccountCommandConsumer } from '../../presentation/messaging/account-command.consumer';
+import type { AccountCommandConsumer } from './account-command.consumer';
 
 describe('AccountKafkaRunner', () => {
   it('instantiates and does not start if brokers are omitted', async () => {

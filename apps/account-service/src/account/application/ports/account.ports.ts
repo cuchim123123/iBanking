@@ -28,6 +28,8 @@ export interface ReservationReadView {
   status: ReservationStatus;
   amountVnd: bigint;
   createdAtIso: string;
+  resolvedAtIso: string | null;
+  releaseReason: string | null;
 }
 
 export interface CustomerAccountReadSummary {
@@ -86,7 +88,7 @@ export interface AccountReservationPort extends AccountRepositoryPort {
 }
 
 export interface ReservationReadPort {
-  findByPaymentId(paymentId: string, tx?: TransactionHandle): Promise<ReservationReadView | null>;
+  findByPaymentId(paymentId: string): Promise<ReservationReadView | null>;
 }
 
 export interface CustomerAccountReadPort {
@@ -123,7 +125,9 @@ export interface AccountOutboxPort {
 }
 
 export interface ConsumerInboxEntry {
+  eventType: string;
   payloadHash: string | null;
+  identityHash?: string | null;
   replyEnvelope: unknown | null;
 }
 
@@ -134,6 +138,7 @@ export interface ConsumerInboxPort {
     eventType: string,
     tx?: TransactionHandle,
     payloadHash?: string,
+    identityHash?: string,
   ): Promise<boolean>;
   findEntry?(
     consumerName: string,
@@ -189,7 +194,6 @@ export const CUSTOMER_REPOSITORY_PORT = Symbol('CUSTOMER_REPOSITORY_PORT');
 export const ACCOUNT_OPERATION_REPOSITORY_PORT = Symbol('ACCOUNT_OPERATION_REPOSITORY_PORT');
 export const ACCOUNT_OUTBOX_PORT = Symbol('ACCOUNT_OUTBOX_PORT');
 export const ACCOUNT_UNIT_OF_WORK_PORT = Symbol('ACCOUNT_UNIT_OF_WORK_PORT');
-export const CONSUMER_INBOX_PORT = Symbol('CONSUMER_INBOX_PORT');
 export const AUTHENTICATION_PORT = Symbol('AUTHENTICATION_PORT');
 export const PASSWORD_HASHER_PORT = Symbol('PASSWORD_HASHER_PORT');
 export const LOGIN_RATE_LIMITER_PORT = Symbol('LOGIN_RATE_LIMITER_PORT');

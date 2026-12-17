@@ -82,6 +82,7 @@ Table account.consumer_inbox {
   event_type text [not null]
   processed_at timestamptz [not null]
   payload_hash bytea
+  identity_hash bytea
   reply_envelope jsonb
   indexes {
     (consumer_name, event_id) [pk]
@@ -318,6 +319,7 @@ Table ledger.consumer_inbox {
   event_type text [not null]
   processed_at timestamptz [not null]
   payload_hash bytea
+  identity_hash bytea
   reply_envelope jsonb
   indexes {
     (consumer_name, event_id) [pk]

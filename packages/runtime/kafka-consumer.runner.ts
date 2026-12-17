@@ -34,6 +34,7 @@ export function computeInboxPayloadHash(payload: unknown): string {
 }
 
 export interface TransactionalKafkaConsumerContext {
+  key?: string;
   topic: string;
   partition: number;
   offset: string;
@@ -178,6 +179,7 @@ export class TransactionalKafkaConsumer<T> {
       attempt += 1;
       try {
         await this.options.onMessage(validation.data, {
+          key: rawKey,
           topic,
           partition,
           offset: message.offset,

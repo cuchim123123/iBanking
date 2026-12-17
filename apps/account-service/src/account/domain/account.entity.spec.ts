@@ -1,3 +1,5 @@
+import { reserveAccountFunds } from '../../../../../tests/support/fund-reservation-fixture';
+import { Money } from './value-objects/money.vo';
 import { describe, expect, it } from 'vitest';
 import { Account } from './account.entity';
 import { Customer, CustomerDomainViolation } from './customer.entity';
@@ -27,12 +29,19 @@ describe('Account Entity & Invariant INV-001', () => {
       postedBalanceVnd: 5_000_000n,
     });
 
-    account.reserve(2_000_000n);
+    reserveAccountFunds(account, 2_000_000n);
     expect(account.postedBalanceVnd).toBe(5_000_000n);
     expect(account.reservedVnd).toBe(2_000_000n);
     expect(account.availableBalanceVnd).toBe(3_000_000n);
 
-    expect(() => account.reserve(3_500_000n)).toThrow(CustomerDomainViolation);
+    expect(
+      account.reserveForPayment({
+        paymentId: 'pay-2',
+        amount: Money.positive(3_500_000n, 'amountVnd'),
+        existingReservation: null,
+        operationId: 'reserve-2',
+      }),
+    ).toEqual({ kind: 'INSUFFICIENT_FUNDS', availableBalanceVnd: 3_000_000n });
   });
 
   it('captures reserved funds, reducing both posted and reserved balances', () => {
@@ -43,8 +52,13 @@ describe('Account Entity & Invariant INV-001', () => {
       postedBalanceVnd: 5_000_000n,
     });
 
-    account.reserve(2_000_000n);
-    account.capture(2_000_000n);
+    const reservation = reserveAccountFunds(account, 2_000_000n);
+    const result = account.captureForPayment({
+      reservation,
+      requestedAmount: reservation.amount,
+      operationId: 'capture-1',
+    });
+    expect(result.kind).toBe('CAPTURED');
 
     expect(account.postedBalanceVnd).toBe(3_000_000n);
     expect(account.reservedVnd).toBe(0n);
@@ -59,8 +73,13 @@ describe('Account Entity & Invariant INV-001', () => {
       postedBalanceVnd: 5_000_000n,
     });
 
-    account.reserve(2_000_000n);
-    account.release(2_000_000n);
+    const reservation = reserveAccountFunds(account, 2_000_000n);
+    const result = account.releaseForPayment({
+      reservation,
+      reason: 'University rejection',
+      operationId: 'release-1',
+    });
+    expect(result.kind).toBe('RELEASED');
 
     expect(account.postedBalanceVnd).toBe(5_000_000n);
     expect(account.reservedVnd).toBe(0n);
@@ -75,7 +94,7 @@ describe('Account Entity & Invariant INV-001', () => {
       postedBalanceVnd: 5_000_000n,
     });
 
-    account.reserve(3_000_000n);
+    reserveAccountFunds(account, 3_000_000n);
     expect(() => account.setPostedBalance(2_000_000n)).toThrow(CustomerDomainViolation);
     expect(() => account.setPostedBalance(-100n)).toThrow(CustomerDomainViolation);
 
@@ -97,12 +116,14 @@ describe('FundReservation Entity', () => {
     expect(res.status).toBe('ACTIVE');
     expect(res.isExpired()).toBe(false);
 
-    res.capture();
-    expect(res.status).toBe('CAPTURED');
-    expect(res.resolvedAt).toBeInstanceOf(Date);
-
-    expect(() => res.capture()).toThrow(CustomerDomainViolation);
-    expect(() => res.release('reason')).toThrow(CustomerDomainViolation);
+    const result = res.tryCapture(res.amount);
+    expect(result.kind).toBe('CAPTURED');
+    if (result.kind !== 'CAPTURED') throw new Error('Expected captured reservation');
+    expect(res.status).toBe('ACTIVE');
+    expect(result.reservation.status).toBe('CAPTURED');
+    expect(result.reservation.resolvedAt).toBeInstanceOf(Date);
+    expect(result.reservation.tryCapture(res.amount).kind).toBe('ALREADY_CAPTURED');
+    expect(result.reservation.tryRelease('reason').kind).toBe('ALREADY_CAPTURED');
   });
 
   it('transitions from ACTIVE to RELEASED with reason', () => {
@@ -112,10 +133,16 @@ describe('FundReservation Entity', () => {
       amountVnd: 1_500_000n,
     });
 
-    res.release('Payment timed out');
-    expect(res.status).toBe('RELEASED');
-    expect(res.reason).toBe('Payment timed out');
-    expect(res.resolvedAt).toBeInstanceOf(Date);
+    const result = res.tryRelease('University rejection');
+    expect(result.kind).toBe('RELEASED');
+    if (result.kind !== 'RELEASED') throw new Error('Expected released reservation');
+    expect(res.status).toBe('ACTIVE');
+    expect(result.reservation.status).toBe('RELEASED');
+    expect(result.reservation.reason).toBe('University rejection');
+    expect(result.reservation.resolvedAt).toBeInstanceOf(Date);
+    expect(() => result.reservation.tryRelease('Different reason')).toThrow(
+      'Release reason differs',
+    );
   });
 });
 

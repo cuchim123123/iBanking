@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
+import { once } from 'node:events';
+import { createRequire } from 'node:module';
 import { test } from 'node:test';
+import { assertFinancialState } from './support/assert-financial-state.mjs';
 
 const COMPOSE_FILE = 'compose.microservices.yaml';
+const WEB_BASE = 'http://127.0.0.1:3100';
 const GATEWAY_BASE = 'http://127.0.0.1:8080';
 const ADMIN_GATEWAY_BASE = 'http://127.0.0.1:8081';
 const MAILPIT_BASE = 'http://127.0.0.1:8025';
@@ -229,25 +233,63 @@ function seedStudentAndObligation(testId, amountVnd = 500000) {
   return { studentId, obligationId };
 }
 
-async function fetchOtpFromMailpit(paymentId, recipientEmail) {
+async function fetchOtpFromMailpit(paymentId, recipientEmail, existingMessageIds = new Set()) {
   return eventually(async () => {
     const res = await fetch(`${MAILPIT_BASE}/api/v1/messages`);
     if (!res.ok) return null;
     const json = await res.json();
     for (const msg of json.messages ?? []) {
       const isRecipient = msg.To?.some((t) => t.Address === recipientEmail);
-      if (isRecipient) {
+      if (
+        isRecipient &&
+        msg.Subject === 'iBanking tuition payment verification' &&
+        !existingMessageIds.has(msg.ID)
+      ) {
         const detailRes = await fetch(`${MAILPIT_BASE}/api/v1/message/${msg.ID}`);
         if (!detailRes.ok) continue;
         const detail = await detailRes.json();
         const bodyText = detail.Text || detail.HTML || '';
-        const match =
-          /verification code is ([0-9]{6})\b/.exec(bodyText) || bodyText.match(/\b\d{6}\b/);
-        if (match) return match[1] || match[0];
+        const match = /verification code is ([0-9]{6})\b/.exec(bodyText);
+        if (match) return match[1];
       }
     }
     return null;
   }, `Fetch OTP for payment ${paymentId} to ${recipientEmail}`);
+}
+
+async function verifyNewTuitionPayment(token, email, { studentId, obligationId }) {
+  // Mailpit OTP messages have no payment identifier. Exclude the messages
+  // already present before starting this payer's next payment.
+  const mailbox = await fetch(`${MAILPIT_BASE}/api/v1/messages`);
+  assert.equal(mailbox.status, 200);
+  const existingMessageIds = new Set(((await mailbox.json()).messages ?? []).map((msg) => msg.ID));
+  const initRes = await fetch(`${GATEWAY_BASE}/api/v1/payments`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+      'idempotency-key': crypto.randomUUID(),
+    },
+    body: JSON.stringify({
+      studentId,
+      invoiceId: obligationId,
+      acceptedTermsVersion: '2026.1',
+    }),
+  });
+  assert.equal(initRes.status, 201);
+  const { paymentId } = await initRes.json();
+  const otp = await fetchOtpFromMailpit(paymentId, email, existingMessageIds);
+  const verifyRes = await fetch(`${GATEWAY_BASE}/api/v1/payments/${paymentId}/otp/verify`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+      'idempotency-key': crypto.randomUUID(),
+    },
+    body: JSON.stringify({ otp }),
+  });
+  assert.equal(verifyRes.status, 202);
+  return paymentId;
 }
 
 // =============================================================================
@@ -302,7 +344,6 @@ test('Full E2E App Flow: Gateway -> Auth -> Tuition Lookup -> Payment Initiation
   console.log('[E2E] 6. Retrieving asynchronous OTP verification code from Mailpit...');
   const otpCode = await fetchOtpFromMailpit(payment.paymentId, customer.email);
   assert.match(otpCode, /^\d{6}$/, 'OTP code must be a 6-digit numeric string');
-  console.log(`[E2E]    OTP Code retrieved: ${otpCode}`);
 
   console.log(
     `[E2E] 7. Verifying legacy /verify-otp is gone and submitting via /otp/verify (/api/v1/payments/${payment.paymentId}/otp/verify)...`,
@@ -440,12 +481,12 @@ test('Full E2E App Flow: Gateway -> Auth -> Tuition Lookup -> Payment Initiation
 });
 
 test(
-  'E2E Real-Time SSE Balance Pipeline: adjustment -> hold -> capture + Last-Event-ID reconnect recovery',
+  'E2E SSE balance follows hold and capture, then catches up after another settled payment',
   { timeout: 90000 },
   async () => {
     const testId = 'sse_' + crypto.randomUUID().slice(0, 8);
     const customer = await createCustomerAccount(testId, 5_000_000);
-    const { studentId, obligationId } = seedStudentAndObligation(testId, 800_000);
+    const tuition = seedStudentAndObligation(testId, 800_000);
     const token = await loginCustomer(customer.username, customer.password);
 
     const sse = openSseRecorder(token);
@@ -453,8 +494,8 @@ test(
       const ready = await sse.waitForEvent((e) => e.event === 'stream.ready', 'stream.ready');
       assert.equal(ready.data.mode, 'kafka');
 
-      // 1. Admin balance adjustment reflects live via SSE without reload
-      const adjRes = await fetch(
+      // Ordinary admin credentials do not authorize direct financial edits.
+      const editRes = await fetch(
         `${ADMIN_GATEWAY_BASE}/api/admin/v1/accounts/${customer.customerId}`,
         {
           method: 'PATCH',
@@ -465,126 +506,87 @@ test(
           body: JSON.stringify({ postedBalanceVnd: '10000000' }),
         },
       );
-      assert.equal(adjRes.status, 200);
+      assert.equal(editRes.status, 403);
+      assert.equal((await editRes.json()).error.code, 'FIXTURE_ONLY');
 
-      const adjSse = await sse.waitForEvent(
-        (e) =>
-          e.event === 'balance.updated' &&
-          e.data.postedBalanceVnd === '10000000' &&
-          e.data.availableBalanceVnd === '10000000',
-        'SSE admin balance adjustment',
-      );
-      assert.equal(adjSse.data.reservedVnd, '0');
-      const seqAfterAdjust = BigInt(adjSse.data.payerSeq);
-      assert.ok(seqAfterAdjust >= 1n);
-
-      // 2. Initiate + verify OTP, observing reserve hold via SSE
-      const initRes = await fetch(`${GATEWAY_BASE}/api/v1/payments`, {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${token}`,
-          'content-type': 'application/json',
-          'idempotency-key': crypto.randomUUID(),
-        },
-        body: JSON.stringify({
-          studentId,
-          invoiceId: obligationId,
-          acceptedTermsVersion: '2026.1',
-        }),
-      });
-      assert.equal(initRes.status, 201);
-      const payment = await initRes.json();
-
-      const otpCode = await fetchOtpFromMailpit(payment.paymentId, customer.email);
-      const verifyRes = await fetch(
-        `${GATEWAY_BASE}/api/v1/payments/${payment.paymentId}/otp/verify`,
-        {
-          method: 'POST',
-          headers: {
-            authorization: `Bearer ${token}`,
-            'content-type': 'application/json',
-            'idempotency-key': crypto.randomUUID(),
-          },
-          body: JSON.stringify({ otp: otpCode }),
-        },
-      );
-      assert.equal(verifyRes.status, 202);
+      const paymentId = await verifyNewTuitionPayment(token, customer.email, tuition);
 
       const holdSse = await sse.waitForEvent(
         (e) =>
           e.event === 'balance.updated' &&
-          e.data.postedBalanceVnd === '10000000' &&
-          e.data.availableBalanceVnd === '9200000',
+          e.data.postedBalanceVnd === '5000000' &&
+          e.data.availableBalanceVnd === '4200000',
         'SSE reserve hold balance.updated',
       );
       assert.equal(holdSse.data.reservedVnd, '800000');
-      assert.ok(BigInt(holdSse.data.payerSeq) > seqAfterAdjust);
+      assert.ok(BigInt(holdSse.data.payerSeq) >= 1n);
 
-      // 3. Capture completes -> postedBalance drops to 9200000 and reservedVnd returns to 0
+      // Capture posts the debit and clears the reserve.
       const captureSse = await sse.waitForEvent(
         (e) =>
           e.event === 'balance.updated' &&
-          e.data.postedBalanceVnd === '9200000' &&
-          e.data.availableBalanceVnd === '9200000',
+          e.data.postedBalanceVnd === '4200000' &&
+          e.data.availableBalanceVnd === '4200000',
         'SSE capture balance.updated',
       );
       assert.equal(captureSse.data.reservedVnd, '0');
       assert.ok(BigInt(captureSse.data.payerSeq) > BigInt(holdSse.data.payerSeq));
 
       const paymentReadySeq = await sse.waitForEvent(
-        (e) => e.event === 'payment.updated' && e.data.status === 'SUCCEEDED',
+        (e) =>
+          e.event === 'payment.updated' &&
+          e.data.paymentId === paymentId &&
+          e.data.status === 'SUCCEEDED',
         'SSE payment SUCCEEDED',
       );
       const cursorBeforeDisconnect = `${paymentReadySeq.data.payerSeq}:${captureSse.data.payerSeq}`;
 
-      // 4. Close SSE, update balance while disconnected, reconnect with Last-Event-ID & recover missed balance update
+      // Settle a separate obligation while disconnected, then replay from the first capture.
       await sse.close();
 
-      // Ensure Mongo projection finishes projecting up through captureSse before reconnecting
-      await eventually(async () => {
-        const snap = mongoQuery(
-          'account_balance_snapshots',
-          JSON.stringify({ _id: customer.customerId }),
-        );
-        return snap && snap.includes('9200000') ? snap : null;
-      }, 'Mongo balance snapshot synced');
-
-      const topupRes = await fetch(
-        `${ADMIN_GATEWAY_BASE}/api/admin/v1/accounts/${customer.customerId}`,
-        {
-          method: 'PATCH',
-          headers: {
-            authorization: `Bearer ${ADMIN_TOKEN}`,
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({ postedBalanceVnd: '11500000' }),
-        },
+      const nextTuition = seedStudentAndObligation(`${testId}_2`, 500_000);
+      const nextPaymentId = await verifyNewTuitionPayment(token, customer.email, nextTuition);
+      await eventually(
+        () =>
+          psql(
+            'payment_user',
+            'payment_db',
+            `SELECT status FROM payments WHERE id = '${nextPaymentId}';`,
+          ) === 'SUCCEEDED',
+        'payment settled while the SSE client was disconnected',
       );
-      assert.equal(topupRes.status, 200);
 
-      await eventually(async () => {
+      await eventually(() => {
         const snap = mongoQuery(
           'account_balance_snapshots',
-          JSON.stringify({ _id: customer.customerId }),
+          JSON.stringify({
+            _id: customer.customerId,
+            postedBalanceVnd: '3700000',
+            reservedVnd: '0',
+          }),
         );
-        return snap && snap.includes('11500000') ? snap : null;
-      }, 'Mongo balance snapshot synced after offline adjustment');
+        return snap && snap !== '[]';
+      }, 'Mongo balance snapshot synced after offline capture');
 
       const reconnectedSse = openSseRecorder(token, cursorBeforeDisconnect);
       try {
         const missedBalance = await reconnectedSse.waitForEvent(
-          (e) => e.event === 'balance.updated' && e.data.postedBalanceVnd === '11500000',
+          (e) => e.event === 'balance.updated' && e.data.postedBalanceVnd === '3700000',
           'SSE Last-Event-ID balance catchup',
         );
-        assert.equal(missedBalance.data.availableBalanceVnd, '11500000');
+        assert.equal(missedBalance.data.availableBalanceVnd, '3700000');
         assert.equal(missedBalance.data.reservedVnd, '0');
+        assert.ok(BigInt(missedBalance.data.payerSeq) > BigInt(captureSse.data.payerSeq));
       } finally {
         await reconnectedSse.close();
       }
 
       assert.equal(
-        tuitionDb(`SELECT status FROM obligations WHERE id = '${obligationId}';`),
-        'PAID',
+        tuitionDb(
+          `SELECT count(*) FROM obligations WHERE status = 'PAID'
+           AND id IN ('${tuition.obligationId}', '${nextTuition.obligationId}');`,
+        ),
+        '2',
       );
     } finally {
       await sse.close();
@@ -601,10 +603,9 @@ test(
     const { studentId, obligationId } = seedStudentAndObligation(testId, 1_200_000);
     const token = await loginCustomer(payer.username, payer.password);
 
-    // Hold FOR UPDATE row lock on the obligation BEFORE OTP verification:
-    // - Payment revalidate (plain SELECT) still reads status='OPEN' and ReserveFunds executes cleanly.
-    // - University POST /confirm blocks on SELECT ... FOR UPDATE until the SSE hold arrives.
-    // - Test then commits status='PAID', causing University to return ALREADY_PAID and trigger compensation.
+    // Keep the obligation open for the Banking read while holding the lock
+    // University needs to settle it. Commit the competing settlement after
+    // observing the Banking hold, so University rejects the pending payment.
     const locker = spawn(
       'docker',
       [
@@ -619,16 +620,31 @@ test(
         'tuition_user',
         '-d',
         'tuition_db',
+        '-X',
+        '-v',
+        'ON_ERROR_STOP=1',
       ],
       { stdio: ['pipe', 'pipe', 'pipe'] },
     );
-    locker.stdin.write(
-      `BEGIN;\nSELECT id FROM obligations WHERE id = '${obligationId}' FOR UPDATE;\n`,
-    );
-    await new Promise((r) => setTimeout(r, 400));
-
-    const sse = openSseRecorder(token);
+    const lockerExit = once(locker, 'close');
+    // The test awaits this promise after committing the competing settlement.
+    void lockerExit.catch(() => {});
+    let lockerOutput = '';
+    locker.stdout.setEncoding('utf8').on('data', (chunk) => {
+      lockerOutput += chunk;
+    });
+    let sse;
     try {
+      locker.stdin.write(
+        `BEGIN;\nSELECT id FROM obligations WHERE id = '${obligationId}' FOR UPDATE;\n\\echo LOCK_READY\n`,
+      );
+      await eventually(
+        () => lockerOutput.includes('LOCK_READY'),
+        'competing transaction acquired the obligation lock',
+        15_000,
+        100,
+      );
+      sse = openSseRecorder(token);
       await sse.waitForEvent((e) => e.event === 'stream.ready', 'Payer SSE ready');
 
       const initRes = await fetch(`${GATEWAY_BASE}/api/v1/payments`, {
@@ -681,7 +697,7 @@ test(
         obligationId,
         amountVnd: '1200000',
         currency: 'VND',
-        expectedVersion: '1',
+        expectedVersion: '2026.1',
         acceptUntil,
       };
       const fingerprint = crypto
@@ -708,6 +724,8 @@ test(
 `,
       );
       locker.stdin.end();
+      const [lockerCode] = await lockerExit;
+      assert.equal(lockerCode, 0, 'Competing University settlement must commit');
 
       // 2. Compensation releases held funds live via SSE & emits FAILED ALREADY_PAID + releasedHold: true
       const releaseSse = await sse.waitForEvent(
@@ -762,7 +780,86 @@ test(
       } catch {
         // ignore
       }
-      await sse.close();
+      await sse?.close();
     }
   },
 );
+
+test('Chromium: sign in, pay tuition with emailed OTP, and view the posted transaction', async () => {
+  const { chromium } = createRequire(import.meta.url)('playwright-core');
+  const browser = await chromium.launch({
+    headless: true,
+    channel: process.env.E2E_CHROMIUM_CHANNEL ?? 'chrome',
+  });
+  try {
+    const testId = 'web_' + crypto.randomUUID().slice(0, 8);
+    const customer = await createCustomerAccount(testId);
+    const { studentId, obligationId } = seedStudentAndObligation(testId);
+    const page = await browser.newPage();
+    const response = await page.goto(WEB_BASE);
+    assert.equal(response?.status(), 200);
+
+    await page.getByLabel('Username', { exact: true }).fill(customer.username);
+    await page.getByLabel('Password', { exact: true }).fill(customer.password);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    const account = page.getByRole('region', { name: 'Account', exact: true });
+    await account.getByText(/5[.]000[.]000/).waitFor();
+
+    await page.getByLabel(/Student ID/i).fill(studentId);
+    await page.getByRole('button', { name: 'Look up tuition' }).click();
+    const tuition = page.getByRole('region', { name: 'Tuition result' });
+    await tuition.getByText('Tuition Status: Unpaid', { exact: true }).waitFor();
+    await tuition.getByText(obligationId, { exact: true }).waitFor();
+
+    await tuition.getByRole('checkbox').check();
+    const [created] = await Promise.all([
+      page.waitForResponse(
+        (result) =>
+          new URL(result.url()).pathname === '/api/v1/payments' &&
+          result.request().method() === 'POST',
+      ),
+      tuition.getByRole('button', { name: 'Proceed' }).click(),
+    ]);
+    assert.equal(created.status(), 201);
+    const { paymentId } = await created.json();
+
+    const otp = await fetchOtpFromMailpit(paymentId, customer.email);
+    await tuition.getByLabel('Verification code', { exact: true }).fill(otp);
+    const [verified] = await Promise.all([
+      page.waitForResponse(
+        (result) =>
+          new URL(result.url()).pathname === '/api/v1/payments/' + paymentId + '/otp/verify' &&
+          result.request().method() === 'POST',
+      ),
+      tuition.getByRole('button', { name: 'Verify code' }).click(),
+    ]);
+    assert.equal(verified.status(), 202);
+
+    await tuition.getByText('Tuition Status: Paid', { exact: true }).waitFor();
+    await tuition.getByText('Payment Status: Succeeded', { exact: true }).waitFor();
+    await account.getByText(/4[.]500[.]000/).waitFor();
+    const history = page.getByRole('region', { name: 'Transaction history' });
+    await history.getByRole('button', { name: 'View', exact: true }).click();
+    await page.getByRole('button', { name: 'View transaction history' }).click();
+    const transaction = history.getByRole('listitem').filter({ hasText: paymentId });
+    await transaction.getByText(paymentId, { exact: true }).waitFor();
+    await transaction.getByText('Settled', { exact: true }).waitFor();
+    await transaction.getByText(/-500[.]000/).waitFor();
+
+    await assertFinancialState(
+      { queryBanking: psql, queryUniversity: tuitionDb, bankId: 'test-bank' },
+      {
+        paymentId,
+        payerId: customer.customerId,
+        accountId: customer.accountId,
+        studentId,
+        obligationId,
+        initialBalance: 5_000_000n,
+        amountVnd: 500_000n,
+      },
+      'SUCCEEDED',
+    );
+  } finally {
+    await browser.close();
+  }
+});

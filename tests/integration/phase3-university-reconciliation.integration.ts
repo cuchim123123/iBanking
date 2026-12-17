@@ -1,3 +1,4 @@
+import { completeFixturePayment } from '../support/university-evidence-fixture';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -67,7 +68,7 @@ describe('Phase 3 Real PostgreSQL University ACL & Reconciliation Suite (WS-6 & 
   it('WS-6 (F-10/D2): validates fingerprint BEFORE writing university_inbox so bad callbacks never poison inbox on retry', async () => {
     const paymentRepo = new PostgresPaymentRepository(paymentPool);
     const sagaRepo = new PostgresPaymentSagaRepository(paymentPool);
-    const inboxRepo = new PostgresUniversityInboxRepository(paymentPool);
+    const inboxRepo = new PostgresUniversityInboxRepository();
     const uow = new PostgresPaymentUnitOfWork(paymentPool);
     const outbox = new PostgresPaymentOutboxRepository();
     const handler = new ApplyUniversityOutcomeHandler(
@@ -157,8 +158,7 @@ describe('Phase 3 Real PostgreSQL University ACL & Reconciliation Suite (WS-6 & 
       recipientEmail: 'guard@example.com',
     });
     payment1.markProcessing();
-    payment1.placeHold(new Date(Date.now() + 60_000), {}, 'a'.repeat(64));
-    payment1.markSucceeded({ outcome: 'ACCEPTED' });
+    completeFixturePayment(payment1);
 
     await runPoolTransaction(paymentPool, (client) => paymentRepo.save(payment1, client));
 

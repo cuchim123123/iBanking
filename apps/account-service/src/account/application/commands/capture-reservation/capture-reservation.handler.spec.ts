@@ -1,5 +1,10 @@
+import {
+  reserveAccountFunds,
+  capturedReservation,
+} from '../../../../../../../tests/support/fund-reservation-fixture';
+import { randomUUID as settlementId } from 'node:crypto';
+import { accountSettlementFixture } from '../../../../../../../tests/support/account-settlement-fixture';
 import { describe, expect, it, vi } from 'vitest';
-import { CaptureResult } from '@ibanking/contracts';
 import { Account, FundReservation } from '../../../domain';
 import type {
   AccountOperationRepositoryPort,
@@ -47,29 +52,29 @@ describe('CaptureReservationHandler', () => {
       accountNumber: 'ACC-100',
       postedBalanceVnd: 5_000_000n,
     });
-    account.reserve(2_000_000n);
-
-    const reservation = FundReservation.create({
-      id: 'pay-1',
-      accountId: 'acc-1',
-      amountVnd: 2_000_000n,
-    });
+    const reservation = reserveAccountFunds(account, 2_000_000n, 'pay-1');
 
     const accounts = createMockAccounts(account, reservation);
 
-    const handler = new CaptureReservationHandler(mockUow, accounts, mockOperations, mockOutbox);
+    const handler = new CaptureReservationHandler(
+      accountSettlementFixture(mockUow, accounts, mockOperations, mockOutbox),
+      settlementId,
+      () => new Date(),
+    );
 
     const result = await handler.execute({
       paymentId: 'pay-1',
       amountVnd: 2_000_000n,
     });
 
-    expect(result.result).toBe(CaptureResult.SUCCESS);
+    expect(result.result).toBe('SUCCESS');
     expect(result.capturedAmountVnd).toBe(2_000_000n);
     expect(account.postedBalanceVnd).toBe(3_000_000n);
     expect(account.reservedVnd).toBe(0n);
-    expect(reservation.status).toBe('CAPTURED');
-    expect(accounts.updateReservation).toHaveBeenCalled();
+    expect(accounts.updateReservation).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'CAPTURED' }),
+      expect.anything(),
+    );
     expect(mockOperations.record).toHaveBeenCalled();
     expect(mockOutbox.append).toHaveBeenCalled();
   });
@@ -81,22 +86,27 @@ describe('CaptureReservationHandler', () => {
       accountNumber: 'ACC-100',
       postedBalanceVnd: 5_000_000n,
     });
-    const reservation = FundReservation.create({
-      id: 'pay-1',
-      accountId: 'acc-1',
-      amountVnd: 2_000_000n,
-    });
-    reservation.capture();
+    const reservation = capturedReservation(
+      FundReservation.create({
+        id: 'pay-1',
+        accountId: 'acc-1',
+        amountVnd: 2_000_000n,
+      }),
+    );
 
     const accounts = createMockAccounts(account, reservation);
-    const handler = new CaptureReservationHandler(mockUow, accounts, mockOperations, mockOutbox);
+    const handler = new CaptureReservationHandler(
+      accountSettlementFixture(mockUow, accounts, mockOperations, mockOutbox),
+      settlementId,
+      () => new Date(),
+    );
 
     const result = await handler.execute({
       paymentId: 'pay-1',
       amountVnd: 2_000_000n,
     });
 
-    expect(result.result).toBe(CaptureResult.ALREADY_CAPTURED);
+    expect(result.result).toBe('ALREADY_CAPTURED');
     expect(result.capturedAmountVnd).toBe(2_000_000n);
     expect(accounts.update).not.toHaveBeenCalled();
   });
@@ -115,34 +125,42 @@ describe('CaptureReservationHandler', () => {
     });
 
     const handler = new CaptureReservationHandler(
-      mockUow,
-      createMockAccounts(account, reservation),
-      mockOperations,
-      mockOutbox,
+      accountSettlementFixture(
+        mockUow,
+        createMockAccounts(account, reservation),
+        mockOperations,
+        mockOutbox,
+      ),
+      settlementId,
+      () => new Date(),
     );
 
     const mismatch = await handler.execute({
       paymentId: 'pay-1',
       amountVnd: 1_500_000n,
     });
-    expect(mismatch.result).toBe(CaptureResult.AMOUNT_MISMATCH);
+    expect(mismatch.result).toBe('AMOUNT_MISMATCH');
 
     const zero = await handler.execute({
       paymentId: 'pay-1',
       amountVnd: 0n,
     });
-    expect(zero.result).toBe(CaptureResult.INVALID_AMOUNT);
+    expect(zero.result).toBe('INVALID_AMOUNT');
   });
 
   it('returns RESERVATION_NOT_FOUND when reservation does not exist', async () => {
     const accounts = createMockAccounts(null, null);
-    const handler = new CaptureReservationHandler(mockUow, accounts, mockOperations, mockOutbox);
+    const handler = new CaptureReservationHandler(
+      accountSettlementFixture(mockUow, accounts, mockOperations, mockOutbox),
+      settlementId,
+      () => new Date(),
+    );
 
     const result = await handler.execute({
       paymentId: 'pay-unknown',
       amountVnd: 2_000_000n,
     });
 
-    expect(result.result).toBe(CaptureResult.RESERVATION_NOT_FOUND);
+    expect(result.result).toBe('RESERVATION_NOT_FOUND');
   });
 });

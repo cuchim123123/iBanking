@@ -1,3 +1,6 @@
+import { SagaCommandDispatcher } from '../../apps/payment-service/src/payment/application/saga/saga-command.dispatcher';
+import { submissionFingerprint } from '@ibanking/runtime/partner-identity';
+import { PostgresSagaReplyUnitOfWork } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-saga-reply.unit-of-work';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -13,19 +16,13 @@ import {
   runPoolTransaction,
   runSqlMigrations,
 } from '@ibanking/runtime';
-import { ReserveFundsHandler } from '../../apps/account-service/src/account/application/commands/reserve-funds/reserve-funds.handler';
-import { CaptureReservationHandler } from '../../apps/account-service/src/account/application/commands/capture-reservation/capture-reservation.handler';
-import { ReleaseReservationHandler } from '../../apps/account-service/src/account/application/commands/release-reservation/release-reservation.handler';
-import { UpdateCustomerAccountHandler } from '../../apps/account-service/src/account/application/commands/update-customer-account/update-customer-account.handler';
 import { PostgresAccountRepository } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-account.repository';
 import { PostgresCustomerRepository } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-customer.repository';
-import { PostgresAccountOperationRepository } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-account-operation.repository';
-import { PostgresAccountOutboxRepository } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-account-outbox.repository';
-import { PostgresConsumerInboxRepository as PostgresAccountInboxRepository } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-consumer-inbox.repository';
 import { PostgresAccountUnitOfWork } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-account.unit-of-work';
+import { PostgresAccountSettlementUnitOfWork } from '../../apps/account-service/src/account/infrastructure/persistence/postgres-account-settlement.unit-of-work';
 import { ScryptPasswordHasher } from '../../apps/account-service/src/account/infrastructure/security/scrypt-password-hasher';
-import { ProcessAccountSagaCommandHandler } from '../../apps/account-service/src/account/application/commands/process-saga-command/process-account-saga-command.handler';
-import { AccountCommandConsumer } from '../../apps/account-service/src/account/presentation/messaging/account-command.consumer';
+import { ProcessAccountSagaCommandHandler } from '../../apps/account-service/src/account/application/commands/process-account-saga-command/process-account-saga-command.handler';
+import { AccountCommandConsumer } from '../../apps/account-service/src/account/infrastructure/messaging/account-command.consumer';
 import { Account } from '../../apps/account-service/src/account/domain/account.entity';
 import { Customer } from '../../apps/account-service/src/account/domain/customer.entity';
 import {
@@ -40,10 +37,9 @@ import { PostgresPaymentOutboxRepository } from '../../apps/payment-service/src/
 import { PostgresObligationGuardRepository } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-obligation-guard.repository';
 import { PostgresConsumerInboxRepository as PostgresPaymentInboxRepository } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-consumer-inbox.repository';
 import { PostgresPaymentUnitOfWork } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-payment.unit-of-work';
-import { SagaCommandDispatcher } from '../../apps/payment-service/src/payment/application/saga/saga-command.dispatcher';
 import { ProcessSagaReplyHandler } from '../../apps/payment-service/src/payment/application/commands/process-saga-reply/process-saga-reply.handler';
 import { ProcessVerificationEventHandler } from '../../apps/payment-service/src/payment/application/commands/process-verification-event/process-verification-event.handler';
-import { PaymentSagaReplyConsumer } from '../../apps/payment-service/src/payment/presentation/messaging/payment-saga-reply.consumer';
+import { PaymentSagaReplyConsumer } from '../../apps/payment-service/src/payment/infrastructure/messaging/payment-saga-reply.consumer';
 import { VerificationEventConsumer } from '../../apps/payment-service/src/payment/presentation/messaging/verification-event.consumer';
 import { VerifyOtpCommand } from '../../apps/payment-service/src/payment/application/commands/verify-otp/verify-otp.command';
 import { VerifyOtpHandler } from '../../apps/payment-service/src/payment/application/commands/verify-otp/verify-otp.handler';
@@ -76,12 +72,9 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     await Promise.allSettled([accountPool?.end(), paymentPool?.end()]);
   });
 
-  it('VER-KFK-01(a) & (b): replays cached FAILED ReserveFunds reply after balance top-up without creating orphan hold, and rejects conflicting payload hash', async () => {
+  it('VER-KFK-01(a) & (b): replays cached insufficient-funds reply after an earlier hold is released', async () => {
     const customerRepo = new PostgresCustomerRepository(accountPool);
     const accountRepo = new PostgresAccountRepository(accountPool);
-    const operationRepo = new PostgresAccountOperationRepository(accountPool);
-    const outboxRepo = new PostgresAccountOutboxRepository(accountPool);
-    const inboxRepo = new PostgresAccountInboxRepository(accountPool);
     const uow = new PostgresAccountUnitOfWork(accountPool);
     const hasher = new ScryptPasswordHasher();
 
@@ -109,40 +102,17 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
           id: accountId,
           customerId,
           accountNumber: `ACC-${customerId.slice(0, 8)}`,
-          postedBalanceVnd: 1_000_000n, // Only 1M VND
+          postedBalanceVnd: 5_000_000n,
         }),
         client,
       );
     });
 
-    const reserveHandler = new ReserveFundsHandler(uow, accountRepo, operationRepo, outboxRepo);
-    const captureHandler = new CaptureReservationHandler(
-      uow,
-      accountRepo,
-      operationRepo,
-      outboxRepo,
-    );
-    const releaseHandler = new ReleaseReservationHandler(
-      uow,
-      accountRepo,
-      operationRepo,
-      outboxRepo,
-    );
-    const updateCustomerHandler = new UpdateCustomerAccountHandler(
-      uow,
-      customerRepo,
-      accountRepo,
-      outboxRepo,
-      operationRepo,
-    );
     const consumer = new AccountCommandConsumer(
       new ProcessAccountSagaCommandHandler(
-        uow,
-        outboxRepo,
-        inboxRepo,
-        reserveHandler,
-        captureHandler,
-        releaseHandler,
+        new PostgresAccountSettlementUnitOfWork(accountPool),
+        randomUUID,
+        () => new Date(),
       ),
     );
 
@@ -156,28 +126,50 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
       payload: {
         accountId,
         paymentId,
-        amountVnd: '3000000', // 3M VND > 1M VND balance -> INSUFFICIENT_FUNDS
+        amountVnd: '3000000',
         ttlSeconds: 900,
       },
     };
 
     expect(sagaCommandEnvelopeSchema.safeParse(command).success).toBe(true);
 
-    // 1. First delivery fails with INSUFFICIENT_FUNDS
-    const reply1 = await consumer.handleCommand(command);
+    const earlierPaymentId = randomUUID();
+    await expect(
+      consumer.handleCommand(
+        {
+          ...command,
+          commandId: randomUUID(),
+          correlationId: earlierPaymentId,
+          sagaId: earlierPaymentId,
+          payload: { accountId, paymentId: earlierPaymentId, amountVnd: '4000000' },
+        },
+        accountId,
+      ),
+    ).resolves.toMatchObject({ status: 'SUCCESS' });
+
+    const reply1 = await consumer.handleCommand(command, accountId);
     expect(sagaReplyEnvelopeSchema.safeParse(reply1).success).toBe(true);
     expect(reply1.status).toBe('FAILED');
     expect(reply1.code).toBe('INSUFFICIENT_FUNDS');
 
-    // 2. Top up account balance to 10M VND
-    await updateCustomerHandler.execute({
-      customerId,
-      postedBalanceVnd: 10_000_000n,
-    });
+    await expect(
+      consumer.handleCommand(
+        {
+          ...command,
+          commandId: randomUUID(),
+          correlationId: earlierPaymentId,
+          sagaId: earlierPaymentId,
+          sagaStep: 'RELEASE',
+          commandType: 'account.command.release-funds.v1',
+          payload: { paymentId: earlierPaymentId, reason: 'UNIVERSITY_DECLINED' },
+        },
+        accountId,
+      ),
+    ).resolves.toMatchObject({ status: 'SUCCESS' });
 
     // 3. Redeliver exact same commandId after balance top-up:
     // Must replay cached FAILED reply with original replyId and leave reserved_vnd === 0!
-    const reply2 = await consumer.handleCommand(command);
+    const reply2 = await consumer.handleCommand(command, accountId);
     expect(reply2.replyId).toBe(reply1.replyId);
     expect(reply2.status).toBe('FAILED');
     expect(reply2.code).toBe('INSUFFICIENT_FUNDS');
@@ -185,7 +177,7 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     const accountAfterReplay = await runPoolTransaction(accountPool, (client) =>
       accountRepo.findByIdForUpdate(accountId, client),
     );
-    expect(accountAfterReplay?.postedBalanceVnd).toBe(10_000_000n);
+    expect(accountAfterReplay?.postedBalanceVnd).toBe(5_000_000n);
     expect(accountAfterReplay?.reservedVnd).toBe(0n);
 
     // 4. Redeliver same commandId with altered amountVnd -> throws InboxPayloadConflictError
@@ -196,7 +188,7 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
         amountVnd: '500000',
       },
     };
-    await expect(consumer.handleCommand(conflictingCommand)).rejects.toThrow(
+    await expect(consumer.handleCommand(conflictingCommand, accountId)).rejects.toThrow(
       InboxPayloadConflictError,
     );
   });
@@ -206,18 +198,15 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     const sagaRepo = new PostgresPaymentSagaRepository(paymentPool);
     const outboxRepo = new PostgresPaymentOutboxRepository();
     const guardRepo = new PostgresObligationGuardRepository(paymentPool);
-    const inboxRepo = new PostgresPaymentInboxRepository(paymentPool);
     const uow = new PostgresPaymentUnitOfWork(paymentPool);
     const dispatcher = new SagaCommandDispatcher(outboxRepo);
     const replyConsumer = new PaymentSagaReplyConsumer(
       new ProcessSagaReplyHandler(
-        paymentRepo,
-        sagaRepo,
-        guardRepo,
-        outboxRepo,
-        uow,
-        inboxRepo,
-        dispatcher,
+        new PostgresSagaReplyUnitOfWork(uow, paymentRepo, sagaRepo, guardRepo, outboxRepo),
+        { inquire: async () => null },
+        'test-bank',
+        900,
+        (id, body) => submissionFingerprint('test-bank', id, body),
       ),
     );
 
@@ -266,22 +255,25 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     expect(dbSaga!.nextAttemptAt.getTime()).toBeGreaterThan(Date.now() + 5_000);
 
     // Send a stale reply with mismatched commandId -> must be dropped without transitioning saga
-    await replyConsumer.handleReply({
-      replyId: randomUUID(),
-      commandId: randomUUID(), // wrong commandId!
-      correlationId: paymentId,
-      sagaId: paymentId,
-      sagaStep: 'RESERVE',
-      replyType: 'account.reply.reserve-funds.v1',
-      status: 'SUCCESS',
-      code: 'SUCCESS',
-      timestamp: '2026-11-22T00:00:00.000000Z',
-      payload: {
-        result: 'SUCCESS',
-        reservationId: randomUUID(),
-        resultingAvailableVnd: '8000000',
-      },
-    });
+    await replyConsumer.handleReply(
+      sagaReplyEnvelopeSchema.parse({
+        replyId: randomUUID(),
+        commandId: randomUUID(), // wrong commandId!
+        correlationId: paymentId,
+        sagaId: paymentId,
+        sagaStep: 'RESERVE',
+        replyType: 'account.reply.reserve-funds.v1',
+        status: 'SUCCESS',
+        code: 'SUCCESS',
+        timestamp: '2026-11-22T00:00:00.000000Z',
+        payload: {
+          result: 'SUCCESS',
+          reservationId: paymentId,
+          resultingAvailableVnd: '8000000',
+        },
+      }),
+      { key: paymentId, topic: 'banking.account.replies.v1' },
+    );
 
     const afterStaleReply = await sagaRepo.findById(paymentId);
     expect(afterStaleReply?.currentStep).toBe('AWAITING_RESERVE_REPLY');

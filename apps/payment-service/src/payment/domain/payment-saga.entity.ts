@@ -1,4 +1,5 @@
 import type { UniversityEvidence } from './university-evidence';
+import type { ParticipantReply, ParticipantStep } from './participant-evidence';
 import { DomainInvariantViolation } from './payment.entity';
 
 export class StaleWorkerError extends Error {
@@ -84,6 +85,8 @@ export class PaymentSaga {
     private _commandDispatchedAt: Date | null = null,
   ) {
     this._heldClaimToken = _claimToken;
+    this._payload = structuredClone(_payload);
+    this._stepHistory = structuredClone(_stepHistory);
     if (!this._activeCommandId && typeof _payload.lastCommandId === 'string') {
       this._activeCommandId = _payload.lastCommandId;
     }
@@ -197,7 +200,7 @@ export class PaymentSaga {
   }
 
   get payload(): Record<string, unknown> {
-    return this._payload;
+    return structuredClone(this._payload);
   }
 
   get activeCommandId(): string | null {
@@ -235,7 +238,7 @@ export class PaymentSaga {
   }
 
   get stepHistory(): ReadonlyArray<SagaStepRecord> {
-    return this._stepHistory;
+    return structuredClone(this._stepHistory);
   }
 
   isRunnable(): boolean {
@@ -246,21 +249,40 @@ export class PaymentSaga {
     return this._status === 'COMPLETED' || this._status === 'FAILED';
   }
 
-  canAcceptReply(
-    replyType: string,
-    commandId?: string,
-  ): 'OK' | 'TERMINAL' | 'COMPENSATING_DROP' | 'STALE_COMMAND' {
-    if (this.isTerminal()) {
-      return 'TERMINAL';
-    }
-    if (this._status === 'COMPENSATING' && replyType !== 'account.reply.release-funds.v1') {
-      return 'COMPENSATING_DROP';
-    }
-    const activeCmd = this.lastCommandId;
-    if (activeCmd && commandId && activeCmd !== commandId) {
-      return 'STALE_COMMAND';
-    }
-    return 'OK';
+  expectsParticipantReply(
+    reply: Pick<ParticipantReply, 'sagaId' | 'paymentId' | 'step' | 'commandId'>,
+  ): boolean {
+    if (
+      this.isTerminal() ||
+      reply.sagaId !== this.id ||
+      reply.paymentId !== this.id ||
+      !this.activeCommandId ||
+      reply.commandId !== this.activeCommandId
+    )
+      return false;
+    if (this._status === 'COMPENSATING' && reply.step !== 'RELEASE') return false;
+    const expected: Partial<Record<SagaStepName, ParticipantStep>> = {
+      AWAITING_RESERVE_REPLY: 'RESERVE',
+      CAPTURE_ACCOUNT: 'CAPTURE',
+      AWAITING_CAPTURE_REPLY: 'CAPTURE',
+      POST_LEDGER: 'POST_LEDGER',
+      AWAITING_LEDGER_REPLY: 'POST_LEDGER',
+      COMPENSATE_RELEASE: 'RELEASE',
+      AWAITING_RELEASE_REPLY: 'RELEASE',
+    };
+    return expected[this._currentStep] === reply.step;
+  }
+
+  recordReservationConfirmed(now: Date): void {
+    this.transitionTo('DISPATCH_UNIVERSITY', undefined, now);
+  }
+
+  recordCaptureConfirmed(now: Date): void {
+    this.transitionTo('AWAITING_LEDGER_REPLY', undefined, now);
+  }
+
+  retryParticipant(now: Date, delayMs: number): void {
+    this.scheduleRetry(delayMs, now, { clearActiveCommand: true });
   }
 
   isPostPointOfNoReturn(): boolean {
@@ -278,6 +300,9 @@ export class PaymentSaga {
     now: Date = new Date(),
     timeoutMs: number = DEFAULT_SAGA_COMMAND_TIMEOUT_MS,
   ): void {
+    if (!this.isRunnable() || (this.activeCommandId && this.activeCommandId !== commandId)) {
+      throw new DomainInvariantViolation('Cannot replace an outstanding participant command');
+    }
     this._activeCommandId = commandId;
     this._commandDispatchedAt = now;
     this._payload = {

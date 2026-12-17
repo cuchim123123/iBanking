@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
 import { LedgerKafkaRunner } from './ledger-kafka.runner';
-import type { LedgerCommandConsumer } from '../../presentation/messaging/ledger-command.consumer';
+import type { LedgerCommandConsumer } from './ledger-command.consumer';
 
 describe('LedgerKafkaRunner', () => {
   it('instantiates and does not start if brokers are omitted', async () => {

@@ -1,6 +1,7 @@
+import { randomUUID as settlementId } from 'node:crypto';
+import { accountSettlementFixture } from './support/account-settlement-fixture';
 import { describe, expect, it, vi } from 'vitest';
 import { uuidv7 } from '@ibanking/contracts';
-import { ReservationResult, ReleaseResult } from '@ibanking/contracts/grpc';
 import { ReserveFundsHandler } from '../apps/account-service/src/account/application/commands/reserve-funds/reserve-funds.handler';
 import type {
   AccountOperationRepositoryPort,
@@ -31,6 +32,7 @@ import type { Discrepancy } from '../apps/reconciliation-service/src/reconciliat
 import type { GetPaymentResponse, GetJournalResponse } from '@ibanking/contracts/grpc';
 import {
   acceptedUniversityEvidence,
+  participantOwnerFixture,
   prepareUniversityHold,
 } from './support/university-evidence-fixture';
 
@@ -115,7 +117,11 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
           }),
       };
 
-      const handler = new ReserveFundsHandler(uow, accountRepo, opRepo, outboxRepo);
+      const handler = new ReserveFundsHandler(
+        accountSettlementFixture(uow, accountRepo, opRepo, outboxRepo),
+        settlementId,
+        () => new Date(),
+      );
 
       // Launch 10 concurrent requests, each attempting to reserve 2,000,000 VND
       // Available is 5,000,000 VND -> Exactly 2 can succeed (4,000,000 VND), 8 must fail
@@ -136,10 +142,8 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
         ),
       );
 
-      const successfulReservations = results.filter((r) => r.result === ReservationResult.SUCCESS);
-      const insufficientFunds = results.filter(
-        (r) => r.result === ReservationResult.INSUFFICIENT_FUNDS,
-      );
+      const successfulReservations = results.filter((r) => r.result === 'SUCCESS');
+      const insufficientFunds = results.filter((r) => r.result === 'INSUFFICIENT_FUNDS');
 
       expect(successfulReservations).toHaveLength(2);
       expect(insufficientFunds).toHaveLength(8);
@@ -253,10 +257,12 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
           return Promise.resolve();
         }),
         update: vi.fn().mockImplementation((s: PaymentSaga) => {
+          s.commitVersion();
           currentSaga = s;
           return Promise.resolve();
         }),
         findById: vi.fn().mockImplementation(() => Promise.resolve(currentSaga)),
+        findByIdForUpdate: vi.fn().mockImplementation(() => Promise.resolve(currentSaga)),
         claimNextRunnable: vi.fn().mockImplementation(() => Promise.resolve(currentSaga)),
         recordStep: vi.fn().mockResolvedValue(undefined),
       };
@@ -278,20 +284,20 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
           customer_full_name: 'Payer One',
         }),
         reserveFunds: vi.fn().mockResolvedValue({
-          result: ReservationResult.SUCCESS,
+          result: 'SUCCESS',
           reservation_id: 'res-1',
           resulting_available_vnd: '3000000',
         }),
         captureReservation: vi.fn().mockImplementation(() => {
           captureCount++;
           return Promise.resolve({
-            result: 1, // CaptureResult.SUCCESS
+            result: 1, // 'SUCCESS'
             captured_amount_vnd: '2000000',
             captured_at_iso: new Date().toISOString(),
           });
         }),
         releaseReservation: vi.fn().mockResolvedValue({
-          result: 1, // ReleaseResult.SUCCESS
+          result: 1, // 'SUCCESS'
           released_at_iso: new Date().toISOString(),
         }),
         getReservation: vi.fn().mockResolvedValue({
@@ -337,6 +343,10 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
         ledgerClient,
         universityClient,
         'VCB_DIGITAL',
+        undefined,
+        undefined,
+        undefined,
+        participantOwnerFixture(currentPayment),
       );
 
       // New recovery worker claims lease and executes forward recovery
@@ -438,7 +448,7 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
 
       const accountClient = {
         getReservation: vi.fn().mockResolvedValue(mockReservation),
-        releaseReservation: vi.fn().mockResolvedValue(ReleaseResult.SUCCESS),
+        releaseReservation: vi.fn().mockResolvedValue('SUCCESS'),
       };
 
       const paymentClient: { getPayment: (id: string) => Promise<GetPaymentResponse | null> } = {
@@ -487,7 +497,7 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
 
       const accountClient = {
         getReservation: vi.fn().mockResolvedValue(mockReservation),
-        releaseReservation: vi.fn().mockResolvedValue(ReleaseResult.SUCCESS),
+        releaseReservation: vi.fn().mockResolvedValue('SUCCESS'),
       };
       const paymentClient = {
         getPayment: vi.fn().mockResolvedValue({ status: 'FAILED' } as GetPaymentResponse),

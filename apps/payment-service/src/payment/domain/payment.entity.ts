@@ -1,4 +1,9 @@
 import {
+  confirmsLedgerCapture,
+  confirmsReservationState,
+  type ParticipantEvidence,
+} from './participant-evidence';
+import {
   sameUniversityEvidence,
   type UniversityEvidence,
   type UniversityRequest,
@@ -398,13 +403,6 @@ export class Payment {
         this._completedAt = completedAt;
         this._version += 1;
       },
-      transitionToSucceeded: (evidence, completedAt) => {
-        this._status = 'SUCCEEDED';
-        this._state = resolvePaymentState('SUCCEEDED');
-        this._outcomeEvidence ??= evidence;
-        this._completedAt = completedAt;
-        this._version += 1;
-      },
     };
   }
 
@@ -416,11 +414,26 @@ export class Payment {
     return this._state.revalidateTuition(this.stateContext, current);
   }
 
+  canConfirmReservation(): boolean {
+    return (
+      this.status === 'PROCESSING' &&
+      (this._outcomeEvidence === null || this._outcomeEvidence === undefined)
+    );
+  }
+
   placeHold(deadline: Date, envelope: unknown, fingerprint: string): void {
     this._state.placeHold(this.stateContext, deadline, envelope, fingerprint);
   }
 
   markFailed(failureCode: string, now: Date = new Date()): void {
+    if (
+      this._outcomeEvidence &&
+      typeof this._outcomeEvidence === 'object' &&
+      'outcome' in this._outcomeEvidence &&
+      this._outcomeEvidence.outcome === 'ACCEPTED'
+    ) {
+      throw new DomainInvariantViolation('Accepted tuition requires forward recovery');
+    }
     this._state.markFailed(this.stateContext, failureCode, now);
   }
 
@@ -428,7 +441,24 @@ export class Payment {
     this._state.markExpired(this.stateContext, now);
   }
 
-  markSucceeded(evidence: unknown, now: Date = new Date()): void {
-    this._state.markSucceeded(this.stateContext, evidence, now);
+  completeFromParticipantEvidence(
+    capture: ParticipantEvidence | null,
+    journal: Extract<ParticipantEvidence, { kind: 'JOURNAL' }>,
+    bankId: string,
+    now: Date,
+  ): void {
+    if (
+      !this.hasBoundUniversityAcceptance(bankId) ||
+      !confirmsReservationState(this, capture, 'CAPTURED') ||
+      !confirmsLedgerCapture(this, journal)
+    ) {
+      throw new DomainInvariantViolation(
+        'Payment completion requires bound University acceptance, Account capture and a matching Ledger journal',
+      );
+    }
+    this._status = 'SUCCEEDED';
+    this._state = resolvePaymentState('SUCCEEDED');
+    this._completedAt = new Date(now);
+    this._version += 1;
   }
 }

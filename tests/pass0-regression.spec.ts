@@ -143,7 +143,7 @@ describe('Pass 0 offline audit characterization', () => {
     });
   });
 
-  it('PAY3 known gap: ledger success envelope parses without a journal', () => {
+  it('PAY3: ledger success requires a journal ID and posted timestamp', () => {
     const reply = {
       replyId: REPLY_ID,
       commandId: COMMAND_ID,
@@ -161,7 +161,7 @@ describe('Pass 0 offline audit characterization', () => {
       }).success,
     ).toBe(true);
     // An empty payload cannot prove journal posting.
-    expect(sagaReplyEnvelopeSchema.safeParse({ ...reply, payload: {} }).success).toBe(true);
+    expect(sagaReplyEnvelopeSchema.safeParse({ ...reply, payload: {} }).success).toBe(false);
   });
 
   it('H1 known gap: available but stale history bypasses freshness and the authoritative fallback', async () => {

@@ -4,8 +4,6 @@ import type {
   AccountReservationLockResult,
   AccountReservationPort,
   AccountReservationScope,
-  ReservationReadPort,
-  ReservationReadView,
 } from '../../application/ports/account.ports';
 
 interface AccountRow {
@@ -31,7 +29,7 @@ interface FundReservationRow {
   resolved_at: Date | null;
 }
 
-export class PostgresAccountRepository implements AccountReservationPort, ReservationReadPort {
+export class PostgresAccountRepository implements AccountReservationPort {
   constructor(private readonly pool: Pool) {}
 
   private mapAccountRow(row: AccountRow): Account {
@@ -72,27 +70,6 @@ export class PostgresAccountRepository implements AccountReservationPort, Reserv
     );
     if (res.rows.length === 0) return null;
     return this.mapReservationRow(res.rows[0]!);
-  }
-
-  async findByPaymentId(
-    paymentId: string,
-    client?: PoolClient,
-  ): Promise<ReservationReadView | null> {
-    const db = client ?? this.pool;
-    const res = await db.query<FundReservationRow>(
-      `SELECT id, account_id, amount_vnd::text, status, reason, created_at, expires_at, resolved_at
-       FROM fund_reservations WHERE id = $1`,
-      [paymentId],
-    );
-    if (res.rows.length === 0) return null;
-    const row = res.rows[0]!;
-    return {
-      reservationId: row.id,
-      accountId: row.account_id,
-      status: row.status,
-      amountVnd: BigInt(row.amount_vnd),
-      createdAtIso: row.created_at.toISOString(),
-    };
   }
 
   async findByCustomerId(customerId: string, client?: PoolClient): Promise<Account | null> {

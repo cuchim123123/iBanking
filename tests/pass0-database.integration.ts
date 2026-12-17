@@ -1,7 +1,18 @@
-import { Payment, PaymentSaga } from '../apps/payment-service/src/payment/domain';
+import { SagaCommandDispatcher } from '../apps/payment-service/src/payment/application/saga/saga-command.dispatcher';
+import { ProcessSagaReplyHandler } from '../apps/payment-service/src/payment/application/commands/process-saga-reply/process-saga-reply.handler';
+import type { ParticipantEvidencePort } from '../apps/payment-service/src/payment/application/ports/participant-evidence.port';
+import { PaymentSagaReplyConsumer } from '../apps/payment-service/src/payment/infrastructure/messaging/payment-saga-reply.consumer';
+import { PostgresSagaReplyUnitOfWork } from '../apps/payment-service/src/payment/infrastructure/persistence/postgres-saga-reply.unit-of-work';
+import { PostgresObligationGuardRepository } from '../apps/payment-service/src/payment/infrastructure/persistence/postgres-obligation-guard.repository';
+import {
+  prepareUniversityHold,
+  acceptedUniversityEvidence,
+} from './support/university-evidence-fixture';
+import { randomUUID as settlementId } from 'node:crypto';
+import { accountSettlementFixture } from './support/account-settlement-fixture';
+import { Payment, PaymentSaga, StaleWorkerError } from '../apps/payment-service/src/payment/domain';
 import { ApplyUniversityOutcomeHandler } from '../apps/payment-service/src/payment/application/commands/apply-university-outcome/apply-university-outcome.handler';
 import { ApplyUniversityOutcomeCommand } from '../apps/payment-service/src/payment/application/commands/apply-university-outcome/apply-university-outcome.command';
-import { SagaCommandDispatcher } from '../apps/payment-service/src/payment/application/saga/saga-command.dispatcher';
 import { PostgresPaymentRepository } from '../apps/payment-service/src/payment/infrastructure/persistence/postgres-payment.repository';
 import { PostgresPaymentSagaRepository } from '../apps/payment-service/src/payment/infrastructure/persistence/postgres-payment-saga.repository';
 import { PostgresPaymentUnitOfWork } from '../apps/payment-service/src/payment/infrastructure/persistence/postgres-payment.unit-of-work';
@@ -22,7 +33,27 @@ import { PostgresAccountOutboxRepository } from '../apps/account-service/src/acc
 import { PostgresAccountUnitOfWork } from '../apps/account-service/src/account/infrastructure/persistence/postgres-account.unit-of-work';
 import { ReserveFundsHandler } from '../apps/account-service/src/account/application/commands/reserve-funds/reserve-funds.handler';
 import { CaptureReservationHandler } from '../apps/account-service/src/account/application/commands/capture-reservation/capture-reservation.handler';
-import { CaptureResult, ReservationResult } from '@ibanking/contracts';
+import { ProcessAccountSagaCommandHandler } from '../apps/account-service/src/account/application/commands/process-account-saga-command/process-account-saga-command.handler';
+import { PostgresAccountSettlementUnitOfWork } from '../apps/account-service/src/account/infrastructure/persistence/postgres-account-settlement.unit-of-work';
+import { PostgresReservationDao } from '../apps/account-service/src/account/infrastructure/persistence/postgres-reservation.dao';
+import { AccountCommandConsumer } from '../apps/account-service/src/account/infrastructure/messaging/account-command.consumer';
+import type { AccountSettlementUnitOfWork } from '../apps/account-service/src/account/application/ports/account-settlement.port';
+import type { LedgerUnitOfWorkPort } from '../apps/ledger-service/src/ledger/application/ports/ledger-unit-of-work.port';
+import { ProcessLedgerSagaCommandHandler } from '../apps/ledger-service/src/ledger/application/commands/process-ledger-saga-command/process-ledger-saga-command.handler';
+import { PostgresLedgerUnitOfWork } from '../apps/ledger-service/src/ledger/infrastructure/persistence/postgres-ledger.unit-of-work';
+import { PostgresJournalDao } from '../apps/ledger-service/src/ledger/infrastructure/persistence/postgres-journal.dao';
+import { LedgerCommandConsumer } from '../apps/ledger-service/src/ledger/infrastructure/messaging/ledger-command.consumer';
+import {
+  SAGA_COMMAND_TOPICS,
+  sagaReplyEnvelopeSchema,
+  type SagaCommandEnvelope,
+  type SagaReplyEnvelope,
+} from '@ibanking/contracts/saga-commands';
+import {
+  computeInboxPayloadHash,
+  InboxPayloadConflictError,
+} from '@ibanking/runtime/kafka-consumer.runner';
+import { formatUtcMicrosecondIso } from '@ibanking/contracts/timestamps';
 import { PostgresPaymentStatusDao } from '../apps/payment-service/src/payment/infrastructure/persistence/postgres-payment-status.dao';
 import { CqrsPaymentHistoryRouter } from '../apps/history-projection-service/src/projection/application/queries/cqrs-read-routers';
 import { MongoPaymentHistoryDao } from '../apps/history-projection-service/src/projection/infrastructure/persistence/dao/mongo-payment-history.dao';
@@ -44,6 +75,7 @@ describe('Pass 0 · isolated databases', () => {
   const pools: Pool[] = [];
   let account: Pool;
   let payment: Pool;
+  let ledger: Pool;
   let tuition: Pool;
   let tuitionDb: Postgres;
   let confirmationUow: PostgresConfirmationUnitOfWork;
@@ -85,9 +117,11 @@ describe('Pass 0 · isolated databases', () => {
     await admin.query('CREATE DATABASE pass0_tuition');
     await admin.query('CREATE DATABASE pass0_account');
     await admin.query('CREATE DATABASE pass0_payment');
+    await admin.query('CREATE DATABASE pass0_ledger');
     tuition = openPool('pass0_tuition', 'pass0-observer');
     account = openPool('pass0_account', 'pass0-account');
     payment = openPool('pass0_payment', 'pass0-payment');
+    ledger = openPool('pass0_ledger', 'pass0-ledger');
     const tuitionUrl = baseUrl + '/pass0_tuition?application_name=pass0-decision';
     const tuitionConfig = loadConfig('tuition', {
       DATABASE_URL: tuitionUrl,
@@ -111,6 +145,10 @@ describe('Pass 0 · isolated databases', () => {
     await Promise.all([
       tuitionDb.migrate('apps/tuition/migrations'),
       runSqlMigrations(account, 'apps/account-service/migrations'),
+      runSqlMigrations(
+        ledger,
+        'apps/ledger-service/src/ledger/infrastructure/persistence/migrations',
+      ),
       runSqlMigrations(
         payment,
         'apps/payment-service/src/payment/infrastructure/persistence/migrations',
@@ -482,14 +520,20 @@ describe('Pass 0 · isolated databases', () => {
     const accounts = new PostgresAccountRepository(account);
     const operations = new PostgresAccountOperationRepository();
     const outbox = new PostgresAccountOutboxRepository();
-    const reserve = new ReserveFundsHandler(uow, accounts, operations, outbox);
-    const capture = new CaptureReservationHandler(uow, accounts, operations, outbox);
+    const reserve = new ReserveFundsHandler(
+      accountSettlementFixture(uow, accounts, operations, outbox),
+      settlementId,
+      () => new Date(),
+    );
+    const capture = new CaptureReservationHandler(
+      accountSettlementFixture(uow, accounts, operations, outbox),
+      settlementId,
+      () => new Date(),
+    );
     expect((await reserve.execute({ accountId: wallet, paymentId, amountVnd: 1n })).result).toBe(
-      ReservationResult.SUCCESS,
+      'SUCCESS',
     );
-    expect((await capture.execute({ paymentId, amountVnd: 1n })).result).toBe(
-      CaptureResult.SUCCESS,
-    );
+    expect((await capture.execute({ paymentId, amountVnd: 1n })).result).toBe('SUCCESS');
     expect(
       (
         await account.query('SELECT posted_balance_vnd, reserved_vnd FROM accounts WHERE id = $1', [
@@ -505,6 +549,256 @@ describe('Pass 0 · isolated databases', () => {
         )
       ).rows,
     ).toEqual([{ type: 'CAPTURE' }, { type: 'RESERVE' }]);
+  });
+
+  it('rolls back Account resolution and its reply together, then serializes retried capture', async () => {
+    const [payerId, accountId, paymentId] = Array.from({ length: 3 }, () => randomUUID());
+    await account.query(
+      "INSERT INTO customers (id,username,password_hash,full_name,email,phone) VALUES ($1,'saga-retry-fixture','unused','Fixture','retry@example.test','0')",
+      [payerId],
+    );
+    await account.query(
+      "INSERT INTO accounts (id,customer_id,account_number,posted_balance_vnd) VALUES ($1,$2,'saga-retry-fixture',100)",
+      [accountId, payerId],
+    );
+    const uow = new PostgresAccountSettlementUnitOfWork(account);
+    const now = () => new Date();
+    const consume = (transaction: AccountSettlementUnitOfWork) =>
+      new AccountCommandConsumer(
+        new ProcessAccountSagaCommandHandler(transaction, randomUUID, now),
+      );
+    const consumer = consume(uow);
+    const reserve: SagaCommandEnvelope = {
+      commandType: 'account.command.reserve-funds.v1',
+      sagaStep: 'RESERVE',
+      commandId: randomUUID(),
+      correlationId: paymentId,
+      sagaId: paymentId,
+      timestamp: '2026-11-18T12:00:00.000000Z',
+      payload: { accountId, paymentId, amountVnd: '90' },
+    };
+    const holdReplies = await Promise.all([
+      consumer.handleCommand(reserve, accountId),
+      consumer.handleCommand(reserve, accountId),
+    ]);
+    expect(holdReplies[0].status).toBe('SUCCESS');
+    expect(holdReplies[0]).toEqual(holdReplies[1]);
+
+    const capture: SagaCommandEnvelope = {
+      ...reserve,
+      commandType: 'account.command.capture-funds.v1',
+      sagaStep: 'CAPTURE',
+      commandId: randomUUID(),
+      payload: { paymentId, amountVnd: '90' },
+    };
+    const failing = consume({
+      transaction: (work) =>
+        uow.transaction((tx) =>
+          work({
+            ...tx,
+            inbox: {
+              ...tx.inbox,
+              async saveAndPublish(commandId, reply) {
+                await tx.inbox.saveAndPublish(commandId, reply);
+                throw new Error('Account reply transaction interrupted');
+              },
+            },
+          }),
+        ),
+    });
+    await expect(failing.handleCommand(capture, accountId)).rejects.toThrow(
+      'Account reply transaction interrupted',
+    );
+    expect(
+      (await account.query('SELECT status FROM fund_reservations WHERE id = $1', [paymentId])).rows,
+    ).toEqual([{ status: 'ACTIVE' }]);
+    expect(
+      (
+        await account.query('SELECT event_id FROM consumer_inbox WHERE event_id = $1', [
+          capture.commandId,
+        ])
+      ).rowCount,
+    ).toBe(0);
+    expect(
+      (
+        await account.query(
+          "SELECT id FROM account_outbox_events WHERE aggregate_id = $1 AND event_type = 'account.reply.capture-funds.v1'",
+          [paymentId],
+        )
+      ).rowCount,
+    ).toBe(0);
+
+    const captureReplies = await Promise.all([
+      consumer.handleCommand(capture, accountId),
+      consumer.handleCommand(capture, accountId),
+    ]);
+    expect(captureReplies[0].status).toBe('SUCCESS');
+    expect(captureReplies[0]).toEqual(captureReplies[1]);
+    const captureFingerprint = computeInboxPayloadHash(capture.payload);
+    const captureInbox = await account.query(
+      `SELECT encode(payload_hash, 'hex') AS legacy_hash, encode(identity_hash, 'hex') AS bound_hash
+       FROM consumer_inbox WHERE event_id = $1`,
+      [capture.commandId],
+    );
+    expect(captureInbox.rows).toEqual([
+      { legacy_hash: captureFingerprint, bound_hash: expect.stringMatching(/^[0-9a-f]{64}$/) },
+    ]);
+    expect(captureInbox.rows[0].bound_hash).not.toBe(captureFingerprint);
+    const differentAccount = randomUUID();
+    await expect(consumer.handleCommand(capture, differentAccount)).rejects.toBeInstanceOf(
+      InboxPayloadConflictError,
+    );
+    await account.query('UPDATE consumer_inbox SET identity_hash = NULL WHERE event_id = $1', [
+      capture.commandId,
+    ]);
+    // A v1 inbox matched only the payload. Capture's account comes from the broker key.
+    // The new reader must consult the owning reservation even though the old hash matches.
+    await expect(consumer.handleCommand(capture, differentAccount)).rejects.toBeInstanceOf(
+      InboxPayloadConflictError,
+    );
+    await expect(consumer.handleCommand(capture, accountId)).resolves.toEqual(captureReplies[0]);
+    await expect(
+      new PostgresReservationDao(account).findByPaymentId(paymentId),
+    ).resolves.toMatchObject({
+      reservationId: paymentId,
+      accountId,
+      amountVnd: 90n,
+      status: 'CAPTURED',
+      resolvedAtIso: captureReplies[0].payload.capturedAtIso,
+      releaseReason: null,
+    });
+    expect(
+      (
+        await account.query('SELECT posted_balance_vnd, reserved_vnd FROM accounts WHERE id = $1', [
+          accountId,
+        ])
+      ).rows,
+    ).toEqual([{ posted_balance_vnd: '10', reserved_vnd: '0' }]);
+    expect(
+      (
+        await account.query(
+          'SELECT type FROM account_operations WHERE payment_id = $1 ORDER BY type',
+          [paymentId],
+        )
+      ).rows,
+    ).toEqual([{ type: 'CAPTURE' }, { type: 'RESERVE' }]);
+  });
+
+  it('rolls back Ledger journal legs with its reply and serializes concurrent posting retries', async () => {
+    const payerAccountId = randomUUID();
+    const paymentId = randomUUID();
+    const uow = new PostgresLedgerUnitOfWork(ledger);
+    const now = () => new Date();
+    const consume = (transaction: LedgerUnitOfWorkPort) =>
+      new LedgerCommandConsumer(new ProcessLedgerSagaCommandHandler(transaction, randomUUID, now));
+    const command: SagaCommandEnvelope = {
+      commandType: 'ledger.command.post-journal.v1',
+      sagaStep: 'POST_LEDGER',
+      commandId: randomUUID(),
+      correlationId: paymentId,
+      sagaId: paymentId,
+      timestamp: '2026-11-18T12:00:00.000000Z',
+      payload: { paymentId, payerAccountId, amountVnd: '90' },
+    };
+    const failing = consume({
+      executeInTransaction: (work) =>
+        uow.executeInTransaction((tx) =>
+          work({
+            ...tx,
+            inbox: {
+              ...tx.inbox,
+              async saveAndPublish(commandId, reply) {
+                await tx.inbox.saveAndPublish(commandId, reply);
+                throw new Error('Ledger reply transaction interrupted');
+              },
+            },
+          }),
+        ),
+    });
+    await expect(failing.handleCommand(command, paymentId)).rejects.toThrow(
+      'Ledger reply transaction interrupted',
+    );
+    expect(
+      (await ledger.query('SELECT id FROM journals WHERE payment_id = $1', [paymentId])).rowCount,
+    ).toBe(0);
+    expect(
+      (
+        await ledger.query('SELECT event_id FROM consumer_inbox WHERE event_id = $1', [
+          command.commandId,
+        ])
+      ).rowCount,
+    ).toBe(0);
+
+    const consumer = consume(uow);
+    const replies = await Promise.all([
+      consumer.handleCommand(command, paymentId),
+      consumer.handleCommand(command, paymentId),
+      consumer.handleCommand({ ...command, commandId: randomUUID() }, paymentId),
+    ]);
+    expect(replies[0].status).toBe('SUCCESS');
+    expect(replies[0]).toEqual(replies[1]);
+    const journalFingerprint = computeInboxPayloadHash(command.payload);
+    const journalInbox = await ledger.query(
+      `SELECT encode(payload_hash, 'hex') AS legacy_hash, encode(identity_hash, 'hex') AS bound_hash
+       FROM consumer_inbox WHERE event_id = $1`,
+      [command.commandId],
+    );
+    expect(journalInbox.rows).toEqual([
+      { legacy_hash: journalFingerprint, bound_hash: expect.stringMatching(/^[0-9a-f]{64}$/) },
+    ]);
+    expect(journalInbox.rows[0].bound_hash).not.toBe(journalFingerprint);
+    const conflictingCommand: SagaCommandEnvelope = {
+      ...command,
+      payload: { ...command.payload, amountVnd: '91' },
+    };
+    await expect(consumer.handleCommand(conflictingCommand, paymentId)).rejects.toBeInstanceOf(
+      InboxPayloadConflictError,
+    );
+    await ledger.query('UPDATE consumer_inbox SET identity_hash = NULL WHERE event_id = $1', [
+      command.commandId,
+    ]);
+    await expect(consumer.handleCommand(conflictingCommand, paymentId)).rejects.toBeInstanceOf(
+      InboxPayloadConflictError,
+    );
+    const corruptedLegacyReply = {
+      ...replies[0],
+      payload: { ...replies[0].payload, journalId: randomUUID() },
+    };
+    await ledger.query('UPDATE consumer_inbox SET reply_envelope = $2 WHERE event_id = $1', [
+      command.commandId,
+      JSON.stringify(corruptedLegacyReply),
+    ]);
+    await expect(consumer.handleCommand(command, paymentId)).rejects.toBeInstanceOf(
+      InboxPayloadConflictError,
+    );
+    await ledger.query('UPDATE consumer_inbox SET reply_envelope = $2 WHERE event_id = $1', [
+      command.commandId,
+      JSON.stringify(replies[0]),
+    ]);
+    await expect(consumer.handleCommand(command, paymentId)).resolves.toEqual(replies[0]);
+    const journalId = replies[0].payload.journalId;
+    expect(replies[2].payload.journalId).toBe(journalId);
+    await expect(new PostgresJournalDao(ledger).findByPaymentId(paymentId)).resolves.toMatchObject({
+      journalId,
+      paymentId,
+      operation: 'CAPTURE',
+      postedAtIso: replies[0].payload.postedAtIso,
+      entries: expect.arrayContaining([
+        { accountId: payerAccountId, signedAmountVnd: '-90' },
+        { accountId: '00000000-0000-4000-8000-000000000001', signedAmountVnd: '90' },
+      ]),
+    });
+    expect(
+      (await ledger.query('SELECT id FROM journals WHERE payment_id = $1', [paymentId])).rows,
+    ).toEqual([{ id: journalId }]);
+    expect(
+      (
+        await ledger.query(
+          'SELECT signed_amount_vnd FROM journal_entries WHERE journal_id = $1 ORDER BY signed_amount_vnd',
+          [journalId],
+        )
+      ).rows,
+    ).toEqual([{ signed_amount_vnd: '-90' }, { signed_amount_vnd: '90' }]);
   });
 
   it('H1 baseline: Mongo history is empty after Payment PostgreSQL records success', async () => {
@@ -685,6 +979,286 @@ describe('Pass 0 · isolated databases', () => {
     expect(rows.map((row) => row.event_type).sort()).toEqual([
       'account.command.capture-funds.v1',
       'banking.payment.university-confirmed.v1',
+    ]);
+  });
+
+  it('requires committed owner effects and replays a journal reply after Payment rolls back', async () => {
+    const id = randomUUID();
+    const payments = new PostgresPaymentRepository(payment);
+    const sagas = new PostgresPaymentSagaRepository(payment);
+    const uow = new PostgresPaymentUnitOfWork(payment);
+    const guards = new PostgresObligationGuardRepository(payment);
+    const outbox = new PostgresPaymentOutboxRepository();
+    const accountId = randomUUID();
+    const payerId = randomUUID();
+    await account.query(
+      `INSERT INTO customers (id,username,password_hash,full_name,email,phone)
+       VALUES ($1,'owner-proof-fixture','unused','Fixture','proof@example.test','0')`,
+      [payerId],
+    );
+    await account.query(
+      `INSERT INTO accounts (id,customer_id,account_number,posted_balance_vnd)
+       VALUES ($1,$2,'owner-proof-fixture',200)`,
+      [accountId, payerId],
+    );
+    const aggregate = Payment.create({
+      id,
+      payerId,
+      accountId,
+      obligationId: randomUUID(),
+      obligationVersion: '1',
+      amountVnd: 100n,
+      termsVersion: '1',
+      recipientEmail: 'fixture@example.test',
+    });
+    prepareUniversityHold(aggregate, bankId);
+    expect(
+      aggregate.recordUniversityEvidence(
+        acceptedUniversityEvidence(aggregate, bankId),
+        bankId,
+        true,
+      ),
+    ).toBe('APPLIED');
+    const saga = PaymentSaga.create({ id, payload: {}, initialStep: 'AWAITING_LEDGER_REPLY' });
+    const commandId = randomUUID();
+    saga.recordDispatchedCommand(commandId);
+    await uow.transaction(async (tx) => {
+      await payments.save(aggregate, tx);
+      await sagas.save(saga, tx);
+      expect(await guards.claim(aggregate.obligationId, id, tx)).toBe(true);
+    });
+    const accountConsumer = new AccountCommandConsumer(
+      new ProcessAccountSagaCommandHandler(
+        new PostgresAccountSettlementUnitOfWork(account),
+        randomUUID,
+        () => new Date(),
+      ),
+    );
+    const ledgerConsumer = new LedgerCommandConsumer(
+      new ProcessLedgerSagaCommandHandler(
+        new PostgresLedgerUnitOfWork(ledger),
+        randomUUID,
+        () => new Date(),
+      ),
+    );
+    const legacyReserve: SagaCommandEnvelope = {
+      commandId: randomUUID(),
+      sagaId: id,
+      correlationId: id,
+      timestamp: formatUtcMicrosecondIso(new Date()),
+      sagaStep: 'RESERVE',
+      commandType: 'account.command.reserve-funds.v1',
+      payload: { accountId, paymentId: id, amountVnd: '100' },
+    };
+    await expect(accountConsumer.handleCommand(legacyReserve, accountId)).resolves.toMatchObject({
+      status: 'SUCCESS',
+    });
+    // Simulate a historical POST_LEDGER command queued before the debit was proven.
+    const reply = await ledgerConsumer.handleCommand(
+      {
+        ...legacyReserve,
+        commandId,
+        sagaStep: 'POST_LEDGER',
+        commandType: 'ledger.command.post-journal.v1',
+        payload: { payerAccountId: accountId, paymentId: id, amountVnd: '100' },
+      },
+      id,
+    );
+    expect(reply.status).toBe('SUCCESS');
+
+    const journalDao = new PostgresJournalDao(ledger);
+    const reservationDao = new PostgresReservationDao(account);
+    const owners: ParticipantEvidencePort = {
+      inquire: async (paymentId, step) => {
+        if (step === 'POST_LEDGER') {
+          const journal = await journalDao.findByPaymentId(paymentId);
+          return (
+            journal && {
+              kind: 'JOURNAL',
+              paymentId: journal.paymentId,
+              journalId: journal.journalId,
+              operation: journal.operation,
+              entries: journal.entries.map((entry) => ({
+                accountId: entry.accountId,
+                amountVnd: BigInt(entry.signedAmountVnd),
+              })),
+            }
+          );
+        }
+        const reservation = await reservationDao.findByPaymentId(paymentId);
+        return (
+          reservation && {
+            kind: 'RESERVATION',
+            paymentId: reservation.reservationId,
+            accountId: reservation.accountId,
+            amountVnd: reservation.amountVnd,
+            status: reservation.status,
+          }
+        );
+      },
+    };
+    const failingOutbox = {
+      append: async (...args: Parameters<typeof outbox.append>) => {
+        await outbox.append(...args);
+        throw Error('Payment receipt failed before commit');
+      },
+    };
+    const consumer = (output: Pick<typeof outbox, 'append'>) =>
+      new PaymentSagaReplyConsumer(
+        new ProcessSagaReplyHandler(
+          new PostgresSagaReplyUnitOfWork(uow, payments, sagas, guards, output),
+          owners,
+          bankId,
+          60,
+          () => 'a'.repeat(64),
+        ),
+      );
+    const readReply = (target: PaymentSagaReplyConsumer, envelope: SagaReplyEnvelope) =>
+      target.handleReply(sagaReplyEnvelopeSchema.parse(envelope), {
+        key: id,
+        topic: SAGA_COMMAND_TOPICS.LEDGER_REPLIES,
+      });
+    const normal = consumer(outbox);
+    const journal = await journalDao.findByPaymentId(id);
+    expect(journal?.journalId).toBe(reply.payload.journalId);
+    expect((await reservationDao.findByPaymentId(id))?.status).toBe('ACTIVE');
+    await expect(readReply(normal, reply)).resolves.toBe(false);
+    expect((await payments.findById(id))?.status).toBe('PROCESSING');
+    expect(await guards.findByObligationId(aggregate.obligationId)).toBe(id);
+
+    await expect(
+      accountConsumer.handleCommand(
+        {
+          ...legacyReserve,
+          commandId: randomUUID(),
+          sagaStep: 'CAPTURE',
+          commandType: 'account.command.capture-funds.v1',
+          payload: { paymentId: id, amountVnd: '100' },
+        },
+        accountId,
+      ),
+    ).resolves.toMatchObject({ status: 'SUCCESS' });
+    expect((await reservationDao.findByPaymentId(id))?.status).toBe('CAPTURED');
+
+    await expect(readReply(normal, { ...reply, commandId: randomUUID() })).resolves.toBe(true);
+    const wrongJournal = { ...reply, payload: { ...reply.payload, journalId: randomUUID() } };
+    await expect(readReply(normal, wrongJournal)).resolves.toBe(false);
+    expect(
+      (
+        await payment.query('SELECT event_id FROM settlement_quarantine WHERE event_id=$1', [
+          reply.replyId,
+        ])
+      ).rowCount,
+    ).toBe(2);
+
+    await expect(readReply(consumer(failingOutbox), reply)).rejects.toThrow('before commit');
+    expect((await payments.findById(id))?.status).toBe('PROCESSING');
+    expect((await sagas.findById(id))?.activeCommandId).toBe(commandId);
+    expect(
+      (
+        await payment.query('SELECT event_id FROM consumer_inbox WHERE event_id=$1', [
+          reply.replyId,
+        ])
+      ).rowCount,
+    ).toBe(0);
+    expect(
+      (await payment.query('SELECT id FROM payment_outbox_events WHERE aggregate_id=$1', [id]))
+        .rowCount,
+    ).toBe(0);
+    await expect(journalDao.findByPaymentId(id)).resolves.toEqual(journal);
+    expect((await reservationDao.findByPaymentId(id))?.status).toBe('CAPTURED');
+
+    await expect(
+      Promise.all([readReply(normal, reply), readReply(normal, reply)]),
+    ).resolves.toEqual([true, true]);
+    expect((await payments.findById(id))?.status).toBe('SUCCEEDED');
+    expect((await sagas.findById(id))?.activeCommandId).toBeNull();
+    expect(await guards.findByObligationId(aggregate.obligationId)).toBe(id);
+    const { rows } = await payment.query(
+      'SELECT event_type FROM payment_outbox_events WHERE aggregate_id=$1 ORDER BY event_type',
+      [id],
+    );
+    expect(rows.map(({ event_type }) => event_type)).toEqual([
+      'banking.email.receipt-requested.v1',
+      'banking.payment.captured.v1',
+    ]);
+    expect(
+      (
+        await payment.query('SELECT event_id FROM consumer_inbox WHERE event_id=$1', [
+          reply.replyId,
+        ])
+      ).rowCount,
+    ).toBe(1);
+    await expect(journalDao.findByPaymentId(id)).resolves.toEqual(journal);
+  });
+
+  it('rolls back a stale worker command after a replacement claims the expired lease', async () => {
+    const id = randomUUID();
+    const payments = new PostgresPaymentRepository(payment);
+    const sagas = new PostgresPaymentSagaRepository(payment);
+    const uow = new PostgresPaymentUnitOfWork(payment);
+    const dispatcher = new SagaCommandDispatcher(new PostgresPaymentOutboxRepository());
+    const aggregate = Payment.create({
+      id,
+      payerId: randomUUID(),
+      accountId: randomUUID(),
+      obligationId: randomUUID(),
+      obligationVersion: '1',
+      amountVnd: 100n,
+      termsVersion: '1',
+      recipientEmail: 'lease@example.test',
+    });
+    aggregate.markProcessing();
+    const {
+      rows: [{ now }],
+    } = await payment.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+    const saga = PaymentSaga.create({
+      id,
+      payload: {},
+      initialStep: 'AWAITING_RESERVE_REPLY',
+      now,
+    });
+    await uow.transaction(async (tx) => {
+      await payments.save(aggregate, tx);
+      await sagas.save(saga, tx);
+    });
+
+    const firstToken = randomUUID();
+    const replacementToken = randomUUID();
+    const stale = await sagas.tryClaimById(id, firstToken, 30_000);
+    expect(stale?.heldClaimToken).toBe(firstToken);
+    await expect(sagas.tryClaimById(id, replacementToken, 30_000)).resolves.toBeNull();
+    const expired = await payment.query(
+      `UPDATE payment_sagas SET lease_until=clock_timestamp() - interval '1 millisecond'
+       WHERE id=$1 AND claim_token=$2`,
+      [id, firstToken],
+    );
+    expect(expired.rowCount).toBe(1);
+    const replacement = await sagas.tryClaimById(id, replacementToken, 30_000);
+    expect(replacement?.heldClaimToken).toBe(replacementToken);
+    expect(replacement!.version).toBeGreaterThan(stale!.version);
+
+    const dispatch = (owner: PaymentSaga) =>
+      uow.transaction(async (tx) => {
+        const commandId = await dispatcher.dispatchReserveFunds(aggregate, owner, tx);
+        await sagas.update(owner, tx);
+        return commandId;
+      });
+    await expect(dispatch(stale!)).rejects.toBeInstanceOf(StaleWorkerError);
+    expect(
+      (await payment.query('SELECT id FROM payment_outbox_events WHERE aggregate_id=$1', [id]))
+        .rowCount,
+    ).toBe(0);
+    expect((await sagas.findById(id))?.heldClaimToken).toBe(replacementToken);
+
+    const commandId = await dispatch(replacement!);
+    expect((await sagas.findById(id))?.activeCommandId).toBe(commandId);
+    const { rows } = await payment.query(
+      `SELECT event_type,payload->>'commandId' AS command_id FROM payment_outbox_events WHERE aggregate_id=$1`,
+      [id],
+    );
+    expect(rows).toEqual([
+      { event_type: 'account.command.reserve-funds.v1', command_id: commandId },
     ]);
   });
 

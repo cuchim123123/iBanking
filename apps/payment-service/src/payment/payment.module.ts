@@ -1,3 +1,8 @@
+import { submissionFingerprint } from '@ibanking/runtime/partner-identity';
+import { PARTICIPANT_EVIDENCE_PORT } from './application/ports/participant-evidence.port';
+import { SAGA_REPLY_UNIT_OF_WORK } from './application/ports/saga-reply.unit-of-work.port';
+import { PostgresSagaReplyUnitOfWork } from './infrastructure/persistence/postgres-saga-reply.unit-of-work';
+import { GrpcParticipantEvidenceAdapter } from './infrastructure/clients/grpc-participant-evidence.adapter';
 import { Module, type DynamicModule } from '@nestjs/common';
 import { Pool } from 'pg';
 import { SERVICE_CONFIG, type PaymentConfig } from '@ibanking/runtime/config';
@@ -58,7 +63,7 @@ import { UNIVERSITY_GATEWAY_PORT } from './application/ports/university-gateway.
 import { PostgresSagaWakeUpAdapter } from './infrastructure/messaging/postgres-saga-wakeup.adapter';
 import { SagaCommandDispatcher } from './application/saga/saga-command.dispatcher';
 import { UniversityDispatchRunner } from './application/saga/university-dispatch.runner';
-import { PaymentSagaReplyConsumer } from './presentation/messaging/payment-saga-reply.consumer';
+import { PaymentSagaReplyConsumer } from './infrastructure/messaging/payment-saga-reply.consumer';
 import { VerificationEventConsumer } from './presentation/messaging/verification-event.consumer';
 import { PaymentController } from './presentation/http/payment.controller';
 import { UniversityCallbackController } from './presentation/http/university-callback.controller';
@@ -211,39 +216,35 @@ export class PaymentModule {
           ],
         },
         {
-          provide: ProcessSagaReplyHandler,
-          useFactory: (
-            paymentRepo,
-            sagaRepo,
-            guardRepo,
-            outbox,
-            uow,
-            inbox,
-            dispatcher,
-            sagaWakeUp: SagaWakeUpPort,
-          ) =>
-            new ProcessSagaReplyHandler(
-              paymentRepo,
-              sagaRepo,
-              guardRepo,
-              outbox,
-              uow,
-              inbox,
-              dispatcher,
-              options.config.PARTNER_BANK_ID,
-              options.config.TUITION_WINDOW_SECONDS,
-              sagaWakeUp,
-            ),
+          provide: PARTICIPANT_EVIDENCE_PORT,
+          useFactory: (account, ledger) => new GrpcParticipantEvidenceAdapter(account, ledger),
+          inject: [ACCOUNT_CLIENT_PORT, LEDGER_CLIENT_PORT],
+        },
+        {
+          provide: SAGA_REPLY_UNIT_OF_WORK,
+          useFactory: (uow, payments, sagas, guards, outbox) =>
+            new PostgresSagaReplyUnitOfWork(uow, payments, sagas, guards, outbox),
           inject: [
+            PAYMENT_UNIT_OF_WORK_PORT,
             PAYMENT_REPOSITORY_PORT,
             PAYMENT_SAGA_REPOSITORY_PORT,
             OBLIGATION_GUARD_REPOSITORY_PORT,
             PAYMENT_OUTBOX_PORT,
-            PAYMENT_UNIT_OF_WORK_PORT,
-            CONSUMER_INBOX_PORT,
-            SagaCommandDispatcher,
-            SAGA_WAKEUP_PORT,
           ],
+        },
+        {
+          provide: ProcessSagaReplyHandler,
+          useFactory: (uow, evidence, wake: SagaWakeUpPort) =>
+            new ProcessSagaReplyHandler(
+              uow,
+              evidence,
+              options.config.PARTNER_BANK_ID,
+              options.config.TUITION_WINDOW_SECONDS,
+              (paymentId, body) =>
+                submissionFingerprint(options.config.PARTNER_BANK_ID, paymentId, body),
+              wake,
+            ),
+          inject: [SAGA_REPLY_UNIT_OF_WORK, PARTICIPANT_EVIDENCE_PORT, SAGA_WAKEUP_PORT],
         },
         {
           provide: PaymentSagaReplyConsumer,
@@ -265,6 +266,7 @@ export class PaymentModule {
             ledgerClient,
             univClient,
             commandDispatcher,
+            evidence,
           ) =>
             new PaymentSagaOrchestrator(
               paymentRepo,
@@ -279,6 +281,7 @@ export class PaymentModule {
               options.config.TUITION_WINDOW_SECONDS,
               commandDispatcher,
               options.config.SAGA_MAX_ATTEMPTS,
+              evidence,
             ),
           inject: [
             PAYMENT_REPOSITORY_PORT,
@@ -290,6 +293,7 @@ export class PaymentModule {
             LEDGER_CLIENT_PORT,
             UNIVERSITY_CLIENT_PORT,
             SagaCommandDispatcher,
+            PARTICIPANT_EVIDENCE_PORT,
           ],
         },
         // Runner

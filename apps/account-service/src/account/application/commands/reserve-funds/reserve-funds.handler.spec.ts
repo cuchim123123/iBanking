@@ -1,5 +1,11 @@
+import {
+  reserveAccountFunds,
+  capturedReservation,
+  releasedReservation,
+} from '../../../../../../../tests/support/fund-reservation-fixture';
+import { randomUUID as settlementId } from 'node:crypto';
+import { accountSettlementFixture } from '../../../../../../../tests/support/account-settlement-fixture';
 import { describe, expect, it, vi } from 'vitest';
-import { ReservationResult } from '@ibanking/contracts';
 import { Account, FundReservation } from '../../../domain';
 import type {
   AccountOperationRepositoryPort,
@@ -49,7 +55,11 @@ describe('ReserveFundsHandler', () => {
     });
     const accounts = createMockAccounts(account);
 
-    const handler = new ReserveFundsHandler(mockUow, accounts, mockOperations, mockOutbox);
+    const handler = new ReserveFundsHandler(
+      accountSettlementFixture(mockUow, accounts, mockOperations, mockOutbox),
+      settlementId,
+      () => new Date(),
+    );
 
     const result = await handler.execute({
       accountId: 'acc-1',
@@ -57,7 +67,7 @@ describe('ReserveFundsHandler', () => {
       amountVnd: 2_000_000n,
     });
 
-    expect(result.result).toBe(ReservationResult.SUCCESS);
+    expect(result.result).toBe('SUCCESS');
     expect(result.reservationId).toBe('pay-1');
     expect(result.resultingAvailableVnd).toBe(3_000_000n);
     expect(account.reservedVnd).toBe(2_000_000n);
@@ -78,11 +88,15 @@ describe('ReserveFundsHandler', () => {
       accountNumber: 'ACC-100',
       postedBalanceVnd: 5_000_000n,
     });
-    account.reserve(2_000_000n);
+    reserveAccountFunds(account, 2_000_000n);
 
     const accounts = createMockAccounts(account, existing);
 
-    const handler = new ReserveFundsHandler(mockUow, accounts, mockOperations, mockOutbox);
+    const handler = new ReserveFundsHandler(
+      accountSettlementFixture(mockUow, accounts, mockOperations, mockOutbox),
+      settlementId,
+      () => new Date(),
+    );
 
     const result = await handler.execute({
       accountId: 'acc-1',
@@ -90,7 +104,7 @@ describe('ReserveFundsHandler', () => {
       amountVnd: 2_000_000n,
     });
 
-    expect(result.result).toBe(ReservationResult.ALREADY_RESERVED);
+    expect(result.result).toBe('ALREADY_RESERVED');
     expect(result.reservationId).toBe('pay-1');
     expect(result.resultingAvailableVnd).toBe(3_000_000n);
     expect(accounts.saveReservation).not.toHaveBeenCalled();
@@ -104,60 +118,70 @@ describe('ReserveFundsHandler', () => {
       postedBalanceVnd: 5_000_000n,
     });
 
-    const released = FundReservation.create({
-      id: 'pay-1',
-      accountId: 'acc-1',
-      amountVnd: 2_000_000n,
-    });
-    released.release('Timeout');
+    const released = releasedReservation(
+      FundReservation.create({
+        id: 'pay-1',
+        accountId: 'acc-1',
+        amountVnd: 2_000_000n,
+      }),
+      'Timeout',
+    );
 
     const releasedHandler = new ReserveFundsHandler(
-      mockUow,
-      createMockAccounts(account, released),
-      mockOperations,
-      mockOutbox,
+      accountSettlementFixture(
+        mockUow,
+        createMockAccounts(account, released),
+        mockOperations,
+        mockOutbox,
+      ),
+      settlementId,
+      () => new Date(),
     );
     const relRes = await releasedHandler.execute({
       accountId: 'acc-1',
       paymentId: 'pay-1',
       amountVnd: 2_000_000n,
     });
-    expect(relRes.result).toBe(ReservationResult.ALREADY_RELEASED);
+    expect(relRes.result).toBe('ALREADY_RELEASED');
 
-    const captured = FundReservation.create({
-      id: 'pay-1',
-      accountId: 'acc-1',
-      amountVnd: 2_000_000n,
-    });
-    captured.capture();
+    const captured = capturedReservation(
+      FundReservation.create({
+        id: 'pay-1',
+        accountId: 'acc-1',
+        amountVnd: 2_000_000n,
+      }),
+    );
 
     const capturedHandler = new ReserveFundsHandler(
-      mockUow,
-      createMockAccounts(account, captured),
-      mockOperations,
-      mockOutbox,
+      accountSettlementFixture(
+        mockUow,
+        createMockAccounts(account, captured),
+        mockOperations,
+        mockOutbox,
+      ),
+      settlementId,
+      () => new Date(),
     );
     const capRes = await capturedHandler.execute({
       accountId: 'acc-1',
       paymentId: 'pay-1',
       amountVnd: 2_000_000n,
     });
-    expect(capRes.result).toBe(ReservationResult.ALREADY_CAPTURED);
+    expect(capRes.result).toBe('ALREADY_CAPTURED');
 
     const conflictRes = await capturedHandler.execute({
       accountId: 'acc-1',
       paymentId: 'pay-1',
       amountVnd: 9_000_000n,
     });
-    expect(conflictRes.result).toBe(ReservationResult.CONFLICT);
+    expect(conflictRes.result).toBe('CONFLICT');
   });
 
   it('returns INVALID_AMOUNT when amountVnd is zero', async () => {
     const handler = new ReserveFundsHandler(
-      mockUow,
-      createMockAccounts(null),
-      mockOperations,
-      mockOutbox,
+      accountSettlementFixture(mockUow, createMockAccounts(null), mockOperations, mockOutbox),
+      settlementId,
+      () => new Date(),
     );
 
     const result = await handler.execute({
@@ -165,12 +189,16 @@ describe('ReserveFundsHandler', () => {
       paymentId: 'pay-1',
       amountVnd: 0n,
     });
-    expect(result.result).toBe(ReservationResult.INVALID_AMOUNT);
+    expect(result.result).toBe('INVALID_AMOUNT');
   });
 
   it('returns ACCOUNT_NOT_FOUND when account does not exist', async () => {
     const accounts = createMockAccounts(null);
-    const handler = new ReserveFundsHandler(mockUow, accounts, mockOperations, mockOutbox);
+    const handler = new ReserveFundsHandler(
+      accountSettlementFixture(mockUow, accounts, mockOperations, mockOutbox),
+      settlementId,
+      () => new Date(),
+    );
 
     const result = await handler.execute({
       accountId: 'acc-unknown',
@@ -178,7 +206,7 @@ describe('ReserveFundsHandler', () => {
       amountVnd: 2_000_000n,
     });
 
-    expect(result.result).toBe(ReservationResult.ACCOUNT_NOT_FOUND);
+    expect(result.result).toBe('ACCOUNT_NOT_FOUND');
   });
 
   it('returns INSUFFICIENT_FUNDS when amount exceeds available balance (INV-001)', async () => {
@@ -190,7 +218,11 @@ describe('ReserveFundsHandler', () => {
     });
     const accounts = createMockAccounts(account);
 
-    const handler = new ReserveFundsHandler(mockUow, accounts, mockOperations, mockOutbox);
+    const handler = new ReserveFundsHandler(
+      accountSettlementFixture(mockUow, accounts, mockOperations, mockOutbox),
+      settlementId,
+      () => new Date(),
+    );
 
     const result = await handler.execute({
       accountId: 'acc-1',
@@ -198,7 +230,7 @@ describe('ReserveFundsHandler', () => {
       amountVnd: 2_000_000n,
     });
 
-    expect(result.result).toBe(ReservationResult.INSUFFICIENT_FUNDS);
+    expect(result.result).toBe('INSUFFICIENT_FUNDS');
     expect(result.resultingAvailableVnd).toBe(1_000_000n);
     expect(account.reservedVnd).toBe(0n);
   });

@@ -1,3 +1,7 @@
+import {
+  testAccountCapture,
+  testCaptureJournal,
+} from '../../../../../tests/support/university-evidence-fixture';
 import { describe, expect, it } from 'vitest';
 import { DomainInvariantViolation, Payment } from './payment.entity';
 
@@ -66,7 +70,20 @@ describe('Payment State Pattern transitions & invariants', () => {
       payment.placeHold(deadline, { obligationId: baseCreate.obligationId }, 'fp-1'),
     ).toThrow(DomainInvariantViolation);
 
-    payment.markSucceeded({ outcome: 'ACCEPTED' }, completedAt);
+    expect(() =>
+      payment.completeFromParticipantEvidence(
+        null,
+        testCaptureJournal(payment),
+        'bank',
+        completedAt,
+      ),
+    ).toThrow();
+    payment.completeFromParticipantEvidence(
+      testAccountCapture(payment),
+      testCaptureJournal(payment),
+      'bank',
+      completedAt,
+    );
     expect(payment.status).toBe('SUCCEEDED');
     expect(payment.isTerminal()).toBe(true);
     expect(payment.completedAt?.toISOString()).toBe(completedAt.toISOString());
@@ -83,9 +100,14 @@ describe('Payment State Pattern transitions & invariants', () => {
     expect(failedPayment.completedAt?.toISOString()).toBe(firstFailAt.toISOString());
 
     expect(() => failedPayment.markFailed('SECOND_FAILURE')).toThrow(DomainInvariantViolation);
-    expect(() => failedPayment.markSucceeded({ outcome: 'ACCEPTED' })).toThrow(
-      DomainInvariantViolation,
-    );
+    expect(() =>
+      failedPayment.completeFromParticipantEvidence(
+        testAccountCapture(failedPayment),
+        testCaptureJournal(failedPayment),
+        'bank',
+        firstFailAt,
+      ),
+    ).toThrow(DomainInvariantViolation);
 
     const expiredPayment = Payment.create(baseCreate);
     expiredPayment.markExpired(new Date('2026-11-23T10:06:00.000Z'));

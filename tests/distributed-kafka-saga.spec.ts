@@ -1,3 +1,8 @@
+import { capturedReservation, releasedReservation } from './support/fund-reservation-fixture';
+import { accountSettlementFixture } from './support/account-settlement-fixture';
+import { makeSagaReplyFixture } from './support/saga-reply-fixture';
+import { Journal } from '../apps/ledger-service/src/ledger/domain/entities/journal.entity';
+import type { ParticipantEvidence } from '../apps/payment-service/src/payment/domain/participant-evidence';
 import {
   acceptedUniversityEvidence,
   prepareUniversityHold,
@@ -6,22 +11,20 @@ import { describe, expect, it, vi } from 'vitest';
 import type { PoolClient, QueryResult } from 'pg';
 import {
   SAGA_COMMAND_TOPICS,
+  formatUtcMicrosecondIso,
   uuidv7,
   type SagaCommandEnvelope,
   type SagaReplyEnvelope,
 } from '@ibanking/contracts';
 import { Account, FundReservation } from '../apps/account-service/src/account/domain';
-import { ReserveFundsHandler } from '../apps/account-service/src/account/application/commands/reserve-funds/reserve-funds.handler';
-import { CaptureReservationHandler } from '../apps/account-service/src/account/application/commands/capture-reservation/capture-reservation.handler';
-import { ReleaseReservationHandler } from '../apps/account-service/src/account/application/commands/release-reservation/release-reservation.handler';
-import { ProcessAccountSagaCommandHandler } from '../apps/account-service/src/account/application/commands/process-saga-command/process-account-saga-command.handler';
-import { AccountCommandConsumer } from '../apps/account-service/src/account/presentation/messaging/account-command.consumer';
-import { ProcessLedgerSagaCommandHandler } from '../apps/ledger-service/src/ledger/application/commands/process-ledger-command/process-ledger-saga-command.handler';
-import { LedgerCommandConsumer } from '../apps/ledger-service/src/ledger/presentation/messaging/ledger-command.consumer';
+import { ProcessAccountSagaCommandHandler } from '../apps/account-service/src/account/application/commands/process-account-saga-command/process-account-saga-command.handler';
+import { AccountCommandConsumer } from '../apps/account-service/src/account/infrastructure/messaging/account-command.consumer';
+import { ProcessLedgerSagaCommandHandler } from '../apps/ledger-service/src/ledger/application/commands/process-ledger-saga-command/process-ledger-saga-command.handler';
+import { LedgerCommandConsumer } from '../apps/ledger-service/src/ledger/infrastructure/messaging/ledger-command.consumer';
+import { bindLedgerSagaInbox } from '../apps/ledger-service/src/ledger/infrastructure/persistence/postgres-ledger.unit-of-work';
+import type { ConsumerInboxEntry } from '../apps/ledger-service/src/ledger/application/ports/consumer-inbox.port';
 import { Payment, PaymentSaga } from '../apps/payment-service/src/payment/domain';
 import { SagaCommandDispatcher } from '../apps/payment-service/src/payment/application/saga/saga-command.dispatcher';
-import { ProcessSagaReplyHandler } from '../apps/payment-service/src/payment/application/commands/process-saga-reply/process-saga-reply.handler';
-import { PaymentSagaReplyConsumer } from '../apps/payment-service/src/payment/presentation/messaging/payment-saga-reply.consumer';
 import { UniversityDispatchRunner } from '../apps/payment-service/src/payment/application/saga/university-dispatch.runner';
 import { ApplyUniversityOutcomeHandler } from '../apps/payment-service/src/payment/application/commands/apply-university-outcome/apply-university-outcome.handler';
 import type { UniversityGatewayPort } from '../apps/payment-service/src/payment/application/ports/university-gateway.port';
@@ -40,12 +43,30 @@ import type {
   PaymentSagaRepositoryPort,
   PaymentUnitOfWorkPort,
 } from '../apps/payment-service/src/payment/application/ports/payment.ports';
-import type { PostCaptureJournalHandler } from '../apps/ledger-service/src/ledger/application/commands/post-capture-journal/post-capture-journal.handler';
-import type {
-  LedgerUnitOfWorkPort,
-  JournalRepositoryPort,
-  LedgerAccountRepositoryPort,
-} from '../apps/ledger-service/src/ledger/application/ports/ledger-unit-of-work.port';
+import type { LedgerUnitOfWorkPort } from '../apps/ledger-service/src/ledger/application/ports/ledger-unit-of-work.port';
+
+function reservationEvidence(reservation: FundReservation): ParticipantEvidence {
+  return {
+    kind: 'RESERVATION',
+    paymentId: reservation.id,
+    accountId: reservation.accountId,
+    amountVnd: reservation.amountVnd,
+    status: reservation.status,
+  };
+}
+
+function journalEvidence(journal: Journal): ParticipantEvidence {
+  return {
+    kind: 'JOURNAL',
+    paymentId: journal.paymentId,
+    journalId: journal.id,
+    operation: journal.operation,
+    entries: journal.entries.map((entry) => ({
+      accountId: entry.accountId,
+      amountVnd: entry.signedAmountVnd,
+    })),
+  };
+}
 
 interface OutboxRecord {
   topic: string;
@@ -141,82 +162,63 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         }),
       };
 
-      const reserveHandler = new ReserveFundsHandler(
-        accountUow,
-        accountRepo,
-        accountOpsRepo,
-        accountOutbox,
-      );
-      const captureHandler = new CaptureReservationHandler(
-        accountUow,
-        accountRepo,
-        accountOpsRepo,
-        accountOutbox,
-      );
-      const releaseHandler = new ReleaseReservationHandler(
-        accountUow,
-        accountRepo,
-        accountOpsRepo,
-        accountOutbox,
-      );
-
-      const accountInboxPort: AccountConsumerInboxPort = {
-        recordIfNew: vi.fn(async () => true),
-      };
-
       const accountConsumer = new AccountCommandConsumer(
         new ProcessAccountSagaCommandHandler(
-          accountUow,
-          accountOutbox,
-          accountInboxPort,
-          reserveHandler,
-          captureHandler,
-          releaseHandler,
+          accountSettlementFixture(accountUow, accountRepo, accountOpsRepo, accountOutbox),
+          uuidv7,
+          () => new Date(),
         ),
       );
 
       // 2. Ledger Service In-Memory Database Harness
-      const ledgerInbox = new Set<string>();
-      const ledgerJournals = new Map<string, unknown>();
+      const ledgerInbox = new Map<string, ConsumerInboxEntry>();
+      const ledgerJournals = new Map<string, Journal>();
       const ledgerOutboxEvents: OutboxRecord[] = [];
-
       const ledgerUow: LedgerUnitOfWorkPort = {
-        executeInTransaction: vi.fn(async (work) => {
-          return work({
-            journals: {} as JournalRepositoryPort,
-            accounts: {} as LedgerAccountRepositoryPort,
-            inbox: {
-              recordIfNew: vi.fn(async (...args: unknown[]) => {
-                const eventId = args[1] as string;
-                if (ledgerInbox.has(eventId)) return false;
-                ledgerInbox.add(eventId);
+        executeInTransaction: async (work) =>
+          work({
+            journals: {
+              findByPaymentId: async (id) => ledgerJournals.get(id) ?? null,
+              save: async (journal) => {
+                if (ledgerJournals.has(journal.paymentId)) return false;
+                ledgerJournals.set(journal.paymentId, journal);
                 return true;
-              }),
+              },
             },
-            outbox: {
-              append: vi.fn(async (event) => {
-                ledgerOutboxEvents.push({
-                  topic: event.topic,
-                  partitionKey: event.partitionKey,
-                  eventType: event.eventType,
-                  payload: event.payload,
-                });
-              }),
-            },
-          });
-        }),
+            accounts: { findClearingAccountId: async () => obligationId },
+            inbox: bindLedgerSagaInbox(
+              {
+                recordIfNew: async (_, id, eventType, payloadHash) => {
+                  if (ledgerInbox.has(id)) return false;
+                  ledgerInbox.set(id, {
+                    eventType,
+                    payloadHash: payloadHash ?? null,
+                    replyEnvelope: null,
+                  });
+                  return true;
+                },
+                findEntry: async (_, id) => ledgerInbox.get(id) ?? null,
+                saveReplyEnvelope: async (_, id, replyEnvelope) => {
+                  const entry = ledgerInbox.get(id);
+                  if (!entry) throw new Error('Fixture ledger inbox claim is missing');
+                  entry.replyEnvelope = replyEnvelope;
+                },
+              },
+              {
+                append: async (event) => {
+                  ledgerOutboxEvents.push({
+                    topic: event.topic,
+                    partitionKey: event.partitionKey,
+                    eventType: event.eventType,
+                    payload: event.payload as SagaReplyEnvelope,
+                  });
+                },
+              },
+            ),
+          }),
       };
-
-      const postCaptureJournalHandler = {
-        execute: vi.fn(async (cmd) => {
-          const journalId = uuidv7();
-          ledgerJournals.set(cmd.paymentId, { journalId, ...cmd });
-          return { journalId, alreadyPosted: false, postedAtIso: new Date().toISOString() };
-        }),
-      } as unknown as PostCaptureJournalHandler;
-
       const ledgerConsumer = new LedgerCommandConsumer(
-        new ProcessLedgerSagaCommandHandler(ledgerUow, postCaptureJournalHandler),
+        new ProcessLedgerSagaCommandHandler(ledgerUow, uuidv7, () => new Date()),
       );
 
       // 3. Payment Service In-Memory Database Harness
@@ -237,7 +239,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       let currentSaga = PaymentSaga.create({
         id: paymentId,
         payload: {},
-        initialStep: 'REVALIDATE',
+        initialStep: 'AWAITING_RESERVE_REPLY',
       });
 
       const paymentOutboxEvents: OutboxRecord[] = [];
@@ -315,18 +317,23 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         recordIfNew: vi.fn(async () => true),
       };
 
-      const replyConsumer = new PaymentSagaReplyConsumer(
-        new ProcessSagaReplyHandler(
-          paymentRepo,
-          sagaRepo,
-          guardRepo,
-          paymentOutbox,
-          paymentUow,
-          paymentInboxPort,
-          dispatcher,
-          'test-bank',
-          900,
-        ),
+      const replyConsumer = makeSagaReplyFixture(
+        paymentRepo,
+        sagaRepo,
+        guardRepo,
+        paymentOutbox,
+        paymentUow,
+        paymentInboxPort,
+        {
+          inquire: async (id, step) => {
+            if (step === 'POST_LEDGER') {
+              const journal = ledgerJournals.get(id);
+              return journal ? journalEvidence(journal) : null;
+            }
+            const reservation = reservations.get(id);
+            return reservation ? reservationEvidence(reservation) : null;
+          },
+        },
       );
 
       const mockUniversityGateway: UniversityGatewayPort = {
@@ -375,7 +382,10 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
 
       // Step 2: Account Service consumes ReserveFundsCommand
       const reserveCmdEnvelope = paymentOutboxEvents[0].payload as SagaCommandEnvelope;
-      const reserveReplyEnvelope = await accountConsumer.handleCommand(reserveCmdEnvelope);
+      const reserveReplyEnvelope = await accountConsumer.handleCommand(
+        reserveCmdEnvelope,
+        accountId,
+      );
       expect(reserveReplyEnvelope.status).toBe('SUCCESS');
       expect(currentAccount.reservedVnd).toBe(2_000_000n);
       expect(currentAccount.availableBalanceVnd).toBe(3_000_000n);
@@ -403,6 +413,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       // Step 5: Account Service consumes CaptureFundsCommand (Account-First Capture!)
       const captureReplyEnvelope = await accountConsumer.handleCommand(
         captureCmdEvent?.payload as SagaCommandEnvelope,
+        accountId,
       );
       expect(captureReplyEnvelope.status).toBe('SUCCESS');
       expect(currentAccount.postedBalanceVnd).toBe(3_000_000n);
@@ -422,9 +433,12 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       // Step 7: Ledger Service consumes PostJournalCommand
       const ledgerReplyEnvelope = await ledgerConsumer.handleCommand(
         ledgerCmdEvent?.payload as SagaCommandEnvelope,
+        paymentId,
       );
       expect(ledgerReplyEnvelope.status).toBe('SUCCESS');
       expect(ledgerJournals.size).toBe(1);
+      expect(ledgerOutboxEvents).toHaveLength(1);
+      expect(ledgerOutboxEvents[0].payload).toEqual(ledgerReplyEnvelope);
 
       // Step 8: Payment Service consumes PostJournalReply -> FINALIZATION
       const handledLedgerReply = await replyConsumer.handleReply(ledgerReplyEnvelope);
@@ -515,34 +529,28 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       const accountOpsRepo: AccountOperationRepositoryPort = { record: vi.fn() };
       const accountOutbox: AccountOutboxPort = { append: vi.fn() };
 
-      const reserveHandler = new ReserveFundsHandler(
-        accountUow,
-        accountRepo,
-        accountOpsRepo,
-        accountOutbox,
-      );
-
       const accountInboxPort: AccountConsumerInboxPort = {
-        recordIfNew: vi.fn(async (_c, eventId) => {
+        recordIfNew: vi.fn(async (_consumer, eventId) => {
           if (accountInbox.has(eventId)) return false;
           accountInbox.add(eventId);
           return true;
         }),
       };
-
       const consumer = new AccountCommandConsumer(
         new ProcessAccountSagaCommandHandler(
-          accountUow,
-          accountOutbox,
-          accountInboxPort,
-          reserveHandler,
-          null as unknown as CaptureReservationHandler,
-          null as unknown as ReleaseReservationHandler,
+          accountSettlementFixture(
+            accountUow,
+            accountRepo,
+            accountOpsRepo,
+            accountOutbox,
+            accountInboxPort,
+          ),
+          uuidv7,
+          () => new Date(),
         ),
       );
-
       const command: SagaCommandEnvelope = {
-        commandId: 'cmd-dedup-1',
+        commandId: uuidv7(),
         correlationId: paymentId,
         sagaId: paymentId,
         sagaStep: 'RESERVE',
@@ -556,12 +564,12 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       };
 
       // First delivery: succeeds and reserves 1,000,000 VND
-      const reply1 = await consumer.handleCommand(command);
+      const reply1 = await consumer.handleCommand(command, accountId);
       expect(reply1.status).toBe('SUCCESS');
       expect(currentAccount.reservedVnd).toBe(1_000_000n);
 
       // Redelivery: detected by inbox / idempotency, balance remains exactly 1,000,000 VND reserved
-      const reply2 = await consumer.handleCommand(command);
+      const reply2 = await consumer.handleCommand(command, accountId);
       expect(reply2.status).toBe('SUCCESS');
       expect(currentAccount.reservedVnd).toBe(1_000_000n);
     });
@@ -589,6 +597,8 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         initialStep: 'COMPENSATE_RELEASE',
       });
       saga.markCompensating('UNIVERSITY_DECLINED');
+      const activeCommandId = uuidv7();
+      saga.recordDispatchedCommand(activeCommandId);
 
       const paymentRepo: PaymentRepositoryPort = {
         findById: vi.fn(async () => payment),
@@ -623,33 +633,30 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         }),
         read: vi.fn(),
       };
-      const dispatcher = {} as SagaCommandDispatcher;
       const inbox: PaymentConsumerInboxPort = {
         recordIfNew: vi.fn(async () => true),
       };
 
-      const replyConsumer = new PaymentSagaReplyConsumer(
-        new ProcessSagaReplyHandler(
-          paymentRepo,
-          sagaRepo,
-          guardRepo,
-          outbox,
-          uow,
-          inbox,
-          dispatcher,
-        ),
+      const replyConsumer = makeSagaReplyFixture(
+        paymentRepo,
+        sagaRepo,
+        guardRepo,
+        outbox,
+        uow,
+        inbox,
+        { inquire: async () => null },
       );
 
       const lateReserveReply: SagaReplyEnvelope = {
         replyId: uuidv7(),
-        commandId: uuidv7(),
+        commandId: activeCommandId,
         correlationId: paymentId,
         sagaId: paymentId,
         sagaStep: 'RESERVE',
         replyType: 'account.reply.reserve-funds.v1',
         status: 'SUCCESS',
         timestamp: '2026-11-18T12:00:00.000000Z',
-        payload: { reservationId: paymentId },
+        payload: { result: 'SUCCESS', reservationId: paymentId, resultingAvailableVnd: '100' },
       };
 
       // Consumer receives late reply
@@ -790,16 +797,23 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         recordIfNew: vi.fn(async () => true),
       };
 
-      const replyConsumer = new PaymentSagaReplyConsumer(
-        new ProcessSagaReplyHandler(
-          paymentRepo,
-          sagaRepo,
-          guardRepo,
-          outbox,
-          uow,
-          paymentInboxPort,
-          dispatcher,
-        ),
+      const reservation = releasedReservation(
+        FundReservation.create({
+          id: paymentId,
+          accountId,
+          amountVnd: currentPayment.amountVnd,
+          ttlSeconds: 900,
+        }),
+        'ALREADY_PAID',
+      );
+      const replyConsumer = makeSagaReplyFixture(
+        paymentRepo,
+        sagaRepo,
+        guardRepo,
+        outbox,
+        uow,
+        paymentInboxPort,
+        { inquire: async () => reservationEvidence(reservation) },
       );
 
       const releaseReply: SagaReplyEnvelope = {
@@ -810,8 +824,8 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         sagaStep: 'RELEASE',
         replyType: 'account.reply.release-funds.v1',
         status: 'SUCCESS',
-        timestamp: new Date().toISOString(),
-        payload: { result: 'SUCCESS' },
+        timestamp: formatUtcMicrosecondIso(new Date()),
+        payload: { result: 'SUCCESS', releasedAtIso: reservation.resolvedAt!.toISOString() },
       };
 
       await replyConsumer.handleReply(releaseReply);
@@ -897,33 +911,50 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         read: vi.fn(),
       };
 
-      const dispatcher = new SagaCommandDispatcher(outbox);
       const inbox: PaymentConsumerInboxPort = {
         recordIfNew: vi.fn(async () => true),
       };
-      const replyConsumer = new PaymentSagaReplyConsumer(
-        new ProcessSagaReplyHandler(
-          paymentRepo,
-          sagaRepo,
-          guardRepo,
-          outbox,
-          uow,
-          inbox,
-          dispatcher,
-        ),
+      const reservation = capturedReservation(
+        FundReservation.create({
+          id: paymentId,
+          accountId,
+          amountVnd: payment.amountVnd,
+          ttlSeconds: 900,
+        }),
+      );
+      const captureCommandId = uuidv7();
+      saga.recordDispatchedCommand(captureCommandId);
+      let postedJournal: Journal | null = null;
+      const replyConsumer = makeSagaReplyFixture(
+        paymentRepo,
+        sagaRepo,
+        guardRepo,
+        outbox,
+        uow,
+        inbox,
+        {
+          inquire: async (_id, step) =>
+            step === 'POST_LEDGER'
+              ? postedJournal && journalEvidence(postedJournal)
+              : reservationEvidence(reservation),
+        },
       );
 
       // Account capture succeeded
       const captureReply: SagaReplyEnvelope = {
         replyId: uuidv7(),
-        commandId: uuidv7(),
+        commandId: captureCommandId,
         correlationId: paymentId,
         sagaId: paymentId,
         sagaStep: 'CAPTURE',
         replyType: 'account.reply.capture-funds.v1',
         status: 'SUCCESS',
-        timestamp: new Date().toISOString(),
-        payload: { capturedAmountVnd: '2000000' },
+        timestamp: formatUtcMicrosecondIso(new Date()),
+        payload: {
+          result: 'SUCCESS',
+          capturedAmountVnd: reservation.amountVnd.toString(),
+          capturedAtIso: reservation.resolvedAt!.toISOString(),
+        },
       };
 
       await replyConsumer.handleReply(captureReply);
@@ -938,7 +969,14 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         false,
       );
 
-      // Simulated recovery: Ledger recovers and returns COMMITTED
+      // Simulated recovery: Ledger commits before receiving its publication acknowledgment.
+      postedJournal = Journal.createCapture({
+        id: uuidv7(),
+        paymentId,
+        payerAccountId: accountId,
+        clearingAccountId: obligationId,
+        amountVnd: payment.amountVnd,
+      });
       const ledgerReply: SagaReplyEnvelope = {
         replyId: uuidv7(),
         commandId: (ledgerCmd?.payload as SagaCommandEnvelope).commandId,
@@ -947,8 +985,12 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         sagaStep: 'POST_LEDGER',
         replyType: 'ledger.reply.post-journal.v1',
         status: 'SUCCESS',
-        timestamp: new Date().toISOString(),
-        payload: { journalId: 'jour-recovered-1' },
+        timestamp: formatUtcMicrosecondIso(new Date()),
+        payload: {
+          result: 'COMMITTED',
+          journalId: postedJournal.id,
+          postedAtIso: postedJournal.postedAt.toISOString(),
+        },
       };
 
       await replyConsumer.handleReply(ledgerReply);

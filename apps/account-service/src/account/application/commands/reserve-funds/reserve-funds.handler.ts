@@ -1,135 +1,105 @@
-import { ReservationResult, uuidv7 } from '@ibanking/contracts';
-import { FundReservation, Money } from '../../../domain';
+import { Money } from '../../../domain';
 import type {
-  AccountOperationRepositoryPort,
-  AccountOutboxPort,
-  AccountReservationPort,
-  AccountUnitOfWorkPort,
-  TransactionHandle,
-} from '../../ports/account.ports';
+  AccountSettlementUnitOfWork,
+  AccountReservationTransaction,
+} from '../../ports/account-settlement.port';
 import { AccountOutboxEventFactory } from '../shared/account-outbox-event.factory';
-
-export interface ReserveFundsCommand {
-  accountId: string;
-  paymentId: string;
-  amountVnd: bigint | string | number;
-  ttlSeconds?: number;
-}
-
-export interface ReserveFundsResult {
-  result: ReservationResult;
-  reservationId: string;
-  resultingAvailableVnd: bigint;
-}
-
-const DUPLICATE_RESERVATION_RESULT: Record<
-  ReturnType<FundReservation['evaluateDuplicateReserve']>['kind'],
-  ReservationResult
-> = {
-  CONFLICT: ReservationResult.CONFLICT,
-  ALREADY_CAPTURED: ReservationResult.ALREADY_CAPTURED,
-  ALREADY_RELEASED: ReservationResult.ALREADY_RELEASED,
-  ALREADY_RESERVED: ReservationResult.ALREADY_RESERVED,
-};
+import type { ReserveFundsCommand, ReserveFundsResult } from './reserve-funds.command';
 
 export class ReserveFundsHandler {
   constructor(
-    private readonly uow: AccountUnitOfWorkPort,
-    private readonly accounts: AccountReservationPort,
-    private readonly operations: AccountOperationRepositoryPort,
-    private readonly outbox: AccountOutboxPort,
+    private readonly uow: AccountSettlementUnitOfWork,
+    private readonly newId: () => string,
+    private readonly now: () => Date,
   ) {}
 
-  async execute(command: ReserveFundsCommand): Promise<ReserveFundsResult> {
-    return this.uow.transaction((client) => this.executeWithinTransaction(command, client));
+  execute(command: ReserveFundsCommand): Promise<ReserveFundsResult> {
+    return this.uow.transaction((tx) => reserveFunds(command, tx, this.newId, this.now()));
+  }
+}
+
+export async function reserveFunds(
+  command: ReserveFundsCommand,
+  tx: AccountReservationTransaction,
+  newId: () => string,
+  now: Date,
+): Promise<ReserveFundsResult> {
+  const amount = Money.from(command.amountVnd, 'amountVnd');
+  if (amount.isZero()) {
+    return {
+      result: 'INVALID_AMOUNT',
+      reservationId: '',
+      resultingAvailableVnd: 0n,
+    };
   }
 
-  async executeWithinTransaction(
-    command: ReserveFundsCommand,
-    client: TransactionHandle,
-  ): Promise<ReserveFundsResult> {
-    const amount = Money.from(command.amountVnd, 'amountVnd');
-    if (amount.isZero()) {
+  const normalizedAccountId = command.accountId.toLowerCase();
+  const { account, reservation: existingReservation } = await tx.lockByAccountAndReservation(
+    normalizedAccountId,
+    command.paymentId,
+  );
+
+  if (!account) {
+    if (existingReservation) {
+      const evaluation = existingReservation.evaluateDuplicateReserve(normalizedAccountId, amount);
       return {
-        result: ReservationResult.INVALID_AMOUNT,
-        reservationId: '',
+        result: evaluation.kind,
+        reservationId: evaluation.reservationId,
         resultingAvailableVnd: 0n,
       };
     }
-
-    const normalizedAccountId = command.accountId.toLowerCase();
-    const { account, reservation: existingReservation } =
-      await this.accounts.findByIdWithReservationForUpdate(
-        normalizedAccountId,
-        command.paymentId,
-        client,
-      );
-
-    if (!account) {
-      if (existingReservation) {
-        const evaluation = existingReservation.evaluateDuplicateReserve(
-          normalizedAccountId,
-          amount,
-        );
-        return {
-          result: DUPLICATE_RESERVATION_RESULT[evaluation.kind],
-          reservationId: evaluation.reservationId,
-          resultingAvailableVnd: 0n,
-        };
-      }
-      return {
-        result: ReservationResult.ACCOUNT_NOT_FOUND,
-        reservationId: '',
-        resultingAvailableVnd: 0n,
-      };
-    }
-
-    const outcome = account.reserveForPayment({
-      paymentId: command.paymentId,
-      amount,
-      existingReservation,
-      operationId: uuidv7(),
-      ttlSeconds: command.ttlSeconds ?? 900,
-    });
-
-    if (outcome.kind === 'DUPLICATE') {
-      return {
-        result: DUPLICATE_RESERVATION_RESULT[outcome.evaluation.kind],
-        reservationId: outcome.evaluation.reservationId,
-        resultingAvailableVnd: account.availableBalanceVnd,
-      };
-    }
-
-    if (outcome.kind === 'INSUFFICIENT_FUNDS') {
-      return {
-        result: ReservationResult.INSUFFICIENT_FUNDS,
-        reservationId: '',
-        resultingAvailableVnd: outcome.availableBalanceVnd,
-      };
-    }
-
-    // Persist reservation BEFORE mutating accounts so cross-account same-paymentId conflicts
-    // abort cleanly via ON CONFLICT DO NOTHING without modifying balance or consumer_inbox TX state.
-    const saved = await this.accounts.saveReservation(outcome.reservation, client);
-    if (!saved) {
-      return {
-        result: ReservationResult.CONFLICT,
-        reservationId: '',
-        resultingAvailableVnd: account.availableBalanceVnd + amount.toBigInt(),
-      };
-    }
-
-    await this.accounts.update(account, client);
-    await this.operations.record(outcome.operation, client);
-    await this.outbox.append(
-      AccountOutboxEventFactory.fundsReserved(account, outcome.reservation),
-      client,
-    );
-
     return {
-      result: ReservationResult.SUCCESS,
-      reservationId: outcome.reservation.id,
+      result: 'ACCOUNT_NOT_FOUND',
+      reservationId: '',
+      resultingAvailableVnd: 0n,
+    };
+  }
+
+  const outcome = account.reserveForPayment({
+    paymentId: command.paymentId,
+    amount,
+    existingReservation,
+    operationId: newId(),
+    ttlSeconds: command.ttlSeconds ?? 900,
+    now,
+  });
+
+  if (outcome.kind === 'DUPLICATE') {
+    return {
+      result: outcome.evaluation.kind,
+      reservationId: outcome.evaluation.reservationId,
       resultingAvailableVnd: account.availableBalanceVnd,
     };
   }
+
+  if (outcome.kind === 'INSUFFICIENT_FUNDS') {
+    return {
+      result: 'INSUFFICIENT_FUNDS',
+      reservationId: '',
+      resultingAvailableVnd: outcome.availableBalanceVnd,
+    };
+  }
+
+  // Persist reservation BEFORE mutating accounts so cross-account same-paymentId conflicts
+  // abort cleanly via ON CONFLICT DO NOTHING without modifying balance or consumer_inbox TX state.
+  const saved = await tx.insertReservation(outcome.reservation);
+  if (!saved) {
+    return {
+      result: 'CONFLICT',
+      reservationId: '',
+      resultingAvailableVnd: account.availableBalanceVnd + amount.toBigInt(),
+    };
+  }
+
+  await tx.updateAccount(account);
+  await tx.recordOperation(outcome.operation);
+  await tx.appendAccountEvent(
+    AccountOutboxEventFactory.fundsReserved(account, outcome.reservation),
+  );
+
+  return {
+    result: 'SUCCESS',
+    reservationId: outcome.reservation.id,
+    resultingAvailableVnd: account.availableBalanceVnd,
+  };
 }

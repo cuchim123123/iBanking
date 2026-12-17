@@ -44,7 +44,7 @@ describe('AccountGrpcController', () => {
 
   const mockReserve: Partial<ReserveFundsHandler> = {
     execute: vi.fn(async () => ({
-      result: ReservationResult.SUCCESS,
+      result: 'SUCCESS' as const,
       reservationId: 'pay-1',
       resultingAvailableVnd: 3_000_000n,
     })),
@@ -52,7 +52,7 @@ describe('AccountGrpcController', () => {
 
   const mockCapture: Partial<CaptureReservationHandler> = {
     execute: vi.fn(async () => ({
-      result: CaptureResult.SUCCESS,
+      result: 'SUCCESS' as const,
       capturedAmountVnd: 2_000_000n,
       capturedAtIso: '2026-11-18T00:00:00.000000Z',
     })),
@@ -60,7 +60,7 @@ describe('AccountGrpcController', () => {
 
   const mockRelease: Partial<ReleaseReservationHandler> = {
     execute: vi.fn(async () => ({
-      result: ReleaseResult.SUCCESS,
+      result: 'SUCCESS' as const,
       releasedAtIso: '2026-11-18T00:00:00.000000Z',
     })),
   };
@@ -70,6 +70,9 @@ describe('AccountGrpcController', () => {
       if (paymentId === 'pay-1') {
         return {
           reservationId: 'pay-1',
+          accountId: 'acc-1',
+          resolvedAtIso: null,
+          releaseReason: null,
           status: 'ACTIVE' as const,
           amountVnd: 2_000_000n,
           createdAtIso: '2026-11-18T00:00:00.000000Z',
@@ -173,6 +176,9 @@ describe('AccountGrpcController', () => {
     expect(callback).toHaveBeenCalledWith(null, {
       reservation_id: 'pay-1',
       status: 'ACTIVE',
+      account_id: 'acc-1',
+      resolved_at_iso: undefined,
+      release_reason: undefined,
       amount_vnd: '2000000',
       created_at_iso: '2026-11-18T00:00:00.000000Z',
     });

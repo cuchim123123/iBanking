@@ -69,6 +69,6 @@ Compare the affected hot paths to the Pass 0 measurements. Choose representative
 ## Decisions before later work
 
 - The owner approved hard deletes, bulk clearing, direct balance edits and manual PAID for disposable fixtures only. New account closure, adjustments and external settlement workflows remain outside this roadmap.
-- Pass 2 needs a decision on retaining narrowly scoped pg transactions alongside Prisma where lock semantics require them, and on any wire compatibility window beyond the currently supported version.
+- Pass 2 uses the approved narrow PostgreSQL transaction adapters for lock-sensitive writes. Retiring legacy saga payloads requires evidence from live retention, broker and CDC backlog, persisted sagas, cached replies, and supported replay. See the [rollout plan](pass-2-wire-compatibility.md).
 - Passes 3 and 4 need retention and recovery targets, redrive privileges, and a decision on whether volatile OTPs may require reissue after cache loss.
 - Pass 5 needs agreement about history search when enrichment is unavailable and any online rebuild requirement.
