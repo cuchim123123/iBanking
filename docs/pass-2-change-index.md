@@ -140,7 +140,6 @@ Paths are relative to the repository root.
 - `.gitattributes` · Added. Keep bind-mounted Linux entrypoints in LF across Windows checkouts.
 - `docs/architecture-remediation-roadmap.md` · Updated. Record the approved database and rollout decisions.
 - `docs/diagrams/02-erd.dbml` · Updated. Synchronize the physical model and generated preview evidence.
-- `docs/diagrams/erd-connectors.md` · Updated. Synchronize the physical model and generated preview evidence.
 - `docs/diagrams/previews/02-physical-erd.svg` · Updated. Synchronize the physical model and generated preview evidence.
 - `docs/diagrams/previews/manifest.json` · Updated. Synchronize the physical model and generated preview evidence.
 - `docs/pass-1-results.md` · Updated. Add the isolated-stack retest and cleanup result.
