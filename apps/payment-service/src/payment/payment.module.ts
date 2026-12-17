@@ -1,3 +1,4 @@
+import { RecoverUniversityOutcomeHandler } from './application/commands/recover-university-outcome/recover-university-outcome.handler';
 import { submissionFingerprint } from '@ibanking/runtime/partner-identity';
 import { PARTICIPANT_EVIDENCE_PORT } from './application/ports/participant-evidence.port';
 import { SAGA_REPLY_UNIT_OF_WORK } from './application/ports/saga-reply.unit-of-work.port';
@@ -500,6 +501,11 @@ export class PaymentModule {
           useFactory: (handler: ProcessVerificationEventHandler) =>
             new VerificationEventConsumer(handler),
           inject: [ProcessVerificationEventHandler],
+        },
+        {
+          provide: RecoverUniversityOutcomeHandler,
+          useFactory: (gateway, apply) => new RecoverUniversityOutcomeHandler(gateway, apply),
+          inject: [UNIVERSITY_GATEWAY_PORT, ApplyUniversityOutcomeHandler],
         },
         PaymentGrpcController,
       ],

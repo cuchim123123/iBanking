@@ -22,10 +22,12 @@ import {
   type NotificationConfig,
 } from '@ibanking/runtime';
 import type { ProcessEmailJobHandler } from '../../application/commands/process-email-job/process-email-job.handler';
-import { EmailRetryAndDlqPolicy } from '../../application/policies/email-retry-dlq.policy';
+import { EmailRetryAndDlqPolicy } from './email-retry-dlq.policy';
 
 const RETRY_HEARTBEAT_SLICE_MS = 2_000;
 const TRANSIENT_DB_RETRY_DELAY_MS = 1_000;
+
+class DeliveryClaimBusyError extends Error {}
 
 export interface NotificationKafkaClientLike {
   producer(options?: KafkaProducerConfig): KafkaProducer;
@@ -201,7 +203,10 @@ export class NotificationKafkaRunner implements OnApplicationBootstrap, OnApplic
         await consumer.commitOffsets([{ topic, partition, offset: nextOffset }]);
         return;
       } catch (error) {
-        if (this.stopping || !isTransientDatabaseError(error)) {
+        if (
+          this.stopping ||
+          (!(error instanceof DeliveryClaimBusyError) && !isTransientDatabaseError(error))
+        ) {
           throw error;
         }
         await heartbeat().catch(() => undefined);
@@ -240,6 +245,7 @@ export class NotificationKafkaRunner implements OnApplicationBootstrap, OnApplic
 
     const outcome = await this.handler.execute({
       event: parsedInput.event,
+      sourceTopic: input.topic,
       attempt: parsedInput.attempt,
       maxAttempts: this.config.EMAIL_RETRY_MAX_ATTEMPTS,
     });
@@ -249,33 +255,11 @@ export class NotificationKafkaRunner implements OnApplicationBootstrap, OnApplic
       case 'ALREADY_HANDLED':
       case 'SKIPPED':
         return;
-      case 'RETRY': {
-        const { topic: targetTopic, delayMs } = EmailRetryAndDlqPolicy.resolveRetryTarget(
-          outcome.delayTier,
-          this.config,
-        );
-
-        const retryEnvelope = emailRetryEnvelopeSchema.parse({
-          schemaVersion: 1,
-          originalEvent: parsedInput.event,
-          attempt: parsedInput.attempt + 1,
-          deliverAfterEpochMs: this.now() + delayMs,
-          lastError: outcome.reason.slice(0, 256),
-        });
-        await this.publishJson(targetTopic, parsedInput.event.payerId, retryEnvelope);
+      case 'RETRY':
+      case 'DLQ':
         return;
-      }
-      case 'DLQ': {
-        const redactedEvent = EmailRetryAndDlqPolicy.redactPiiForDlq(parsedInput.event);
-        await this.publishDlq({
-          sourceTopic: input.topic,
-          reason: outcome.reason,
-          attempts: parsedInput.attempt,
-          rawKey: input.rawKey ?? parsedInput.event.payerId,
-          rawValue: JSON.stringify(redactedEvent),
-        });
-        return;
-      }
+      case 'BUSY':
+        throw new DeliveryClaimBusyError('Email delivery is still held by a worker');
       default: {
         const exhaustive: never = outcome;
         throw new Error(`Unsupported email job outcome: ${String(exhaustive)}`);

@@ -14,7 +14,17 @@ Returns open unresolved discrepancies, latest terminal export cursor position (`
 
 Manual redrives (`POST /api/v1/reconciliation/redrive`) and discrepancy resolutions (`POST /api/v1/reconciliation/discrepancies/:id/resolve`) require explicit operator identity (`actor`) and reason, and record permanent audit trails in `reconciliation_db.work_redrives`.
 
-Reconciliation and Durability Lab redrive requests record audit intent and report `rescheduled: false`. They do not replace the owning worker's claim or reset its retry budget. Orphan-hold audits are observational. An `autoRelease: true` request is rejected. The Bank retains held funds until Payment applies matching terminal University evidence. Before upgrade, identify in-flight legacy capture/release steps with incomplete evidence. Drain them safely under the prior protocol or reconcile against University and participant records under operator control. Do not edit their rows to fabricate proof or clear leases.
+For Payment outcome redrive use `POST /api/v1/reconciliation/redrive/payment` through the admin gateway. Supply the existing admin bearer credential and the separate `X-Operator-Token` configured as `RECONCILIATION_OPERATOR_TOKEN`. The request includes UUID `requestId` and `paymentId`, the operator label `actor`, and a reason. Reuse the request ID after a lost response. Payment inquires with University and applies only bound evidence. A live worker lease leaves the request busy. Configuration with the same credential for both roles disables execution.
+
+### Pass 3 rollout and recovery records
+
+Deploy the compatible University export and Payment recovery RPC before starting updated Reconciliation workers. The scheduled worker uses the new bank-scoped checkpoint and safely scans existing results once. Existing University export consumers can keep using the legacy response and `nextCursor`.
+
+Stop old Notification writers before applying the additive migration and starting the updated writers. The new workers retain the existing job and retry message formats and consumer groups. Old writers do not enforce the new lease generation. Retain Kafka topics, committed consumer positions, and unpublished CDC work during the transition. A rolled-back consumer is unsafe if it can process work with a new-format lease.
+
+Notification commits the delivery record and its retry or DLQ entry together before acknowledging Kafka. The time-based Notification pruner preserves these continuation rows because elapsed time cannot prove publication. Monitor row and storage growth. Confirm the actual connector checkpoint, broker retention, and replay requirements before authorizing cleanup. Retry payloads contain the original recipient and require the same access controls as other notification records. A crash or ambiguous response at the SMTP boundary can still result in multiple physical emails.
+
+The original Reconciliation and Durability Lab redrive requests record audit intent and report `rescheduled: false`. They do not replace the owning worker's claim or reset its retry budget. Orphan-hold audits are observational. An `autoRelease: true` request is rejected. The Bank retains held funds until Payment applies matching terminal University evidence. Before upgrade, identify in-flight legacy capture/release steps with incomplete evidence. Drain them safely under the prior protocol or reconcile against University and participant records under operator control. Do not edit their rows to fabricate proof or clear leases.
 
 ## Disposable fixture administration
 
@@ -30,7 +40,7 @@ curl.exe -X POST -H "Authorization: Bearer $env:ADMIN_API_TOKEN" -H "Content-Typ
   http://127.0.0.1:8081/api/v1/reconciliation/terminals
 ```
 
-Pages through Tuition's terminal export (`GET /v1/banks/:bankId/tuition-confirmations`), persists the monotonic cursor in `reconciliation_db.reconciliation_cursors`, triggers Saga-fenced recovery via `payment-service`, and quarantines unexplained digests instead of mutating ledgers directly.
+Manual scans audit the observed evidence and return a cursor for the next page. The scheduled worker can request Payment recovery and keeps a separate bank-scoped checkpoint in `reconciliation_db.reconciliation_cursors`. It commits each page, quarantine records, and the checkpoint in one transaction. Payment independently inquires with University before applying matching terminal evidence through the existing saga. Reconciliation checks completed effects through Account and Ledger.
 
 ## MongoDB Projection Rebuild (`ops:rebuild-read-model`)
 

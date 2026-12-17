@@ -141,6 +141,23 @@ export class PostgresReconciliationAuditRepository implements ReconciliationAudi
     );
   }
 
+  async admitPaymentRedrive(
+    redrive: Omit<RedriveItem, 'serviceName' | 'previousAttempts'>,
+  ): Promise<boolean> {
+    const inserted = await this.client.query(
+      `INSERT INTO work_redrives (id,work_id,service_name,actor,reason,previous_attempts,recorded_at)
+       VALUES ($1,$2,'payment-outcome',$3,$4,0,$5) ON CONFLICT (id) DO NOTHING`,
+      [redrive.id, redrive.workId, redrive.actor, redrive.reason, redrive.recordedAt],
+    );
+    if (inserted.rowCount === 1) return true;
+    const existing = await this.client.query(
+      `SELECT 1 FROM work_redrives
+       WHERE id=$1 AND work_id=$2 AND service_name='payment-outcome' AND actor=$3 AND reason=$4`,
+      [redrive.id, redrive.workId, redrive.actor, redrive.reason],
+    );
+    return existing.rowCount === 1;
+  }
+
   async getStatus(): Promise<ReconciliationStatusSummary> {
     const res = await this.client.query<{
       id: string | null;

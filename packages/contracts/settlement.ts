@@ -42,6 +42,10 @@ export const terminalPageSchema = z.strictObject({
   nextCursor: z.string().min(1).max(512).nullable(),
 });
 
+export const incrementalTerminalPageSchema = terminalPageSchema.extend({
+  resumeCursor: z.string().min(1).max(512),
+});
+
 export type Submission = z.infer<typeof submissionSchema>;
 export type TerminalResult = z.infer<typeof terminalSchema>;
 export type OperationStatus = z.infer<typeof operationStatusSchema>;

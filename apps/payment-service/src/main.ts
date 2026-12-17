@@ -1,3 +1,7 @@
+import type {
+  RecoverUniversityOutcomeRequest,
+  RecoverUniversityOutcomeResponse,
+} from '@ibanking/contracts/grpc';
 import * as path from 'node:path';
 import { NestFactory } from '@nestjs/core';
 import { Logger } from '@nestjs/common';
@@ -95,6 +99,13 @@ export async function bootstrapPaymentService() {
           call: grpc.ServerUnaryCall<GetPaymentRequest, GetPaymentResponse>,
           callback: grpc.sendUnaryData<GetPaymentResponse>,
         ) => controller.getPayment(call, callback),
+        RecoverUniversityOutcome: (
+          call: grpc.ServerUnaryCall<
+            RecoverUniversityOutcomeRequest,
+            RecoverUniversityOutcomeResponse
+          >,
+          callback: grpc.sendUnaryData<RecoverUniversityOutcomeResponse>,
+        ) => controller.recoverUniversityOutcome(call, callback),
         GetPaymentTimeline: (
           call: grpc.ServerUnaryCall<GetPaymentTimelineRequest, GetPaymentTimelineResponse>,
           callback: grpc.sendUnaryData<GetPaymentTimelineResponse>,
@@ -105,6 +116,7 @@ export async function bootstrapPaymentService() {
         allowedCallers: {
           GetPayment: ['history-projection-service', 'reconciliation-service'],
           GetPaymentTimeline: ['history-projection-service', 'reconciliation-service'],
+          RecoverUniversityOutcome: ['reconciliation-service'],
         },
       },
     ),

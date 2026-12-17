@@ -36,6 +36,35 @@ describe('TerminalExportHandler', () => {
     expect(page.nextPosition).toEqual({ upper: '50', after: '25' });
   });
 
+  it('opens a new bounded window after an incremental scan completes', async () => {
+    let committedUpper = '50';
+    const rows = [
+      { position: '25', result: sampleResult('22222222-2222-4222-8222-222222222222') },
+      { position: '50', result: sampleResult('33333333-3333-4333-8333-333333333333') },
+      { position: '60', result: sampleResult('44444444-4444-4444-8444-444444444444') },
+    ];
+    const handler = new TerminalExportHandler({
+      upperBound: async () => committedUpper,
+      page: async (_bank, position, size) =>
+        rows
+          .filter(
+            (row) =>
+              BigInt(row.position) > BigInt(position.after) &&
+              BigInt(row.position) <= BigInt(position.upper),
+          )
+          .slice(0, size),
+    });
+    const first = await handler.execute('bank-1', null, 1, true);
+    expect(first.resumePosition).toEqual({ upper: '50', after: '25' });
+    committedUpper = '60';
+    const final = await handler.execute('bank-1', first.resumePosition, 1, true);
+    expect(final.nextPosition).toBeNull();
+    expect(final.resumePosition).toEqual({ upper: '50', after: '50' });
+    const following = await handler.execute('bank-1', final.resumePosition, 1, true);
+    expect(following.items).toEqual([rows[2].result]);
+    expect(following.resumePosition).toEqual({ upper: '60', after: '60' });
+  });
+
   it('reuses caller cursor without calling upperBound and returns null nextPosition on last page', async () => {
     let upperBoundCalled = false;
 

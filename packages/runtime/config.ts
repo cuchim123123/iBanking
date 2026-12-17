@@ -197,6 +197,7 @@ const notificationSchema = z.object({
   KAFKA_BROKERS: z.string().default('localhost:9092'),
   KAFKA_CLIENT_ID: z.string().default('notification-service'),
   EMAIL_TRANSPORT_MODE: z.enum(['kafka', 'direct', 'log']).default('kafka'),
+  EMAIL_DELIVERY_LEASE_MS: z.coerce.number().int().min(1000).default(30_000),
   EMAIL_RETRY_15S_MS: z.coerce.number().int().positive().default(15_000),
   EMAIL_RETRY_60S_MS: z.coerce.number().int().positive().default(60_000),
   EMAIL_RETRY_MAX_ATTEMPTS: z.coerce.number().int().positive().default(3),
@@ -319,6 +320,10 @@ const reconciliationSchema = z.object({
   PAYMENT_SERVICE_GRPC: z.string().default('localhost:50053'),
   ACCOUNT_SERVICE_GRPC: z.string().default('localhost:50051'),
   LEDGER_SERVICE_GRPC: z.string().default('localhost:50054'),
+  RECONCILIATION_OPERATOR_TOKEN: z.preprocess(
+    (input) => (input === '' ? undefined : input),
+    z.string().min(32).optional(),
+  ),
   RECONCILIATION_INTERVAL_MS: z.coerce.number().int().min(500).max(600_000).default(10_000),
   ACCOUNTING_LAG_THRESHOLD_SECONDS: z.coerce.number().int().positive().default(60),
   ORPHAN_HOLD_THRESHOLD_MINUTES: z.coerce.number().int().positive().default(20),

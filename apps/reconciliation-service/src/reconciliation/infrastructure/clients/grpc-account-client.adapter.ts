@@ -50,6 +50,8 @@ export class GrpcAccountClientAdapter implements AccountClientPort, OnApplicatio
           return reject(err);
         }
         resolve({
+          reservationId: res.reservation_id,
+          accountId: res.account_id,
           status: res.status,
           amountVnd: String(res.amount_vnd),
           createdAt: res.created_at_iso,

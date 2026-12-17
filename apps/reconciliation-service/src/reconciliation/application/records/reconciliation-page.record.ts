@@ -1,5 +1,3 @@
-import { uuidv7 } from '@ibanking/contracts';
-
 export interface ReconciliationPageRecordProps {
   id: string;
   actor: string;
@@ -19,6 +17,8 @@ export class ReconciliationPageRecord {
   private constructor(private readonly props: ReconciliationPageRecordProps) {}
 
   static create(input: {
+    id: string;
+    recordedAt: Date;
     actor: string;
     inputCursor: string | null;
     nextCursor: string | null;
@@ -32,13 +32,13 @@ export class ReconciliationPageRecord {
       throw new Error('matched and quarantined counts cannot be negative');
     }
     return new ReconciliationPageRecord({
-      id: uuidv7(),
+      id: input.id,
       actor: input.actor,
       inputCursor: input.inputCursor,
       nextCursor: input.nextCursor,
       matched: input.matched,
       quarantined: input.quarantined,
-      recordedAt: new Date(),
+      recordedAt: new Date(input.recordedAt),
     });
   }
 

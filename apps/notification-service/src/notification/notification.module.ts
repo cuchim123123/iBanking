@@ -37,7 +37,7 @@ export class NotificationModule {
         },
         {
           provide: NOTIFICATION_UOW_PORT,
-          useFactory: () => new PostgresNotificationUnitOfWork(options.pool),
+          useFactory: () => new PostgresNotificationUnitOfWork(options.pool, options.config),
         },
         {
           provide: MAIL_SENDER_PORT,
@@ -67,7 +67,13 @@ export class NotificationModule {
             uow: NotificationUnitOfWorkPort,
             mailSender: MailSenderPort,
             verificationClient: VerificationClientPort,
-          ) => new ProcessEmailJobHandler(uow, mailSender, verificationClient),
+          ) =>
+            new ProcessEmailJobHandler(
+              uow,
+              mailSender,
+              verificationClient,
+              options.config.EMAIL_DELIVERY_LEASE_MS,
+            ),
           inject: [NOTIFICATION_UOW_PORT, MAIL_SENDER_PORT, VERIFICATION_CLIENT_PORT],
         },
         {

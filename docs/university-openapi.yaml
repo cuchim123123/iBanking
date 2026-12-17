@@ -482,6 +482,15 @@
           }
         },
         {
+          "name": "mode",
+          "in": "query",
+          "description": "Optional incremental export. On the last page, use resumeCursor to begin the next bounded window.",
+          "schema": {
+            "type": "string",
+            "enum": ["incremental"]
+          }
+        },
+        {
           "name": "limit",
           "in": "query",
           "required": false,
@@ -497,7 +506,7 @@
         "summary": "Read bank-scoped terminal results through a stable export cursor",
         "responses": {
           "200": {
-            "description": "Terminal results ordered by publication position. The first page fixes a snapshot boundary. Pass nextCursor until null and omit cursor to begin a fresh scan.",
+            "description": "Terminal results ordered by publication position. The first page fixes a snapshot boundary. Pass nextCursor until null. With incremental mode, pass resumeCursor to poll for records published after the completed window.",
             "content": {
               "application/json": {
                 "schema": {
@@ -976,6 +985,11 @@
           "nextCursor": {
             "type": "string",
             "nullable": true
+          },
+          "resumeCursor": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "Present when mode is incremental. Resumes the pinned window or polls for records after a completed window."
           }
         }
       }

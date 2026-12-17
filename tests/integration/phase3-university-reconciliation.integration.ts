@@ -1,3 +1,9 @@
+import { PostgresReconciliationAuditRepository } from '../../apps/reconciliation-service/src/reconciliation/infrastructure/persistence/postgres-reconciliation-audit.repository';
+import { RedrivePaymentOutcomeCommand } from '../../apps/reconciliation-service/src/reconciliation/application/commands/redrive-payment-outcome/redrive-payment-outcome.command';
+import { RedrivePaymentOutcomeHandler } from '../../apps/reconciliation-service/src/reconciliation/application/commands/redrive-payment-outcome/redrive-payment-outcome.handler';
+import { RecoverUniversityOutcomeCommand } from '../../apps/payment-service/src/payment/application/commands/recover-university-outcome/recover-university-outcome.command';
+import { RecoverUniversityOutcomeHandler } from '../../apps/payment-service/src/payment/application/commands/recover-university-outcome/recover-university-outcome.handler';
+import { ReconciliationPageRecord } from '../../apps/reconciliation-service/src/reconciliation/application/records/reconciliation-page.record';
 import { completeFixturePayment } from '../support/university-evidence-fixture';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
@@ -19,11 +25,11 @@ import {
   prepareUniversityHold,
 } from '../support/university-evidence-fixture';
 import { PostgresDiscrepancyRepository } from '../../apps/reconciliation-service/src/reconciliation/infrastructure/persistence/postgres-discrepancy.repository';
-import { PostgresReconciliationAuditRepository } from '../../apps/reconciliation-service/src/reconciliation/infrastructure/persistence/postgres-reconciliation-audit.repository';
+import { PostgresTerminalScan } from '../../apps/reconciliation-service/src/reconciliation/infrastructure/persistence/postgres-terminal-scan';
 import { ReconcileTerminalsCommand } from '../../apps/reconciliation-service/src/reconciliation/application/commands/reconcile-terminals/reconcile-terminals.command';
 import {
   ReconcileTerminalsHandler,
-  UNIVERSITY_TERMINAL_STREAM,
+  universityTerminalStream,
 } from '../../apps/reconciliation-service/src/reconciliation/application/commands/reconcile-terminals/reconcile-terminals.handler';
 import { AuditAccountingLagCommand } from '../../apps/reconciliation-service/src/reconciliation/application/commands/audit-accounting-lag/audit-accounting-lag.command';
 import { AuditAccountingLagHandler } from '../../apps/reconciliation-service/src/reconciliation/application/commands/audit-accounting-lag/audit-accounting-lag.handler';
@@ -169,8 +175,161 @@ describe('Phase 3 Real PostgreSQL University ACL & Reconciliation Suite (WS-6 & 
     expect(claimed).toBe(false);
   });
 
+  it('replays a Payment outcome redrive without borrowing an active lease or duplicating capture intent', async () => {
+    const payments = new PostgresPaymentRepository(paymentPool);
+    const sagas = new PostgresPaymentSagaRepository(paymentPool);
+    const outbox = new PostgresPaymentOutboxRepository();
+    const uow = new PostgresPaymentUnitOfWork(paymentPool);
+    const paymentId = randomUUID();
+    const aggregate = Payment.create({
+      id: paymentId,
+      payerId: randomUUID(),
+      accountId: randomUUID(),
+      obligationId: randomUUID(),
+      obligationVersion: '1',
+      amountVnd: 10_000n,
+      termsVersion: '1',
+      recipientEmail: 'redrive@example.test',
+    });
+    prepareUniversityHold(aggregate, 'test-bank');
+    const evidence = acceptedUniversityEvidence(aggregate, 'test-bank');
+    const {
+      rows: [{ now }],
+    } = await paymentPool.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+    const saga = PaymentSaga.create({
+      id: paymentId,
+      payload: {},
+      initialStep: 'AWAIT_UNIVERSITY',
+      now,
+    });
+    await uow.transaction(async (client) => {
+      await payments.save(aggregate, client);
+      await sagas.save(saga, client);
+    });
+    const originalClaim = randomUUID();
+    await expect(sagas.tryClaimById(paymentId, originalClaim, 30_000)).resolves.toMatchObject({
+      claimToken: originalClaim,
+    });
+    const apply = new ApplyUniversityOutcomeHandler(
+      payments,
+      sagas,
+      uow,
+      new PostgresUniversityInboxRepository(),
+      new SagaCommandDispatcher(outbox),
+      outbox,
+      'test-bank',
+      () => now,
+    );
+    const gateway = { inquirePayment: vi.fn(async () => evidence) };
+    const recover = new RecoverUniversityOutcomeHandler(gateway, apply);
+    const redrive = new RedrivePaymentOutcomeHandler(
+      new PostgresReconciliationAuditRepository(reconciliationPool),
+      { recover: (id, source) => recover.execute(new RecoverUniversityOutcomeCommand(id, source)) },
+      () => now,
+    );
+    const requestId = randomUUID();
+    const command = new RedrivePaymentOutcomeCommand(
+      requestId,
+      paymentId,
+      'operator',
+      'Lost University callback',
+    );
+    await expect(redrive.execute(command)).resolves.toEqual({
+      redriveId: requestId,
+      outcome: 'BUSY',
+    });
+    expect((await sagas.findById(paymentId))?.claimToken).toBe(originalClaim);
+    expect((await payments.findById(paymentId))?.outcomeEvidence).toBeNull();
+    await paymentPool.query(
+      "UPDATE payment_sagas SET lease_until=clock_timestamp()- interval '60 seconds' WHERE id=$1 AND claim_token=$2",
+      [paymentId, originalClaim],
+    );
+    const result = await Promise.all([redrive.execute(command), redrive.execute(command)]);
+    expect(result.map((row) => row.outcome).sort()).toEqual(['APPLIED', 'REPLAY']);
+    await expect(
+      redrive.execute(
+        new RedrivePaymentOutcomeCommand(requestId, paymentId, 'operator', 'changed'),
+      ),
+    ).rejects.toThrow('belongs to different work');
+    expect((await payments.findById(paymentId))?.outcomeEvidence).toEqual(evidence);
+    const intents = await paymentPool.query(
+      "SELECT id FROM payment_outbox_events WHERE aggregate_id=$1 AND event_type='account.command.capture-funds.v1'",
+      [paymentId],
+    );
+    expect(intents.rowCount).toBe(1);
+    const audit = await reconciliationPool.query('SELECT id FROM work_redrives WHERE work_id=$1', [
+      paymentId,
+    ]);
+    expect(audit.rows).toEqual([{ id: requestId }]);
+  });
+
+  it('fences competing checkpoint writers and rolls back an incomplete audit page', async () => {
+    const worker = new PostgresTerminalScan(reconciliationPool);
+    const replacement = new PostgresTerminalScan(reconciliationPool);
+    const stream = 'scan-fixture:' + randomUUID();
+    const page = () =>
+      ReconciliationPageRecord.create({
+        id: randomUUID(),
+        actor: 'fixture',
+        recordedAt: new Date(),
+        inputCursor: null,
+        nextCursor: null,
+        matched: 0,
+        quarantined: 0,
+      });
+    const a = page();
+    const b = page();
+    const candidates = [a, b].map((record, i) => ({
+      page: record,
+      quarantines: [],
+      discrepancies: [],
+      checkpoint: { stream, expected: null, resume: 'checkpoint-' + i },
+    }));
+    const votes = await Promise.all([
+      worker.commitPage(candidates[0]!),
+      replacement.commitPage(candidates[1]!),
+    ]);
+    expect(votes.filter(Boolean)).toHaveLength(1);
+    const current = candidates[votes.indexOf(true)]!.checkpoint.resume;
+    expect(await replacement.getCursor(stream)).toBe(current);
+
+    const interrupted = page();
+    await expect(
+      worker.commitPage({
+        page: interrupted,
+        checkpoint: { stream, expected: current, resume: 'uncommitted' },
+        discrepancies: [],
+        quarantines: [
+          {
+            id: 'invalid-uuid',
+            paymentId: randomUUID(),
+            source: 'UNIVERSITY_EXPORT',
+            reason: 'fixture injected failure',
+            payload: {},
+            recordedAt: new Date(),
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: '22P02' });
+    expect(await replacement.getCursor(stream)).toBe(current);
+    const audit = await reconciliationPool.query(
+      'SELECT id FROM reconciliation_pages WHERE id = ANY($1::uuid[])',
+      [[a.id, b.id, interrupted.id]],
+    );
+    expect(audit.rows).toEqual([{ id: candidates[votes.indexOf(true)]!.page.id }]);
+    await expect(
+      replacement.commitPage({
+        page: interrupted,
+        quarantines: [],
+        discrepancies: [],
+        checkpoint: { stream, expected: current, resume: 'recovered' },
+      }),
+    ).resolves.toBe(true);
+    expect(await worker.getCursor(stream)).toBe('recovered');
+  });
+
   it('WS-7 (F-29/E2): persists monotonic reconciliation_cursors, deduplicates settlement_quarantine via digest, and flags empty-entry journals as AMOUNT_MISMATCH', async () => {
-    const auditRepo = new PostgresReconciliationAuditRepository(reconciliationPool);
+    const scan = new PostgresTerminalScan(reconciliationPool);
     const discrepancyRepo = new PostgresDiscrepancyRepository(reconciliationPool);
 
     const missingPaymentId = randomUUID();
@@ -188,6 +347,7 @@ describe('Phase 3 Real PostgreSQL University ACL & Reconciliation Suite (WS-6 & 
             },
           ],
           nextCursor: 'cursor-100',
+          resumeCursor: 'cursor-100',
         })
         .mockResolvedValueOnce({
           items: [
@@ -200,6 +360,7 @@ describe('Phase 3 Real PostgreSQL University ACL & Reconciliation Suite (WS-6 & 
             },
           ],
           nextCursor: null,
+          resumeCursor: 'completed-100',
         }),
     };
     const mockPaymentClient = {
@@ -207,20 +368,27 @@ describe('Phase 3 Real PostgreSQL University ACL & Reconciliation Suite (WS-6 & 
     };
 
     const reconcileHandler = new ReconcileTerminalsHandler(
-      { PARTNER_BANK_ID: 'bank-ibanking' } as never,
+      'bank-ibanking',
       mockUniversityExport as never,
-      mockPaymentClient as never,
-      auditRepo,
-      discrepancyRepo,
+      mockPaymentClient,
+      { recover: vi.fn().mockResolvedValue('REPLAY') },
+      { account: { getReservation: vi.fn() }, ledger: { getJournal: vi.fn() } },
+      scan,
+      randomUUID,
+      (paymentId, reason) => paymentId + ':' + reason,
+      () => new Date(),
     );
 
     // Cycle 1: advances cursor to cursor-100 and quarantines missingPaymentId
-    await reconcileHandler.execute(new ReconcileTerminalsCommand('test-actor', null));
-    expect(await auditRepo.getCursor(UNIVERSITY_TERMINAL_STREAM)).toBe('cursor-100');
+    const scheduled = new ReconcileTerminalsCommand('test-actor', null, true);
+    const stream = universityTerminalStream('bank-ibanking');
+    await reconcileHandler.execute(scheduled);
+    expect(await scan.getCursor(stream)).toBe('cursor-100');
 
-    // Cycle 2: returns nextCursor=null -> cursor stays at cursor-100 and quarantine row is NOT duplicated!
-    await reconcileHandler.execute(new ReconcileTerminalsCommand('test-actor', 'cursor-100'));
-    expect(await auditRepo.getCursor(UNIVERSITY_TERMINAL_STREAM)).toBe('cursor-100');
+    // The final page persists its completed position. Its evidence is still deduped.
+    await reconcileHandler.execute(scheduled);
+    expect(await scan.getCursor(stream)).toBe('completed-100');
+    expect(mockUniversityExport.read).toHaveBeenNthCalledWith(2, 'cursor-100');
 
     const quarantineCount = await reconciliationPrisma.settlementQuarantineRecord.count({
       where: { paymentId: missingPaymentId },

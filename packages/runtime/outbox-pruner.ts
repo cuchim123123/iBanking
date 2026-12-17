@@ -15,10 +15,12 @@ export interface OutboxRetentionPrunerOptions {
   retentionHours?: number;
   pruneIntervalMs?: number;
   batchSize?: number;
+  retainEventTypes?: readonly string[];
 }
 
 /**
- * Periodically prunes aged insert-only outbox rows after Debezium WAL CDC has captured them.
+ * Periodically prunes aged insert-only outbox rows. Callers can retain event types
+ * whose replay guarantees require proof beyond an age cutoff.
  * Uses advisory-lock leadership and bounded batches so pruning never creates table lock spikes
  * or continuous idle polling load. Debezium EventRouter ignores DELETEs (`tombstones.on.delete=false`).
  */
@@ -91,16 +93,20 @@ export class OutboxRetentionPruner {
         return 0;
       }
 
+      const retained = this.options.retainEventTypes ?? [];
       const delRes = await client.query(
         `DELETE FROM ${this.tableName}
          WHERE id IN (
            SELECT id
            FROM ${this.tableName}
            WHERE occurred_at < clock_timestamp() - make_interval(hours => $1)
+           ${retained.length ? 'AND NOT (event_type = ANY($3::text[]))' : ''}
            ORDER BY occurred_at ASC
            LIMIT $2
          )`,
-        [this.retentionHours, this.batchSize],
+        retained.length
+          ? [this.retentionHours, this.batchSize, retained]
+          : [this.retentionHours, this.batchSize],
       );
       await client.query('COMMIT');
       const deleted = delRes.rowCount ?? 0;

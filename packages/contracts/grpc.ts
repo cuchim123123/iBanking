@@ -231,3 +231,13 @@ export interface GetPaymentTimelineResponse {
   status: string;
   steps: TimelineStepItem[];
 }
+
+export interface RecoverUniversityOutcomeRequest {
+  payment_id: string;
+  exported_terminal?: string;
+  operator_redrive?: boolean;
+}
+
+export interface RecoverUniversityOutcomeResponse {
+  result: string;
+}

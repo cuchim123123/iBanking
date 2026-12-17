@@ -340,6 +340,7 @@ Table notification.email_deliveries {
   last_error text
   updated_at timestamptz [not null]
   lease_until timestamptz
+  job_attempt integer
 }
 
 Table notification.consumer_inbox {

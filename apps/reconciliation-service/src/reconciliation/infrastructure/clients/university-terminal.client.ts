@@ -1,5 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { operationStatusSchema, terminalPageSchema } from '@ibanking/contracts/settlement';
+import {
+  operationStatusSchema,
+  incrementalTerminalPageSchema,
+} from '@ibanking/contracts/settlement';
 import { SERVICE_CONFIG, type ReconciliationConfig } from '@ibanking/runtime/config';
 import type { UniversityTerminalExportPort } from '../../application/ports/clients/university-terminal-export.port';
 
@@ -16,6 +19,7 @@ export class UniversityTerminalClient implements UniversityTerminalExportPort {
       this.config.TUITION_BASE_URL,
     );
     url.searchParams.set('limit', '100');
+    url.searchParams.set('mode', 'incremental');
     if (cursor) {
       url.searchParams.set('cursor', cursor);
     }
@@ -31,7 +35,7 @@ export class UniversityTerminalClient implements UniversityTerminalExportPort {
       throw new Error(`University export returned HTTP ${response.status}`);
     }
 
-    return terminalPageSchema.parse(await response.json());
+    return incrementalTerminalPageSchema.parse(await response.json());
   }
 
   async inquire(paymentId: string) {

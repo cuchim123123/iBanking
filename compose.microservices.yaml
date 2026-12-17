@@ -538,6 +538,7 @@ services:
       TUITION_BASE_URL: http://tuition:3102
       PARTNER_BANK_ID: ${PARTNER_BANK_ID:-test-bank}
       ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-dev_admin_api_token_for_local_compose_only}
+      RECONCILIATION_OPERATOR_TOKEN: ${RECONCILIATION_OPERATOR_TOKEN-}
       BANK_PARTNER_TOKEN: ${BANK_PARTNER_TOKEN:-dev_partner_token_for_local_compose_only}
       INTERNAL_GRPC_TOKEN: ${INTERNAL_GRPC_TOKEN:-dev_internal_grpc_token_for_local_compose_only}
     ports: ['127.0.0.1:3107:3107']

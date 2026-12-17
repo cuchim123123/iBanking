@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ClaimOtpDeliveryResult, type EmailRequestEvent } from '@ibanking/contracts';
+import { type EmailRequestEvent } from '@ibanking/contracts';
 import { EmailDelivery } from '../../../domain/entities/email-delivery.entity';
 import type { EmailDeliveryRepositoryPort } from '../../ports/email-delivery.repository.port';
 import type { MailSenderPort } from '../../ports/mail-sender.port';
@@ -54,7 +54,7 @@ describe('ProcessEmailJobHandler', () => {
   it('delivers OTP email successfully when verification challenge is active', async () => {
     let savedDelivery: EmailDelivery | undefined;
     const mockRepo: EmailDeliveryRepositoryPort = {
-      findByDedupeKey: vi.fn().mockResolvedValue(null),
+      findByDedupeKey: vi.fn(async () => savedDelivery ?? null),
       save: vi.fn(async (d: EmailDelivery) => {
         savedDelivery = d;
       }),
@@ -64,6 +64,8 @@ describe('ProcessEmailJobHandler', () => {
       executeInTransaction: vi.fn(async (fn) =>
         fn({
           deliveries: mockRepo,
+          now: async () => new Date(),
+          outbox: { publishDeliveryRecorded: vi.fn(), publishFailureAction: vi.fn() },
         }),
       ),
     };
@@ -75,10 +77,9 @@ describe('ProcessEmailJobHandler', () => {
 
     const mockVerification: VerificationClientPort = {
       claimOtpDelivery: vi.fn().mockResolvedValue({
-        result: ClaimOtpDeliveryResult.SUCCESS,
-        otp_code: '654321',
-        recipient_email: recipientEmail,
-        expires_at_iso: '2026-11-18T00:05:00.000000Z',
+        kind: 'READY',
+        otpCode: '654321',
+        recipientEmail: recipientEmail,
       }),
     };
 
@@ -93,7 +94,7 @@ describe('ProcessEmailJobHandler', () => {
   it('skips expired OTP challenge without sending email', async () => {
     let savedDelivery: EmailDelivery | undefined;
     const mockRepo: EmailDeliveryRepositoryPort = {
-      findByDedupeKey: vi.fn().mockResolvedValue(null),
+      findByDedupeKey: vi.fn(async () => savedDelivery ?? null),
       save: vi.fn(async (d: EmailDelivery) => {
         savedDelivery = d;
       }),
@@ -103,6 +104,8 @@ describe('ProcessEmailJobHandler', () => {
       executeInTransaction: vi.fn(async (fn) =>
         fn({
           deliveries: mockRepo,
+          now: async () => new Date(),
+          outbox: { publishDeliveryRecorded: vi.fn(), publishFailureAction: vi.fn() },
         }),
       ),
     };
@@ -114,10 +117,7 @@ describe('ProcessEmailJobHandler', () => {
 
     const mockVerification: VerificationClientPort = {
       claimOtpDelivery: vi.fn().mockResolvedValue({
-        result: ClaimOtpDeliveryResult.EXPIRED,
-        otp_code: '',
-        recipient_email: '',
-        expires_at_iso: '',
+        kind: 'INACTIVE',
       }),
     };
 
@@ -132,7 +132,7 @@ describe('ProcessEmailJobHandler', () => {
   it('retries when SMTP returns non-accepted and attempt < maxAttempts', async () => {
     let savedDelivery: EmailDelivery | undefined;
     const mockRepo: EmailDeliveryRepositoryPort = {
-      findByDedupeKey: vi.fn().mockResolvedValue(null),
+      findByDedupeKey: vi.fn(async () => savedDelivery ?? null),
       save: vi.fn(async (d: EmailDelivery) => {
         savedDelivery = d;
       }),
@@ -142,6 +142,8 @@ describe('ProcessEmailJobHandler', () => {
       executeInTransaction: vi.fn(async (fn) =>
         fn({
           deliveries: mockRepo,
+          now: async () => new Date(),
+          outbox: { publishDeliveryRecorded: vi.fn(), publishFailureAction: vi.fn() },
         }),
       ),
     };
@@ -153,10 +155,9 @@ describe('ProcessEmailJobHandler', () => {
 
     const mockVerification: VerificationClientPort = {
       claimOtpDelivery: vi.fn().mockResolvedValue({
-        result: ClaimOtpDeliveryResult.SUCCESS,
-        otp_code: '123456',
-        recipient_email: recipientEmail,
-        expires_at_iso: '',
+        kind: 'READY',
+        otpCode: '123456',
+        recipientEmail: recipientEmail,
       }),
     };
 
@@ -165,7 +166,7 @@ describe('ProcessEmailJobHandler', () => {
 
     expect(outcome).toEqual({
       outcome: 'RETRY',
-      delayTier: '15s',
+
       reason: 'OTP SMTP delivery returned FAILED',
     });
     expect(savedDelivery?.status).toBe('FAILED');
@@ -174,7 +175,7 @@ describe('ProcessEmailJobHandler', () => {
   it('routes to DLQ when maxAttempts is reached', async () => {
     let savedDelivery: EmailDelivery | undefined;
     const mockRepo: EmailDeliveryRepositoryPort = {
-      findByDedupeKey: vi.fn().mockResolvedValue(null),
+      findByDedupeKey: vi.fn(async () => savedDelivery ?? null),
       save: vi.fn(async (d: EmailDelivery) => {
         savedDelivery = d;
       }),
@@ -184,6 +185,8 @@ describe('ProcessEmailJobHandler', () => {
       executeInTransaction: vi.fn(async (fn) =>
         fn({
           deliveries: mockRepo,
+          now: async () => new Date(),
+          outbox: { publishDeliveryRecorded: vi.fn(), publishFailureAction: vi.fn() },
         }),
       ),
     };
@@ -195,10 +198,9 @@ describe('ProcessEmailJobHandler', () => {
 
     const mockVerification: VerificationClientPort = {
       claimOtpDelivery: vi.fn().mockResolvedValue({
-        result: ClaimOtpDeliveryResult.SUCCESS,
-        otp_code: '123456',
-        recipient_email: recipientEmail,
-        expires_at_iso: '',
+        kind: 'READY',
+        otpCode: '123456',
+        recipientEmail: recipientEmail,
       }),
     };
 
@@ -213,8 +215,10 @@ describe('ProcessEmailJobHandler', () => {
   });
 
   it('returns ALREADY_HANDLED if delivery is already terminal', async () => {
-    const existing = EmailDelivery.create('OTP_EMAIL', paymentId, recipientEmail);
-    existing.recordSuccess();
+    const now = new Date();
+    const existing = EmailDelivery.create('OTP_EMAIL', paymentId, recipientEmail, now);
+    existing.claim(1, now, 30_000);
+    existing.complete(1, now, { kind: 'sent' }, false);
 
     const mockRepo: EmailDeliveryRepositoryPort = {
       findByDedupeKey: vi.fn().mockResolvedValue(existing),
@@ -225,6 +229,8 @@ describe('ProcessEmailJobHandler', () => {
       executeInTransaction: vi.fn(async (fn) =>
         fn({
           deliveries: mockRepo,
+          now: async () => new Date(),
+          outbox: { publishDeliveryRecorded: vi.fn(), publishFailureAction: vi.fn() },
         }),
       ),
     };
@@ -248,7 +254,7 @@ describe('ProcessEmailJobHandler', () => {
   it('delivers Receipt email successfully', async () => {
     let savedDelivery: EmailDelivery | undefined;
     const mockRepo: EmailDeliveryRepositoryPort = {
-      findByDedupeKey: vi.fn().mockResolvedValue(null),
+      findByDedupeKey: vi.fn(async () => savedDelivery ?? null),
       save: vi.fn(async (d: EmailDelivery) => {
         savedDelivery = d;
       }),
@@ -258,6 +264,8 @@ describe('ProcessEmailJobHandler', () => {
       executeInTransaction: vi.fn(async (fn) =>
         fn({
           deliveries: mockRepo,
+          now: async () => new Date(),
+          outbox: { publishDeliveryRecorded: vi.fn(), publishFailureAction: vi.fn() },
         }),
       ),
     };
@@ -294,7 +302,9 @@ describe('ProcessEmailJobHandler', () => {
       executeInTransaction: vi.fn(async (fn) =>
         fn({
           deliveries: mockRepo,
+          now: async () => new Date(),
           outbox: {
+            publishFailureAction: vi.fn(),
             publishDeliveryRecorded: vi.fn(async (e) => {
               publishedStatuses.push(e.status);
             }),
@@ -315,16 +325,14 @@ describe('ProcessEmailJobHandler', () => {
       claimOtpDelivery: vi
         .fn()
         .mockResolvedValueOnce({
-          result: ClaimOtpDeliveryResult.SUCCESS,
-          otp_code: '654321',
-          recipient_email: recipientEmail,
-          expires_at_iso: '',
+          kind: 'READY',
+          otpCode: '654321',
+          recipientEmail: recipientEmail,
         })
         .mockResolvedValueOnce({
-          result: ClaimOtpDeliveryResult.SUCCESS,
-          otp_code: '654321',
-          recipient_email: recipientEmail,
-          expires_at_iso: '',
+          kind: 'READY',
+          otpCode: '654321',
+          recipientEmail: recipientEmail,
         }),
     };
 
@@ -334,7 +342,7 @@ describe('ProcessEmailJobHandler', () => {
     const attempt1 = await handler.execute({ event: otpEvent, attempt: 1, maxAttempts: 3 });
     expect(attempt1).toEqual({
       outcome: 'RETRY',
-      delayTier: '15s',
+
       reason: 'OTP SMTP error: ETIMEDOUT after DATA',
     });
     expect(getSaved()?.status).toBe('UNKNOWN');
@@ -347,7 +355,7 @@ describe('ProcessEmailJobHandler', () => {
     expect(publishedStatuses).toEqual(['UNKNOWN', 'ACCEPTED_BY_SMTP']);
   });
 
-  it('uses challenge-scoped dedupeKey, forwards challengeId, and increments deliveryVersion for reissued OTP emails', async () => {
+  it('keeps OTP projection versions tied to the challenge and logical retry across lease takeovers', async () => {
     const reissueChallengeId = '55555555-5555-4555-8555-555555555555';
     const deliveriesByKey = new Map<string, EmailDelivery>();
     const publishedVersions: number[] = [];
@@ -363,7 +371,9 @@ describe('ProcessEmailJobHandler', () => {
       executeInTransaction: vi.fn(async (fn) =>
         fn({
           deliveries: mockRepo,
+          now: async () => new Date(),
           outbox: {
+            publishFailureAction: vi.fn(),
             publishDeliveryRecorded: vi.fn(async (e) => {
               publishedVersions.push(e.deliveryVersion);
             }),
@@ -379,18 +389,36 @@ describe('ProcessEmailJobHandler', () => {
 
     const mockVerification: VerificationClientPort = {
       claimOtpDelivery: vi.fn().mockResolvedValue({
-        result: ClaimOtpDeliveryResult.SUCCESS,
-        otp_code: '654321',
-        recipient_email: recipientEmail,
-        expires_at_iso: '2026-11-18T00:10:00.000000Z',
+        kind: 'READY',
+        otpCode: '654321',
+        recipientEmail: recipientEmail,
       }),
     };
 
     const handler = new ProcessEmailJobHandler(mockUow, mockMail, mockVerification);
 
+    const dedupeKey = `OTP_EMAIL:${paymentId}`;
+    const expired = new Date('2026-11-18T00:00:00Z');
+    deliveriesByKey.set(
+      dedupeKey,
+      EmailDelivery.reconstitute({
+        dedupeKey,
+        kind: 'OTP_EMAIL',
+        paymentId,
+        recipientEmail,
+        status: 'IN_PROGRESS',
+        attempts: 12,
+        jobAttempt: 1,
+        leaseUntil: expired,
+        lastError: null,
+        updatedAt: expired,
+      }),
+    );
+
     // Generation 1 email is accepted first
     const gen1 = await handler.execute({ event: otpEvent, attempt: 1, maxAttempts: 3 });
     expect(gen1).toEqual({ outcome: 'SENT' });
+    expect(deliveriesByKey.get(dedupeKey)?.attempts).toBe(13);
 
     // Generation 2 reissued email with aggregateVersion=2 and challengeId
     const reissuedEvent: EmailRequestEvent = {

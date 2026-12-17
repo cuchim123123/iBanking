@@ -73,6 +73,24 @@ export class PostgresDiscrepancyRepository implements DiscrepancyRepositoryPort 
     );
   }
 
+  async insertNewOpenBatch(discrepancies: readonly Discrepancy[]): Promise<void> {
+    if (discrepancies.length === 0) return;
+    await this.client.query(
+      `INSERT INTO reconciliation_discrepancies (id, payment_id, discrepancy_type, details, resolved, detected_at)
+       SELECT u.id, u.payment_id, u.discrepancy_type, u.details, false, u.detected_at
+       FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::jsonb[], $5::timestamptz[])
+         AS u(id, payment_id, discrepancy_type, details, detected_at)
+       ON CONFLICT (payment_id, discrepancy_type) WHERE resolved = false DO NOTHING`,
+      [
+        discrepancies.map((d) => d.id),
+        discrepancies.map((d) => d.paymentId),
+        discrepancies.map((d) => d.discrepancyType),
+        discrepancies.map((d) => JSON.stringify(d.details)),
+        discrepancies.map((d) => d.detectedAt),
+      ],
+    );
+  }
+
   async findById(id: string): Promise<Discrepancy | null> {
     const res = await this.client.query<DiscrepancyRow>(
       `SELECT id, payment_id, discrepancy_type, details, resolved, detected_at

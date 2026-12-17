@@ -1,6 +1,17 @@
 # Implementation Progress & AI Agent Handoff Guide
 
-**Current milestone:** Architecture remediation Pass 2 verification passed and is ready for owner review. Pass 1 was conditionally approved and pushed as `e986f98`. The earlier delivery phases and workstreams are historical.
+**Current milestone:** Architecture remediation Pass 3. Pass 2 was approved. Pass 4 requires a separate review.
+
+## 2026-12-18 · Recovery, retention and notification
+
+- University now offers an opt-in incremental terminal export. Scheduled reconciliation commits a bank-scoped checkpoint with the page audit and any quarantine records in one PostgreSQL transaction. It sends terminal evidence to Payment for an independent University inquiry. Completed effects are checked through Account and Ledger read ports.
+- Manual terminal scans remain observational. Operators can redrive a Payment outcome through the owner command with both the admin and separate Payment recovery credentials. The command validates evidence and honors live worker leases. It never manufactures a closure or resets a lease.
+- Notification completes a delivery through its domain model using a database-clock lease and generation. PostgreSQL commits the result and any retry or DLQ continuation together. Notification retains these continuation rows beyond the ordinary age cutoff while publication and replay requirements remain unevidenced.
+- The architecture fitness baseline fell from 141 to 126 entries with no new violations and unchanged rules. Four browser, HTTP and SSE cases passed, along with all 13 Compose checks, 14 PostgreSQL and Redis checks, and all five University fault scenarios. The live redrive test covers the protobuf default-value regression, separate operator authorization, an interrupted callback, and duplicate and conflicting replays. It verifies Payment, Account, Ledger and University state directly.
+- The OTP ordering regression test simulates repeated Notification lease takeovers. All four browser, HTTP and SSE cases passed again on the updated Notification image. Stopped all containers in the isolated Compose project and retained its volumes. The disposable PostgreSQL and Redis fixture was removed after its tests.
+- Passed lint, workspace and Pass 0 typechecks, diagram validation, and 559 unit tests across 143 suites. The admin UI timeout during parallel Docker builds did not recur in the quiet unit run. The assertions and timeout stayed unchanged.
+- The PostgreSQL status read benchmark passed on retry. The unchanged DAO recorded 338–386 reads/s at one reader and 2,108–2,537 reads/s at eight readers. Single-reader and warmed eight-reader samples were slower than Pass 2. A paired comparison is still needed.
+- Review the [results](docs/pass-3-results.md) and [file inventory](docs/pass-3-change-index.md) before Pass 4. Measure sustained reconciliation catch-up, end-to-end latency, mail retry lag, and storage growth with a matched load before rollout.
 
 ## 2026-12-17 · Live verification resumed
 

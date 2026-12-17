@@ -1,3 +1,4 @@
+import { KAFKA_TOPICS } from '@ibanking/contracts';
 import * as path from 'node:path';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -56,6 +57,11 @@ export async function bootstrapNotificationService() {
     retentionHours: config.OUTBOX_RETENTION_HOURS,
     pruneIntervalMs: config.OUTBOX_PRUNE_INTERVAL_MS,
     batchSize: config.OUTBOX_PRUNE_BATCH_SIZE,
+    retainEventTypes: [
+      KAFKA_TOPICS.EMAIL_RETRY_15S,
+      KAFKA_TOPICS.EMAIL_RETRY_60S,
+      KAFKA_TOPICS.EMAIL_DLQ,
+    ],
   });
   outboxPruner.start();
 

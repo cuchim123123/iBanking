@@ -5,6 +5,8 @@ import type {
   GetPaymentResponse,
   GetPaymentTimelineRequest,
   GetPaymentTimelineResponse,
+  RecoverUniversityOutcomeRequest,
+  RecoverUniversityOutcomeResponse,
 } from '@ibanking/contracts';
 import { Payment, PaymentSaga } from '../../domain';
 import type {
@@ -74,9 +76,27 @@ describe('PaymentGrpcController', () => {
     claimNextRunnable: vi.fn(async () => null),
   };
 
+  const recover = { execute: vi.fn().mockResolvedValue('REPLAY') };
   const controller = new PaymentGrpcController(
     new AuthoritativePaymentQueries(mockPaymentRepo, mockSagaRepo),
+    recover,
   );
+
+  it('dispatches operator recovery when protobuf supplies the empty string default', async () => {
+    const paymentId = 'cc24b54a-e639-44a7-b64b-bbdebb5570cd';
+    const call = {
+      request: { payment_id: paymentId, operator_redrive: true, exported_terminal: '' },
+    } as grpc.ServerUnaryCall<RecoverUniversityOutcomeRequest, RecoverUniversityOutcomeResponse>;
+    const callback = vi.fn();
+
+    await controller.recoverUniversityOutcome(call, callback);
+
+    expect(recover.execute).toHaveBeenCalledWith({
+      paymentId,
+      source: { kind: 'OPERATOR' },
+    });
+    expect(callback).toHaveBeenCalledWith(null, { result: 'REPLAY' });
+  });
 
   it('returns payment details on getPayment when found', async () => {
     const call = {

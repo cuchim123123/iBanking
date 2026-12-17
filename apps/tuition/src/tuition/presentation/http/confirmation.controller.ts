@@ -16,6 +16,7 @@ import {
   decodeExportCursor,
   encodeExportCursor,
   exportLimitQuerySchema,
+  exportModeQuerySchema,
   paymentIdParamSchema,
 } from './dto/confirmation.dto';
 import { PartnerAuthGuard } from './partner-auth.guard';
@@ -101,12 +102,20 @@ export class ConfirmationController {
     @Query('cursor') cursor: unknown,
     @Query('limit', new ZodValidationPipe(exportLimitQuerySchema, 'Invalid export page size'))
     limit: number,
+    @Query('mode', new ZodValidationPipe(exportModeQuerySchema, 'Invalid export mode'))
+    mode?: 'incremental',
   ) {
     const position = cursor === undefined ? null : decodeExportCursor(cursor, bankId);
-    const { items, nextPosition } = await this.terminalExport.execute(bankId, position, limit);
+    const { items, nextPosition, resumePosition } = await this.terminalExport.execute(
+      bankId,
+      position,
+      limit,
+      mode === 'incremental',
+    );
     return {
       items,
       nextCursor: encodeExportCursor(bankId, nextPosition),
+      ...(mode === 'incremental' && { resumeCursor: encodeExportCursor(bankId, resumePosition) }),
     };
   }
 }

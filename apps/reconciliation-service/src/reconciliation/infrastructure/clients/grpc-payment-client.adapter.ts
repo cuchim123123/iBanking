@@ -1,3 +1,12 @@
+import { z } from 'zod';
+import type {
+  RecoverUniversityOutcomeRequest,
+  RecoverUniversityOutcomeResponse,
+} from '@ibanking/contracts/grpc';
+import type {
+  PaymentRecoveryPort,
+  PaymentRecoveryResult,
+} from '../../application/ports/clients/payment-recovery.port';
 import { Injectable, type OnApplicationShutdown } from '@nestjs/common';
 import {
   createGrpcClient,
@@ -8,7 +17,13 @@ import {
 import type { GetPaymentRequest, GetPaymentResponse } from '@ibanking/contracts';
 import type { PaymentClientPort } from '../../application/ports/clients/payment-client.port';
 
+const resultSchema = z.enum(['APPLIED', 'REPLAY', 'CONFLICT', 'NOT_TERMINAL', 'BUSY']);
+
 type RawPaymentGrpcClient = grpc.Client & {
+  recoverUniversityOutcome(
+    req: RecoverUniversityOutcomeRequest,
+    cb: (err: grpc.ServiceError | null, res: RecoverUniversityOutcomeResponse) => void,
+  ): void;
   getPayment(
     req: GetPaymentRequest,
     cb: (err: grpc.ServiceError | null, res: GetPaymentResponse) => void,
@@ -16,7 +31,9 @@ type RawPaymentGrpcClient = grpc.Client & {
 };
 
 @Injectable()
-export class GrpcPaymentClientAdapter implements PaymentClientPort, OnApplicationShutdown {
+export class GrpcPaymentClientAdapter
+  implements PaymentClientPort, PaymentRecoveryPort, OnApplicationShutdown
+{
   private readonly client: RawPaymentGrpcClient;
 
   constructor(serverAddress: string, authOptions?: GrpcClientAuthOptions) {
@@ -35,6 +52,27 @@ export class GrpcPaymentClientAdapter implements PaymentClientPort, OnApplicatio
 
   onApplicationShutdown(): void {
     this.client.close();
+  }
+
+  async recover(
+    paymentId: string,
+    source: Parameters<PaymentRecoveryPort['recover']>[1],
+  ): Promise<PaymentRecoveryResult> {
+    const response = await new Promise<RecoverUniversityOutcomeResponse>((resolve, reject) => {
+      this.client.recoverUniversityOutcome(
+        {
+          payment_id: paymentId,
+          ...(source.kind === 'EXPORT'
+            ? { exported_terminal: JSON.stringify(source.evidence) }
+            : { operator_redrive: true }),
+        },
+        (err, res) => {
+          if (err) reject(err);
+          else resolve(res);
+        },
+      );
+    });
+    return resultSchema.parse(response.result);
   }
 
   getPayment(paymentId: string): Promise<GetPaymentResponse | null> {

@@ -596,6 +596,11 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
       {
         executeInTransaction: async (fn) =>
           fn({
+            now: async () => new Date(),
+            outbox: {
+              publishDeliveryRecorded: async () => {},
+              publishFailureAction: async () => {},
+            },
             deliveries: {
               findByDedupeKey: async () => currentDelivery,
               save: async (d) => {
@@ -608,11 +613,11 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
       {
         claimOtpDelivery: async (pid) => {
           const out = await claimHandler.execute({ paymentId: pid, leaseDurationMs: 80 });
+          if (out.result === ClaimOtpDeliveryResult.SUCCESS) {
+            return { kind: 'READY', otpCode: out.otpCode, recipientEmail: out.recipientEmail };
+          }
           return {
-            result: out.result,
-            otp_code: out.otpCode,
-            recipient_email: out.recipientEmail,
-            expires_at_iso: out.expiresAtIso,
+            kind: out.result === ClaimOtpDeliveryResult.NOT_FOUND ? 'NOT_FOUND' : 'INACTIVE',
           };
         },
       },
@@ -644,7 +649,7 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
     });
     expect(retryUnknown).toEqual({
       outcome: 'RETRY',
-      delayTier: '15s',
+
       reason: 'OTP SMTP delivery returned UNKNOWN',
     });
     expect(currentDelivery!.status).toBe('UNKNOWN');
@@ -663,7 +668,7 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
     });
     expect(retryThrown).toEqual({
       outcome: 'RETRY',
-      delayTier: '60s',
+
       reason: 'OTP SMTP error: SMTP connection reset',
     });
     expect(currentDelivery!.status).toBe('UNKNOWN');

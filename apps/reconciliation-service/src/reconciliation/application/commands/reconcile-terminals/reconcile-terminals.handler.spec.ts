@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { TerminalResult } from '@ibanking/contracts/settlement';
 import type { GetPaymentResponse } from '@ibanking/contracts/grpc';
@@ -19,7 +20,7 @@ const mockConfig = {
 } as unknown as ReconciliationConfig;
 
 describe('ReconcileTerminalsHandler', () => {
-  it('successfully reconciles matching SUCCEEDED payments and advances cursor', async () => {
+  it('audits matching SUCCEEDED payments without executing manual recovery', async () => {
     const mockTerminalItems: TerminalResult[] = [
       {
         outcome: 'ACCEPTED',
@@ -48,7 +49,11 @@ describe('ReconcileTerminalsHandler', () => {
     };
 
     const university: UniversityTerminalExportPort = {
-      read: vi.fn().mockResolvedValue({ items: mockTerminalItems, nextCursor: 'cursor-page-2' }),
+      read: vi.fn().mockResolvedValue({
+        items: mockTerminalItems,
+        nextCursor: 'cursor-page-2',
+        resumeCursor: 'scheduled-resume',
+      }),
       inquire: vi.fn().mockResolvedValue({ outcome: 'NOT_FOUND' }),
     };
     const paymentClient: PaymentClientPort = {
@@ -63,6 +68,7 @@ describe('ReconcileTerminalsHandler', () => {
       getLastPage: vi.fn().mockResolvedValue(null),
       recordQuarantine: vi.fn().mockResolvedValue(undefined),
       recordRedrive: vi.fn().mockResolvedValue(undefined),
+      admitPaymentRedrive: vi.fn().mockResolvedValue(true),
       getStatus: vi.fn().mockResolvedValue({ lastPage: null, quarantineCount: 0 }),
     };
     const discrepancyRepo: DiscrepancyRepositoryPort = {
@@ -73,12 +79,57 @@ describe('ReconcileTerminalsHandler', () => {
       countUnresolved: vi.fn().mockResolvedValue(0),
     };
 
+    const recover = vi.fn().mockResolvedValue('REPLAY');
     const handler = new ReconcileTerminalsHandler(
-      mockConfig,
+      mockConfig.PARTNER_BANK_ID,
       university,
       paymentClient,
-      auditRepo,
-      discrepancyRepo,
+      { recover },
+      {
+        account: {
+          getReservation: async (id) => {
+            const payment = await paymentClient.getPayment(id);
+            return (
+              payment && {
+                reservationId: id,
+                accountId: payment.account_id,
+                status: 'CAPTURED',
+                amountVnd: String(payment.amount_vnd),
+                createdAt: payment.created_at_iso,
+              }
+            );
+          },
+        },
+        ledger: {
+          getJournal: async (id) => {
+            const payment = await paymentClient.getPayment(id);
+            return (
+              payment && {
+                journal_id: 'fixture-journal',
+                payment_id: id,
+                operation: 'CAPTURE',
+                posted_at_iso: payment.created_at_iso,
+                entries: [
+                  { account_id: payment.account_id, signed_amount_vnd: '-' + payment.amount_vnd },
+                  { account_id: 'clearing', signed_amount_vnd: String(payment.amount_vnd) },
+                ],
+              }
+            );
+          },
+        },
+      },
+      {
+        getCursor: async () => null,
+        commitPage: async ({ page, quarantines, discrepancies }) => {
+          await auditRepo.record(page);
+          for (const item of quarantines) await auditRepo.recordQuarantine(item);
+          for (const item of discrepancies) await discrepancyRepo.save(item);
+          return true;
+        },
+      },
+      randomUUID,
+      () => 'digest',
+      () => new Date(),
     );
 
     const summary = await handler.execute(
@@ -91,6 +142,13 @@ describe('ReconcileTerminalsHandler', () => {
     expect(recordedPages).toHaveLength(1);
     expect(recordedPages[0].inputCursor).toBe('cursor-page-1');
     expect(recordedPages[0].nextCursor).toBe('cursor-page-2');
+    expect(recover).not.toHaveBeenCalled();
+
+    await handler.execute(new ReconcileTerminalsCommand('scheduler', null, true));
+    expect(recover).toHaveBeenCalledExactlyOnceWith('pay-001', {
+      kind: 'EXPORT',
+      evidence: mockTerminalItems[0],
+    });
   });
 
   it('quarantines items with missing payment records and flags discrepancy', async () => {
@@ -106,7 +164,11 @@ describe('ReconcileTerminalsHandler', () => {
     ];
 
     const university: UniversityTerminalExportPort = {
-      read: vi.fn().mockResolvedValue({ items: mockTerminalItems, nextCursor: null }),
+      read: vi.fn().mockResolvedValue({
+        items: mockTerminalItems,
+        nextCursor: null,
+        resumeCursor: 'scheduled-resume',
+      }),
       inquire: vi.fn().mockResolvedValue({ outcome: 'NOT_FOUND' }),
     };
     const paymentClient: PaymentClientPort = {
@@ -121,6 +183,7 @@ describe('ReconcileTerminalsHandler', () => {
         return Promise.resolve();
       }),
       recordRedrive: vi.fn().mockResolvedValue(undefined),
+      admitPaymentRedrive: vi.fn().mockResolvedValue(true),
       getStatus: vi.fn().mockResolvedValue({ lastPage: null, quarantineCount: 0 }),
     };
     const discrepancies: Discrepancy[] = [];
@@ -136,11 +199,55 @@ describe('ReconcileTerminalsHandler', () => {
     };
 
     const handler = new ReconcileTerminalsHandler(
-      mockConfig,
+      mockConfig.PARTNER_BANK_ID,
       university,
       paymentClient,
-      auditRepo,
-      discrepancyRepo,
+      { recover: vi.fn().mockResolvedValue('REPLAY') },
+      {
+        account: {
+          getReservation: async (id) => {
+            const payment = await paymentClient.getPayment(id);
+            return (
+              payment && {
+                reservationId: id,
+                accountId: payment.account_id,
+                status: 'CAPTURED',
+                amountVnd: String(payment.amount_vnd),
+                createdAt: payment.created_at_iso,
+              }
+            );
+          },
+        },
+        ledger: {
+          getJournal: async (id) => {
+            const payment = await paymentClient.getPayment(id);
+            return (
+              payment && {
+                journal_id: 'fixture-journal',
+                payment_id: id,
+                operation: 'CAPTURE',
+                posted_at_iso: payment.created_at_iso,
+                entries: [
+                  { account_id: payment.account_id, signed_amount_vnd: '-' + payment.amount_vnd },
+                  { account_id: 'clearing', signed_amount_vnd: String(payment.amount_vnd) },
+                ],
+              }
+            );
+          },
+        },
+      },
+      {
+        getCursor: async () => null,
+        commitPage: async ({ page, quarantines, discrepancies }) => {
+          await auditRepo.record(page);
+          for (const item of quarantines) await auditRepo.recordQuarantine(item);
+          for (const item of discrepancies) await discrepancyRepo.save(item);
+          return true;
+        },
+      },
+      randomUUID,
+      () => 'digest',
+      () => new Date(),
     );
 
     const summary = await handler.execute(new ReconcileTerminalsCommand('admin-operator', null));
@@ -166,7 +273,11 @@ describe('ReconcileTerminalsHandler', () => {
     ];
 
     const university: UniversityTerminalExportPort = {
-      read: vi.fn().mockResolvedValue({ items: mockTerminalItems, nextCursor: null }),
+      read: vi.fn().mockResolvedValue({
+        items: mockTerminalItems,
+        nextCursor: null,
+        resumeCursor: 'scheduled-resume',
+      }),
       inquire: vi.fn().mockResolvedValue({ outcome: 'NOT_FOUND' }),
     };
     const paymentClient: PaymentClientPort = {
@@ -177,6 +288,7 @@ describe('ReconcileTerminalsHandler', () => {
       getLastPage: vi.fn().mockResolvedValue(null),
       recordQuarantine: vi.fn().mockResolvedValue(undefined),
       recordRedrive: vi.fn().mockResolvedValue(undefined),
+      admitPaymentRedrive: vi.fn().mockResolvedValue(true),
       getStatus: vi.fn().mockResolvedValue({ lastPage: null, quarantineCount: 0 }),
     };
     const discrepancies: Discrepancy[] = [];
@@ -192,11 +304,55 @@ describe('ReconcileTerminalsHandler', () => {
     };
 
     const handler = new ReconcileTerminalsHandler(
-      mockConfig,
+      mockConfig.PARTNER_BANK_ID,
       university,
       paymentClient,
-      auditRepo,
-      discrepancyRepo,
+      { recover: vi.fn().mockResolvedValue('REPLAY') },
+      {
+        account: {
+          getReservation: async (id) => {
+            const payment = await paymentClient.getPayment(id);
+            return (
+              payment && {
+                reservationId: id,
+                accountId: payment.account_id,
+                status: 'CAPTURED',
+                amountVnd: String(payment.amount_vnd),
+                createdAt: payment.created_at_iso,
+              }
+            );
+          },
+        },
+        ledger: {
+          getJournal: async (id) => {
+            const payment = await paymentClient.getPayment(id);
+            return (
+              payment && {
+                journal_id: 'fixture-journal',
+                payment_id: id,
+                operation: 'CAPTURE',
+                posted_at_iso: payment.created_at_iso,
+                entries: [
+                  { account_id: payment.account_id, signed_amount_vnd: '-' + payment.amount_vnd },
+                  { account_id: 'clearing', signed_amount_vnd: String(payment.amount_vnd) },
+                ],
+              }
+            );
+          },
+        },
+      },
+      {
+        getCursor: async () => null,
+        commitPage: async ({ page, quarantines, discrepancies }) => {
+          await auditRepo.record(page);
+          for (const item of quarantines) await auditRepo.recordQuarantine(item);
+          for (const item of discrepancies) await discrepancyRepo.save(item);
+          return true;
+        },
+      },
+      randomUUID,
+      () => 'digest',
+      () => new Date(),
     );
 
     const summary = await handler.execute(new ReconcileTerminalsCommand('admin-operator', null));

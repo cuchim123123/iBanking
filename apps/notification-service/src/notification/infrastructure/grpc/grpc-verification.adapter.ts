@@ -10,7 +10,10 @@ import {
   type GrpcClientAuthOptions,
   resolveContractProtoPath,
 } from '@ibanking/runtime';
-import type { VerificationClientPort } from '../../application/ports/verification-client.port';
+import type {
+  OtpDeliveryClaim,
+  VerificationClientPort,
+} from '../../application/ports/verification-client.port';
 
 function normalizeClaimResult(raw: unknown): ClaimOtpDeliveryResult {
   if (typeof raw === 'number' && raw in ClaimOtpDeliveryResult) {
@@ -55,8 +58,8 @@ export class GrpcVerificationAdapter implements VerificationClientPort, OnApplic
   async claimOtpDelivery(
     paymentId: string,
     expectedChallengeId?: string,
-  ): Promise<ClaimOtpDeliveryResponse> {
-    return new Promise<ClaimOtpDeliveryResponse>((resolve, reject) => {
+  ): Promise<OtpDeliveryClaim> {
+    return new Promise<OtpDeliveryClaim>((resolve, reject) => {
       this.client.ClaimOtpDelivery(
         {
           payment_id: paymentId,
@@ -66,10 +69,23 @@ export class GrpcVerificationAdapter implements VerificationClientPort, OnApplic
           if (error) {
             reject(error);
           } else {
-            resolve({
-              ...response,
-              result: normalizeClaimResult(response.result),
-            });
+            const result = normalizeClaimResult(response.result);
+            if (result === ClaimOtpDeliveryResult.SUCCESS) {
+              resolve({
+                kind: 'READY',
+                otpCode: response.otp_code,
+                recipientEmail: response.recipient_email,
+              });
+            } else if (
+              result === ClaimOtpDeliveryResult.EXPIRED ||
+              result === ClaimOtpDeliveryResult.ALREADY_CONSUMED
+            ) {
+              resolve({ kind: 'INACTIVE' });
+            } else if (result === ClaimOtpDeliveryResult.NOT_FOUND) {
+              resolve({ kind: 'NOT_FOUND' });
+            } else {
+              resolve({ kind: 'INVALID' });
+            }
           }
         },
       );

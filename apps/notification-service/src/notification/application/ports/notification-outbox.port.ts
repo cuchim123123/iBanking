@@ -1,3 +1,4 @@
+import type { EmailJobEvent } from '../commands/process-email-job/process-email-job.command';
 import type { DeliveryKind } from '../../domain/entities/email-delivery.entity';
 
 export interface EmailDeliveryRecordedEventInput {
@@ -10,5 +11,13 @@ export interface EmailDeliveryRecordedEventInput {
 }
 
 export interface NotificationOutboxPort {
+  publishFailureAction(action: {
+    readonly event: EmailJobEvent;
+    readonly reason: string;
+    readonly attempt: number;
+    readonly exhausted: boolean;
+    readonly sourceTopic?: string;
+    readonly recordedAt: Date;
+  }): Promise<void>;
   publishDeliveryRecorded(event: EmailDeliveryRecordedEventInput): Promise<void>;
 }

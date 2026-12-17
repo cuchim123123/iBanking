@@ -1,3 +1,16 @@
+import { PaymentOutcomeRedriveController } from './presentation/http/payment-outcome-redrive.controller';
+import { ReconciliationOperatorGuard } from './presentation/http/reconciliation-operator.guard';
+import { RedrivePaymentOutcomeHandler } from './application/commands/redrive-payment-outcome/redrive-payment-outcome.handler';
+import {
+  PAYMENT_RECOVERY_PORT,
+  type PaymentRecoveryPort,
+} from './application/ports/clients/payment-recovery.port';
+import { createHash } from 'node:crypto';
+import {
+  TERMINAL_SCAN_PORT,
+  type TerminalScanPort,
+} from './application/ports/repositories/terminal-scan.port';
+import { PostgresTerminalScan } from './infrastructure/persistence/postgres-terminal-scan';
 import { uuidv7 } from '@ibanking/contracts/uuid';
 import { type DynamicModule, Module } from '@nestjs/common';
 import type { Pool } from 'pg';
@@ -68,6 +81,13 @@ export class ReconciliationModule {
         },
       },
       AdminAuthGuard,
+      ReconciliationOperatorGuard,
+      {
+        provide: RedrivePaymentOutcomeHandler,
+        useFactory: (audit: ReconciliationAuditRepositoryPort, payment: PaymentRecoveryPort) =>
+          new RedrivePaymentOutcomeHandler(audit, payment, () => new Date()),
+        inject: [RECONCILIATION_AUDIT_PORT, PAYMENT_RECOVERY_PORT],
+      },
       {
         provide: RECONCILIATION_AUDIT_PORT,
         useFactory: () => new PostgresReconciliationAuditRepository(options.pool),
@@ -88,6 +108,7 @@ export class ReconciliationModule {
             token: options.config.INTERNAL_GRPC_TOKEN,
           }),
       },
+      { provide: PAYMENT_RECOVERY_PORT, useExisting: PAYMENT_CLIENT_PORT },
       {
         provide: ACCOUNT_CLIENT_PORT,
         useFactory: () =>
@@ -105,25 +126,46 @@ export class ReconciliationModule {
           }),
       },
       {
+        provide: TERMINAL_SCAN_PORT,
+        useFactory: () => new PostgresTerminalScan(options.pool),
+      },
+      {
         provide: ReconcileTerminalsHandler,
         useFactory: (
           university: UniversityTerminalExportPort,
-          paymentClient: PaymentClientPort,
-          auditRepo: ReconciliationAuditRepositoryPort,
-          discrepancyRepo: DiscrepancyRepositoryPort,
+          payments: PaymentClientPort,
+          recovery: PaymentRecoveryPort,
+          account: AccountClientPort,
+          ledger: LedgerClientPort,
+          scan: TerminalScanPort,
         ) =>
           new ReconcileTerminalsHandler(
-            options.config,
+            options.config.PARTNER_BANK_ID,
             university,
-            paymentClient,
-            auditRepo,
-            discrepancyRepo,
+            payments,
+            recovery,
+            { account, ledger },
+            scan,
+            uuidv7,
+            (paymentId, reason) =>
+              createHash('sha256')
+                .update(
+                  JSON.stringify({
+                    paymentId: paymentId.toLowerCase(),
+                    source: 'UNIVERSITY_EXPORT',
+                    reason,
+                  }),
+                )
+                .digest('hex'),
+            () => new Date(),
           ),
         inject: [
           UNIVERSITY_TERMINAL_EXPORT_PORT,
           PAYMENT_CLIENT_PORT,
-          RECONCILIATION_AUDIT_PORT,
-          DISCREPANCY_REPOSITORY_PORT,
+          PAYMENT_RECOVERY_PORT,
+          ACCOUNT_CLIENT_PORT,
+          LEDGER_CLIENT_PORT,
+          TERMINAL_SCAN_PORT,
         ],
       },
       {
@@ -181,7 +223,11 @@ export class ReconciliationModule {
 
     return {
       module: ReconciliationModule,
-      controllers: [ReconciliationController, ServiceHealthController],
+      controllers: [
+        ReconciliationController,
+        PaymentOutcomeRedriveController,
+        ServiceHealthController,
+      ],
       providers,
       exports: [
         RECONCILIATION_AUDIT_PORT,

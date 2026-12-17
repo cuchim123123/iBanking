@@ -35,5 +35,8 @@ export interface ReconciliationAuditRepositoryPort {
   recordQuarantine(quarantine: QuarantineItem): Promise<void>;
   recordQuarantineBatch?(quarantines: readonly QuarantineItem[]): Promise<void>;
   recordRedrive(redrive: RedriveItem): Promise<void>;
+  admitPaymentRedrive(
+    redrive: Omit<RedriveItem, 'serviceName' | 'previousAttempts'>,
+  ): Promise<boolean>;
   getStatus(): Promise<ReconciliationStatusSummary>;
 }

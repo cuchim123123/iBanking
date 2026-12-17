@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { TerminalResult } from '@ibanking/contracts/settlement';
 import { ReleaseResult } from '@ibanking/contracts/grpc';
@@ -56,7 +57,11 @@ describe('Reconciliation Service Resilience & Distributed Drift Audit', () => {
     ];
 
     const university: UniversityTerminalExportPort = {
-      read: vi.fn().mockResolvedValue({ items: pageItems, nextCursor: 'cur-page-2' }),
+      read: vi.fn().mockResolvedValue({
+        items: pageItems,
+        nextCursor: 'cur-page-2',
+        resumeCursor: 'scheduled-resume',
+      }),
       inquire: vi.fn().mockResolvedValue({ outcome: 'NOT_FOUND' }),
     };
 
@@ -96,6 +101,7 @@ describe('Reconciliation Service Resilience & Distributed Drift Audit', () => {
         return Promise.resolve();
       }),
       recordRedrive: vi.fn().mockImplementation(() => Promise.resolve()),
+      admitPaymentRedrive: vi.fn().mockResolvedValue(true),
       getStatus: vi.fn().mockResolvedValue({ lastPage: null, quarantineCount: 0 }),
     };
 
@@ -112,11 +118,55 @@ describe('Reconciliation Service Resilience & Distributed Drift Audit', () => {
     };
 
     const handler = new ReconcileTerminalsHandler(
-      mockResilienceConfig,
+      mockResilienceConfig.PARTNER_BANK_ID,
       university,
       paymentClient,
-      auditRepo,
-      discrepancyRepo,
+      { recover: vi.fn().mockResolvedValue('REPLAY') },
+      {
+        account: {
+          getReservation: async (id) => {
+            const payment = await paymentClient.getPayment(id);
+            return (
+              payment && {
+                reservationId: id,
+                accountId: payment.account_id,
+                status: 'CAPTURED',
+                amountVnd: String(payment.amount_vnd),
+                createdAt: payment.created_at_iso,
+              }
+            );
+          },
+        },
+        ledger: {
+          getJournal: async (id) => {
+            const payment = await paymentClient.getPayment(id);
+            return (
+              payment && {
+                journal_id: 'fixture-journal',
+                payment_id: id,
+                operation: 'CAPTURE',
+                posted_at_iso: payment.created_at_iso,
+                entries: [
+                  { account_id: payment.account_id, signed_amount_vnd: '-' + payment.amount_vnd },
+                  { account_id: 'clearing', signed_amount_vnd: String(payment.amount_vnd) },
+                ],
+              }
+            );
+          },
+        },
+      },
+      {
+        getCursor: async () => null,
+        commitPage: async ({ page, quarantines, discrepancies }) => {
+          await auditRepo.record(page);
+          for (const item of quarantines) await auditRepo.recordQuarantine(item);
+          for (const item of discrepancies) await discrepancyRepo.save(item);
+          return true;
+        },
+      },
+      randomUUID,
+      () => 'digest',
+      () => new Date(),
     );
 
     const summary = await handler.execute(new ReconcileTerminalsCommand('worker', 'cur-page-1'));
@@ -131,7 +181,9 @@ describe('Reconciliation Service Resilience & Distributed Drift Audit', () => {
 
   it('runs periodic runner cycle without unhandled exceptions', async () => {
     const university: UniversityTerminalExportPort = {
-      read: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
+      read: vi
+        .fn()
+        .mockResolvedValue({ items: [], nextCursor: null, resumeCursor: 'scheduled-resume' }),
       inquire: vi.fn().mockResolvedValue({ outcome: 'NOT_FOUND' }),
     };
     const paymentClient: PaymentClientPort = {
@@ -142,6 +194,7 @@ describe('Reconciliation Service Resilience & Distributed Drift Audit', () => {
       getLastPage: vi.fn().mockResolvedValue(null),
       recordQuarantine: vi.fn().mockResolvedValue(undefined),
       recordRedrive: vi.fn().mockResolvedValue(undefined),
+      admitPaymentRedrive: vi.fn().mockResolvedValue(true),
       getStatus: vi.fn().mockResolvedValue({ lastPage: null, quarantineCount: 0 }),
     };
     const discrepancyRepo: DiscrepancyRepositoryPort = {
@@ -153,11 +206,55 @@ describe('Reconciliation Service Resilience & Distributed Drift Audit', () => {
     };
 
     const handler = new ReconcileTerminalsHandler(
-      mockResilienceConfig,
+      mockResilienceConfig.PARTNER_BANK_ID,
       university,
       paymentClient,
-      auditRepo,
-      discrepancyRepo,
+      { recover: vi.fn().mockResolvedValue('REPLAY') },
+      {
+        account: {
+          getReservation: async (id) => {
+            const payment = await paymentClient.getPayment(id);
+            return (
+              payment && {
+                reservationId: id,
+                accountId: payment.account_id,
+                status: 'CAPTURED',
+                amountVnd: String(payment.amount_vnd),
+                createdAt: payment.created_at_iso,
+              }
+            );
+          },
+        },
+        ledger: {
+          getJournal: async (id) => {
+            const payment = await paymentClient.getPayment(id);
+            return (
+              payment && {
+                journal_id: 'fixture-journal',
+                payment_id: id,
+                operation: 'CAPTURE',
+                posted_at_iso: payment.created_at_iso,
+                entries: [
+                  { account_id: payment.account_id, signed_amount_vnd: '-' + payment.amount_vnd },
+                  { account_id: 'clearing', signed_amount_vnd: String(payment.amount_vnd) },
+                ],
+              }
+            );
+          },
+        },
+      },
+      {
+        getCursor: async () => null,
+        commitPage: async ({ page, quarantines, discrepancies }) => {
+          await auditRepo.record(page);
+          for (const item of quarantines) await auditRepo.recordQuarantine(item);
+          for (const item of discrepancies) await discrepancyRepo.save(item);
+          return true;
+        },
+      },
+      randomUUID,
+      () => 'digest',
+      () => new Date(),
     );
 
     const runner = new ReconciliationRunner(mockResilienceConfig, handler);
@@ -275,7 +372,9 @@ describe('Reconciliation Service Resilience & Distributed Drift Audit', () => {
     };
 
     const mockUniversityClient: UniversityTerminalExportPort = {
-      read: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
+      read: vi
+        .fn()
+        .mockResolvedValue({ items: [], nextCursor: null, resumeCursor: 'scheduled-resume' }),
       inquire: vi.fn().mockResolvedValue({ outcome: 'CLOSED', code: 'ACCEPTANCE_WINDOW_ELAPSED' }),
     };
 

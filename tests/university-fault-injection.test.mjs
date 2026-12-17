@@ -709,3 +709,194 @@ test('Scenario 2B: Prolonged University outage past acceptUntil never unsafely c
   // Invariants must remain completely intact after all late callbacks
   await assertFinancialState(financialReaders, fixture, 'CLOSED');
 });
+
+test(
+  'Scenario 3: Authorized operator redrive recovers a dropped closure callback exactly once',
+  {
+    skip:
+      !process.env.RECONCILIATION_OPERATOR_TOKEN &&
+      'Operator credential is required for live redrive',
+  },
+  async (t) => {
+    const initialBalance = 5000000;
+    const amountVnd = 400000;
+    const customer = await createCustomer(initialBalance);
+    const token = await loginCustomer(customer.username, customer.password);
+    const { studentId, obligationId } = seedStudentAndObligation(
+      crypto.randomBytes(4).toString('hex'),
+      amountVnd,
+    );
+    const { paymentId: initiatedId } = await initiatePayment(token, studentId, obligationId);
+    const paymentId = initiatedId.toLowerCase();
+    const fixture = {
+      paymentId,
+      payerId: customer.customerId,
+      accountId: customer.accountId,
+      obligationId,
+      studentId,
+      initialBalance,
+      amountVnd,
+    };
+    const otp = await fetchOtpFromMailpit(customer.email);
+    universityProxy.state.outage = true;
+    callbackProxy.state.dropCallbacksFor.add(paymentId);
+    t.after(() => {
+      universityProxy.state.outage = false;
+      callbackProxy.state.dropCallbacksFor.delete(paymentId);
+    });
+    const previousDropped = callbackProxy.state.droppedCallbackAttempts;
+    await submitOtp(token, paymentId, otp);
+
+    // Interrupt normal progress only when no worker owns the attempt.
+    await eventually(
+      () =>
+        psql(
+          'payment_user',
+          'payment_db',
+          `UPDATE payment_sagas SET status = 'STALLED' WHERE id = '${paymentId}'
+       AND current_step = 'AWAIT_UNIVERSITY' AND status = 'RUNNING' AND claim_token IS NULL
+     RETURNING id;`,
+        ).startsWith(paymentId),
+      'Worker relinquishes the interrupted attempt',
+    );
+    const envelope = psql(
+      'payment_user',
+      'payment_db',
+      `SELECT request_envelope::text FROM payments WHERE id = '${paymentId}';`,
+    );
+    const cutoff = new Date(JSON.parse(envelope).acceptUntil).toISOString();
+    await eventually(
+      () =>
+        tuitionDb(
+          `SELECT clock_timestamp() >= '${cutoff}'::timestamptz + interval '2500 milliseconds';`,
+        ) === 't',
+      'University clock permits durable closure',
+    );
+    await assertFinancialState(financialReaders, fixture, 'HELD');
+
+    const confirmations = `${TUITION_DIRECT_BASE}/v1/banks/${PARTNER_BANK_ID}/tuition-confirmations`;
+    const universityHeaders = { authorization: 'Bearer dev_partner_token_for_local_compose_only' };
+    const readExport = async (incremental, cursor) => {
+      const url = new URL(confirmations);
+      url.searchParams.set('limit', '1');
+      if (incremental) url.searchParams.set('mode', 'incremental');
+      if (cursor) url.searchParams.set('cursor', cursor);
+      const response = await fetch(url, { headers: universityHeaders });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const legacy = await readExport(false, null);
+    assert.equal(Object.hasOwn(legacy, 'resumeCursor'), false);
+    let page = await readExport(true, null);
+    assert.deepEqual(page.items, legacy.items);
+    assert.equal(page.nextCursor, legacy.nextCursor);
+    while (page.nextCursor) {
+      assert.equal(page.resumeCursor, page.nextCursor);
+      assert.ok(page.items.every((item) => item.paymentId !== paymentId));
+      page = await readExport(true, page.nextCursor);
+    }
+    const completedCursor = page.resumeCursor;
+    assert.equal(typeof completedCursor, 'string');
+    assert.deepEqual((await readExport(true, completedCursor)).items, []);
+
+    const closure = await fetch(`${confirmations}/${paymentId}/closure`, {
+      method: 'PUT',
+      headers: {
+        'content-type': 'application/json',
+        ...universityHeaders,
+      },
+      body: envelope,
+    });
+    assert.equal(closure.status, 200);
+    const result = await closure.json();
+    assert.equal(result.outcome, 'CLOSED');
+    const resumed = await readExport(true, completedCursor);
+    assert.deepEqual(resumed.items, [result]);
+    assert.equal(resumed.nextCursor, null);
+    assert.deepEqual((await readExport(true, resumed.resumeCursor)).items, []);
+    await eventually(
+      () => callbackProxy.state.droppedCallbackAttempts > previousDropped,
+      'Callback proxy drops the University closure',
+    );
+    universityProxy.state.outage = false;
+
+    const request = {
+      requestId: crypto.randomUUID(),
+      paymentId,
+      actor: 'fault-fixture-operator',
+      reason: 'Recover dropped University closure',
+    };
+    const redrive = (operatorToken, body = request) =>
+      fetch(`${ADMIN_GATEWAY_BASE}/api/v1/reconciliation/redrive/payment`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${ADMIN_TOKEN}`,
+          ...(operatorToken && { 'x-operator-token': operatorToken }),
+        },
+        body: JSON.stringify(body),
+      });
+    assert.equal((await redrive()).status, 401);
+    assert.equal((await redrive(ADMIN_TOKEN)).status, 401);
+    const manualAudit = await fetch(`${ADMIN_GATEWAY_BASE}/api/v1/reconciliation/terminals`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${ADMIN_TOKEN}` },
+      body: JSON.stringify({ actor: 'fault-fixture-admin', cursor: completedCursor }),
+    });
+    assert.equal(manualAudit.status, 200, await manualAudit.text());
+    assert.equal(
+      psql(
+        'reconciliation_user',
+        'reconciliation_db',
+        `SELECT count(*) FROM work_redrives WHERE id = '${request.requestId}';`,
+      ),
+      '0',
+    );
+    assert.equal(
+      psql(
+        'payment_user',
+        'payment_db',
+        `SELECT status || ':' || (outcome_evidence IS NULL)::text
+       FROM payments WHERE id = '${paymentId}';`,
+      ),
+      'AWAITING_UNIVERSITY:true',
+    );
+
+    const applied = await redrive(process.env.RECONCILIATION_OPERATOR_TOKEN);
+    const appliedBody = await applied.text();
+    assert.equal(applied.status, 200, appliedBody);
+    assert.equal(JSON.parse(appliedBody).outcome, 'APPLIED');
+    await eventually(
+      () =>
+        psql(
+          'payment_user',
+          'payment_db',
+          `SELECT status FROM payments WHERE id = '${paymentId}';`,
+        ) === 'FAILED',
+      'Owner finishes the recovered release',
+    );
+    await assertFinancialState(financialReaders, fixture, 'CLOSED');
+
+    const replay = await redrive(process.env.RECONCILIATION_OPERATOR_TOKEN);
+    assert.equal(replay.status, 200);
+    assert.equal((await replay.json()).outcome, 'REPLAY');
+    assert.equal(
+      (
+        await redrive(process.env.RECONCILIATION_OPERATOR_TOKEN, {
+          ...request,
+          reason: 'Conflicting replay',
+        })
+      ).status,
+      409,
+    );
+    assert.equal(
+      psql(
+        'reconciliation_user',
+        'reconciliation_db',
+        `SELECT count(*) FROM work_redrives WHERE id = '${request.requestId}';`,
+      ),
+      '1',
+    );
+    await assertFinancialState(financialReaders, fixture, 'CLOSED');
+  },
+);

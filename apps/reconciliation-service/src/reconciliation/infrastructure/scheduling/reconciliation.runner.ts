@@ -1,3 +1,4 @@
+import { ReconcileTerminalsCommand } from '../../application/commands/reconcile-terminals/reconcile-terminals.command';
 import {
   Inject,
   Injectable,
@@ -14,7 +15,6 @@ export class ReconciliationRunner implements OnApplicationBootstrap, OnApplicati
   private timer: NodeJS.Timeout | null = null;
   private isRunning = false;
   private inFlightPromise: Promise<void> | null = null;
-  private lastKnownCursor: string | null = null;
 
   constructor(
     @Inject(SERVICE_CONFIG)
@@ -59,13 +59,9 @@ export class ReconciliationRunner implements OnApplicationBootstrap, OnApplicati
     this.isRunning = true;
     const cycle = (async () => {
       try {
-        const summary = await this.reconcileHandler.runScheduledCycle(
-          'periodic-reconciliation-worker',
-          this.lastKnownCursor,
+        await this.reconcileHandler.execute(
+          new ReconcileTerminalsCommand('periodic-reconciliation-worker', null, true),
         );
-        if (summary.nextCursor !== null) {
-          this.lastKnownCursor = summary.nextCursor;
-        }
       } catch (err) {
         this.logger.warn(
           `Reconciliation cycle encountered error: ${err instanceof Error ? err.message : String(err)}`,

@@ -9,6 +9,15 @@ const TERMINAL_STATUSES: ReadonlySet<DeliveryStatus> = new Set([
   'DLQ',
 ]);
 
+export type EmailSendResult =
+  | { readonly kind: 'sent' }
+  | { readonly kind: 'skipped'; readonly reason: string }
+  | {
+      readonly kind: 'failed';
+      readonly reason: string;
+      readonly recordedStatus?: 'FAILED' | 'UNKNOWN';
+    };
+
 export interface EmailDeliveryProps {
   readonly dedupeKey: string;
   readonly kind: DeliveryKind;
@@ -18,6 +27,8 @@ export interface EmailDeliveryProps {
   readonly attempts: number;
   readonly lastError: string | null;
   readonly updatedAt: Date;
+  readonly leaseUntil?: Date | null;
+  readonly jobAttempt?: number | null;
 }
 
 export class EmailDelivery {
@@ -35,6 +46,8 @@ export class EmailDelivery {
     attempts: number,
     lastError: string | null,
     updatedAt: Date,
+    private _leaseUntil: Date | null = null,
+    private _jobAttempt: number | null = null,
   ) {
     this._status = status;
     this._attempts = attempts;
@@ -46,6 +59,7 @@ export class EmailDelivery {
     kind: DeliveryKind,
     paymentId: string,
     recipientEmail: string,
+    now: Date,
     customDedupeKey?: string,
   ): EmailDelivery {
     if (!paymentId || paymentId.trim().length === 0) {
@@ -64,7 +78,7 @@ export class EmailDelivery {
       'UNKNOWN',
       1,
       null,
-      new Date(),
+      now,
     );
   }
 
@@ -78,6 +92,8 @@ export class EmailDelivery {
       props.attempts,
       props.lastError,
       props.updatedAt,
+      props.leaseUntil ?? null,
+      props.jobAttempt ?? null,
     );
   }
 
@@ -113,54 +129,63 @@ export class EmailDelivery {
     return this._updatedAt;
   }
 
+  get leaseUntil(): Date | null {
+    return this._leaseUntil && new Date(this._leaseUntil);
+  }
+
+  get jobAttempt(): number | null {
+    return this._jobAttempt;
+  }
+
+  claim(attempt: number, now: Date, leaseMs: number): 'CLAIMED' | 'BUSY' | 'HANDLED' {
+    if (
+      this.isTerminal() ||
+      (this._jobAttempt !== null &&
+        (attempt < this._jobAttempt ||
+          (attempt === this._jobAttempt && this._status !== 'IN_PROGRESS')))
+    )
+      return 'HANDLED';
+    if (this._leaseUntil && this._leaseUntil > now) return 'BUSY';
+    if (this._jobAttempt !== null || this._status !== 'UNKNOWN' || this._lastError !== null) {
+      this._attempts += 1;
+    }
+    this._jobAttempt = attempt;
+    this._leaseUntil = new Date(now.getTime() + leaseMs);
+    this._status = 'IN_PROGRESS';
+    this._updatedAt = now;
+    return 'CLAIMED';
+  }
+
+  private ownsClaim(generation: number, now: Date): boolean {
+    return (
+      this._status === 'IN_PROGRESS' &&
+      this._attempts === generation &&
+      this._leaseUntil !== null &&
+      this._leaseUntil > now
+    );
+  }
+
   isTerminal(): boolean {
     return TERMINAL_STATUSES.has(this._status);
   }
 
-  markInProgress(updatedAt = new Date()): void {
-    if (this.isTerminal()) {
-      return;
-    }
-    this._status = 'IN_PROGRESS';
-    this._updatedAt = updatedAt;
-  }
+  complete(generation: number, now: Date, result: EmailSendResult, exhausted: boolean): boolean {
+    if (!this.ownsClaim(generation, now)) return false;
 
-  recordSuccess(updatedAt = new Date()): void {
-    if (this.isTerminal()) {
-      return;
+    this._leaseUntil = null;
+    this._updatedAt = now;
+    if (result.kind === 'sent') {
+      this._status = 'ACCEPTED_BY_SMTP';
+      this._lastError = null;
+    } else {
+      this._status =
+        result.kind === 'skipped'
+          ? 'SKIPPED_EXPIRED'
+          : exhausted
+            ? 'DLQ'
+            : (result.recordedStatus ?? 'FAILED');
+      this._lastError = result.reason.slice(0, 512);
     }
-    this._status = 'ACCEPTED_BY_SMTP';
-    this._lastError = null;
-    this._updatedAt = updatedAt;
-  }
-
-  recordFailure(
-    reason: string,
-    isExhausted: boolean,
-    status: 'FAILED' | 'UNKNOWN' = 'FAILED',
-    updatedAt = new Date(),
-  ): void {
-    if (this.isTerminal()) {
-      return;
-    }
-    this._status = isExhausted ? 'DLQ' : status;
-    this._lastError = reason.slice(0, 512);
-    this._updatedAt = updatedAt;
-  }
-
-  recordSkipped(reason: string, updatedAt = new Date()): void {
-    if (this.isTerminal()) {
-      return;
-    }
-    this._status = 'SKIPPED_EXPIRED';
-    this._lastError = reason.slice(0, 512);
-    this._updatedAt = updatedAt;
-  }
-
-  incrementAttempt(): void {
-    if (this.isTerminal()) {
-      return;
-    }
-    this._attempts += 1;
+    return true;
   }
 }

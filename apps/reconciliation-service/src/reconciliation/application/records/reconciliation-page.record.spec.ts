@@ -4,6 +4,8 @@ import { ReconciliationPageRecord } from './reconciliation-page.record';
 describe('ReconciliationPageRecord', () => {
   it('creates a new page audit entry', () => {
     const page = ReconciliationPageRecord.create({
+      id: '00000000-0000-4000-8000-000000000001',
+      recordedAt: new Date('2026-12-17T00:00:00Z'),
       actor: 'system-worker',
       inputCursor: 'cursor-1',
       nextCursor: 'cursor-2',
@@ -23,6 +25,8 @@ describe('ReconciliationPageRecord', () => {
   it('rejects empty actor or negative counts', () => {
     expect(() =>
       ReconciliationPageRecord.create({
+        id: '00000000-0000-4000-8000-000000000001',
+        recordedAt: new Date('2026-12-17T00:00:00Z'),
         actor: '',
         inputCursor: null,
         nextCursor: null,
@@ -33,6 +37,8 @@ describe('ReconciliationPageRecord', () => {
 
     expect(() =>
       ReconciliationPageRecord.create({
+        id: '00000000-0000-4000-8000-000000000001',
+        recordedAt: new Date('2026-12-17T00:00:00Z'),
         actor: 'admin',
         inputCursor: null,
         nextCursor: null,

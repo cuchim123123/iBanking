@@ -61,7 +61,7 @@ describe('NotificationKafkaRunner', () => {
     expect(published[0].value).toContain('Malformed JSON payload');
   });
 
-  it('dispatches valid message to handler and publishes to retry topic when RETRY outcome returned', async () => {
+  it('dispatches a valid message and leaves the committed retry to CDC', async () => {
     const published: Array<{ topic: string; key: string; value: string }> = [];
     const mockProducer = {
       send: vi.fn(async (record) => {
@@ -76,7 +76,7 @@ describe('NotificationKafkaRunner', () => {
     const handler = {
       execute: vi.fn().mockResolvedValue({
         outcome: 'RETRY',
-        delayTier: '15s',
+
         reason: 'SMTP connection timeout',
       }),
     };
@@ -95,17 +95,15 @@ describe('NotificationKafkaRunner', () => {
 
     expect(handler.execute).toHaveBeenCalledWith({
       event: sampleEvent,
+      sourceTopic: KAFKA_TOPICS.EMAIL_REQUESTS,
       attempt: 1,
       maxAttempts: 3,
     });
 
-    expect(published).toHaveLength(1);
-    expect(published[0].topic).toBe(KAFKA_TOPICS.EMAIL_RETRY_15S);
-    expect(published[0].value).toContain('SMTP connection timeout');
-    expect(published[0].value).toContain('"attempt":2');
+    expect(published).toHaveLength(0);
   });
 
-  it('routes to DLQ when handler returns DLQ outcome', async () => {
+  it('leaves the committed DLQ message to CDC', async () => {
     const published: Array<{ topic: string; key: string; value: string }> = [];
     const mockProducer = {
       send: vi.fn(async (record) => {
@@ -136,8 +134,6 @@ describe('NotificationKafkaRunner', () => {
       heartbeat: vi.fn(),
     });
 
-    expect(published).toHaveLength(1);
-    expect(published[0].topic).toBe(KAFKA_TOPICS.EMAIL_DLQ);
-    expect(published[0].value).toContain('Max retry attempts exhausted');
+    expect(published).toHaveLength(0);
   });
 });

@@ -14,6 +14,8 @@ const cursorSchema = z.tuple([
   nonNegativeVndAmountSchema,
 ]);
 
+export const exportModeQuerySchema = z.literal('incremental').optional();
+
 export const exportLimitQuerySchema = pageLimitQuerySchema(50, 100);
 
 export function decodeExportCursor(value: unknown, bankId: string): ExportPosition {

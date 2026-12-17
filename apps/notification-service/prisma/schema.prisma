@@ -16,6 +16,7 @@ model EmailDeliveryRecord {
   status         String
   attempts       Int       @default(1)
   lastError      String?   @map("last_error")
+  jobAttempt     Int?      @map("job_attempt")
   leaseUntil     DateTime? @map("lease_until") @db.Timestamptz(6)
   updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
 

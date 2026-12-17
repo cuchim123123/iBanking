@@ -5,7 +5,8 @@ export const NOTIFICATION_UOW_PORT = Symbol('NOTIFICATION_UOW_PORT');
 
 export interface NotificationUnitOfWorkRepositories {
   readonly deliveries: EmailDeliveryRepositoryPort;
-  readonly outbox?: NotificationOutboxPort;
+  readonly outbox: NotificationOutboxPort;
+  now(): Promise<Date>;
 }
 
 export interface NotificationUnitOfWorkPort {

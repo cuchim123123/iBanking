@@ -44,6 +44,15 @@ export class ApplyUniversityOutcomeHandler {
       )
         return 'STALE_CLAIM';
 
+      if (
+        source.kind === 'OPERATOR_RECOVERY' &&
+        saga.claimToken &&
+        saga.leaseUntil &&
+        saga.leaseUntil > now
+      ) {
+        return 'STALE_CLAIM';
+      }
+
       const outcome = payment.recordUniversityEvidence(
         evidence,
         this.bankId,

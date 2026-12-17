@@ -54,6 +54,8 @@ describe('Postgres Reconciliation Repositories', () => {
       const repo = new PostgresReconciliationAuditRepository(mockPool);
 
       const page = ReconciliationPageRecord.create({
+        id: '00000000-0000-4000-8000-000000000001',
+        recordedAt: new Date('2026-12-17T00:00:00Z'),
         actor: 'admin',
         inputCursor: 'cur-1',
         nextCursor: 'cur-2',

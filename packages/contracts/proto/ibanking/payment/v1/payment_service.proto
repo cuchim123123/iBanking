@@ -4,6 +4,7 @@ package ibanking.payment.v1;
 
 service PaymentService {
   rpc GetPayment (GetPaymentRequest) returns (GetPaymentResponse);
+  rpc RecoverUniversityOutcome (RecoverUniversityOutcomeRequest) returns (RecoverUniversityOutcomeResponse);
   rpc GetPaymentTimeline (GetPaymentTimelineRequest) returns (GetPaymentTimelineResponse);
 }
 
@@ -41,4 +42,14 @@ message GetPaymentTimelineResponse {
   string payment_id = 1;
   string status = 2;
   repeated TimelineStepItem steps = 3;
+}
+
+message RecoverUniversityOutcomeRequest {
+  string payment_id = 1;
+  string exported_terminal = 2;
+  bool operator_redrive = 3;
+}
+
+message RecoverUniversityOutcomeResponse {
+  string result = 1;
 }

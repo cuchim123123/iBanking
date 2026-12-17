@@ -65,6 +65,50 @@ export function evaluateTerminalSettlementMatch(
   return { kind: 'MATCHED' };
 }
 
+export function terminalEffectsAgree(
+  payment: {
+    readonly payment_id: string;
+    readonly account_id: string;
+    readonly amount_vnd: string | number | bigint;
+  },
+  succeeded: boolean,
+  hold: {
+    readonly reservationId?: string;
+    readonly accountId?: string;
+    readonly status: string;
+    readonly amountVnd: string;
+  } | null,
+  journal: {
+    readonly payment_id: string;
+    readonly operation: string;
+    readonly entries: readonly {
+      readonly account_id: string;
+      readonly signed_amount_vnd: string | number | bigint;
+    }[];
+  } | null,
+): boolean {
+  const amount = BigInt(payment.amount_vnd);
+  if (
+    hold?.reservationId !== payment.payment_id ||
+    hold.accountId !== payment.account_id ||
+    BigInt(hold.amountVnd) !== amount ||
+    hold.status !== (succeeded ? 'CAPTURED' : 'RELEASED')
+  )
+    return false;
+  if (!succeeded) return journal === null;
+  return (
+    journal?.payment_id === payment.payment_id &&
+    journal.operation === 'CAPTURE' &&
+    journal.entries.length === 2 &&
+    journal.entries.some(
+      (e) => e.account_id === payment.account_id && BigInt(e.signed_amount_vnd) === -amount,
+    ) &&
+    journal.entries.some(
+      (e) => e.account_id !== payment.account_id && BigInt(e.signed_amount_vnd) === amount,
+    )
+  );
+}
+
 export type AccountingLagEvaluation =
   | { readonly kind: 'SKIP' }
   | { readonly kind: 'HEALTHY' }

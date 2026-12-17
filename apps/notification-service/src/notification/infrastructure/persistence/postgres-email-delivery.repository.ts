@@ -10,6 +10,10 @@ export class PostgresEmailDeliveryRepository implements EmailDeliveryRepositoryP
   constructor(private readonly client: PoolClient) {}
 
   async findByDedupeKey(dedupeKey: string): Promise<EmailDelivery | null> {
+    // The lock also serializes creation when the delivery row does not exist yet.
+    await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended('email:' || $1, 0))", [
+      dedupeKey,
+    ]);
     const result = await this.client.query<{
       dedupe_key: string;
       kind: DeliveryKind;
@@ -19,8 +23,10 @@ export class PostgresEmailDeliveryRepository implements EmailDeliveryRepositoryP
       attempts: number;
       last_error: string | null;
       updated_at: Date;
+      job_attempt: number | null;
+      lease_until: Date | null;
     }>(
-      `SELECT dedupe_key, kind, payment_id, recipient_email, status, attempts, last_error, updated_at
+      `SELECT dedupe_key, kind, payment_id, recipient_email, status, attempts, last_error, updated_at, job_attempt, lease_until
        FROM email_deliveries
        WHERE dedupe_key = $1
        FOR UPDATE`,
@@ -41,19 +47,23 @@ export class PostgresEmailDeliveryRepository implements EmailDeliveryRepositoryP
       attempts: row.attempts,
       lastError: row.last_error,
       updatedAt: row.updated_at,
+      jobAttempt: row.job_attempt,
+      leaseUntil: row.lease_until,
     });
   }
 
   async save(delivery: EmailDelivery): Promise<void> {
     await this.client.query(
       `INSERT INTO email_deliveries (
-        dedupe_key, kind, payment_id, recipient_email, status, attempts, last_error, updated_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        dedupe_key, kind, payment_id, recipient_email, status, attempts, last_error, updated_at, job_attempt, lease_until
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
       ON CONFLICT (dedupe_key) DO UPDATE
       SET status = $5,
           attempts = $6,
           last_error = $7,
-          updated_at = $8
+          updated_at = $8,
+          job_attempt = $9,
+          lease_until = $10
       WHERE email_deliveries.status NOT IN ('ACCEPTED_BY_SMTP', 'SKIPPED_EXPIRED', 'DLQ')`,
       [
         delivery.dedupeKey,
@@ -64,6 +74,8 @@ export class PostgresEmailDeliveryRepository implements EmailDeliveryRepositoryP
         delivery.attempts,
         delivery.lastError,
         delivery.updatedAt,
+        delivery.jobAttempt,
+        delivery.leaseUntil,
       ],
     );
   }
