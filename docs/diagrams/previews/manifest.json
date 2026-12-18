@@ -76,11 +76,11 @@
     },
     "03-architecture.svg": {
       "sources": {
-        "docs/diagrams/03-architecture.puml": "bc086367bc98106ad3cea967312317ab86ee4865c6f3a0e958951fe5b4082f50"
+        "docs/diagrams/03-architecture.puml": "b7f00ae18bcbb879bd0ccaa394892b68837a8ec1c013cb62721eb3e23387db15"
       },
-      "svgSha256": "818e835e9cc389066c9713c5d5de2391eeb5c9b71156b5f38c605e4f3907ed08",
-      "width": 1377,
-      "height": 1283
+      "svgSha256": "8b9e207c252ef3355c6a3c8ebbbad3291f90149b4a98abfbe9e93b0f4d9e00f4",
+      "width": 1335,
+      "height": 1228
     },
     "05-payment-state.svg": {
       "sources": {

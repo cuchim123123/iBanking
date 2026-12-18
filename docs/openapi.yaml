@@ -622,7 +622,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "": "#/components/schemas/PaymentCaseTimeline"
+                  "$ref": "#/components/schemas/PaymentCaseTimeline"
                 }
               }
             }
@@ -632,7 +632,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -642,7 +642,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -652,7 +652,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -662,7 +662,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -672,7 +672,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -711,7 +711,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PendingPayment"
+                  "$ref": "#/components/schemas/Pending"
                 }
               }
             },
@@ -757,6 +757,16 @@
           },
           "409": {
             "description": "PAYMENT_ALREADY_FINALIZED, OTP_REISSUE_REQUIRED, or IDEMPOTENCY_KEY_CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "OTP_EXPIRED when the payment is no longer eligible for a new challenge",
             "content": {
               "application/json": {
                 "schema": {
@@ -1258,23 +1268,21 @@
             "pattern": "^[1-9][0-9]{0,18}$",
             "description": "Exact positive VND decimal string within signed PostgreSQL BIGINT range"
           },
-          "otpExpiresAt": {
+          "expiresAt": {
             "type": "string",
             "format": "date-time"
           },
-          "deliveryStatus": {
+          "recipientEmail": {
             "type": "string",
-            "enum": [
-              "REQUESTED"
-            ]
+            "format": "email"
           }
         },
         "required": [
           "paymentId",
           "status",
           "amountVnd",
-          "otpExpiresAt",
-          "deliveryStatus"
+          "expiresAt",
+          "recipientEmail"
         ],
         "additionalProperties": false
       },
@@ -1631,7 +1639,7 @@
           "timeline": {
             "type": "array",
             "items": {
-              "": "#/components/schemas/TimelineMilestone"
+              "$ref": "#/components/schemas/TimelineMilestone"
             }
           }
         }

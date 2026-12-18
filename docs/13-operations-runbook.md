@@ -8,7 +8,7 @@ Query the internal Reconciliation API on `127.0.0.1:8081` with `ADMIN_API_TOKEN`
 curl.exe -H "Authorization: Bearer $env:ADMIN_API_TOKEN" http://127.0.0.1:8081/api/v1/reconciliation/status
 ```
 
-Returns open unresolved discrepancies, latest terminal export cursor position (`reconciliation_cursors`), and quarantine records (`GET /api/v1/reconciliation/quarantine` / `/api/v1/reconciliation/discrepancies`).
+Returns the open discrepancy and quarantine counts with reconciliation audit state. List discrepancies through `GET /api/v1/reconciliation/discrepancies`. The scheduled terminal export persists its cursor in `reconciliation_cursors`.
 
 ## Work & Discrepancy Resolution
 
@@ -31,6 +31,8 @@ The original Reconciliation and Durability Lab redrive requests record audit int
 Hard delete, bulk clear, direct balance edit, and manual PAID are fixture operations. They require `FIXTURE_ADMIN_ENABLED=true` in the relevant nonproduction service and a persistent database opt-in. Only set that opt-in on a disposable database owned by the isolated fixture deployment. Quiesce external writers and workers before resetting fixtures.
 
 For a verified disposable database named `pass1_fixture_db`, its owner can run `ALTER DATABASE pass1_fixture_db SET ibanking.fixture_admin_enabled = 'on'`. A session-level `SET` does not qualify. Account records with financial history and Tuition obligations with admitted operations or paid evidence remain protected. Use a new disposable Compose project to rebuild a fixture that already has protected history. Existing production and shared environments leave both settings disabled.
+
+For a local upgrade or restart, stop the Compose project and retain its database containers. Tuition and Student PostgreSQL use anonymous volumes in the local profile. Removing the containers with `down` prevents the next fresh `up` from reattaching those volumes automatically. See the [Docker Compose volume behavior](https://docs.docker.com/reference/cli/docker/compose/down/) and the [release review](pass-7-results.md).
 
 ## Manual Tuition Terminal Reconciliation
 

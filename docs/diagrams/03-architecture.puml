@@ -25,8 +25,8 @@ left to right direction
 package "Client Edge" {
   actor "Student / Payer\nBrowser" as Browser
   component "Nginx Edge\n(:8080 / :8081)\nCustomer + Admin" as BankingGateway #eef2ff
-  component "iBanking Web\n(:5173)" as WebApp
-  component "University Admin\n(:8090 / :5174)" as UniAdmin
+  component "iBanking Web\n(:3100)" as WebApp
+  component "University Web\n(:3103 + Admin Proxies)" as UniAdmin
 }
 
 package "iBanking Bounded Contexts (Microservices)" #f8fafc {
@@ -62,11 +62,11 @@ package "University System (Separate Org & Networks)" #fff7ed {
 }
 
 Browser --> BankingGateway
+Browser --> UniAdmin : University admin
 BankingGateway --> WebApp : UI assets
 BankingGateway --> AccountSvc : auth & customer REST
-BankingGateway --> PaymentSvc : payment POST / lookup REST
-BankingGateway --> VerificationSvc : OTP verify REST
-BankingGateway --> ProjectorSvc : history & SSE GET
+BankingGateway --> PaymentSvc : payment / OTP / status / lookup REST
+BankingGateway --> ProjectorSvc : history / timeline / SSE GET
 
 AccountSvc <--> BankingDB : account_db
 PaymentSvc <--> BankingDB : payment_db
@@ -84,7 +84,7 @@ PaymentSvc <..> AccountSvc : internal gRPC (reads)
 NotificationSvc ..> VerificationSvc : claim OTP via gRPC
 ProjectorSvc ..> PaymentSvc : watermark fallback gRPC
 ReconciliationSvc ..> PaymentSvc : gRPC
-ReconciliationSvc ..> AccountSvc : gRPC (orphan hold release)
+ReconciliationSvc ..> AccountSvc : gRPC (hold and capture inquiry)
 ReconciliationSvc ..> LedgerSvc : gRPC (journal check)
 
 BankingDB --> Debezium : 5 WAL pgoutput slots (10ms)
@@ -97,14 +97,14 @@ NotificationSvc --> Mailpit : SMTP OTP & receipt
 Kafka --> ProjectorSvc : 4 banking.* topics
 ProjectorSvc --> MongoDB : rs0 majority Txn
 
-PaymentSvc --> TuitionEgress : HMAC REST outbound (tuition:3102)
-ReconciliationSvc --> TuitionEgress : HMAC REST (export/inquire)
+PaymentSvc --> TuitionEgress : Bearer REST outbound (tuition:3102)
+ReconciliationSvc --> TuitionEgress : Bearer REST (export/inquire)
 TuitionEgress --> TuitionSvc : outbound proxy (:3102)
 TuitionSvc --> PartnerGateway : callback POST (partner-ingress)
 PartnerGateway --> PaymentSvc : verified /tuition-outcomes (partner-backend)
 TuitionSvc <--> TuitionDB : tuition_db
 StudentSvc --> TuitionSvc : best-effort REST push sync
-TuitionSvc --> StudentSvc : pull reconcile
+TuitionSvc --> StudentSvc : paged pull reconcile
 StudentSvc <--> StudentDB : student_db
 UniAdmin --> TuitionSvc : admin REST
 UniAdmin --> StudentSvc : admin REST
