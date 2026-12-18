@@ -1,7 +1,7 @@
 import {
   enrollmentStatusSchema,
   reconcileStudentSnapshotsResponseSchema,
-  studentListResponseSchema,
+  studentPageResponseSchema,
   studentProfileSchema,
   type EnrollmentStatus,
   type ReconcileStudentSnapshotsResponse,
@@ -23,7 +23,10 @@ export class UniversityAdminApiError extends Error {
 }
 
 export function isUniversityAdminAuthError(error: unknown): boolean {
-  return error instanceof UniversityAdminApiError && (error.status === 401 || error.status === 403);
+  return (
+    error instanceof UniversityAdminApiError &&
+    (error.status === 401 || (error.status === 403 && error.code !== 'FIXTURE_ONLY'))
+  );
 }
 
 const errorEnvelopeSchema = z.object({
@@ -61,6 +64,10 @@ export const universityStudentSchema = z.object({
 });
 
 export type UniversityStudent = z.infer<typeof universityStudentSchema>;
+export type ObligationTarget = Pick<
+  NonNullable<UniversityStudent['obligation']>,
+  'obligationId' | 'version'
+>;
 export type { EnrollmentStatus, StudentProfile };
 
 async function universityAdminRequest<T>(
@@ -98,12 +105,25 @@ async function universityAdminRequest<T>(
 }
 
 export async function listDirectoryStudents(token: string): Promise<StudentProfile[]> {
-  const result = await universityAdminRequest(
-    '/student-admin/students',
-    token,
-    studentListResponseSchema,
-  );
-  return result.items;
+  const students: StudentProfile[] = [];
+  const cursors = new Set<string>();
+  let afterMssv: string | null = null;
+  do {
+    const query = new URLSearchParams({ limit: '500' });
+    if (afterMssv) query.set('afterMssv', afterMssv);
+    const page = await universityAdminRequest(
+      '/student-admin/students?' + query,
+      token,
+      studentPageResponseSchema,
+    );
+    students.push(...page.items);
+    afterMssv = page.nextCursor;
+    if (afterMssv) {
+      if (cursors.has(afterMssv)) throw new Error('Student directory returned a repeated page.');
+      cursors.add(afterMssv);
+    }
+  } while (afterMssv !== null);
+  return students;
 }
 
 export async function listTuitionObligations(token: string) {
@@ -195,7 +215,7 @@ export async function createUniversityStudent(
     };
   }
 
-  const obligationResult = await setStudentObligation(token, profile.mssv, input.amountVnd);
+  const obligationResult = await setStudentObligation(token, profile.mssv, input.amountVnd, null);
   return {
     mssv: profile.mssv,
     fullName: profile.fullName,
@@ -231,6 +251,7 @@ export async function setStudentObligation(
   token: string,
   mssv: string,
   amountVnd: string,
+  expected: ObligationTarget | null,
 ): Promise<UniversityStudent> {
   const view = await universityAdminRequest(
     `/tuition-admin/students/${encodeURIComponent(mssv)}/obligation`,
@@ -238,7 +259,7 @@ export async function setStudentObligation(
     tuitionObligationViewSchema,
     {
       method: 'PUT',
-      body: JSON.stringify({ amountVnd }),
+      body: JSON.stringify({ amountVnd, expected }),
     },
   );
   return {
@@ -253,6 +274,7 @@ export async function setStudentObligation(
 export async function markStudentObligationPaid(
   token: string,
   mssv: string,
+  expected: ObligationTarget,
 ): Promise<UniversityStudent> {
   const view = await universityAdminRequest(
     `/tuition-admin/students/${encodeURIComponent(mssv)}/obligation/mark-paid`,
@@ -260,6 +282,7 @@ export async function markStudentObligationPaid(
     tuitionObligationViewSchema,
     {
       method: 'POST',
+      body: JSON.stringify(expected),
     },
   );
   return {
@@ -286,47 +309,53 @@ export async function deleteUniversityStudent(
   token: string,
   mssv: string,
 ): Promise<{ success: boolean; mssv: string }> {
-  await Promise.allSettled([
-    universityAdminRequest(
+  try {
+    await universityAdminRequest(
       `/tuition-admin/students/${encodeURIComponent(mssv)}`,
       token,
       z.object({ success: z.boolean(), mssv: z.string() }).passthrough(),
       { method: 'DELETE' },
-    ),
-    universityAdminRequest(
-      `/student-admin/students/${encodeURIComponent(mssv)}`,
-      token,
-      z.object({ success: z.boolean(), mssv: z.string() }).passthrough(),
-      { method: 'DELETE' },
-    ),
-  ]);
+    );
+  } catch (error) {
+    if (
+      !(error instanceof UniversityAdminApiError) ||
+      error.code !== 'STUDENT_NOT_FOUND' ||
+      error.status !== 404
+    )
+      throw error;
+  }
+  await universityAdminRequest(
+    `/student-admin/students/${encodeURIComponent(mssv)}`,
+    token,
+    z.object({ success: z.boolean(), mssv: z.string() }).passthrough(),
+    { method: 'DELETE' },
+  );
   return { success: true, mssv };
 }
 
 export async function clearAllUniversityStudents(token: string): Promise<{ success: boolean }> {
-  await Promise.allSettled([
-    universityAdminRequest(
-      '/tuition-admin/students',
-      token,
-      z.object({ success: z.boolean() }).passthrough(),
-      { method: 'DELETE' },
-    ),
-    universityAdminRequest(
-      '/student-admin/students',
-      token,
-      z.object({ success: z.boolean() }).passthrough(),
-      { method: 'DELETE' },
-    ),
-  ]);
+  await universityAdminRequest(
+    '/tuition-admin/students',
+    token,
+    z.object({ success: z.boolean() }).passthrough(),
+    { method: 'DELETE' },
+  );
+  await universityAdminRequest(
+    '/student-admin/students',
+    token,
+    z.object({ success: z.boolean() }).passthrough(),
+    { method: 'DELETE' },
+  );
   return { success: true };
 }
 
 export async function deleteStudentObligation(
   token: string,
   mssv: string,
+  expected: ObligationTarget,
 ): Promise<{ success: boolean; mssv: string }> {
   return universityAdminRequest(
-    `/tuition-admin/students/${encodeURIComponent(mssv)}/obligation`,
+    `/tuition-admin/students/${encodeURIComponent(mssv)}/obligation?${new URLSearchParams({ obligationId: expected.obligationId, version: expected.version })}`,
     token,
     z.object({ success: z.boolean(), mssv: z.string() }).passthrough(),
     { method: 'DELETE' },

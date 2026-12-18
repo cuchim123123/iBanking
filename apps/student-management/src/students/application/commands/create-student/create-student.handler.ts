@@ -1,4 +1,4 @@
-import type { StudentProfile } from '@ibanking/contracts/student';
+import type { StudentProfile } from '../../student-profile';
 import { Student } from '../../../domain/student';
 import type { TuitionSnapshotSyncPort } from '../../ports/external/tuition-snapshot-sync.port';
 import type { StudentUnitOfWork } from '../../ports/transactions/student.unit-of-work.port';

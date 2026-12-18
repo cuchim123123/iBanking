@@ -27,12 +27,15 @@ import {
   SetStudentObligationCommand,
   SetStudentObligationHandler,
 } from '../../application/commands';
-import { ObligationAdminHandler } from '../../application/queries/obligation-admin.handler';
+import { ListAdminObligationsHandler } from '../../application/queries/list-admin-obligations.handler';
+import { InspectTuitionDurabilityHandler } from '../../application/queries/inspect-tuition-durability.handler';
 import {
   adminStudentIdParamSchema,
+  obligationTargetSchema,
   setStudentObligationSchema,
   tuitionDurabilityQuerySchema,
   type SetStudentObligationDto,
+  type ObligationTargetDto,
   type TuitionDurabilityQueryDto,
 } from './dto/tuition-admin.dto';
 
@@ -40,7 +43,8 @@ import {
 @UseGuards(AdminAuthGuard)
 export class TuitionAdminController {
   constructor(
-    private readonly reader: ObligationAdminHandler,
+    private readonly listAdminObligations: ListAdminObligationsHandler,
+    private readonly inspectTuitionDurability: InspectTuitionDurabilityHandler,
     private readonly setObligationHandler: SetStudentObligationHandler,
     private readonly reconcileHandler: ReconcileStudentSnapshotsHandler,
     private readonly deleteSnapshotHandler: DeleteStudentSnapshotHandler,
@@ -51,7 +55,7 @@ export class TuitionAdminController {
 
   @Get('obligations')
   async listObligations() {
-    return { items: await this.reader.list() };
+    return { items: await this.listAdminObligations.execute() };
   }
 
   @Get('durability/tuition')
@@ -59,7 +63,7 @@ export class TuitionAdminController {
     @Query(new ZodValidationPipe(tuitionDurabilityQuerySchema, 'Invalid paymentId query filter'))
     query: TuitionDurabilityQueryDto,
   ) {
-    return { items: await this.reader.inspectDurability(query.paymentId) };
+    return { items: await this.inspectTuitionDurability.execute(query.paymentId) };
   }
 
   @Post('students/:mssv/obligation/mark-paid')
@@ -67,15 +71,17 @@ export class TuitionAdminController {
   async markObligationPaid(
     @Param('mssv', new ZodValidationPipe(adminStudentIdParamSchema, 'Enter a valid student ID'))
     mssv: string,
+    @Body(new ZodValidationPipe(obligationTargetSchema, 'Select the obligation and version'))
+    expected: ObligationTargetDto,
   ) {
     const result = await this.markObligationPaidHandler.execute(
-      new MarkStudentObligationPaidCommand({ mssv }),
+      new MarkStudentObligationPaidCommand({ mssv, expected }),
     );
     if (result.kind === 'fixture_only') {
       throw apiError(403, 'FIXTURE_ONLY', 'This operation requires a disposable fixture database');
     }
-    if (result.kind === 'obligation_not_found') {
-      throw apiError(404, 'OBLIGATION_NOT_FOUND', 'No obligation found for student');
+    if (result.kind === 'obligation_conflict') {
+      throw apiError(409, 'OBLIGATION_CHANGED', 'The obligation has changed. Refresh the list.');
     }
     return result.student;
   }
@@ -88,13 +94,16 @@ export class TuitionAdminController {
     body: SetStudentObligationDto,
   ) {
     const result = await this.setObligationHandler.execute(
-      new SetStudentObligationCommand({ mssv, amountVnd: body.amountVnd }),
+      new SetStudentObligationCommand({ mssv, ...body }),
     );
     if (result.kind === 'student_not_found') {
       throw apiError(404, 'STUDENT_NOT_FOUND', 'Student not found');
     }
     if (result.kind === 'student_service_unavailable') {
       throw apiError(503, 'DEPENDENCY_UNAVAILABLE', 'Student directory unavailable');
+    }
+    if (result.kind === 'obligation_conflict') {
+      throw apiError(409, 'OBLIGATION_CHANGED', 'The obligation has changed. Refresh the list.');
     }
     return result.student;
   }
@@ -144,15 +153,17 @@ export class TuitionAdminController {
   async deleteObligation(
     @Param('mssv', new ZodValidationPipe(adminStudentIdParamSchema, 'Enter a valid student ID'))
     mssv: string,
+    @Query(new ZodValidationPipe(obligationTargetSchema, 'Select the obligation and version'))
+    expected: ObligationTargetDto,
   ): Promise<{ success: boolean; mssv: string }> {
     const result = await this.deleteObligationHandler.execute(
-      new DeleteStudentObligationCommand(mssv),
+      new DeleteStudentObligationCommand(mssv, expected),
     );
     if (result.kind === 'fixture_only') {
       throw apiError(403, 'FIXTURE_ONLY', 'This operation requires a disposable fixture database');
     }
-    if (result.kind === 'not_found') {
-      throw apiError(404, 'OBLIGATION_NOT_FOUND', 'No obligation found for student');
+    if (result.kind === 'obligation_conflict') {
+      throw apiError(409, 'OBLIGATION_CHANGED', 'The obligation has changed. Refresh the list.');
     }
     return { success: true, mssv };
   }

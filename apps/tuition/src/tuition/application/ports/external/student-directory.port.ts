@@ -1,15 +1,15 @@
-import type { StudentProfile } from '@ibanking/contracts/student';
+import type { StudentSnapshot } from '../../student-snapshot';
 import type { StudentId } from '../../../domain/student-id';
 
 export const STUDENT_DIRECTORY_PORT = Symbol('STUDENT_DIRECTORY_PORT');
 
 export type StudentDirectoryLookupResult =
-  { kind: 'found'; profile: StudentProfile } | { kind: 'not_found' } | { kind: 'unavailable' };
+  { kind: 'found'; profile: StudentSnapshot } | { kind: 'not_found' } | { kind: 'unavailable' };
 
-export type StudentDirectoryListResult =
-  { kind: 'ok'; profiles: StudentProfile[] } | { kind: 'unavailable' };
+export type StudentDirectoryPage =
+  { kind: 'ok'; profiles: StudentSnapshot[]; nextCursor: string | null } | { kind: 'unavailable' };
 
 export interface StudentDirectoryPort {
   findByMssv(studentId: StudentId): Promise<StudentDirectoryLookupResult>;
-  listAll(options?: { updatedAfter?: string }): Promise<StudentDirectoryListResult>;
+  listPage(options: { updatedAfter?: string; afterMssv?: string }): Promise<StudentDirectoryPage>;
 }

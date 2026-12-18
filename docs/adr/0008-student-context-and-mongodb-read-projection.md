@@ -33,7 +33,7 @@ Split the current `university` boundary into two autonomous bounded contexts, ea
 ### Mandatory Financial Boundary & Availability Safeguards
 
 - **Zero Runtime Settlement Dependency on Student Management**: `SubmitConfirmation`, `DecideConfirmation`, `CloseConfirmation`, `Callback`, and Banking `FinalizePayment` MUST depend solely on `tuition-db` and `banking-db`. Even a prolonged `student-db` outage must never block held payment resolution or violate `INV-002`.
-- **Single-Hop Tuition Lookup (`GET /v1/students/{mssv}/tuition`)**: Tuition serves student lookup locally by joining `obligations` with `tuition.student_snapshots` (no synchronous Banking → Tuition → Student call chain on normal checkout). Only Admin obligation creation (`PUT /v1/admin/obligations/{mssv}`) validates existence synchronously against `Student Management` (with snapshot fallback) before issuing an obligation.
+- Tuition serves `GET /v1/students/{mssv}/tuition` locally by joining obligations with Student snapshots. The admin fee command at `PUT /v1/admin/students/{mssv}/obligation` validates Student identity against the directory, with local snapshot fallback during outages. It creates an open obligation only when explicitly requested and requires the selected obligation ID and version for revision.
 - **Independent WAL Replication Slots & Heartbeats**: `debezium-connect` manages dedicated connectors (`banking-outbox-connector`, `tuition-outbox-connector`, `student-outbox-connector`), each with its own `heartbeat.action.query` and `max_slot_wal_keep_size` guard so idle databases never cause unbounded WAL accumulation.
 
 ---

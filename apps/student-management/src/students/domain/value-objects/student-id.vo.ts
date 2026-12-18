@@ -1,9 +1,11 @@
-import {
-  normalizeStudentId,
-  STUDENT_ID_MAX_LENGTH,
-  STUDENT_ID_REGEX,
-} from '@ibanking/contracts/tuition';
 import { DomainInvariantViolation } from '../errors/domain-error';
+
+const STUDENT_ID_MAX_LENGTH = 64;
+const STUDENT_ID_REGEX = /^\S+$/;
+
+function normalizeStudentId(value: string): string {
+  return value.trim().toUpperCase();
+}
 
 /**
  * Value Object representing a validated and canonically normalized Student ID (MSSV).

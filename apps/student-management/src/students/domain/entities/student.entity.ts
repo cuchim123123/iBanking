@@ -1,6 +1,13 @@
-import type { EnrollmentStatus, StudentEventType } from '@ibanking/contracts/student';
 import { DomainInvariantViolation } from '../errors/domain-error';
 import { StudentId } from '../value-objects/student-id.vo';
+
+export type EnrollmentStatus = 'ACTIVE' | 'SUSPENDED' | 'GRADUATED' | 'WITHDRAWN';
+
+export interface StudentProfileFields {
+  fullName: string;
+  faculty: string;
+  enrollmentStatus: EnrollmentStatus;
+}
 
 const MAX_NAME_LENGTH = 128;
 const MAX_FACULTY_LENGTH = 128;
@@ -13,7 +20,7 @@ const VALID_ENROLLMENT_STATUSES: ReadonlySet<EnrollmentStatus> = new Set([
 
 export interface StudentUpdateResult {
   readonly changed: boolean;
-  readonly eventType: Exclude<StudentEventType, 'student.registered.v1'> | null;
+  readonly eventType: 'student.status-changed.v1' | 'student.profile-updated.v1' | null;
 }
 
 /**
@@ -56,7 +63,7 @@ export class Student {
     if (!VALID_ENROLLMENT_STATUSES.has(props.enrollmentStatus)) {
       throw new DomainInvariantViolation(`Invalid enrollment status: ${props.enrollmentStatus}`);
     }
-    if (!Number.isInteger(props.studentVersion) || props.studentVersion < 1) {
+    if (!Number.isSafeInteger(props.studentVersion) || props.studentVersion < 1) {
       throw new DomainInvariantViolation('Student version must be a positive integer');
     }
     return new Student(studentId, fullName, faculty, props.enrollmentStatus, props.studentVersion);
@@ -119,6 +126,9 @@ export class Student {
       return { changed: false, eventType: null };
     }
 
+    if (this._studentVersion === Number.MAX_SAFE_INTEGER) {
+      throw new DomainInvariantViolation('Student version exhausted');
+    }
     this._fullName = nextFullName;
     this._faculty = nextFaculty;
     this._enrollmentStatus = nextStatus;

@@ -42,6 +42,14 @@ curl.exe -X POST -H "Authorization: Bearer $env:ADMIN_API_TOKEN" -H "Content-Typ
 
 Manual scans audit the observed evidence and return a cursor for the next page. The scheduled worker can request Payment recovery and keeps a separate bank-scoped checkpoint in `reconciliation_db.reconciliation_cursors`. It commits each page, quarantine records, and the checkpoint in one transaction. Payment independently inquires with University before applying matching terminal evidence through the existing saga. Reconciliation checks completed effects through Account and Ledger.
 
+## Student snapshot catch-up
+
+Use the University console's **Reconcile snapshots** action or call the authenticated Tuition admin reconciliation endpoint. Tuition requests bounded pages from Student Management, ordered by immutable MSSV. PostgreSQL merges each page locally and only advances a snapshot to a higher source version. A complete run reports fetched, applied and stale-skipped counts.
+
+If a page fails, check Student availability and the Tuition logs, then retry the sweep. Earlier pages may already be committed. Replaying them is safe and a failed periodic sweep leaves its last successful watermark unchanged. The periodic sweep uses a one-minute overlap based on Tuition's clock. A full manual run is the recovery path for a missed window.
+
+Deploy paginated Student Management before the Tuition reconciliation worker and University console. Reload the console after deploying the Tuition admin write contract to pick up obligation ID and version preconditions. Refresh the selected row after `409 OBLIGATION_CHANGED` before deciding whether to retry.
+
 ## MongoDB Projection Rebuild (`ops:rebuild-read-model`)
 
 1. Put all History Projection replicas in `READ_MODEL_MODE=write` and confirm that projector consumers from the previous deployment have stopped. HTTP status and core history use Payment PostgreSQL in this mode. Profile search can report temporary unavailability.

@@ -51,6 +51,11 @@ export const studentListResponseSchema = z.strictObject({
 });
 export type StudentListResponse = z.infer<typeof studentListResponseSchema>;
 
+export const studentPageResponseSchema = studentListResponseSchema.extend({
+  nextCursor: studentIdSchema.nullable(),
+});
+export type StudentPageResponse = z.infer<typeof studentPageResponseSchema>;
+
 export const syncStudentSnapshotsRequestSchema = z.strictObject({
   students: z.array(studentProfileSchema).min(1).max(500),
 });

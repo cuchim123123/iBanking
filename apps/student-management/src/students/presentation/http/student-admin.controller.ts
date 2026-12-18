@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -16,6 +17,7 @@ import {
   type BulkImportStudentsRequest,
   type CreateStudentRequest,
   type StudentListResponse,
+  type StudentPageResponse,
   type StudentProfile,
   type UpdateStudentRequest,
 } from '@ibanking/contracts/student';
@@ -35,14 +37,15 @@ import {
   UpdateStudentCommand,
   UpdateStudentHandler,
 } from '../../application/commands';
-import type { StudentBulkImportSummary } from '../../application/ports/transactions/student.unit-of-work.port';
-import { StudentQueryHandler } from '../../application/queries/student-queries.handler';
+import type { StudentBulkImportSummary } from '../../application/student-profile';
+import { ListStudentsHandler } from '../../application/queries/list-students.handler';
+import { listStudentsQuerySchema, type ListStudentsQuery } from './dto/student.dto';
 
 @Controller('v1/admin/students')
 @UseGuards(AdminAuthGuard)
 export class StudentAdminController {
   constructor(
-    private readonly queries: StudentQueryHandler,
+    private readonly listStudents: ListStudentsHandler,
     private readonly createStudentHandler: CreateStudentHandler,
     private readonly updateStudentHandler: UpdateStudentHandler,
     private readonly bulkImportHandler: BulkImportStudentsHandler,
@@ -51,8 +54,12 @@ export class StudentAdminController {
   ) {}
 
   @Get()
-  async list(): Promise<StudentListResponse> {
-    return { items: await this.queries.listStudents() };
+  async list(
+    @Query(new ZodValidationPipe(listStudentsQuerySchema, 'Invalid student query parameters'))
+    query: ListStudentsQuery,
+  ): Promise<StudentListResponse | StudentPageResponse> {
+    const page = await this.listStudents.execute(query);
+    return query.limit === undefined ? { items: page.items } : page;
   }
 
   @Post()

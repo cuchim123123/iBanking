@@ -60,6 +60,8 @@ Compare the affected hot paths to the Pass 0 measurements. Choose representative
 
 **Architectural acceptance.** Resolve the remaining command-pair, pure-layer and query-port exceptions in the touched modules. Finish admin and student command ownership, remove duplicated policies, and narrow shared package exports. Route optimized reads through DAOs and move wire mapping to adapters. Split only the remaining classes with demonstrably separate responsibilities. Show an empty or explicitly owner-reviewed fitness ledger before sign-off.
 
+**Rollout.** Upgrade Student Management before Tuition and University Web so the paged response is available to both consumers. Keep Student's list response compatible when `limit` is absent. Roll out the Tuition admin write contract with the console and require operators to reload before mutating. Requests without an explicit obligation precondition fail validation. Existing saga formats remain supported until the retention and replay evidence required by Pass 2 is available.
+
 ## Pass 7 · Operational verification and release review
 
 **Functional acceptance.** Validate new and upgrade databases, deployment startup, end-to-end and fault suites, diagram/API parity and repeatable loads. Show safe pending behavior and recovery where dependency failures are expected. Record throughput, p95/p99, pool waits, oldest outstanding holds, retry counts and lag under matched conditions. No unresolved critical blocker.

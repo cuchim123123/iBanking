@@ -12,6 +12,7 @@ import {
   setStudentObligation,
   updateUniversityStudent,
   type EnrollmentStatus,
+  type ObligationTarget,
   type UniversityStudent,
 } from './api/university-admin';
 
@@ -37,10 +38,14 @@ type StudentRowProps = {
     mssv: string,
     input: { fullName: string; faculty: string; enrollmentStatus: EnrollmentStatus },
   ) => Promise<void>;
-  onSaveTuition: (mssv: string, amountVnd: string) => Promise<void>;
-  onDeleteObligation: (mssv: string) => Promise<void>;
+  onSaveTuition: (
+    mssv: string,
+    amountVnd: string,
+    expected: ObligationTarget | null,
+  ) => Promise<void>;
+  onDeleteObligation: (mssv: string, expected: ObligationTarget) => Promise<void>;
   onDeleteStudent: (mssv: string) => Promise<void>;
-  onMarkObligationPaid: (mssv: string) => Promise<void>;
+  onMarkObligationPaid: (mssv: string, expected: ObligationTarget) => Promise<void>;
 };
 
 function StudentRow({
@@ -71,6 +76,9 @@ function StudentRow({
   }, [student]);
 
   const obligation = student.obligation;
+  const target = obligation
+    ? { obligationId: obligation.obligationId, version: obligation.version }
+    : null;
   const isPaid = obligation?.status === 'PAID';
 
   async function handleProfileSubmit(event: FormEvent<HTMLFormElement>) {
@@ -91,26 +99,28 @@ function StudentRow({
     event.preventDefault();
     setSavingTuition(true);
     try {
-      await onSaveTuition(student.mssv, amountVnd.trim());
+      await onSaveTuition(student.mssv, amountVnd.trim(), isPaid ? null : target);
     } finally {
       setSavingTuition(false);
     }
   }
 
   async function handleMarkPaidClick() {
+    if (!target) return;
     setMarkingPaid(true);
     try {
-      await onMarkObligationPaid(student.mssv);
+      await onMarkObligationPaid(student.mssv, target);
     } finally {
       setMarkingPaid(false);
     }
   }
 
   async function handleDeleteObligationClick() {
+    if (!target) return;
     if (!window.confirm(`Delete tuition obligation for ${student.mssv}?`)) return;
     setDeletingObligation(true);
     try {
-      await onDeleteObligation(student.mssv);
+      await onDeleteObligation(student.mssv, target);
     } finally {
       setDeletingObligation(false);
     }
@@ -464,12 +474,20 @@ export function UniversityAdminApp() {
     }
   }
 
-  async function handleSaveStudentTuition(mssv: string, amountVnd: string) {
+  async function handleSaveStudentTuition(
+    mssv: string,
+    amountVnd: string,
+    expected: ObligationTarget | null,
+  ) {
     if (!token) return;
     setBanner(null);
     try {
-      const updated = await setStudentObligation(token, mssv, amountVnd);
-      setStudents((prev) => prev.map((item) => (item.mssv === updated.mssv ? updated : item)));
+      const updated = await setStudentObligation(token, mssv, amountVnd, expected);
+      setStudents((prev) =>
+        prev.map((item) =>
+          item.mssv === updated.mssv ? { ...item, obligation: updated.obligation } : item,
+        ),
+      );
       const nextAmount = updated.obligation
         ? `${formatVnd(updated.obligation.amountVnd)} (v${updated.obligation.version})`
         : 'none';
@@ -482,11 +500,11 @@ export function UniversityAdminApp() {
     }
   }
 
-  async function handleDeleteStudentObligation(mssv: string) {
+  async function handleDeleteStudentObligation(mssv: string, expected: ObligationTarget) {
     if (!token) return;
     setBanner(null);
     try {
-      await deleteStudentObligation(token, mssv);
+      await deleteStudentObligation(token, mssv, expected);
       setStudents((prev) =>
         prev.map((item) => (item.mssv === mssv ? { ...item, obligation: null } : item)),
       );
@@ -499,12 +517,16 @@ export function UniversityAdminApp() {
     }
   }
 
-  async function handleMarkStudentObligationPaid(mssv: string) {
+  async function handleMarkStudentObligationPaid(mssv: string, expected: ObligationTarget) {
     if (!token) return;
     setBanner(null);
     try {
-      const updated = await markStudentObligationPaid(token, mssv);
-      setStudents((prev) => prev.map((item) => (item.mssv === updated.mssv ? updated : item)));
+      const updated = await markStudentObligationPaid(token, mssv, expected);
+      setStudents((prev) =>
+        prev.map((item) =>
+          item.mssv === updated.mssv ? { ...item, obligation: updated.obligation } : item,
+        ),
+      );
       setBanner({
         tone: 'success',
         message: `Marked obligation for ${updated.mssv} as PAID.`,

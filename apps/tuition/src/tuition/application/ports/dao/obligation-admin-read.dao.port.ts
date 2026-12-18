@@ -1,11 +1,11 @@
-import type { EnrollmentStatus } from '@ibanking/contracts/student';
 import type { ObligationStatus } from '../../../domain/tuition-obligation';
+import type { SnapshotEnrollmentStatus } from '../../student-snapshot';
 
 export type ObligationAdminView = {
   mssv: string;
   fullName: string;
   faculty?: string;
-  enrollmentStatus?: EnrollmentStatus;
+  enrollmentStatus?: SnapshotEnrollmentStatus;
   obligation: {
     obligationId: string;
     amountVnd: string;
@@ -36,5 +36,5 @@ export const OBLIGATION_ADMIN_READ_PORT = Symbol('OBLIGATION_ADMIN_READ_PORT');
 
 export interface ObligationAdminReadPort {
   listStudentObligations(): Promise<ObligationAdminView[]>;
-  inspectDurability?(paymentId?: string): Promise<TuitionDurabilityRow[]>;
+  inspectDurability(paymentId?: string): Promise<TuitionDurabilityRow[]>;
 }

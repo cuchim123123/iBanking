@@ -1,29 +1,20 @@
 import { Injectable } from '@nestjs/common';
-import type { EnrollmentStatus, StudentProfile } from '@ibanking/contracts/student';
+import type { StudentSnapshotDetails } from '../../../application/student-snapshot';
 import { runWithDeadlockRetry } from '@ibanking/runtime/db-errors';
 import { PrismaService } from '../../../../database/prisma.service';
 import type {
   LockedObligationRecord,
-  LockedStudentSnapshotRecord,
   ObligationAdminTxContext,
   ObligationAdminUnitOfWork,
-  StudentSnapshotSyncSummary,
 } from '../../../application/ports/transactions/obligation-admin.unit-of-work.port';
-import { StudentId, TuitionObligation } from '../../../domain';
-
-type SnapshotRow = {
-  mssv: string;
-  fullName: string;
-  faculty: string;
-  enrollmentStatus: EnrollmentStatus;
-};
+import { StudentId, TuitionObligation, type ObligationStatus } from '../../../domain';
 
 type LockedObligationRow = {
   id: string;
   mssv: string;
   amount_vnd: bigint;
   version: string;
-  status: string;
+  status: ObligationStatus;
   tuition_version: bigint;
 };
 
@@ -31,118 +22,14 @@ type LockedObligationRow = {
 export class PrismaObligationAdminUnitOfWork implements ObligationAdminUnitOfWork {
   constructor(private readonly prisma: PrismaService) {}
 
-  async syncStudentSnapshot(profile: StudentProfile): Promise<boolean> {
-    const affected = await this.prisma.$executeRaw`
-      INSERT INTO student_snapshots (
-        mssv,
-        full_name,
-        faculty,
-        enrollment_status,
-        student_version,
-        updated_at
-      )
-      VALUES (
-        ${profile.mssv},
-        ${profile.fullName},
-        ${profile.faculty},
-        ${profile.enrollmentStatus},
-        ${BigInt(profile.studentVersion)},
-        ${profile.updatedAt}::timestamptz
-      )
-      ON CONFLICT (mssv) DO UPDATE
-      SET
-        full_name = EXCLUDED.full_name,
-        faculty = EXCLUDED.faculty,
-        enrollment_status = EXCLUDED.enrollment_status,
-        student_version = EXCLUDED.student_version,
-        updated_at = EXCLUDED.updated_at
-      WHERE EXCLUDED.student_version > student_snapshots.student_version
-    `;
-    return affected > 0;
-  }
-
-  async syncStudentSnapshots(profiles: StudentProfile[]): Promise<StudentSnapshotSyncSummary> {
-    if (profiles.length === 0) {
-      return { received: 0, applied: 0, staleSkipped: 0 };
-    }
-
-    // Coalesce duplicate MSSVs by highest studentVersion and sort in canonical ascending MSSV order
-    // so concurrent snapshot syncs and reconciliations never deadlock (40P01).
-    const latestByMssv = new Map<string, StudentProfile>();
-    for (const profile of profiles) {
-      const normalizedMssv = StudentId.from(profile.mssv).value;
-      const normalizedProfile: StudentProfile = { ...profile, mssv: normalizedMssv };
-      const existing = latestByMssv.get(normalizedMssv);
-      if (!existing || normalizedProfile.studentVersion > existing.studentVersion) {
-        latestByMssv.set(normalizedMssv, normalizedProfile);
-      }
-    }
-
-    const sortedProfiles = [...latestByMssv.values()].sort((a, b) =>
-      a.mssv < b.mssv ? -1 : a.mssv > b.mssv ? 1 : 0,
-    );
-
-    return runWithDeadlockRetry(() =>
-      this.prisma.$transaction(async (tx) => {
-        const mssvs = sortedProfiles.map((p) => p.mssv);
-        const fullNames = sortedProfiles.map((p) => p.fullName);
-        const faculties = sortedProfiles.map((p) => p.faculty);
-        const statuses = sortedProfiles.map((p) => p.enrollmentStatus);
-        const versions = sortedProfiles.map((p) => BigInt(p.studentVersion));
-        const updatedAts = sortedProfiles.map((p) => p.updatedAt);
-
-        const applied = await tx.$executeRaw`
-          INSERT INTO student_snapshots (
-            mssv,
-            full_name,
-            faculty,
-            enrollment_status,
-            student_version,
-            updated_at
-          )
-          SELECT
-            u.mssv,
-            u.full_name,
-            u.faculty,
-            u.enrollment_status,
-            u.student_version,
-            u.updated_at::timestamptz
-          FROM unnest(
-            ${mssvs}::text[],
-            ${fullNames}::text[],
-            ${faculties}::text[],
-            ${statuses}::text[],
-            ${versions}::bigint[],
-            ${updatedAts}::text[]
-          ) AS u(mssv, full_name, faculty, enrollment_status, student_version, updated_at)
-          ORDER BY u.mssv ASC
-          ON CONFLICT (mssv) DO UPDATE
-          SET
-            full_name = EXCLUDED.full_name,
-            faculty = EXCLUDED.faculty,
-            enrollment_status = EXCLUDED.enrollment_status,
-            student_version = EXCLUDED.student_version,
-            updated_at = EXCLUDED.updated_at
-          WHERE EXCLUDED.student_version > student_snapshots.student_version
-        `;
-
-        return {
-          received: profiles.length,
-          applied,
-          staleSkipped: profiles.length - applied,
-        };
-      }),
-    );
-  }
-
   inObligationTransaction<T>(work: (ctx: ObligationAdminTxContext) => Promise<T>): Promise<T> {
     return runWithDeadlockRetry(() =>
       this.prisma.$transaction(async (tx) => {
         const ctx: ObligationAdminTxContext = {
           lockStudentSnapshot: async (
             studentId: StudentId,
-          ): Promise<LockedStudentSnapshotRecord | null> => {
-            const lockedSnapshots = await tx.$queryRaw<SnapshotRow[]>`
+          ): Promise<StudentSnapshotDetails | null> => {
+            const lockedSnapshots = await tx.$queryRaw<StudentSnapshotDetails[]>`
               SELECT
                 mssv,
                 full_name AS "fullName",
@@ -154,26 +41,30 @@ export class PrismaObligationAdminUnitOfWork implements ObligationAdminUnitOfWor
             `;
             return lockedSnapshots[0] ?? null;
           },
-          findLockedObligations: async (
+          lockObligation: async (
             studentId: StudentId,
-          ): Promise<LockedObligationRecord[]> => {
+            obligationId?: string,
+          ): Promise<LockedObligationRecord | null> => {
             const lockedObligations = await tx.$queryRaw<LockedObligationRow[]>`
               SELECT id::text, mssv, amount_vnd, version, status, tuition_version
               FROM obligations
               WHERE mssv = ${studentId.value}
-              ORDER BY CASE WHEN status = 'OPEN' THEN 0 ELSE 1 END, updated_at DESC
+              AND ((${obligationId ?? null}::uuid IS NULL AND status = 'OPEN') OR id = ${obligationId ?? null}::uuid)
               FOR NO KEY UPDATE
             `;
-            return lockedObligations.map((row) => ({
-              obligation: TuitionObligation.reconstitute({
-                id: row.id,
-                studentId: row.mssv,
-                amount: row.amount_vnd.toString(),
-                version: row.version,
-                status: row.status === 'PAID' ? 'PAID' : 'OPEN',
-              }),
-              tuitionVersion: Number(row.tuition_version),
-            }));
+            const row = lockedObligations[0];
+            return row
+              ? {
+                  obligation: TuitionObligation.reconstitute({
+                    id: row.id,
+                    studentId: row.mssv,
+                    amount: row.amount_vnd.toString(),
+                    version: row.version,
+                    status: row.status,
+                  }),
+                  tuitionVersion: row.tuition_version,
+                }
+              : null;
           },
           insertObligation: async (obligation: TuitionObligation): Promise<void> => {
             await tx.$executeRaw`
@@ -193,7 +84,7 @@ export class PrismaObligationAdminUnitOfWork implements ObligationAdminUnitOfWor
           },
           updateObligation: async (
             obligation: TuitionObligation,
-            nextTuitionVersion: number,
+            nextTuitionVersion: bigint,
           ): Promise<void> => {
             await tx.$executeRaw`
               UPDATE obligations
@@ -205,6 +96,9 @@ export class PrismaObligationAdminUnitOfWork implements ObligationAdminUnitOfWor
                 updated_at = clock_timestamp()
               WHERE id = ${obligation.id}::uuid
             `;
+          },
+          deleteObligation: async (obligation) => {
+            await tx.$executeRaw`DELETE FROM obligations WHERE id = ${obligation.id}::uuid`;
           },
         };
         return work(ctx);
@@ -237,12 +131,5 @@ export class PrismaObligationAdminUnitOfWork implements ObligationAdminUnitOfWor
         return tx.$executeRaw`DELETE FROM student_snapshots`;
       }),
     );
-  }
-
-  async deleteObligation(studentId: StudentId): Promise<boolean> {
-    const affected = await this.prisma.$executeRaw`
-      DELETE FROM obligations WHERE mssv = ${studentId.value} AND status = 'OPEN'
-    `;
-    return affected > 0;
   }
 }

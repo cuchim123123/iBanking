@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PrismaService } from '../../../../database/prisma.service';
-import { Student } from '../../../domain/student';
+import { BulkImportStudentsCommand } from '../../../application/commands/bulk-import-students/bulk-import-students.command';
+import { BulkImportStudentsHandler } from '../../../application/commands/bulk-import-students/bulk-import-students.handler';
 import { PrismaStudentUnitOfWork } from './prisma-student.unit-of-work';
 
 describe('PrismaStudentUnitOfWork', () => {
@@ -72,11 +73,13 @@ describe('PrismaStudentUnitOfWork', () => {
 
     const uow = new PrismaStudentUnitOfWork(prisma);
     // Pass items in reverse MSSV order [522H0003, 522H0002, 522H0001]
-    const summary = await uow.bulkImport([
-      Student.create({ mssv: '522H0003', fullName: 'New Three', faculty: 'CS' }),
-      Student.create({ mssv: '522H0002', fullName: 'Raced Two Updated', faculty: 'IT' }),
-      Student.create({ mssv: '522H0001', fullName: 'Existing One', faculty: 'IT' }),
-    ]);
+    const summary = await new BulkImportStudentsHandler(uow).execute(
+      new BulkImportStudentsCommand([
+        { mssv: '522H0003', fullName: 'New Three', faculty: 'CS' },
+        { mssv: '522H0002', fullName: 'Raced Two Updated', faculty: 'IT' },
+        { mssv: '522H0001', fullName: 'Existing One', faculty: 'IT' },
+      ]),
+    );
 
     expect(lockedBatches[0]).toEqual(['522H0001', '522H0002', '522H0003']);
     expect(lockedBatches[1]).toEqual(['522H0002']);

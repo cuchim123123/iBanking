@@ -3,6 +3,9 @@ import { TuitionObligation } from '../../../domain/tuition-obligation';
 import { MarkStudentObligationPaidCommand } from './mark-student-obligation-paid.command';
 import { MarkStudentObligationPaidHandler } from './mark-student-obligation-paid.handler';
 
+const obligationId = '01a1e9bb-0000-7000-0000-000000000001';
+const expected = { obligationId, version: '1' };
+
 describe('MarkStudentObligationPaidHandler', () => {
   it('denies manual PAID before opening a transaction by default', async () => {
     const inObligationTransaction = vi.fn();
@@ -10,7 +13,7 @@ describe('MarkStudentObligationPaidHandler', () => {
       inObligationTransaction,
     });
     await expect(
-      handler.execute(new MarkStudentObligationPaidCommand({ mssv: 'DEMO001' })),
+      handler.execute(new MarkStudentObligationPaidCommand({ mssv: 'DEMO001', expected })),
     ).resolves.toEqual({ kind: 'fixture_only' });
     expect(inObligationTransaction).not.toHaveBeenCalled();
   });
@@ -35,18 +38,21 @@ describe('MarkStudentObligationPaidHandler', () => {
               faculty: 'Software Engineering',
               enrollmentStatus: 'ACTIVE',
             }),
-            findLockedObligations: async () => [{ obligation, tuitionVersion: 1 }],
+            lockObligation: async () => ({ obligation, tuitionVersion: 1n }),
             insertObligation: vi.fn(),
             updateObligation,
+            deleteObligation: vi.fn(),
           }),
         ),
       },
       true,
     );
 
-    const result = await handler.execute(new MarkStudentObligationPaidCommand({ mssv: 'demo001' }));
+    const result = await handler.execute(
+      new MarkStudentObligationPaidCommand({ mssv: 'demo001', expected }),
+    );
 
-    expect(updateObligation).toHaveBeenCalledWith(obligation, 2);
+    expect(updateObligation).toHaveBeenCalledWith(obligation, 2n);
     expect(obligation.status).toBe('PAID');
     expect(result).toEqual({
       kind: 'updated',
@@ -85,16 +91,19 @@ describe('MarkStudentObligationPaidHandler', () => {
               faculty: 'Software Engineering',
               enrollmentStatus: 'ACTIVE',
             }),
-            findLockedObligations: async () => [{ obligation, tuitionVersion: 2 }],
+            lockObligation: async () => ({ obligation, tuitionVersion: 2n }),
             insertObligation: vi.fn(),
             updateObligation,
+            deleteObligation: vi.fn(),
           }),
         ),
       },
       true,
     );
 
-    const result = await handler.execute(new MarkStudentObligationPaidCommand({ mssv: 'DEMO001' }));
+    const result = await handler.execute(
+      new MarkStudentObligationPaidCommand({ mssv: 'DEMO001', expected }),
+    );
 
     expect(result.kind).toBe('already_paid');
     expect(updateObligation).not.toHaveBeenCalled();

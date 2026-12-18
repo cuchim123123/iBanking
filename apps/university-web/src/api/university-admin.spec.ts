@@ -55,8 +55,8 @@ describe('University web admin API client', () => {
       expect(init?.headers).toMatchObject({
         authorization: 'Bearer test-admin-secret-token-123456',
       });
-      if (url === '/student-admin/students' && !init?.method) {
-        return jsonResponse({ items: [sampleStudentProfile] }, 200);
+      if (url === '/student-admin/students?limit=500' && !init?.method) {
+        return jsonResponse({ items: [sampleStudentProfile], nextCursor: null }, 200);
       }
       if (url === '/tuition-admin/obligations' && !init?.method) {
         return jsonResponse({ items: [sampleTuitionView] }, 200);
@@ -106,9 +106,14 @@ describe('University web admin API client', () => {
       (await updateUniversityStudent(token, '522H0001', { fullName: 'Nguyen Van Updated' }))
         .fullName,
     ).toBe('Nguyen Van Updated');
-    expect((await setStudentObligation(token, '522H0001', '7000000')).obligation?.version).toBe(
-      '2',
-    );
+    expect(
+      (
+        await setStudentObligation(token, '522H0001', '7000000', {
+          obligationId: sampleTuitionView.obligation.obligationId,
+          version: '1',
+        })
+      ).obligation?.version,
+    ).toBe('2');
     expect(await reconcileStudentSnapshots(token)).toEqual({
       fetched: 2,
       applied: 1,
@@ -129,7 +134,7 @@ describe('University web admin API client', () => {
         jsonResponse({ code: 'UNAUTHENTICATED', message: 'Invalid admin token' }, 401),
       );
 
-    await expect(setStudentObligation('tok', '522H0001', '5000000')).rejects.toThrow(
+    await expect(setStudentObligation('tok', '522H0001', '5000000', null)).rejects.toThrow(
       'Settled obligations cannot be changed',
     );
 

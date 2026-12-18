@@ -1,50 +1,58 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { StudentDirectoryPort } from '../../ports/external/student-directory.port';
-import type { ObligationAdminUnitOfWork } from '../../ports/transactions/obligation-admin.unit-of-work.port';
+import type { StudentSnapshot } from '../../student-snapshot';
 import { ReconcileStudentSnapshotsCommand } from './reconcile-student-snapshots.command';
 import { ReconcileStudentSnapshotsHandler } from './reconcile-student-snapshots.handler';
 
+const updatedAfter = '2026-11-16T02:00:00.000Z';
+const profile: StudentSnapshot = {
+  mssv: 'DEMO001',
+  fullName: 'Demo Student',
+  faculty: 'Engineering',
+  enrollmentStatus: 'ACTIVE',
+  studentVersion: 2,
+  updatedAt: updatedAfter,
+};
+
 describe('ReconcileStudentSnapshotsHandler', () => {
-  it('pulls student profiles from Student Management and applies version-fenced snapshots', async () => {
-    const profiles = [
-      {
-        mssv: 'DEMO001',
-        fullName: 'Demo Student Updated',
-        faculty: 'Computer Science',
-        enrollmentStatus: 'ACTIVE' as const,
-        studentVersion: 2,
-        updatedAt: '2026-11-16T03:00:00.000000Z',
-      },
-    ];
-    const listAll = vi.fn().mockResolvedValue({ kind: 'ok', profiles });
+  it('preserves the source cutoff across pages and reports the entire sweep', async () => {
+    const finalProfile = { ...profile, mssv: 'DEMO002' };
+    const listPage = vi
+      .fn()
+      .mockResolvedValueOnce({ kind: 'ok', profiles: [profile], nextCursor: profile.mssv })
+      .mockResolvedValueOnce({ kind: 'ok', profiles: [finalProfile], nextCursor: null });
     const syncStudentSnapshots = vi
       .fn()
-      .mockResolvedValue({ received: 1, applied: 1, staleSkipped: 0 });
-    const handler = new ReconcileStudentSnapshotsHandler(
-      { listAll } as unknown as StudentDirectoryPort,
-      { syncStudentSnapshots } as unknown as ObligationAdminUnitOfWork,
-    );
+      .mockResolvedValueOnce({ received: 1, applied: 1, staleSkipped: 0 })
+      .mockResolvedValueOnce({ received: 1, applied: 0, staleSkipped: 1 });
+    const handler = new ReconcileStudentSnapshotsHandler({ listPage }, { syncStudentSnapshots });
 
-    const result = await handler.execute(
-      new ReconcileStudentSnapshotsCommand('2026-11-16T02:00:00.000Z'),
-    );
-
-    expect(listAll).toHaveBeenCalledWith({ updatedAfter: '2026-11-16T02:00:00.000Z' });
-    expect(syncStudentSnapshots).toHaveBeenCalledWith(profiles);
-    expect(result).toEqual({ kind: 'reconciled', fetched: 1, applied: 1, staleSkipped: 0 });
+    await expect(
+      handler.execute(new ReconcileStudentSnapshotsCommand(updatedAfter)),
+    ).resolves.toEqual({
+      kind: 'reconciled',
+      fetched: 2,
+      applied: 1,
+      staleSkipped: 1,
+    });
+    expect(listPage).toHaveBeenNthCalledWith(1, { updatedAfter, afterMssv: undefined });
+    expect(listPage).toHaveBeenNthCalledWith(2, { updatedAfter, afterMssv: profile.mssv });
+    expect(syncStudentSnapshots).toHaveBeenNthCalledWith(2, [finalProfile]);
   });
 
-  it('returns student_service_unavailable when Student Management cannot be reached', async () => {
-    const syncStudentSnapshots = vi.fn();
-    const handler = new ReconcileStudentSnapshotsHandler(
-      {
-        listAll: vi.fn().mockResolvedValue({ kind: 'unavailable' }),
-      } as unknown as StudentDirectoryPort,
-      { syncStudentSnapshots } as unknown as ObligationAdminUnitOfWork,
-    );
+  it.each([{ kind: 'unavailable' }, { kind: 'ok', profiles: [profile], nextCursor: profile.mssv }])(
+    'fails an incomplete sweep on an unavailable page or invalid cursor',
+    async (secondPage) => {
+      const listPage = vi
+        .fn()
+        .mockResolvedValueOnce({ kind: 'ok', profiles: [profile], nextCursor: profile.mssv })
+        .mockResolvedValueOnce(secondPage);
+      const syncStudentSnapshots = vi
+        .fn()
+        .mockResolvedValue({ received: 1, applied: 1, staleSkipped: 0 });
+      const handler = new ReconcileStudentSnapshotsHandler({ listPage }, { syncStudentSnapshots });
 
-    const result = await handler.execute(new ReconcileStudentSnapshotsCommand());
-    expect(result).toEqual({ kind: 'student_service_unavailable' });
-    expect(syncStudentSnapshots).not.toHaveBeenCalled();
-  });
+      await expect(handler.execute()).resolves.toEqual({ kind: 'student_service_unavailable' });
+      expect(syncStudentSnapshots).toHaveBeenCalledTimes(1);
+    },
+  );
 });

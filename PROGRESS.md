@@ -1,6 +1,14 @@
 # Implementation Progress & AI Agent Handoff Guide
 
-**Current milestone:** Architecture remediation Pass 5 is verified and ready for review. Pass 4 was approved and pushed as `88bb499`.
+**Current milestone:** Pass 6 is verified and ready for owner review. Pass 5 was approved and pushed as `162935b`.
+
+## 2026-12-18 · Pass 6 University administration and Student synchronization
+
+- Tuition admin writes use the selected obligation ID and version in a local PostgreSQL transaction. Opening a new obligation is an explicit action. The existing fixture restrictions still govern manual PAID and deletion.
+- Student reconciliation follows every MSSV-keyed page. Tuition applies each page using its existing version fence. Student bulk import drives aggregate updates through a scoped transaction, and dedicated read handlers return DTOs through DAOs.
+- The architecture ledger fell from 92 to 65 with zero new violations and unchanged checks. Workspace lint, strict type checks, 561 unit tests, Prisma validation and diagram validation passed. The diagram check reported three existing canvas warnings.
+- Passed four live University and Student cases, including Chromium and catch-up across 507 profiles. Passed the separate positive fixture workflow and reset both opt-ins. All five Banking end-to-end cases, 13 live Compose integration checks and five University fault drills passed.
+- Next action is owner review before Pass 7. The remaining work includes matched-load verification, an owner review of the 65 fitness entries and evidence to support retiring legacy formats. See the [Pass 6 results](docs/pass-6-results.md) and [changed files](docs/pass-6-change-index.md).
 
 ## 2026-12-18 · Pass 5 payment reads and history search
 

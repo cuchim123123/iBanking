@@ -3,7 +3,7 @@
   "info": {
     "title": "Tuition Management Integration API",
     "version": "0.4.0",
-    "description": "Tuition Management bounded context (ADR-0006 & ADR-0008). Owns canonical obligations, bounded cutoffs, confirmation operations, settlements, and local Kafka-synced student_snapshots for single-hop lookup. Authoritative student CRUD lives in Student Management (docs/student-openapi.yaml)."
+    "description": "Tuition Management bounded context (ADR-0006 & ADR-0008). Owns canonical obligations, bounded cutoffs, confirmation operations, settlements, and local REST-synchronized student_snapshots for single-hop lookup. Authoritative student CRUD lives in Student Management (docs/student-openapi.yaml)."
   },
   "servers": [
     {
@@ -95,7 +95,7 @@
             }
           }
         },
-        "description": "Joins tuition.obligations with local Kafka-synchronized tuition.student_snapshots without requiring runtime synchronous calls to Student Management."
+        "description": "Joins tuition.obligations with local REST-synchronized tuition.student_snapshots without requiring runtime synchronous calls to Student Management."
       }
     },
     "/v1/banks/{bankId}/tuition-confirmations/{bankPaymentId}": {
@@ -487,7 +487,9 @@
           "description": "Optional incremental export. On the last page, use resumeCursor to begin the next bounded window.",
           "schema": {
             "type": "string",
-            "enum": ["incremental"]
+            "enum": [
+              "incremental"
+            ]
           }
         },
         {
@@ -662,11 +664,317 @@
           }
         }
       }
+    },
+    "/v1/admin/obligations": {
+      "get": {
+        "operationId": "listAdminObligations",
+        "summary": "Read the current obligation and version per student",
+        "security": [
+          {
+            "adminAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Student and obligation views",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AdminObligationView"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/students/{mssv}/obligation": {
+      "parameters": [
+        {
+          "name": "mssv",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^\\S+$"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "setStudentObligation",
+        "summary": "Create an open obligation or revise a specified open obligation",
+        "description": "Use expected: null to request creation when no open obligation exists. To revise, supply the selected obligation ID and version.",
+        "security": [
+          {
+            "adminAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminSetObligation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current view",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminObligationView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The amount or obligation target is missing or invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "STUDENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "OBLIGATION_CHANGED for a stale, missing or foreign target. Protected activity can return FINANCIAL_RECORD_PROTECTED on fixture mutations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Student directory and local snapshot unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteStudentObligation",
+        "summary": "Fixture-only deletion of the specified open obligation",
+        "security": [
+          {
+            "adminAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "obligationId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed eligible fixture obligation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminDeleteObligationResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The amount or obligation target is missing or invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FIXTURE_ONLY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "OBLIGATION_CHANGED for a stale, missing or foreign target. Protected activity can return FINANCIAL_RECORD_PROTECTED on fixture mutations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/students/{mssv}/obligation/mark-paid": {
+      "parameters": [
+        {
+          "name": "mssv",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^\\S+$"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "markStudentObligationPaid",
+        "summary": "Mark the specified eligible fixture obligation paid",
+        "security": [
+          {
+            "adminAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminObligationTarget"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current view",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminObligationView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The amount or obligation target is missing or invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FIXTURE_ONLY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "OBLIGATION_CHANGED for a stale, missing or foreign target. Protected activity can return FINANCIAL_RECORD_PROTECTED on fixture mutations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/student-snapshots/reconcile": {
+      "post": {
+        "operationId": "reconcileStudentSnapshots",
+        "summary": "Reconcile through the last Student directory page",
+        "security": [
+          {
+            "adminAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Totals for a completed sweep",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentReconciliationResult"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Student directory unavailable or reconciliation incomplete",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "securitySchemes": {
       "serviceAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "adminAuth": {
         "type": "http",
         "scheme": "bearer"
       }
@@ -990,6 +1298,187 @@
             "type": "string",
             "maxLength": 512,
             "description": "Present when mode is incremental. Resumes the pinned window or polls for records after a completed window."
+          }
+        }
+      },
+      "AdminObligationTarget": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "obligationId",
+          "version"
+        ],
+        "properties": {
+          "obligationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "AdminSetObligation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "amountVnd",
+          "expected"
+        ],
+        "properties": {
+          "amountVnd": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "expected": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "obligationId",
+              "version"
+            ],
+            "properties": {
+              "obligationId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "nullable": true
+          }
+        }
+      },
+      "AdminObligationView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mssv",
+          "fullName",
+          "obligation"
+        ],
+        "properties": {
+          "mssv": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^\\S+$"
+          },
+          "fullName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "faculty": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "enrollmentStatus": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "SUSPENDED",
+              "GRADUATED",
+              "WITHDRAWN"
+            ]
+          },
+          "obligation": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "obligationId",
+              "amountVnd",
+              "version",
+              "status"
+            ],
+            "properties": {
+              "obligationId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "amountVnd": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "OPEN",
+                  "PAID"
+                ]
+              }
+            },
+            "nullable": true
+          }
+        }
+      },
+      "AdminDeleteObligationResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "success",
+          "mssv"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "mssv": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^\\S+$"
+          }
+        }
+      },
+      "StudentReconciliationResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fetched",
+          "applied",
+          "staleSkipped"
+        ],
+        "properties": {
+          "fetched": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "applied": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "staleSkipped": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "AdminError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "correlationId"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "correlationId": {
+            "type": "string"
           }
         }
       }

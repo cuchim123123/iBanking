@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ObligationAdminUnitOfWork } from '../../ports/transactions/obligation-admin.unit-of-work.port';
 import { SyncStudentSnapshotsCommand } from './sync-student-snapshots.command';
 import { SyncStudentSnapshotsHandler } from './sync-student-snapshots.handler';
 
@@ -12,7 +11,7 @@ describe('SyncStudentSnapshotsHandler', () => {
     });
     const handler = new SyncStudentSnapshotsHandler({
       syncStudentSnapshots,
-    } as unknown as ObligationAdminUnitOfWork);
+    });
 
     const students = [
       {

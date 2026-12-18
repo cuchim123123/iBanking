@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import type { EnrollmentStatus, StudentProfile } from '@ibanking/contracts/student';
+import { Prisma } from '@prisma/client-student';
+import type { StudentProfile } from '../../../application/student-profile';
+import type { EnrollmentStatus } from '../../../domain/entities/student.entity';
 import { PrismaService } from '../../../../database/prisma.service';
 import type {
   StudentListFilter,
@@ -48,35 +50,22 @@ export class PrismaStudentDao implements StudentReadPort {
     return row ? mapRow(row) : null;
   }
 
-  async listStudents(filter?: StudentListFilter): Promise<StudentProfile[]> {
-    const limit = filter?.limit ?? 500;
-    const updatedAfter = filter?.updatedAfter;
-    const rows = updatedAfter
-      ? await this.prisma.$queryRaw<StudentRow[]>`
-          SELECT
-            mssv,
-            full_name AS "fullName",
-            faculty,
-            enrollment_status AS "enrollmentStatus",
-            student_version::text AS "studentVersion",
-            to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAtUs"
-          FROM students
-          WHERE updated_at >= ${updatedAfter}::timestamptz
-          ORDER BY updated_at ASC, mssv ASC
-          LIMIT ${limit}
-        `
-      : await this.prisma.$queryRaw<StudentRow[]>`
-          SELECT
-            mssv,
-            full_name AS "fullName",
-            faculty,
-            enrollment_status AS "enrollmentStatus",
-            student_version::text AS "studentVersion",
-            to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAtUs"
-          FROM students
-          ORDER BY mssv ASC
-          LIMIT ${limit}
-        `;
-    return rows.map(mapRow);
+  async listStudents({ limit, updatedAfter, afterMssv }: StudentListFilter = {}) {
+    const pageSize = limit ?? 500;
+    const legacyIncrementalOrder = limit === undefined && updatedAfter !== undefined;
+    const rows = await this.prisma.$queryRaw<StudentRow[]>`
+      SELECT
+        mssv, full_name AS "fullName", faculty, enrollment_status AS "enrollmentStatus",
+        student_version::text AS "studentVersion",
+        to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAtUs"
+      FROM students
+      WHERE TRUE
+        ${updatedAfter ? Prisma.sql`AND updated_at >= ${updatedAfter}::timestamptz` : Prisma.empty}
+        ${afterMssv === undefined ? Prisma.empty : Prisma.sql`AND mssv > ${afterMssv}`}
+      ORDER BY ${legacyIncrementalOrder ? Prisma.sql`updated_at ASC, ` : Prisma.empty}mssv ASC
+      LIMIT ${pageSize + 1}
+    `;
+    const items = rows.slice(0, pageSize).map(mapRow);
+    return { items, nextCursor: rows.length > pageSize ? items.at(-1)!.mssv : null };
   }
 }

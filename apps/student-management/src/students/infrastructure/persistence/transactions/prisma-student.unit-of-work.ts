@@ -1,11 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client-student';
-import type { EnrollmentStatus, StudentProfile } from '@ibanking/contracts/student';
+import type { StudentProfile } from '../../../application/student-profile';
+import type { EnrollmentStatus } from '../../../domain/entities/student.entity';
 import { runWithDeadlockRetry } from '@ibanking/runtime/db-errors';
 import { PrismaService } from '../../../../database/prisma.service';
 import type {
-  StudentBulkImportSummary,
   StudentUnitOfWork,
+  StudentImportTransaction,
 } from '../../../application/ports/transactions/student.unit-of-work.port';
 import { Student } from '../../../domain/student';
 import type { StudentId } from '../../../domain/student-id';
@@ -126,185 +127,85 @@ export class PrismaStudentUnitOfWork implements StudentUnitOfWork {
     );
   }
 
-  async bulkImport(items: Student[]): Promise<StudentBulkImportSummary> {
-    if (items.length === 0) {
-      return { createdCount: 0, updatedCount: 0, unchangedCount: 0, items: [] };
-    }
-
+  inImportTransaction<T>(work: (tx: StudentImportTransaction) => Promise<T>): Promise<T> {
     return runWithDeadlockRetry(() =>
-      this.prisma.$transaction(async (tx) => {
-        let createdCount = 0;
-        let updatedCount = 0;
-        let unchangedCount = 0;
-
-        // Sort distinct MSSVs in ascending order so all row locks and inserts acquire in canonical order.
-        const uniqueMssvs = [...new Set(items.map((item) => item.mssv))].sort();
-        const existingRows = await this.lockManyByMssv(tx, uniqueMssvs);
-        const stateByMssv = new Map<string, LockedStudentRow>(
-          existingRows.map((row) => [row.mssv, row]),
-        );
-
-        // Identify the first candidate for each currently-missing MSSV in canonical ascending MSSV order.
-        const firstCandidateByMissingMssv = new Map<string, Student>();
-        for (const candidate of items) {
-          if (
-            !stateByMssv.has(candidate.mssv) &&
-            !firstCandidateByMissingMssv.has(candidate.mssv)
-          ) {
-            firstCandidateByMissingMssv.set(candidate.mssv, candidate);
-          }
-        }
-
-        const createdMssvs = new Set<string>();
-        if (firstCandidateByMissingMssv.size > 0) {
-          const sortedMissing = [...firstCandidateByMissingMssv.entries()]
-            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-            .map(([, student]) => student);
-
-          const insertMssvs = sortedMissing.map((s) => s.mssv);
-          const insertNames = sortedMissing.map((s) => s.fullName);
-          const insertFaculties = sortedMissing.map((s) => s.faculty);
-          const insertStatuses = sortedMissing.map((s) => s.enrollmentStatus);
-
-          const insertedRows = await tx.$queryRaw<LockedStudentRow[]>`
-            INSERT INTO students (
-              mssv, full_name, faculty, enrollment_status, student_version, created_at, updated_at
-            )
-            SELECT
-              u.mssv,
-              u.full_name,
-              u.faculty,
-              u.enrollment_status,
-              1,
-              clock_timestamp(),
-              clock_timestamp()
-            FROM unnest(
-              ${insertMssvs}::text[],
-              ${insertNames}::text[],
-              ${insertFaculties}::text[],
-              ${insertStatuses}::text[]
-            ) AS u(mssv, full_name, faculty, enrollment_status)
-            ORDER BY u.mssv ASC
-            ON CONFLICT (mssv) DO NOTHING
-            RETURNING
-              mssv,
-              full_name AS "fullName",
-              faculty,
-              enrollment_status AS "enrollmentStatus",
-              student_version::text AS "studentVersion",
-              to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAtUs"
-          `;
-
-          for (const row of insertedRows) {
-            createdMssvs.add(row.mssv);
-            stateByMssv.set(row.mssv, row);
-          }
-
-          // Any missing MSSV not returned by ON CONFLICT DO NOTHING was concurrently inserted by another transaction;
-          // lock those raced rows in ascending MSSV order and merge them via domain updateProfile.
-          const racedMssvs = insertMssvs.filter((mssv) => !createdMssvs.has(mssv));
-          if (racedMssvs.length > 0) {
-            const racedRows = await this.lockManyByMssv(tx, racedMssvs);
-            for (const row of racedRows) {
-              stateByMssv.set(row.mssv, row);
-            }
-          }
-        }
-
-        const consumedCreatedMssv = new Set<string>();
-        const dirtyByMssv = new Map<string, Student>();
-        const itemMssvOrder: string[] = [];
-
-        for (const candidate of items) {
-          itemMssvOrder.push(candidate.mssv);
-          if (createdMssvs.has(candidate.mssv) && !consumedCreatedMssv.has(candidate.mssv)) {
-            consumedCreatedMssv.add(candidate.mssv);
-            createdCount += 1;
-            continue;
-          }
-
-          const currentAggregate =
-            dirtyByMssv.get(candidate.mssv) ??
-            (() => {
-              const locked = stateByMssv.get(candidate.mssv);
-              if (!locked) {
-                throw new Error(`Student ${candidate.mssv} missing after bulk lock/insert`);
-              }
-              return Student.reconstitute({
-                mssv: locked.mssv,
-                fullName: locked.fullName,
-                faculty: locked.faculty,
-                enrollmentStatus: locked.enrollmentStatus,
-                studentVersion: Number(locked.studentVersion),
-              });
-            })();
-
-          const delta = currentAggregate.updateProfile({
-            fullName: candidate.fullName,
-            faculty: candidate.faculty,
-            enrollmentStatus: candidate.enrollmentStatus,
-          });
-          if (!delta.changed) {
-            unchangedCount += 1;
-            continue;
-          }
-
-          updatedCount += 1;
-          dirtyByMssv.set(candidate.mssv, currentAggregate);
-        }
-
-        if (dirtyByMssv.size > 0) {
-          const sortedDirty = [...dirtyByMssv.entries()]
-            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-            .map(([, student]) => student);
-
-          const updateMssvs = sortedDirty.map((s) => s.mssv);
-          const updateNames = sortedDirty.map((s) => s.fullName);
-          const updateFaculties = sortedDirty.map((s) => s.faculty);
-          const updateStatuses = sortedDirty.map((s) => s.enrollmentStatus);
-          const updateVersions = sortedDirty.map((s) => BigInt(s.studentVersion));
-
-          const updatedRows = await tx.$queryRaw<LockedStudentRow[]>`
-            UPDATE students s
-            SET
-              full_name = u.full_name,
-              faculty = u.faculty,
-              enrollment_status = u.enrollment_status,
-              student_version = u.student_version,
-              updated_at = clock_timestamp()
-            FROM unnest(
-              ${updateMssvs}::text[],
-              ${updateNames}::text[],
-              ${updateFaculties}::text[],
-              ${updateStatuses}::text[],
-              ${updateVersions}::bigint[]
-            ) AS u(mssv, full_name, faculty, enrollment_status, student_version)
-            WHERE s.mssv = u.mssv
-            RETURNING
-              s.mssv AS mssv,
-              s.full_name AS "fullName",
-              s.faculty AS faculty,
-              s.enrollment_status AS "enrollmentStatus",
-              s.student_version::text AS "studentVersion",
-              to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAtUs"
-          `;
-
-          for (const row of updatedRows) {
-            stateByMssv.set(row.mssv, row);
-          }
-        }
-
-        const profiles = itemMssvOrder.map((mssv) => {
-          const row = stateByMssv.get(mssv);
-          if (!row) {
-            throw new Error(`Missing persisted profile for student ${mssv}`);
-          }
-          return rowToProfile(row);
-        });
-
-        return { createdCount, updatedCount, unchangedCount, items: profiles };
-      }),
+      this.prisma.$transaction((tx) =>
+        work({
+          lockStudents: async (mssvs) => (await this.lockManyByMssv(tx, mssvs)).map(rowToProfile),
+          insertMissing: (students) => this.insertMissing(tx, students),
+          saveProfiles: (students) => this.saveProfiles(tx, students),
+        }),
+      ),
     );
+  }
+
+  private async insertMissing(tx: Prisma.TransactionClient, students: readonly Student[]) {
+    const insertMssvs = students.map((student) => student.mssv);
+    const insertNames = students.map((student) => student.fullName);
+    const insertFaculties = students.map((student) => student.faculty);
+    const insertStatuses = students.map((student) => student.enrollmentStatus);
+    const inserted = await tx.$queryRaw<LockedStudentRow[]>`
+        INSERT INTO students (
+          mssv, full_name, faculty, enrollment_status, student_version, created_at, updated_at
+        )
+        SELECT
+          u.mssv,
+          u.full_name,
+          u.faculty,
+          u.enrollment_status,
+          1,
+          clock_timestamp(),
+          clock_timestamp()
+        FROM unnest(
+          ${insertMssvs}::text[],
+          ${insertNames}::text[],
+          ${insertFaculties}::text[],
+          ${insertStatuses}::text[]
+        ) AS u(mssv, full_name, faculty, enrollment_status)
+        ORDER BY u.mssv ASC
+        ON CONFLICT (mssv) DO NOTHING
+        RETURNING
+          mssv,
+          full_name AS "fullName",
+          faculty,
+          enrollment_status AS "enrollmentStatus",
+          student_version::text AS "studentVersion",
+          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAtUs"
+      `;
+    return inserted.map(rowToProfile);
+  }
+
+  private async saveProfiles(tx: Prisma.TransactionClient, students: readonly Student[]) {
+    const updateMssvs = students.map((student) => student.mssv);
+    const updateNames = students.map((student) => student.fullName);
+    const updateFaculties = students.map((student) => student.faculty);
+    const updateStatuses = students.map((student) => student.enrollmentStatus);
+    const updateVersions = students.map((student) => BigInt(student.studentVersion));
+    const updated = await tx.$queryRaw<LockedStudentRow[]>`
+        UPDATE students s
+        SET
+          full_name = u.full_name,
+          faculty = u.faculty,
+          enrollment_status = u.enrollment_status,
+          student_version = u.student_version,
+          updated_at = clock_timestamp()
+        FROM unnest(
+          ${updateMssvs}::text[],
+          ${updateNames}::text[],
+          ${updateFaculties}::text[],
+          ${updateStatuses}::text[],
+          ${updateVersions}::bigint[]
+        ) AS u(mssv, full_name, faculty, enrollment_status, student_version)
+        WHERE s.mssv = u.mssv
+        RETURNING
+          s.mssv AS mssv,
+          s.full_name AS "fullName",
+          s.faculty AS faculty,
+          s.enrollment_status AS "enrollmentStatus",
+          s.student_version::text AS "studentVersion",
+          to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAtUs"
+      `;
+    return updated.map(rowToProfile);
   }
 
   private async lockByMssv(
@@ -328,7 +229,7 @@ export class PrismaStudentUnitOfWork implements StudentUnitOfWork {
 
   private async lockManyByMssv(
     tx: Prisma.TransactionClient,
-    sortedMssvs: string[],
+    sortedMssvs: readonly string[],
   ): Promise<LockedStudentRow[]> {
     if (sortedMssvs.length === 0) return [];
     return tx.$queryRaw<LockedStudentRow[]>`

@@ -108,6 +108,10 @@ export class TuitionObligation {
     return this._status === 'OPEN';
   }
 
+  public isPayableAtVersion(version: string): boolean {
+    return this.isPayable() && this._version === version;
+  }
+
   public matches(expectedVersion: string, expectedAmount: TuitionFee | string): boolean {
     const amount =
       expectedAmount instanceof TuitionFee ? expectedAmount : TuitionFee.from(expectedAmount);

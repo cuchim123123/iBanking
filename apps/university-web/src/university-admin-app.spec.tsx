@@ -80,8 +80,8 @@ describe('<UniversityAdminApp />', () => {
       const url = String(input);
       const method = init?.method ?? 'GET';
 
-      if (url === '/student-admin/students' && method === 'GET') {
-        return jsonResponse({ items: initialProfiles }, 200);
+      if (url === '/student-admin/students?limit=500' && method === 'GET') {
+        return jsonResponse({ items: initialProfiles, nextCursor: null }, 200);
       }
       if (url === '/tuition-admin/obligations' && method === 'GET') {
         return jsonResponse({ items: initialStudents }, 200);

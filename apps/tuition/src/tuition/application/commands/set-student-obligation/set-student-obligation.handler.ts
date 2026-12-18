@@ -1,98 +1,66 @@
-import { uuidv7 } from '@ibanking/contracts';
 import { StudentId } from '../../../domain/student-id';
 import { TuitionFee } from '../../../domain/tuition-fee';
 import { TuitionObligation } from '../../../domain/tuition-obligation';
+import { obligationAdminView } from '../../obligation-admin-view';
 import type { ObligationAdminView } from '../../ports/dao/obligation-admin-read.dao.port';
 import type { StudentDirectoryPort } from '../../ports/external/student-directory.port';
-import type { ObligationAdminUnitOfWork } from '../../ports/transactions/obligation-admin.unit-of-work.port';
+import type {
+  ObligationAdminUnitOfWork,
+  StudentSnapshotSyncPort,
+} from '../../ports/transactions/obligation-admin.unit-of-work.port';
 import type { SetStudentObligationCommand } from './set-student-obligation.command';
 
 export type SetStudentObligationResult =
   | { kind: 'created' | 'updated'; student: ObligationAdminView }
   | { kind: 'student_not_found' }
-  | { kind: 'student_service_unavailable' };
+  | { kind: 'student_service_unavailable' }
+  | { kind: 'obligation_conflict' };
 
 export class SetStudentObligationHandler {
   constructor(
-    private readonly uow: ObligationAdminUnitOfWork,
-    private readonly directory: StudentDirectoryPort,
+    private readonly uow: Pick<ObligationAdminUnitOfWork, 'inObligationTransaction'>,
+    private readonly snapshots: StudentSnapshotSyncPort,
+    private readonly directory: Pick<StudentDirectoryPort, 'findByMssv'>,
+    private readonly allocateId: () => string,
   ) {}
 
   async execute({ data }: SetStudentObligationCommand): Promise<SetStudentObligationResult> {
     const studentId = StudentId.from(data.mssv);
     const amount = TuitionFee.from(data.amountVnd);
-
     const lookup = await this.directory.findByMssv(studentId);
-    if (lookup.kind === 'not_found') {
-      return { kind: 'student_not_found' };
-    }
+    if (lookup.kind === 'not_found') return { kind: 'student_not_found' };
     if (lookup.kind === 'found') {
-      await this.uow.syncStudentSnapshot(lookup.profile);
+      await this.snapshots.syncStudentSnapshots([lookup.profile]);
     }
 
-    const result = await this.uow.inObligationTransaction<
-      { kind: 'created' | 'updated'; student: ObligationAdminView } | { kind: 'student_not_found' }
-    >(async (ctx) => {
-      const snapshot = await ctx.lockStudentSnapshot(studentId);
+    return this.uow.inObligationTransaction<SetStudentObligationResult>(async (tx) => {
+      const snapshot = await tx.lockStudentSnapshot(studentId);
       if (!snapshot) {
-        return { kind: 'student_not_found' };
-      }
-
-      const obligations = await ctx.findLockedObligations(studentId);
-      const openRecord = obligations.find((entry) => entry.obligation.isPayable());
-
-      if (!openRecord) {
-        const obligation = TuitionObligation.create({
-          id: uuidv7(),
-          studentId: snapshot.mssv,
-          amount,
-          version: '1',
-          status: 'OPEN',
-        });
-        await ctx.insertObligation(obligation);
         return {
-          kind: 'created',
-          student: {
-            mssv: obligation.studentId.value,
-            fullName: snapshot.fullName,
-            faculty: snapshot.faculty,
-            enrollmentStatus: snapshot.enrollmentStatus,
-            obligation: {
-              obligationId: obligation.id,
-              amountVnd: obligation.amountVnd,
-              version: obligation.version,
-              status: obligation.status,
-            },
-          },
+          kind: lookup.kind === 'unavailable' ? 'student_service_unavailable' : 'student_not_found',
         };
       }
 
-      const obligation = openRecord.obligation;
-      const changed = obligation.reviseFee(amount);
-      if (changed) {
-        await ctx.updateObligation(obligation, openRecord.tuitionVersion + 1);
+      const current = await tx.lockObligation(studentId, data.expected?.obligationId);
+      if (data.expected === null) {
+        if (current) return { kind: 'obligation_conflict' };
+        const obligation = TuitionObligation.create({
+          id: this.allocateId(),
+          studentId,
+          amount,
+          version: '1',
+        });
+        await tx.insertObligation(obligation);
+        return { kind: 'created', student: obligationAdminView(snapshot, obligation) };
       }
 
-      return {
-        kind: 'updated',
-        student: {
-          mssv: obligation.studentId.value,
-          fullName: snapshot.fullName,
-          faculty: snapshot.faculty,
-          enrollmentStatus: snapshot.enrollmentStatus,
-          obligation: {
-            obligationId: obligation.id,
-            amountVnd: obligation.amountVnd,
-            version: obligation.version,
-            status: obligation.status,
-          },
-        },
-      };
+      if (!current || !current.obligation.isPayableAtVersion(data.expected.version)) {
+        return { kind: 'obligation_conflict' };
+      }
+      if (current.obligation.reviseFee(amount)) {
+        await tx.updateObligation(current.obligation, current.tuitionVersion + 1n);
+      }
+      return { kind: 'updated', student: obligationAdminView(snapshot, current.obligation) };
     });
-
-    if (result.kind === 'student_not_found' && lookup.kind === 'unavailable') {
-      return { kind: 'student_service_unavailable' };
-    }
-    return result;
   }
 }

@@ -1,4 +1,4 @@
-import type { StudentProfile } from '@ibanking/contracts/student';
+import type { StudentProfile } from '../../student-profile';
 
 export const TUITION_SNAPSHOT_SYNC_PORT = Symbol('TUITION_SNAPSHOT_SYNC_PORT');
 

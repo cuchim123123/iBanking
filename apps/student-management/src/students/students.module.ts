@@ -19,7 +19,8 @@ import {
   DeleteStudentHandler,
   UpdateStudentHandler,
 } from './application/commands';
-import { StudentQueryHandler } from './application/queries/student-queries.handler';
+import { FindStudentHandler } from './application/queries/find-student.handler';
+import { ListStudentsHandler } from './application/queries/list-students.handler';
 import { TuitionSnapshotSyncClient } from './infrastructure/clients/tuition-snapshot-sync.client';
 import { PrismaStudentDao } from './infrastructure/persistence/dao/prisma-student.dao';
 import { PrismaStudentUnitOfWork } from './infrastructure/persistence/transactions/prisma-student.unit-of-work';
@@ -38,9 +39,14 @@ import { StudentController } from './presentation/http/student.controller';
     { provide: STUDENT_UOW_PORT, useExisting: PrismaStudentUnitOfWork },
     { provide: TUITION_SNAPSHOT_SYNC_PORT, useExisting: TuitionSnapshotSyncClient },
     {
-      provide: StudentQueryHandler,
+      provide: FindStudentHandler,
       inject: [STUDENT_READ_PORT],
-      useFactory: (reader: StudentReadPort) => new StudentQueryHandler(reader),
+      useFactory: (reader: StudentReadPort) => new FindStudentHandler(reader),
+    },
+    {
+      provide: ListStudentsHandler,
+      inject: [STUDENT_READ_PORT],
+      useFactory: (reader: StudentReadPort) => new ListStudentsHandler(reader),
     },
     {
       provide: CreateStudentHandler,

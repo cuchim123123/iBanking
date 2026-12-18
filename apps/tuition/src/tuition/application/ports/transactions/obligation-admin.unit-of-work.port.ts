@@ -1,4 +1,4 @@
-import type { EnrollmentStatus, StudentProfile } from '@ibanking/contracts/student';
+import type { StudentSnapshot, StudentSnapshotDetails } from '../../student-snapshot';
 import type { StudentId } from '../../../domain/student-id';
 import type { TuitionObligation } from '../../../domain/tuition-obligation';
 
@@ -10,35 +10,37 @@ export interface StudentSnapshotSyncSummary {
   readonly staleSkipped: number;
 }
 
-export interface LockedStudentSnapshotRecord {
-  readonly mssv: string;
-  readonly fullName: string;
-  readonly faculty: string;
-  readonly enrollmentStatus: EnrollmentStatus;
+export interface ObligationTarget {
+  readonly obligationId: string;
+  readonly version: string;
 }
 
 export interface LockedObligationRecord {
   readonly obligation: TuitionObligation;
-  readonly tuitionVersion: number;
+  readonly tuitionVersion: bigint;
 }
 
 export interface ObligationAdminTxContext {
-  lockStudentSnapshot(studentId: StudentId): Promise<LockedStudentSnapshotRecord | null>;
-  findLockedObligations(studentId: StudentId): Promise<LockedObligationRecord[]>;
+  lockStudentSnapshot(studentId: StudentId): Promise<StudentSnapshotDetails | null>;
+  lockObligation(
+    studentId: StudentId,
+    obligationId?: string,
+  ): Promise<LockedObligationRecord | null>;
   insertObligation(obligation: TuitionObligation): Promise<void>;
-  updateObligation(obligation: TuitionObligation, nextTuitionVersion: number): Promise<void>;
+  updateObligation(obligation: TuitionObligation, nextTuitionVersion: bigint): Promise<void>;
+  deleteObligation(obligation: TuitionObligation): Promise<void>;
 }
 
 export interface ObligationAdminUnitOfWork {
-  syncStudentSnapshot(profile: StudentProfile): Promise<boolean>;
-
-  syncStudentSnapshots(profiles: StudentProfile[]): Promise<StudentSnapshotSyncSummary>;
-
   inObligationTransaction<T>(work: (ctx: ObligationAdminTxContext) => Promise<T>): Promise<T>;
 
   deleteStudent(studentId: StudentId): Promise<boolean>;
 
   clearAllStudents(): Promise<number>;
+}
 
-  deleteObligation(studentId: StudentId): Promise<boolean>;
+export const STUDENT_SNAPSHOT_SYNC_PORT = Symbol('STUDENT_SNAPSHOT_SYNC_PORT');
+
+export interface StudentSnapshotSyncPort {
+  syncStudentSnapshots(profiles: readonly StudentSnapshot[]): Promise<StudentSnapshotSyncSummary>;
 }

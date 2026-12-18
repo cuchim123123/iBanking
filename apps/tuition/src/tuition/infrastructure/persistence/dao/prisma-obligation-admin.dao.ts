@@ -7,7 +7,7 @@ import type {
   ObligationAdminView,
   TuitionDurabilityRow,
 } from '../../../application/ports/dao/obligation-admin-read.dao.port';
-import { StudentId, TuitionObligation } from '../../../domain';
+import type { ObligationStatus } from '../../../domain/tuition-obligation';
 
 type SnapshotWithObligationRow = {
   mssv: string;
@@ -17,7 +17,7 @@ type SnapshotWithObligationRow = {
   obligationId: string | null;
   amountVnd: bigint | null;
   version: string | null;
-  status: string | null;
+  status: ObligationStatus | null;
 };
 
 @Injectable()
@@ -37,37 +37,25 @@ export class PrismaObligationAdminDao implements ObligationAdminReadPort {
         o.status AS status
       FROM student_snapshots s
       FULL OUTER JOIN obligations o ON o.mssv = s.mssv
-      ORDER BY COALESCE(s.mssv, o.mssv) ASC, CASE WHEN o.status = 'OPEN' THEN 0 ELSE 1 END, o.updated_at DESC NULLS LAST
+      ORDER BY COALESCE(s.mssv, o.mssv) ASC, CASE WHEN o.status = 'OPEN' THEN 0 ELSE 1 END,
+        o.updated_at DESC NULLS LAST, o.id DESC
     `;
 
-    return rows.map((row) => {
-      const normalizedStudentId = StudentId.from(row.mssv);
-      const obligation =
+    return rows.map((row) => ({
+      mssv: row.mssv,
+      fullName: row.fullName,
+      faculty: row.faculty,
+      enrollmentStatus: row.enrollmentStatus,
+      obligation:
         row.obligationId && row.amountVnd !== null && row.version && row.status
-          ? TuitionObligation.reconstitute({
-              id: row.obligationId,
-              studentId: normalizedStudentId,
-              amount: row.amountVnd.toString(),
-              version: row.version,
-              status: row.status === 'PAID' ? 'PAID' : 'OPEN',
-            })
-          : null;
-
-      return {
-        mssv: normalizedStudentId.value,
-        fullName: row.fullName,
-        faculty: row.faculty,
-        enrollmentStatus: row.enrollmentStatus,
-        obligation: obligation
           ? {
-              obligationId: obligation.id,
-              amountVnd: obligation.amountVnd,
-              version: obligation.version,
-              status: obligation.status,
+              obligationId: row.obligationId,
+              amountVnd: row.amountVnd.toString(),
+              version: row.version,
+              status: row.status,
             }
           : null,
-      };
-    });
+    }));
   }
 
   async inspectDurability(paymentId?: string): Promise<TuitionDurabilityRow[]> {

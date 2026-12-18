@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PrismaService } from '../../../../database/prisma.service';
-import { PrismaObligationAdminUnitOfWork } from './prisma-obligation-admin.unit-of-work';
+import { PrismaStudentSnapshotSync } from './prisma-student-snapshot-sync';
 
-describe('PrismaObligationAdminUnitOfWork', () => {
+describe('PrismaStudentSnapshotSync', () => {
   it('coalesces duplicate MSSVs by highest version, sorts ascending by MSSV, and retries 40P01 deadlocks', async () => {
     let seenMssvs: string[] = [];
     let seenVersions: bigint[] = [];
@@ -26,7 +26,7 @@ describe('PrismaObligationAdminUnitOfWork', () => {
       }),
     } as unknown as PrismaService;
 
-    const uow = new PrismaObligationAdminUnitOfWork(prisma);
+    const uow = new PrismaStudentSnapshotSync(prisma);
     const summary = await uow.syncStudentSnapshots([
       {
         mssv: '522H0009',

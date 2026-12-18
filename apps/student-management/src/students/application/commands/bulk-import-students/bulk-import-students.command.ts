@@ -1,4 +1,4 @@
-import type { EnrollmentStatus } from '@ibanking/contracts/student';
+import type { EnrollmentStatus } from '../../../domain/entities/student.entity';
 
 export class BulkImportStudentsCommand {
   constructor(

@@ -1,5 +1,5 @@
-import type { StudentProfile } from '@ibanking/contracts/student';
+import type { StudentSnapshot } from '../../student-snapshot';
 
 export class SyncStudentSnapshotsCommand {
-  constructor(readonly students: StudentProfile[]) {}
+  constructor(readonly students: readonly StudentSnapshot[]) {}
 }
