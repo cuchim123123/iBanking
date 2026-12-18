@@ -125,6 +125,7 @@ export class InitiatePaymentHandler {
         input.key,
         fingerprint,
         challenge.expires_at_iso,
+        challenge.generation,
       );
     }
 
@@ -259,6 +260,7 @@ export class InitiatePaymentHandler {
       input.key,
       fingerprint,
       challenge.expires_at_iso,
+      challenge.generation,
     );
   }
 
@@ -268,6 +270,7 @@ export class InitiatePaymentHandler {
     key: string,
     fingerprint: Buffer,
     expiresAtIso: string,
+    generation?: number,
   ): Promise<Pending> {
     const pending: Pending = {
       paymentId: payment.id,
@@ -277,8 +280,18 @@ export class InitiatePaymentHandler {
       expiresAt: expiresAtIso,
     };
 
-    // TX 2: Finalize idempotency operation record and emit initiated.v1 event
+    // TX 2: Record the owner generation and finalize the initiation response.
     await this.uow.transaction(async (client) => {
+      if (generation) {
+        const current = await this.paymentRepository.findByIdForUpdate(payment.id, client);
+        if (current?.status === 'PENDING_OTP') {
+          if (current.updateOtpWindow(new Date(expiresAtIso), generation)) {
+            await this.paymentRepository.update(current, client);
+          }
+          pending.expiresAt = current.otpExpiresAt?.toISOString() ?? pending.expiresAt;
+          payment = current;
+        }
+      }
       await this.operationsRepository.saveOperation(
         payerId,
         'INITIATE',
@@ -309,7 +322,7 @@ export class InitiatePaymentHandler {
             termsVersion: payment.termsVersion,
             otpDeliveryStatus: 'REQUESTED',
             status: 'PENDING_OTP',
-            otpExpiresAt: formatUtcMicrosecondIso(new Date(expiresAtIso)),
+            otpExpiresAt: formatUtcMicrosecondIso(new Date(pending.expiresAt)),
             createdAt: formatUtcMicrosecondIso(new Date()),
           },
         },

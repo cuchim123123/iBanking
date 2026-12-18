@@ -57,7 +57,7 @@
 <polygon fill="#f1f5f9" stroke="none" points="1022.5,-62.98 1022.5,-79.48 1236.25,-79.48 1236.25,-62.98 1022.5,-62.98"/>
 <text text-anchor="start" x="1025.5" y="-67.93" font-family="Arial" font-size="9.00" fill="#475569">UQ (obligation_id) WHERE status = &#39;SUCCEEDED&#39;</text>
 <polygon fill="#f1f5f9" stroke="none" points="1022.5,-46.48 1022.5,-62.98 1236.25,-62.98 1236.25,-46.48 1022.5,-46.48"/>
-<text text-anchor="start" x="1025.5" y="-51.43" font-family="Arial" font-size="9.00" fill="#475569">+ 17 more columns (see canonical ERD)</text>
+<text text-anchor="start" x="1025.5" y="-51.43" font-family="Arial" font-size="9.00" fill="#475569">+ 18 more columns (see canonical ERD)</text>
 <polygon fill="none" stroke="#94a3b8" points="1021.5,-45.48 1021.5,-177.23 1237.25,-177.23 1237.25,-45.48 1021.5,-45.48"/>
 </g>
 <!-- payment__obligation_guards -->

@@ -122,6 +122,7 @@ Table payment.payments {
   request_fingerprint text
   outcome_evidence jsonb
   otp_expires_at timestamptz
+  otp_generation integer
   indexes {
     obligation_id [unique, name: 'uq_payments_succeeded_obligation', note: "partial: WHERE status = 'SUCCEEDED'"]
   }
@@ -247,12 +248,24 @@ Table payment.otp_issuances {
 // PostgreSQL stores durable verification/lockout evidence and Kafka outbox.
 // =======================
 
+Table verification.otp_challenge_heads {
+  payment_id uuid [pk]
+  challenge_id uuid [not null]
+  generation integer [not null]
+  expires_at timestamptz [not null]
+  fingerprint_hex text
+  issue_key text
+  prior_codes jsonb [not null]
+}
+
 Table verification.otp_verifications {
   payment_id uuid [pk]
   code_hash bytea [not null]
   result text [not null]
   verified_at timestamptz [not null]
   verify_idempotency_key text
+  challenge_id uuid
+  challenge_generation integer
 }
 
 Table verification.otp_outbox_events {

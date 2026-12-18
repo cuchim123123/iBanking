@@ -204,6 +204,8 @@ export interface AccountClientPort {
   getReservation(paymentId: string): Promise<GetReservationResponse>;
 }
 
+export class VerificationWindowExpiredError extends Error {}
+
 export interface VerificationClientPort {
   createChallenge(req: CreateChallengeRequest): Promise<CreateChallengeResponse>;
   reissueChallenge?(req: CreateChallengeRequest): Promise<CreateChallengeResponse>;

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { VerificationWindowExpiredError } from '../../ports/payment.ports';
 import type {
   OtpRateLimiterPort,
   PaymentOperationsRepositoryPort,
@@ -124,8 +125,13 @@ export class ReissueOtpHandler {
         recipient_email: payment.recipientEmail,
         amount_vnd: payment.amountVnd.toString(),
         ttl_seconds: this.otpTtlSeconds,
+        request_key: key,
+        current_window_expires_at_iso: payment.otpExpiresAt?.toISOString(),
       });
     } catch (err) {
+      if (err instanceof VerificationWindowExpiredError) {
+        return abortAcquisition({ error: 'OTP_EXPIRED' });
+      }
       if (isGrpcFailedPrecondition(err)) {
         return abortAcquisition({ error: 'PAYMENT_ALREADY_FINALIZED' });
       }
@@ -147,11 +153,13 @@ export class ReissueOtpHandler {
         return false;
       }
 
-      lockedPayment.updateOtpWindow(new Date(challenge.expires_at_iso));
-      await this.paymentRepository.update(lockedPayment, client);
+      if (lockedPayment.updateOtpWindow(new Date(challenge.expires_at_iso), challenge.generation)) {
+        await this.paymentRepository.update(lockedPayment, client);
+      }
+      pending.expiresAt = lockedPayment.otpExpiresAt?.toISOString() ?? pending.expiresAt;
       await this.paymentRepository.recordOtpIssuance?.(
         {
-          id: randomUUID(),
+          id: challenge.challenge_id || randomUUID(),
           paymentId: lockedPayment.id,
           payerId: lockedPayment.payerId,
           generation: challenge.generation ?? 2,

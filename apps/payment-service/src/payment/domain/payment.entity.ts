@@ -81,6 +81,7 @@ export class Payment {
     private readonly _createdAt: Date = new Date(),
     private _completedAt: Date | null = null,
     private _otpExpiresAt: Date | null = null,
+    private _otpGeneration: number | null = null,
   ) {
     this._money = Money.positive(_amountVnd);
     this._state = resolvePaymentState(_status);
@@ -98,6 +99,7 @@ export class Payment {
     termsVersion: string;
     recipientEmail: string;
     otpExpiresAt?: Date | null;
+    otpGeneration?: number | null;
   }): Payment {
     return new Payment(
       input.id.toLowerCase(),
@@ -119,6 +121,7 @@ export class Payment {
       new Date(),
       null,
       input.otpExpiresAt ?? null,
+      input.otpGeneration ?? null,
     );
   }
 
@@ -142,6 +145,7 @@ export class Payment {
     createdAt?: Date;
     completedAt?: Date | null;
     otpExpiresAt?: Date | null;
+    otpGeneration?: number | null;
   }): Payment {
     return new Payment(
       input.id.toLowerCase(),
@@ -163,6 +167,7 @@ export class Payment {
       input.createdAt ?? new Date(),
       input.completedAt ?? null,
       input.otpExpiresAt ?? null,
+      input.otpGeneration ?? null,
     );
   }
 
@@ -176,6 +181,10 @@ export class Payment {
 
   get otpExpiresAt(): Date | null {
     return this._otpExpiresAt;
+  }
+
+  get otpGeneration(): number | null {
+    return this._otpGeneration;
   }
 
   get id(): string {
@@ -361,14 +370,18 @@ export class Payment {
     return Boolean(this._otpExpiresAt && now.getTime() >= this._otpExpiresAt.getTime());
   }
 
-  updateOtpWindow(expiresAt: Date): void {
+  updateOtpWindow(expiresAt: Date, generation?: number): boolean {
     if (this._status !== 'PENDING_OTP') {
       throw new DomainInvariantViolation(
         `Cannot reissue OTP window when payment status is ${this._status}`,
       );
     }
-    this._otpExpiresAt = expiresAt;
+    if (this._otpGeneration !== null && (!generation || generation <= this._otpGeneration))
+      return false;
+    this._otpExpiresAt = new Date(expiresAt);
+    this._otpGeneration = generation || null;
     this._version += 1;
+    return true;
   }
 
   private get stateContext(): PaymentStateContext {

@@ -11,6 +11,7 @@ export class ChallengeStoreUnavailableError extends Error {
 }
 
 export interface ActiveOtpChallengeView {
+  readonly fingerprintHex?: string;
   readonly challengeId: string;
   readonly paymentId: string;
   readonly payerId: string;
@@ -31,7 +32,7 @@ export type CreateActiveChallengeResult =
       readonly kind: 'ALREADY_ACTIVE';
       readonly challenge: ActiveOtpChallengeView;
     }
-  | { readonly kind: 'CODE_COLLISION' };
+  | { readonly kind: 'CODE_COLLISION' | 'STALE_GENERATION' };
 
 export type ClaimRedisDeliveryResult =
   | {
@@ -51,6 +52,7 @@ export type EvaluateOtpAttemptResult =
   | {
       readonly kind: 'COMMIT_VERIFIED';
       readonly challengeId: string;
+      readonly generation: number;
       readonly payerId: string;
       readonly fingerprintHex: string;
       readonly expiresAt: Date;
@@ -58,6 +60,7 @@ export type EvaluateOtpAttemptResult =
   | {
       readonly kind: 'COMMIT_LOCKED';
       readonly challengeId: string;
+      readonly generation: number;
       readonly payerId: string;
       readonly fingerprintHex: string;
       readonly expiresAt: Date;
@@ -85,6 +88,8 @@ export interface CreateActiveChallengeInput {
   readonly ttlSeconds: number;
   readonly forceReissue: boolean;
   readonly minGeneration?: number;
+  readonly generation?: number;
+  readonly expectedChallengeId?: string | null;
   readonly nowMs?: number;
 }
 
@@ -98,6 +103,7 @@ export interface ClaimRedisDeliveryInput {
 export interface EvaluateOtpAttemptInput {
   readonly paymentId: string;
   readonly candidateFingerprintHex: string;
+  readonly expectedChallengeId?: string;
   readonly maxAttempts: number;
   readonly verifyIdempotencyKey?: string;
   readonly verifyLeaseMs: number;
@@ -118,6 +124,6 @@ export interface OtpChallengeStorePort {
   ): Promise<void>;
   claimDeliveryPayload(input: ClaimRedisDeliveryInput): Promise<ClaimRedisDeliveryResult>;
   evaluateAndLockAttempt(input: EvaluateOtpAttemptInput): Promise<EvaluateOtpAttemptResult>;
-  finalizeChallenge(paymentId: string, fingerprintHex?: string): Promise<void>;
-  findActiveByPaymentId?(paymentId: string): Promise<ActiveOtpChallengeView | null>;
+  finalizeChallenge(paymentId: string, challengeId: string): Promise<void>;
+  findActiveByPaymentId(paymentId: string): Promise<ActiveOtpChallengeView | null>;
 }

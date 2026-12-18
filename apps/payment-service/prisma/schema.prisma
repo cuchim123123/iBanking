@@ -26,6 +26,7 @@ model Payment {
   dispatchPermittedAt DateTime?          @map("dispatch_permitted_at") @db.Timestamptz
   acceptUntil         DateTime?          @map("accept_until") @db.Timestamptz
   otpExpiresAt        DateTime?          @map("otp_expires_at") @db.Timestamptz
+  otpGeneration       Int?              @map("otp_generation")
   requestEnvelope     Json?              @map("request_envelope")
   requestFingerprint  String?            @map("request_fingerprint")
   outcomeEvidence     Json?              @map("outcome_evidence")

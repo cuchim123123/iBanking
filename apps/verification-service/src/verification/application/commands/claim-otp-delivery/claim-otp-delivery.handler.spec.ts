@@ -1,8 +1,9 @@
+import { otpUow } from '../../../../../test/otp-harness';
+import { NodeOtpCryptography } from '../../../infrastructure/crypto/node-otp-cryptography.adapter';
 import { describe, expect, it, vi } from 'vitest';
-import { ClaimOtpDeliveryResult } from '@ibanking/contracts';
 import { sealOtpEnvelope } from '@ibanking/runtime';
-import type { OtpChallengeStorePort } from '../ports/otp-challenge-store.port';
-import type { OtpVerificationEvidencePort } from '../ports/otp-verification-evidence.port';
+import type { OtpChallengeStorePort } from '../../ports/otp-challenge-store.port';
+import type { OtpVerificationEvidencePort } from '../../ports/otp-verification-evidence.port';
 import { ClaimOtpDeliveryHandler } from './claim-otp-delivery.handler';
 
 describe('ClaimOtpDeliveryHandler', () => {
@@ -22,6 +23,7 @@ describe('ClaimOtpDeliveryHandler', () => {
   it('claims and decrypts delivery payload when challenge is ACTIVE in Redis', async () => {
     const encryptedOtp = sealOtpEnvelope(otpKey, paymentId, code);
     const store: OtpChallengeStorePort = {
+      findActiveByPaymentId: vi.fn(),
       tryCreateActiveChallenge: vi.fn(),
       markOutboxPublished: vi.fn(),
       abortUnpublishedChallenge: vi.fn(),
@@ -36,16 +38,23 @@ describe('ClaimOtpDeliveryHandler', () => {
       finalizeChallenge: vi.fn(),
     };
 
-    const handler = new ClaimOtpDeliveryHandler(store, emptyEvidenceRepo(), otpKey);
+    const handler = new ClaimOtpDeliveryHandler(
+      store,
+      otpUow(
+        emptyEvidenceRepo(),
+        { publishOtpEmailRequested: vi.fn() },
+        { challengeId: 'challenge-1', generation: 1, expiresAt },
+      ),
+      new NodeOtpCryptography(otpKey),
+    );
     const result = await handler.execute({ paymentId: paymentId.toUpperCase() });
 
-    expect(result.result).toBe(ClaimOtpDeliveryResult.SUCCESS);
-    expect(result.otpCode).toBe(code);
-    expect(result.recipientEmail).toBe(recipientEmail);
+    expect(result).toMatchObject({ result: 'SUCCESS', otpCode: code, recipientEmail });
   });
 
   it('returns ALREADY_CONSUMED when challenge is verified in durable PG ledger after Redis miss', async () => {
     const store: OtpChallengeStorePort = {
+      findActiveByPaymentId: vi.fn(),
       tryCreateActiveChallenge: vi.fn(),
       markOutboxPublished: vi.fn(),
       abortUnpublishedChallenge: vi.fn(),
@@ -67,11 +76,15 @@ describe('ClaimOtpDeliveryHandler', () => {
       recordLocked: vi.fn(),
     };
 
-    const handler = new ClaimOtpDeliveryHandler(store, evidenceRepo, otpKey);
+    const handler = new ClaimOtpDeliveryHandler(
+      store,
+      otpUow(evidenceRepo, { publishOtpEmailRequested: vi.fn() }),
+      new NodeOtpCryptography(otpKey),
+    );
     const result = await handler.execute({ paymentId });
 
-    expect(result.result).toBe(ClaimOtpDeliveryResult.ALREADY_CONSUMED);
-    expect(result.otpCode).toBe('');
+    expect(result.result).toBe('ALREADY_CONSUMED');
+    expect(result).not.toHaveProperty('otpCode');
   });
 
   it('blocks concurrent claims while delivery lease is active and permits reclaim once expired', async () => {
@@ -95,6 +108,7 @@ describe('ClaimOtpDeliveryHandler', () => {
       });
 
     const store: OtpChallengeStorePort = {
+      findActiveByPaymentId: vi.fn(),
       tryCreateActiveChallenge: vi.fn(),
       markOutboxPublished: vi.fn(),
       abortUnpublishedChallenge: vi.fn(),
@@ -103,20 +117,28 @@ describe('ClaimOtpDeliveryHandler', () => {
       finalizeChallenge: vi.fn(),
     };
 
-    const handler = new ClaimOtpDeliveryHandler(store, emptyEvidenceRepo(), otpKey, 10_000);
+    const handler = new ClaimOtpDeliveryHandler(
+      store,
+      otpUow(
+        emptyEvidenceRepo(),
+        { publishOtpEmailRequested: vi.fn() },
+        { challengeId: 'challenge-1', generation: 1, expiresAt },
+      ),
+      new NodeOtpCryptography(otpKey),
+      10_000,
+    );
     const first = await handler.execute({ paymentId, leaseDurationMs: 5_000 });
     const blocked = await handler.execute({ paymentId, leaseDurationMs: 5_000 });
     const reclaimed = await handler.execute({ paymentId, leaseDurationMs: 5_000 });
 
-    expect(first.result).toBe(ClaimOtpDeliveryResult.SUCCESS);
-    expect(first.otpCode).toBe(code);
-    expect(blocked.result).toBe(ClaimOtpDeliveryResult.NOT_FOUND);
-    expect(reclaimed.result).toBe(ClaimOtpDeliveryResult.SUCCESS);
-    expect(reclaimed.otpCode).toBe(code);
+    expect(first).toMatchObject({ result: 'SUCCESS', otpCode: code });
+    expect(blocked.result).toBe('NOT_FOUND');
+    expect(reclaimed).toMatchObject({ result: 'SUCCESS', otpCode: code });
   });
 
   it('returns EXPIRED when active challenge TTL expired and ALREADY_CONSUMED when superseded', async () => {
     const store: OtpChallengeStorePort = {
+      findActiveByPaymentId: vi.fn(),
       tryCreateActiveChallenge: vi.fn(),
       markOutboxPublished: vi.fn(),
       abortUnpublishedChallenge: vi.fn(),
@@ -128,11 +150,19 @@ describe('ClaimOtpDeliveryHandler', () => {
       finalizeChallenge: vi.fn(),
     };
 
-    const handler = new ClaimOtpDeliveryHandler(store, emptyEvidenceRepo(), otpKey);
+    const handler = new ClaimOtpDeliveryHandler(
+      store,
+      otpUow(
+        emptyEvidenceRepo(),
+        { publishOtpEmailRequested: vi.fn() },
+        { challengeId: 'challenge-1', generation: 1, expiresAt },
+      ),
+      new NodeOtpCryptography(otpKey),
+    );
     const expired = await handler.execute({ paymentId });
     const superseded = await handler.execute({ paymentId, expectedChallengeId: 'old-chal' });
 
-    expect(expired.result).toBe(ClaimOtpDeliveryResult.EXPIRED);
-    expect(superseded.result).toBe(ClaimOtpDeliveryResult.ALREADY_CONSUMED);
+    expect(expired.result).toBe('EXPIRED');
+    expect(superseded.result).toBe('ALREADY_CONSUMED');
   });
 });

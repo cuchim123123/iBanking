@@ -424,7 +424,11 @@ export type VerificationOtpVerifiedPayload = z.infer<typeof verificationOtpVerif
 export const verificationOtpFailedPayloadSchema = z.strictObject({
   paymentId: normalizedUuidSchema,
   payerId: normalizedUuidSchema,
-  reason: z.enum(['OTP_EXPIRED', 'OTP_ATTEMPTS_EXCEEDED']),
+  reason: z
+    .enum(['OTP_EXPIRED', 'OTP_ATTEMPTS_EXCEEDED', 'EXPIRED', 'LOCKED'])
+    .transform((reason) =>
+      reason === 'EXPIRED' ? 'OTP_EXPIRED' : reason === 'LOCKED' ? 'OTP_ATTEMPTS_EXCEEDED' : reason,
+    ),
 });
 export type VerificationOtpFailedPayload = z.infer<typeof verificationOtpFailedPayloadSchema>;
 

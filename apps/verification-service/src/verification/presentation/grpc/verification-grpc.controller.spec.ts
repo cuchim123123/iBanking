@@ -1,3 +1,7 @@
+import { otpUow } from '../../../../test/otp-harness';
+import { OtpChallengeIssuance } from '../../application/commands/shared/otp-challenge-issuance';
+import { ReissueChallengeHandler } from '../../application/commands/reissue-challenge/reissue-challenge.handler';
+import { NodeOtpCryptography } from '../../infrastructure/crypto/node-otp-cryptography.adapter';
 import { describe, expect, it } from 'vitest';
 import * as grpc from '@grpc/grpc-js';
 import {
@@ -10,9 +14,9 @@ import {
   type VerifyChallengeRequest,
   type VerifyChallengeResponse,
 } from '@ibanking/contracts';
-import { ClaimOtpDeliveryHandler } from '../../application/commands/claim-otp-delivery.handler';
-import { CreateChallengeHandler } from '../../application/commands/create-challenge.handler';
-import { VerifyChallengeHandler } from '../../application/commands/verify-challenge.handler';
+import { ClaimOtpDeliveryHandler } from '../../application/commands/claim-otp-delivery/claim-otp-delivery.handler';
+import { CreateChallengeHandler } from '../../application/commands/create-challenge/create-challenge.handler';
+import { VerifyChallengeHandler } from '../../application/commands/verify-challenge/verify-challenge.handler';
 import {
   ChallengeStoreUnavailableError,
   type OtpChallengeStorePort,
@@ -21,7 +25,6 @@ import type {
   OtpVerificationEvidencePort,
   OtpVerificationRecord,
 } from '../../application/ports/otp-verification-evidence.port';
-import type { VerificationUnitOfWorkPort } from '../../application/ports/verification-unit-of-work.port';
 import { VerificationGrpcController } from './verification-grpc.controller';
 
 function makeInMemoryHarness() {
@@ -53,7 +56,7 @@ function makeInMemoryHarness() {
       if (prev && !input.forceReissue && prev.expiresAt.getTime() > Date.now()) {
         return { kind: 'ALREADY_ACTIVE', challenge: prev };
       }
-      const nextGen = prev ? prev.generation + 1 : (input.minGeneration ?? 1);
+      const nextGen = input.generation ?? (prev ? prev.generation + 1 : (input.minGeneration ?? 1));
       const expiresAt = new Date(Date.now() + input.ttlSeconds * 1000);
       activeChallenges.set(input.paymentId, {
         challengeId: input.challengeId,
@@ -95,6 +98,7 @@ function makeInMemoryHarness() {
         return {
           kind: 'COMMIT_VERIFIED',
           challengeId: c.challengeId,
+          generation: c.generation,
           payerId: c.payerId,
           fingerprintHex: c.fingerprintHex,
           expiresAt: c.expiresAt,
@@ -105,6 +109,7 @@ function makeInMemoryHarness() {
         return {
           kind: 'COMMIT_LOCKED',
           challengeId: c.challengeId,
+          generation: c.generation,
           payerId: c.payerId,
           fingerprintHex: c.fingerprintHex,
           expiresAt: c.expiresAt,
@@ -116,8 +121,10 @@ function makeInMemoryHarness() {
         remainingAttempts: input.maxAttempts - c.failedAttempts,
       };
     },
-    async finalizeChallenge(paymentId) {
-      activeChallenges.delete(paymentId);
+    async finalizeChallenge(paymentId, challengeId) {
+      if (activeChallenges.get(paymentId)?.challengeId === challengeId) {
+        activeChallenges.delete(paymentId);
+      }
     },
   };
 
@@ -132,14 +139,15 @@ function makeInMemoryHarness() {
         paymentId: input.paymentId,
         status: 'CONSUMED',
         codeHash: input.codeHash,
-        result: input.result,
+        result: input.result ?? '1',
         verifyIdempotencyKey: input.verifyIdempotencyKey ?? null,
+        challenge: input.challenge,
         verifiedAt: new Date(),
       };
       evidence.set(input.paymentId, rec);
       return { inserted: true, record: rec };
     },
-    async recordLocked(paymentId, result) {
+    async recordLocked(paymentId, result, challenge) {
       const existing = evidence.get(paymentId);
       if (existing) return { inserted: false, record: existing };
       const rec: OtpVerificationRecord = {
@@ -148,6 +156,7 @@ function makeInMemoryHarness() {
         codeHash: Buffer.alloc(0),
         result,
         verifyIdempotencyKey: null,
+        challenge,
         verifiedAt: new Date(),
       };
       evidence.set(paymentId, rec);
@@ -155,23 +164,17 @@ function makeInMemoryHarness() {
     },
   };
 
-  const uow: VerificationUnitOfWorkPort = {
-    execute: async (fn) =>
-      fn({
-        evidenceRepo,
-        outbox: {
-          publishOtpEmailRequested: async (e) => {
-            outboxEvents.push(e);
-          },
-          publishOtpVerified: async (e) => {
-            outboxEvents.push(e);
-          },
-          publishOtpFailed: async (e) => {
-            outboxEvents.push(e);
-          },
-        },
-      }),
-  };
+  const uow = otpUow(evidenceRepo, {
+    publishOtpEmailRequested: async (e) => {
+      outboxEvents.push(e);
+    },
+    publishOtpVerified: async (e) => {
+      outboxEvents.push(e);
+    },
+    publishOtpFailed: async (e) => {
+      outboxEvents.push(e);
+    },
+  });
 
   return { store, evidenceRepo, uow, evidence, outboxEvents };
 }
@@ -180,11 +183,16 @@ describe('VerificationGrpcController', () => {
   const otpKey = 'test-secret-key-32-bytes-long-super-safe';
 
   it('coordinates challenge creation, reissue, delivery claiming, and verification via gRPC', async () => {
-    const { store, evidenceRepo, uow, evidence, outboxEvents } = makeInMemoryHarness();
+    const { store, uow, evidence, outboxEvents } = makeInMemoryHarness();
     const controller = new VerificationGrpcController(
-      new CreateChallengeHandler(store, evidenceRepo, uow, otpKey, 300, 3),
-      new VerifyChallengeHandler(store, evidenceRepo, uow, otpKey, 3),
-      new ClaimOtpDeliveryHandler(store, evidenceRepo, otpKey),
+      new CreateChallengeHandler(
+        new OtpChallengeIssuance(store, uow, new NodeOtpCryptography(otpKey), 300),
+      ),
+      new ReissueChallengeHandler(
+        new OtpChallengeIssuance(store, uow, new NodeOtpCryptography(otpKey), 300),
+      ),
+      new VerifyChallengeHandler(store, uow, new NodeOtpCryptography(otpKey), 3),
+      new ClaimOtpDeliveryHandler(store, uow, new NodeOtpCryptography(otpKey)),
     );
 
     const createResponse = await new Promise<CreateChallengeResponse>((resolve, reject) => {
@@ -252,11 +260,16 @@ describe('VerificationGrpcController', () => {
   });
 
   it('returns INVALID_CODE when wrong OTP code is provided', async () => {
-    const { store, evidenceRepo, uow } = makeInMemoryHarness();
+    const { store, uow } = makeInMemoryHarness();
     const controller = new VerificationGrpcController(
-      new CreateChallengeHandler(store, evidenceRepo, uow, otpKey, 300, 3),
-      new VerifyChallengeHandler(store, evidenceRepo, uow, otpKey, 3),
-      new ClaimOtpDeliveryHandler(store, evidenceRepo, otpKey),
+      new CreateChallengeHandler(
+        new OtpChallengeIssuance(store, uow, new NodeOtpCryptography(otpKey), 300),
+      ),
+      new ReissueChallengeHandler(
+        new OtpChallengeIssuance(store, uow, new NodeOtpCryptography(otpKey), 300),
+      ),
+      new VerifyChallengeHandler(store, uow, new NodeOtpCryptography(otpKey), 3),
+      new ClaimOtpDeliveryHandler(store, uow, new NodeOtpCryptography(otpKey)),
     );
 
     await new Promise<CreateChallengeResponse>((resolve, reject) => {
@@ -307,11 +320,16 @@ describe('VerificationGrpcController', () => {
       },
       finalizeChallenge: async () => {},
     };
-    const { evidenceRepo, uow } = makeInMemoryHarness();
+    const { uow } = makeInMemoryHarness();
+    await uow.execute('pay-down-1', ({ head }) =>
+      head.save({ challengeId: 'active', generation: 1, expiresAt: new Date(Date.now() + 60_000) }),
+    );
+    const issuance = new OtpChallengeIssuance(failingStore, uow, new NodeOtpCryptography(otpKey));
     const controller = new VerificationGrpcController(
-      new CreateChallengeHandler(failingStore, evidenceRepo, uow, otpKey, 300, 3),
-      new VerifyChallengeHandler(failingStore, evidenceRepo, uow, otpKey, 3),
-      new ClaimOtpDeliveryHandler(failingStore, evidenceRepo, otpKey),
+      new CreateChallengeHandler(issuance),
+      new ReissueChallengeHandler(issuance),
+      new VerifyChallengeHandler(failingStore, uow, new NodeOtpCryptography(otpKey), 3),
+      new ClaimOtpDeliveryHandler(failingStore, uow, new NodeOtpCryptography(otpKey)),
     );
 
     const err = await new Promise<grpc.ServiceError>((resolve) => {

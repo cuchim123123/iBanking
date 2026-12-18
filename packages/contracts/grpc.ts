@@ -119,6 +119,8 @@ export interface CreateChallengeRequest {
   recipient_email: string;
   amount_vnd: string | number | bigint;
   ttl_seconds?: number;
+  request_key?: string;
+  current_window_expires_at_iso?: string;
 }
 
 export interface CreateChallengeResponse {
@@ -132,11 +134,13 @@ export interface VerifyChallengeRequest {
   payment_id: string;
   otp_code: string;
   verify_idempotency_key?: string;
+  expected_generation?: number;
 }
 
 export interface VerifyChallengeResponse {
   result: VerifyChallengeResult;
   remaining_attempts: number;
+  otp_reissue_required?: boolean;
 }
 
 export enum ClaimOtpDeliveryResult {

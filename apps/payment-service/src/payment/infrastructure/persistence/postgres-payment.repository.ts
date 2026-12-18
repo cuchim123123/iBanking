@@ -17,6 +17,7 @@ interface PaymentRow {
   version: number;
   accept_until: Date | null;
   otp_expires_at: Date | null;
+  otp_generation: number | null;
   request_envelope: unknown;
   request_fingerprint: string | null;
   outcome_evidence: unknown;
@@ -43,6 +44,7 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
       version: row.version,
       acceptUntil: row.accept_until,
       otpExpiresAt: row.otp_expires_at,
+      otpGeneration: row.otp_generation,
       requestEnvelope: row.request_envelope,
       requestFingerprint: row.request_fingerprint,
       outcomeEvidence: row.outcome_evidence,
@@ -56,7 +58,7 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
     const res = await db.query<PaymentRow>(
       `SELECT id, payer_id, account_id, obligation_id, obligation_version,
               student_id, amount_vnd::text, terms_version, recipient_email,
-              status, failure_code, version, accept_until, otp_expires_at,
+              status, failure_code, version, accept_until, otp_expires_at, otp_generation,
               request_envelope, request_fingerprint, outcome_evidence,
               created_at, completed_at
        FROM payments WHERE id = $1`,
@@ -70,7 +72,7 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
     const res = await client.query<PaymentRow>(
       `SELECT id, payer_id, account_id, obligation_id, obligation_version,
               student_id, amount_vnd::text, terms_version, recipient_email,
-              status, failure_code, version, accept_until, otp_expires_at,
+              status, failure_code, version, accept_until, otp_expires_at, otp_generation,
               request_envelope, request_fingerprint, outcome_evidence,
               created_at, completed_at
        FROM payments WHERE id = $1 FOR UPDATE`,
@@ -113,9 +115,9 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
       `INSERT INTO payments (
          id, payer_id, account_id, obligation_id, obligation_version,
          student_id, amount_vnd, terms_version, recipient_email,
-         status, failure_code, version, accept_until, otp_expires_at,
+         status, failure_code, version, accept_until, otp_expires_at, otp_generation,
          request_envelope, request_fingerprint, outcome_evidence
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
       [
         payment.id,
         payment.payerId,
@@ -131,6 +133,7 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
         payment.version,
         payment.acceptUntil,
         payment.otpExpiresAt,
+        payment.otpGeneration,
         payment.requestEnvelope ? JSON.stringify(payment.requestEnvelope) : null,
         payment.requestFingerprint,
         payment.outcomeEvidence ? JSON.stringify(payment.outcomeEvidence) : null,
@@ -143,7 +146,7 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
     const res = await client.query(
       `UPDATE payments
        SET status = $2, failure_code = $3, version = $4,
-           accept_until = $5, otp_expires_at = $6, request_envelope = $7,
+           accept_until = $5, otp_expires_at = $6, otp_generation = $11, request_envelope = $7,
            request_fingerprint = $8, outcome_evidence = $9,
            completed_at = CASE WHEN $2 IN ('SUCCEEDED', 'FAILED', 'EXPIRED') THEN clock_timestamp() ELSE completed_at END
        WHERE id = $1
@@ -159,6 +162,7 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
         payment.requestFingerprint,
         payment.outcomeEvidence ? JSON.stringify(payment.outcomeEvidence) : null,
         payment.persistedVersion,
+        payment.otpGeneration,
       ],
     );
 

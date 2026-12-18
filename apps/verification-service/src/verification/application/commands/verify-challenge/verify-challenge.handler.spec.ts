@@ -1,12 +1,15 @@
+import { otpUow } from '../../../../../test/otp-harness';
 import { describe, expect, it, vi } from 'vitest';
 import { VerifyChallengeResult } from '@ibanking/contracts';
-import { computeOtpFingerprint } from '../../domain/policies/otp-fingerprint.policy';
-import type { OtpChallengeStorePort } from '../ports/otp-challenge-store.port';
+import {
+  computeOtpFingerprint,
+  NodeOtpCryptography,
+} from '../../../infrastructure/crypto/node-otp-cryptography.adapter';
+import type { OtpChallengeStorePort } from '../../ports/otp-challenge-store.port';
 import type {
   OtpVerificationEvidencePort,
   OtpVerificationRecord,
-} from '../ports/otp-verification-evidence.port';
-import type { VerificationUnitOfWorkPort } from '../ports/verification-unit-of-work.port';
+} from '../../ports/otp-verification-evidence.port';
 import { VerifyChallengeHandler } from './verify-challenge.handler';
 
 describe('VerifyChallengeHandler', () => {
@@ -16,6 +19,7 @@ describe('VerifyChallengeHandler', () => {
 
   it('fails closed with NOT_FOUND when both Redis and PG verification ledger are empty', async () => {
     const store: OtpChallengeStorePort = {
+      findActiveByPaymentId: vi.fn(),
       tryCreateActiveChallenge: vi.fn(),
       markOutboxPublished: vi.fn(),
       abortUnpublishedChallenge: vi.fn(),
@@ -28,17 +32,15 @@ describe('VerifyChallengeHandler', () => {
       recordVerified: vi.fn(),
       recordLocked: vi.fn(),
     };
-    const uow: VerificationUnitOfWorkPort = {
-      execute: async (fn) => fn({ evidenceRepo, outbox: { publishOtpEmailRequested: vi.fn() } }),
-    };
+    const uow = otpUow(evidenceRepo, { publishOtpEmailRequested: vi.fn() });
 
-    const handler = new VerifyChallengeHandler(store, evidenceRepo, uow, otpKey);
+    const handler = new VerifyChallengeHandler(store, uow, new NodeOtpCryptography(otpKey));
     const result = await handler.execute({
       paymentId: 'pay-unknown',
       otpCode: correctCode,
     });
 
-    expect(result.result).toBe(VerifyChallengeResult.NOT_FOUND);
+    expect(result.result).toBe('NOT_FOUND');
   });
 
   it('persists durable PG verification + outbox on valid OTP match and finalizes Redis', async () => {
@@ -46,6 +48,7 @@ describe('VerifyChallengeHandler', () => {
     const finalizeSpy = vi.fn(async () => {});
 
     const store: OtpChallengeStorePort = {
+      findActiveByPaymentId: vi.fn(),
       tryCreateActiveChallenge: vi.fn(),
       markOutboxPublished: vi.fn(),
       abortUnpublishedChallenge: vi.fn(),
@@ -53,6 +56,7 @@ describe('VerifyChallengeHandler', () => {
       evaluateAndLockAttempt: vi.fn(async () => ({
         kind: 'COMMIT_VERIFIED' as const,
         challengeId: 'chal-1',
+        generation: 2,
         payerId: 'payer-1',
         fingerprintHex: fingerprint.toString('hex'),
         expiresAt: new Date(Date.now() + 300_000),
@@ -67,6 +71,7 @@ describe('VerifyChallengeHandler', () => {
       result: String(VerifyChallengeResult.SUCCESS),
       verifyIdempotencyKey: 'idem-1',
       verifiedAt: new Date(),
+      challenge: { challengeId: 'chal-1', generation: 2 },
     };
 
     const evidenceRepo: OtpVerificationEvidencePort = {
@@ -75,28 +80,30 @@ describe('VerifyChallengeHandler', () => {
       recordLocked: vi.fn(),
     };
 
-    const uow: VerificationUnitOfWorkPort = {
-      execute: async (fn) =>
-        fn({
-          evidenceRepo,
-          outbox: { publishOtpEmailRequested: vi.fn(), publishOtpVerified },
-        }),
-    };
+    const uow = otpUow(
+      evidenceRepo,
+      { publishOtpEmailRequested: vi.fn(), publishOtpVerified },
+      {
+        challengeId: 'chal-1',
+        generation: 2,
+        expiresAt: new Date(Date.now() + 300_000),
+      },
+    );
 
-    const handler = new VerifyChallengeHandler(store, evidenceRepo, uow, otpKey);
+    const handler = new VerifyChallengeHandler(store, uow, new NodeOtpCryptography(otpKey));
     const result = await handler.execute({
       paymentId: 'pay-1',
       otpCode: correctCode,
       verifyIdempotencyKey: 'idem-1',
     });
 
-    expect(result.result).toBe(VerifyChallengeResult.SUCCESS);
+    expect(result.result).toBe('SUCCESS');
     expect(publishOtpVerified).toHaveBeenCalledWith({
       paymentId: 'pay-1',
       payerId: 'payer-1',
       verifyIdempotencyKey: 'idem-1',
     });
-    expect(finalizeSpy).toHaveBeenCalledWith('pay-1', fingerprint.toString('hex'));
+    expect(finalizeSpy).toHaveBeenCalledWith('pay-1', 'chal-1');
   });
 
   it('persists durable LOCKED evidence when Redis attempts are exhausted (protecting across Redis restart)', async () => {
@@ -104,6 +111,7 @@ describe('VerifyChallengeHandler', () => {
     const finalizeSpy = vi.fn(async () => {});
 
     const store: OtpChallengeStorePort = {
+      findActiveByPaymentId: vi.fn(),
       tryCreateActiveChallenge: vi.fn(),
       markOutboxPublished: vi.fn(),
       abortUnpublishedChallenge: vi.fn(),
@@ -111,6 +119,7 @@ describe('VerifyChallengeHandler', () => {
       evaluateAndLockAttempt: vi.fn(async () => ({
         kind: 'COMMIT_LOCKED' as const,
         challengeId: 'chal-1',
+        generation: 2,
         payerId: 'payer-1',
         fingerprintHex: fingerprint.toString('hex'),
         expiresAt: new Date(Date.now() + 300_000),
@@ -125,6 +134,7 @@ describe('VerifyChallengeHandler', () => {
       result: 'LOCKED',
       verifyIdempotencyKey: null,
       verifiedAt: new Date(),
+      challenge: { challengeId: 'chal-1', generation: 2 },
     };
 
     const evidenceRepo: OtpVerificationEvidencePort = {
@@ -133,18 +143,20 @@ describe('VerifyChallengeHandler', () => {
       recordLocked: vi.fn(async () => ({ inserted: true, record: lockedRecord })),
     };
 
-    const uow: VerificationUnitOfWorkPort = {
-      execute: async (fn) =>
-        fn({
-          evidenceRepo,
-          outbox: { publishOtpEmailRequested: vi.fn(), publishOtpFailed },
-        }),
-    };
+    const uow = otpUow(
+      evidenceRepo,
+      { publishOtpEmailRequested: vi.fn(), publishOtpFailed },
+      {
+        challengeId: 'chal-1',
+        generation: 2,
+        expiresAt: new Date(Date.now() + 300_000),
+      },
+    );
 
-    const handler = new VerifyChallengeHandler(store, evidenceRepo, uow, otpKey, 3);
+    const handler = new VerifyChallengeHandler(store, uow, new NodeOtpCryptography(otpKey), 3);
     const res = await handler.execute({ paymentId: 'pay-locked', otpCode: '000000' });
 
-    expect(res.result).toBe(VerifyChallengeResult.LOCKED);
+    expect(res.result).toBe('LOCKED');
     expect(publishOtpFailed).toHaveBeenCalledWith({
       paymentId: 'pay-locked',
       payerId: 'payer-1',
@@ -165,6 +177,7 @@ describe('VerifyChallengeHandler', () => {
 
     const evaluateSpy = vi.fn();
     const store: OtpChallengeStorePort = {
+      findActiveByPaymentId: vi.fn(),
       tryCreateActiveChallenge: vi.fn(),
       markOutboxPublished: vi.fn(),
       abortUnpublishedChallenge: vi.fn(),
@@ -177,30 +190,31 @@ describe('VerifyChallengeHandler', () => {
       recordVerified: vi.fn(),
       recordLocked: vi.fn(),
     };
-    const uow: VerificationUnitOfWorkPort = {
-      execute: async (fn) => fn({ evidenceRepo, outbox: { publishOtpEmailRequested: vi.fn() } }),
-    };
+    const uow = otpUow(evidenceRepo, { publishOtpEmailRequested: vi.fn() });
 
-    const handler = new VerifyChallengeHandler(store, evidenceRepo, uow, otpKey);
+    const handler = new VerifyChallengeHandler(store, uow, new NodeOtpCryptography(otpKey));
     const sameRetry = await handler.execute({
       paymentId: 'pay-1',
       otpCode: correctCode,
       verifyIdempotencyKey: 'verify-key-1',
     });
-    expect(sameRetry.result).toBe(VerifyChallengeResult.SUCCESS);
+    expect(sameRetry.result).toBe('SUCCESS');
 
     const wrongCodeReplay = await handler.execute({
       paymentId: 'pay-1',
       otpCode: '000000',
     });
-    expect(wrongCodeReplay.result).toBe(VerifyChallengeResult.ALREADY_CONSUMED);
+    expect(wrongCodeReplay.result).toBe('ALREADY_CONSUMED');
 
     const differentKeyReplay = await handler.execute({
       paymentId: 'pay-1',
       otpCode: correctCode,
       verifyIdempotencyKey: 'different-key-2',
     });
-    expect(differentKeyReplay.result).toBe(VerifyChallengeResult.ALREADY_CONSUMED);
+    expect(differentKeyReplay.result).toBe('ALREADY_CONSUMED');
+
+    const missingKeyReplay = await handler.execute({ paymentId: 'pay-1', otpCode: correctCode });
+    expect(missingKeyReplay.result).toBe('ALREADY_CONSUMED');
     expect(evaluateSpy).not.toHaveBeenCalled();
   });
 });

@@ -3,13 +3,14 @@
     {
       "id": "02-banking-erd",
       "title": "Banking Microservices — Core Domain ERD",
-      "subtitle": "Core entities owned by account_db, payment_db, verification_db, and ledger_db (FundReservation belongs to Account; JournalEntry belongs to Journal; active OTP state is ephemeral in Redis). All 46 PostgreSQL tables appear in 02-physical-erd.",
+      "subtitle": "Core entities owned by account_db, payment_db, verification_db, and ledger_db (FundReservation belongs to Account; JournalEntry belongs to Journal; active OTP state is ephemeral in Redis). All 47 PostgreSQL tables appear in 02-physical-erd.",
       "tables": [
         "account.customers",
         "account.accounts",
         "account.fund_reservations",
         "payment.payments",
         "payment.obligation_guards",
+        "verification.otp_challenge_heads",
         "verification.otp_verifications",
         "ledger.journals",
         "ledger.journal_entries"
@@ -65,6 +66,7 @@
         "payment.consumer_inbox",
         "payment.payer_watermarks",
         "payment.otp_issuances",
+        "verification.otp_challenge_heads",
         "verification.otp_verifications",
         "verification.otp_outbox_events",
         "verification.debezium_heartbeat",
@@ -132,6 +134,7 @@
           "label": "verification_db (Verification Service)",
           "fill": "#f8fafc",
           "tables": [
+            "verification.otp_challenge_heads",
             "verification.otp_verifications",
             "verification.otp_outbox_events",
             "verification.debezium_heartbeat"

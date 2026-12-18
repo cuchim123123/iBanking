@@ -130,6 +130,24 @@ describe('VerificationEventConsumer', () => {
     expect(mockOutbox.append).not.toHaveBeenCalled();
   });
 
+  it('acknowledges legacy expiration without changing the active replacement', async () => {
+    const payment = createPayment('PENDING_OTP');
+    payment.updateOtpWindow(new Date('2026-11-18T12:05:00Z'), 2);
+    vi.mocked(mockPaymentRepo.findByIdForUpdate).mockResolvedValueOnce(payment);
+    await expect(
+      consumer.handleEvent({
+        eventId: sampleUuid,
+        schemaVersion: 1,
+        eventType: 'banking.verification.otp-failed.v1',
+        occurredAtUs: '2026-11-18T12:00:00.000000Z',
+        payload: { paymentId: sampleUuid, payerId: sampleUuid, reason: 'OTP_EXPIRED' },
+      }),
+    ).resolves.toBe(true);
+    expect(payment.otpGeneration).toBe(2);
+    expect(payment.status).toBe('PENDING_OTP');
+    expect(mockPaymentRepo.update).not.toHaveBeenCalled();
+  });
+
   it('marks payment FAILED and fails saga on banking.verification.otp-failed.v1', async () => {
     const payment = createPayment('PENDING_OTP');
     const saga = PaymentSaga.create({

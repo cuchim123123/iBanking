@@ -86,7 +86,7 @@ export class PostgresOtpOutboxAdapter implements OtpOutboxPort {
       payload: {
         paymentId: event.paymentId,
         payerId: event.payerId,
-        reason: event.reason,
+        reason: event.reason === 'LOCKED' ? 'OTP_ATTEMPTS_EXCEEDED' : 'OTP_EXPIRED',
       },
     };
 

@@ -12,7 +12,10 @@ import {
   VerifyChallengeResponse,
   VerifyChallengeResult,
 } from '@ibanking/contracts';
-import type { VerificationClientPort } from '../../application/ports/payment.ports';
+import {
+  VerificationWindowExpiredError,
+  type VerificationClientPort,
+} from '../../application/ports/payment.ports';
 
 function normalizeVerifyResult(raw: unknown): VerifyChallengeResult {
   if (typeof raw === 'number' && raw in VerifyChallengeResult) {
@@ -80,6 +83,8 @@ export class GrpcVerificationClientAdapter
   reissueChallenge(req: CreateChallengeRequest): Promise<CreateChallengeResponse> {
     return new Promise((resolve, reject) => {
       this.client.reissueChallenge(req, (err, res) => {
+        if (err?.code === grpc.status.OUT_OF_RANGE)
+          return reject(new VerificationWindowExpiredError());
         if (err) return reject(err);
         resolve(res);
       });

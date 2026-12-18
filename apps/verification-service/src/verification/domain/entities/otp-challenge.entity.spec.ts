@@ -1,13 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { OtpChallenge } from './otp-challenge.entity';
-import { computeOtpFingerprint } from '../policies/otp-fingerprint.policy';
+import { computeOtpFingerprint } from '../../infrastructure/crypto/node-otp-cryptography.adapter';
 
 describe('OtpChallenge Domain Entity', () => {
   const secretKey = 'test-secret-key-32-bytes-long-super-safe';
   const validCode = '123456';
-  const invalidCode = '654321';
   const validFingerprint = computeOtpFingerprint(secretKey, validCode);
-  const invalidFingerprint = computeOtpFingerprint(secretKey, invalidCode);
 
   it('creates active challenge with 5-minute TTL bound (INV-006)', () => {
     const now = new Date('2026-11-18T10:00:00.000Z');
@@ -35,12 +33,12 @@ describe('OtpChallenge Domain Entity', () => {
       now,
     });
 
-    const decision = challenge.verify(validFingerprint, new Date('2026-11-18T10:01:00.000Z'));
+    const decision = challenge.verify(true, new Date('2026-11-18T10:01:00.000Z'));
     expect(decision).toBe('VALID');
     expect(challenge.status).toBe('CONSUMED');
 
     // Re-verifying consumed challenge returns ALREADY_CONSUMED
-    const secondDecision = challenge.verify(validFingerprint, new Date('2026-11-18T10:02:00.000Z'));
+    const secondDecision = challenge.verify(true, new Date('2026-11-18T10:02:00.000Z'));
     expect(secondDecision).toBe('ALREADY_CONSUMED');
   });
 
@@ -54,20 +52,20 @@ describe('OtpChallenge Domain Entity', () => {
       now,
     });
 
-    expect(challenge.verify(invalidFingerprint, now)).toBe('INVALID');
+    expect(challenge.verify(false, now)).toBe('INVALID');
     expect(challenge.failedAttempts).toBe(1);
     expect(challenge.status).toBe('ACTIVE');
 
-    expect(challenge.verify(invalidFingerprint, now)).toBe('INVALID');
+    expect(challenge.verify(false, now)).toBe('INVALID');
     expect(challenge.failedAttempts).toBe(2);
     expect(challenge.status).toBe('ACTIVE');
 
-    expect(challenge.verify(invalidFingerprint, now)).toBe('LOCKED');
+    expect(challenge.verify(false, now)).toBe('LOCKED');
     expect(challenge.failedAttempts).toBe(3);
     expect(challenge.status).toBe('LOCKED');
 
     // Locked challenge rejects even valid code
-    expect(challenge.verify(validFingerprint, now)).toBe('LOCKED');
+    expect(challenge.verify(true, now)).toBe('LOCKED');
   });
 
   it('expires challenge when now >= expiresAt', () => {
@@ -81,7 +79,7 @@ describe('OtpChallenge Domain Entity', () => {
     });
 
     const pastExpiry = new Date('2026-11-18T10:05:00.001Z');
-    expect(challenge.verify(validFingerprint, pastExpiry)).toBe('EXPIRED');
+    expect(challenge.verify(true, pastExpiry)).toBe('EXPIRED');
     expect(challenge.status).toBe('EXPIRED');
   });
 });

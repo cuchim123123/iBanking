@@ -90,6 +90,7 @@ export class VerifyOtpHandler {
         payment_id: paymentId,
         otp_code: otp,
         verify_idempotency_key: key,
+        ...(payment.otpGeneration && { expected_generation: payment.otpGeneration }),
       });
     } catch {
       return { error: 'DEPENDENCY_UNAVAILABLE' };
@@ -125,7 +126,7 @@ export class VerifyOtpHandler {
 
     if (verificationRes.result === VerifyChallengeResult.NOT_FOUND) {
       // Ephemeral challenge missing in Redis: distinguish true OTP window expiry from Redis restart/loss.
-      if (payment.isOtpWindowExpired()) {
+      if (!verificationRes.otp_reissue_required && payment.isOtpWindowExpired()) {
         const expiredResponse: AuthorizationResult = { error: 'OTP_EXPIRED' };
         const persistState = await this.persistOutcomeAndOperation(
           payment,
@@ -145,6 +146,8 @@ export class VerifyOtpHandler {
       return { error: 'OTP_REISSUE_REQUIRED' };
     }
 
+    if (verificationRes.result !== VerifyChallengeResult.INVALID_CODE)
+      return { error: 'DEPENDENCY_UNAVAILABLE' };
     const invalidFailure: AuthorizationResult = { error: 'OTP_INVALID' };
     await this.uow.transaction(async (client) => {
       await this.operationsRepository.saveOperation(

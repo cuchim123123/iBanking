@@ -70,5 +70,5 @@ Compare the affected hot paths to the Pass 0 measurements. Choose representative
 
 - The owner approved hard deletes, bulk clearing, direct balance edits and manual PAID for disposable fixtures only. New account closure, adjustments and external settlement workflows remain outside this roadmap.
 - Pass 2 uses the approved narrow PostgreSQL transaction adapters for lock-sensitive writes. Retiring legacy saga payloads requires evidence from live retention, broker and CDC backlog, persisted sagas, cached replies, and supported replay. See the [rollout plan](pass-2-wire-compatibility.md).
-- Pass 3 operator execution requires a separate Payment recovery credential. Retention and recovery targets remain open. Pass 4 still requires a decision on whether volatile OTPs may require reissue after cache loss.
+- Pass 3 operator execution requires a separate Payment recovery credential. Retention and recovery targets remain open. Pass 4 requires a fresh OTP after cache loss while the durable window is open and preserves any committed verification. See [ADR-0012](adr/0012-otp-generation-and-cache-loss.md).
 - Pass 5 needs agreement about history search when enrichment is unavailable and any online rebuild requirement.

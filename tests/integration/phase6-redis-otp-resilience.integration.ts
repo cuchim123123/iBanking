@@ -1,8 +1,15 @@
+import {
+  OtpChallengeIssuance,
+  ChallengeAlreadyFinalizedError,
+} from '../../apps/verification-service/src/verification/application/commands/shared/otp-challenge-issuance';
+import { verificationEventEnvelopeSchema } from '@ibanking/contracts';
+import { ReissueChallengeHandler } from '../../apps/verification-service/src/verification/application/commands/reissue-challenge/reissue-challenge.handler';
+import type { EvaluateOtpAttemptInput } from '../../apps/verification-service/src/verification/application/ports/otp-challenge-store.port';
+import type { VerificationUnitOfWorkPort } from '../../apps/verification-service/src/verification/application/ports/verification-unit-of-work.port';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { VerifyChallengeResult } from '@ibanking/contracts';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   createRedisClient,
   openOtpEnvelope,
@@ -19,11 +26,8 @@ import {
   otpIssuanceRateKey,
   RedisOtpRateLimiterAdapter,
 } from '../../apps/payment-service/src/payment/infrastructure/redis/redis-otp-rate-limiter.adapter';
-import {
-  ChallengeAlreadyFinalizedError,
-  CreateChallengeHandler,
-} from '../../apps/verification-service/src/verification/application/commands/create-challenge.handler';
-import { VerifyChallengeHandler } from '../../apps/verification-service/src/verification/application/commands/verify-challenge.handler';
+import { CreateChallengeHandler } from '../../apps/verification-service/src/verification/application/commands/create-challenge/create-challenge.handler';
+import { VerifyChallengeHandler } from '../../apps/verification-service/src/verification/application/commands/verify-challenge/verify-challenge.handler';
 import { ChallengeStoreUnavailableError } from '../../apps/verification-service/src/verification/application/ports/otp-challenge-store.port';
 import { type OtpVerificationEvidencePort } from '../../apps/verification-service/src/verification/application/ports/otp-verification-evidence.port';
 import { PostgresVerificationEvidenceRepository } from '../../apps/verification-service/src/verification/infrastructure/persistence/postgres-verification-evidence.repository';
@@ -34,7 +38,10 @@ import {
   otpDeliveryKey,
   RedisOtpChallengeAdapter,
 } from '../../apps/verification-service/src/verification/infrastructure/redis/redis-otp-challenge.adapter';
-import { computeOtpFingerprint } from '../../apps/verification-service/src/verification/domain/policies/otp-fingerprint.policy';
+import {
+  computeOtpFingerprint,
+  NodeOtpCryptography,
+} from '../../apps/verification-service/src/verification/infrastructure/crypto/node-otp-cryptography.adapter';
 
 const PG_HOST = process.env.PG_TEST_HOST ?? '127.0.0.1';
 const PG_PORT = Number(process.env.PG_TEST_PORT ?? 5433);
@@ -225,13 +232,21 @@ describe('Phase 6 Real-Docker Redis Ephemeral OTP & Rate-Limit Resilience Suite'
     const store = new RedisOtpChallengeAdapter(verificationRedis);
     const evidenceRepo = new PostgresVerificationEvidenceRepository(verificationPool);
     const uow = new PostgresVerificationUnitOfWork(verificationPool);
-    const createHandler = new CreateChallengeHandler(store, evidenceRepo, uow, otpKey, 300, 5);
-    const verifyHandler = new VerifyChallengeHandler(store, evidenceRepo, uow, otpKey, 5, 5000);
+    const createHandler = new CreateChallengeHandler(
+      new OtpChallengeIssuance(store, uow, new NodeOtpCryptography(otpKey)),
+    );
+    const verifyHandler = new VerifyChallengeHandler(
+      store,
+      uow,
+      new NodeOtpCryptography(otpKey),
+      5,
+      5000,
+    );
 
     // A: 6 concurrent verify calls racing with same valid code & key -> exact 1 PG evidence row & 1 outbox event
     const racePaymentId = randomUUID();
     const payerId = randomUUID();
-    await createHandler.execute({
+    const raceChallenge = await createHandler.execute({
       paymentId: racePaymentId,
       payerId,
       recipientEmail: 'race@example.com',
@@ -257,7 +272,11 @@ describe('Phase 6 Real-Docker Redis Ephemeral OTP & Rate-Limit Resilience Suite'
         }),
       ),
     );
-    expect(raceResults.every((r) => r.result === VerifyChallengeResult.SUCCESS)).toBe(true);
+    expect(raceResults.every((r) => r.result === 'SUCCESS')).toBe(true);
+    expect(await evidenceRepo.findByPaymentId(racePaymentId)).toMatchObject({
+      status: 'CONSUMED',
+      challenge: { challengeId: raceChallenge.challengeId, generation: raceChallenge.generation },
+    });
 
     const outboxCount = await verificationPool.query<{ c: string }>(
       `SELECT COUNT(*)::text AS c FROM otp_outbox_events WHERE event_type = 'banking.verification.otp-verified.v1' AND partition_key = $1 AND payload->'payload'->>'paymentId' = $2`,
@@ -265,33 +284,88 @@ describe('Phase 6 Real-Docker Redis Ephemeral OTP & Rate-Limit Resilience Suite'
     );
     expect(Number(outboxCount.rows[0]!.c)).toBe(1);
 
+    const legacyPaymentId = randomUUID();
+    await verificationPool.query(
+      'INSERT INTO otp_verifications (payment_id, code_hash, result, verify_idempotency_key) VALUES ($1, $2, $3, $4)',
+      [legacyPaymentId, computeOtpFingerprint(otpKey, validCode), '1', verifyKey],
+    );
+    expect((await evidenceRepo.findByPaymentId(legacyPaymentId))?.challenge).toBeUndefined();
+    await expect(
+      verifyHandler.execute({
+        paymentId: legacyPaymentId,
+        otpCode: validCode,
+        verifyIdempotencyKey: verifyKey,
+      }),
+    ).resolves.toEqual({ result: 'SUCCESS', remainingAttempts: 0 });
+
     // Code index released on consumption so another payment can later reuse the same numeric code cleanly
     const fpHex = computeOtpFingerprint(otpKey, validCode).toString('hex');
     expect(await verificationRedis.get(otpCodeIndexKey(fpHex))).toBeNull();
 
     // B: 5 invalid attempts persist durable LOCKED evidence, scrub Redis, and block re-creation even after Redis clear
     const lockPaymentId = randomUUID();
-    await createHandler.execute({
+    const lockChallenge = await createHandler.execute({
       paymentId: lockPaymentId,
       payerId,
       recipientEmail: 'lock@example.com',
       amountVnd: 900_000n,
     });
-    for (let i = 0; i < 4; i++) {
-      const r = await verifyHandler.execute({ paymentId: lockPaymentId, otpCode: '000001' });
-      expect(r.result).toBe(VerifyChallengeResult.INVALID_CODE);
+    const lockEnvelope = await verificationRedis.hget(
+      otpDeliveryKey(lockPaymentId),
+      'encrypted_otp',
+    );
+    const lockCode = openOtpEnvelope(otpKey, lockPaymentId, Buffer.from(lockEnvelope!, 'base64'));
+    const wrongCode = lockCode === '000001' ? '000002' : '000001';
+    const wrongKey = randomUUID();
+    const duplicateWrongAttempts = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        verifyHandler.execute({
+          paymentId: lockPaymentId,
+          otpCode: wrongCode,
+          verifyIdempotencyKey: wrongKey,
+        }),
+      ),
+    );
+    expect(duplicateWrongAttempts).toEqual(
+      Array.from({ length: 6 }, () => ({ result: 'INVALID_CODE', remainingAttempts: 4 })),
+    );
+    await expect(
+      verifyHandler.execute({
+        paymentId: lockPaymentId,
+        otpCode: lockCode,
+        verifyIdempotencyKey: wrongKey,
+      }),
+    ).resolves.toEqual({ result: 'INVALID_CODE', remainingAttempts: 4 });
+    for (let i = 0; i < 3; i++) {
+      const r = await verifyHandler.execute({ paymentId: lockPaymentId, otpCode: wrongCode });
+      expect(r.result).toBe('INVALID_CODE');
     }
-    const fifth = await verifyHandler.execute({ paymentId: lockPaymentId, otpCode: '000001' });
-    expect(fifth.result).toBe(VerifyChallengeResult.LOCKED);
+    const fifth = await verifyHandler.execute({ paymentId: lockPaymentId, otpCode: wrongCode });
+    expect(fifth.result).toBe('LOCKED');
+    const {
+      rows: [lockEvent],
+    } = await verificationPool.query(
+      "SELECT payload FROM otp_outbox_events WHERE event_type = 'banking.verification.otp-failed.v1' AND payload->'payload'->>'paymentId' = $1",
+      [lockPaymentId],
+    );
+    expect(verificationEventEnvelopeSchema.parse(lockEvent?.payload)).toMatchObject({
+      payload: { paymentId: lockPaymentId, reason: 'OTP_ATTEMPTS_EXCEEDED' },
+    });
+    expect(await evidenceRepo.findByPaymentId(lockPaymentId)).toMatchObject({
+      status: 'LOCKED',
+      challenge: { challengeId: lockChallenge.challengeId, generation: lockChallenge.generation },
+    });
 
     expect(await verificationRedis.exists(otpChallengeKey(lockPaymentId))).toBe(0);
+    const reissue = new ReissueChallengeHandler(
+      new OtpChallengeIssuance(store, uow, new NodeOtpCryptography(otpKey)),
+    );
     await expect(
-      createHandler.execute({
+      reissue.execute({
         paymentId: lockPaymentId,
         payerId,
         recipientEmail: 'lock@example.com',
         amountVnd: 900_000n,
-        forceReissue: true,
       }),
     ).rejects.toThrow(ChallengeAlreadyFinalizedError);
   });
@@ -301,12 +375,7 @@ describe('Phase 6 Real-Docker Redis Ephemeral OTP & Rate-Limit Resilience Suite'
     const realEvidenceRepo = new PostgresVerificationEvidenceRepository(verificationPool);
     const realUow = new PostgresVerificationUnitOfWork(verificationPool);
     const createHandler = new CreateChallengeHandler(
-      store,
-      realEvidenceRepo,
-      realUow,
-      otpKey,
-      300,
-      5,
+      new OtpChallengeIssuance(store, realUow, new NodeOtpCryptography(otpKey)),
     );
 
     const crashPayId = randomUUID();
@@ -327,8 +396,11 @@ describe('Phase 6 Real-Docker Redis Ephemeral OTP & Rate-Limit Resilience Suite'
     // Simulate crash right after Redis transitioned hash -> VERIFYING, BEFORE PG commits otp_verifications!
     let shouldCrashOnce = true;
     const faultInjectedUow = {
-      async execute<T>(fn: Parameters<PostgresVerificationUnitOfWork['execute']>[0]): Promise<T> {
-        return realUow.execute(async (ctx) => {
+      async execute<T>(
+        paymentId: string,
+        fn: Parameters<PostgresVerificationUnitOfWork['execute']>[1],
+      ): Promise<T> {
+        return realUow.execute(paymentId, async (ctx) => {
           const wrappedEvidence: OtpVerificationEvidencePort = {
             findByPaymentId: (pid) => ctx.evidenceRepo.findByPaymentId(pid),
             recordVerified: async (input) => {
@@ -338,18 +410,18 @@ describe('Phase 6 Real-Docker Redis Ephemeral OTP & Rate-Limit Resilience Suite'
               }
               return ctx.evidenceRepo.recordVerified(input);
             },
-            recordLocked: (pid, res) => ctx.evidenceRepo.recordLocked(pid, res),
+            recordLocked: (pid, res, challenge) =>
+              ctx.evidenceRepo.recordLocked(pid, res, challenge),
           };
-          return fn({ evidenceRepo: wrappedEvidence, outbox: ctx.outbox });
+          return fn({ ...ctx, evidenceRepo: wrappedEvidence });
         }) as Promise<T>;
       },
     };
 
     const verifyWithShortLease = new VerifyChallengeHandler(
       store,
-      realEvidenceRepo,
       faultInjectedUow,
-      otpKey,
+      new NodeOtpCryptography(otpKey),
       5,
       150, // 150ms commit lease
     );
@@ -372,7 +444,7 @@ describe('Phase 6 Real-Docker Redis Ephemeral OTP & Rate-Limit Resilience Suite'
       otpCode: code,
       verifyIdempotencyKey: 'crash-idem-1',
     });
-    expect(recovered.result).toBe(VerifyChallengeResult.SUCCESS);
+    expect(recovered.result).toBe('SUCCESS');
     expect((await realEvidenceRepo.findByPaymentId(crashPayId))?.status).toBe('CONSUMED');
     expect(await verificationRedis.exists(otpChallengeKey(crashPayId))).toBe(0);
 
@@ -385,7 +457,7 @@ describe('Phase 6 Real-Docker Redis Ephemeral OTP & Rate-Limit Resilience Suite'
       amountVnd: 500_000n,
     });
     await verificationRedis.hset(otpChallengeKey(partialPayId), 'outbox_pending', '1');
-    // Calling CreateChallenge again recovers outbox cleanly via ON CONFLICT DO NOTHING (still only 1 event!)
+    // Calling CreateChallenge again uses the committed challenge head without duplicating the outbox.
     await createHandler.execute({
       paymentId: partialPayId,
       payerId,
@@ -400,7 +472,297 @@ describe('Phase 6 Real-Docker Redis Ephemeral OTP & Rate-Limit Resilience Suite'
     expect(Number(dedupedOutboxCount.rows[0]!.c)).toBe(1);
 
     // Clean up test key
-    await store.finalizeChallenge(partialPayId);
+    await store.finalizeChallenge(partialPayId, challenge.challengeId);
+  });
+
+  it('queues replacement behind an in-progress durable verification and preserves the winner after cache loss', async () => {
+    let release!: () => void;
+    let matched!: () => void;
+    const paused = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const match = new Promise<void>((resolve) => {
+      matched = resolve;
+    });
+    class PausedMatchStore extends RedisOtpChallengeAdapter {
+      override async evaluateAndLockAttempt(input: EvaluateOtpAttemptInput) {
+        const outcome = await super.evaluateAndLockAttempt(input);
+        if (outcome.kind === 'COMMIT_VERIFIED') {
+          matched();
+          await paused;
+        }
+        return outcome;
+      }
+    }
+    const store = new PausedMatchStore(verificationRedis);
+    const uow = new PostgresVerificationUnitOfWork(verificationPool);
+    const crypto = new NodeOtpCryptography(otpKey);
+    const issue = new OtpChallengeIssuance(store, uow, crypto);
+    const create = new CreateChallengeHandler(issue);
+    const replace = new ReissueChallengeHandler(issue);
+    const verify = new VerifyChallengeHandler(store, uow, crypto);
+    const input = {
+      paymentId: randomUUID(),
+      payerId: randomUUID(),
+      recipientEmail: 'fence@example.test',
+      amountVnd: 1n,
+    };
+    const initial = await create.execute(input);
+    const otp = crypto.open(
+      input.paymentId,
+      Buffer.from(
+        (await verificationRedis.hget(otpDeliveryKey(input.paymentId), 'encrypted_otp'))!,
+        'base64',
+      ),
+    );
+    const verification = verify.execute({
+      paymentId: input.paymentId,
+      otpCode: otp,
+      verifyIdempotencyKey: 'owner',
+    });
+    let competing: Promise<unknown> | undefined;
+    try {
+      await Promise.race([
+        match,
+        verification.then(() => {
+          throw new Error('Expected matched verification to pause');
+        }),
+      ]);
+      competing = expect(replace.execute(input)).rejects.toBeInstanceOf(
+        ChallengeAlreadyFinalizedError,
+      );
+      await vi.waitFor(async () => {
+        const {
+          rows: [state],
+        } = await verificationPool.query(
+          "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'advisory' AND query LIKE '%verification:otp:%'",
+        );
+        expect(state?.waiting).toBeGreaterThan(0);
+      });
+    } finally {
+      release();
+    }
+    await expect(verification).resolves.toEqual({ result: 'SUCCESS', remainingAttempts: 0 });
+    await competing;
+    await store.finalizeChallenge(input.paymentId, initial.challengeId);
+    const proof = new PostgresVerificationEvidenceRepository(verificationPool);
+    expect(await proof.findByPaymentId(input.paymentId)).toMatchObject({
+      challenge: { challengeId: initial.challengeId, generation: 1 },
+    });
+    await expect(
+      verify.execute({ paymentId: input.paymentId, otpCode: otp, verifyIdempotencyKey: 'owner' }),
+    ).resolves.toEqual({ result: 'SUCCESS', remainingAttempts: 0 });
+    const {
+      rows: [outbox],
+    } = await verificationPool.query(
+      "SELECT count(*)::int AS count FROM otp_outbox_events WHERE event_type = 'banking.verification.otp-verified.v1' AND payload->'payload'->>'paymentId' = $1",
+      [input.paymentId],
+    );
+    expect(outbox?.count).toBe(1);
+  });
+
+  it('requires a reissue after lost cache data and rejects stale success and lockout decisions against the replacement', async () => {
+    const store = new RedisOtpChallengeAdapter(verificationRedis);
+    const uow = new PostgresVerificationUnitOfWork(verificationPool);
+    const crypto = new NodeOtpCryptography(otpKey);
+    const issue = new OtpChallengeIssuance(store, uow, crypto);
+    const create = new CreateChallengeHandler(issue);
+    const replace = new ReissueChallengeHandler(issue);
+    const verify = new VerifyChallengeHandler(store, uow, crypto);
+    const input = {
+      paymentId: randomUUID(),
+      payerId: randomUUID(),
+      recipientEmail: 'lost@example.test',
+      amountVnd: 1n,
+    };
+    const first = await create.execute(input);
+    const code = crypto.open(
+      input.paymentId,
+      Buffer.from(
+        (await verificationRedis.hget(otpDeliveryKey(input.paymentId), 'encrypted_otp'))!,
+        'base64',
+      ),
+    );
+    const sampled = await store.evaluateAndLockAttempt({
+      paymentId: input.paymentId,
+      expectedChallengeId: first.challengeId,
+      candidateFingerprintHex: crypto.fingerprint(code).toString('hex'),
+      maxAttempts: 3,
+      verifyLeaseMs: 5_000,
+    });
+    if (sampled.kind !== 'COMMIT_VERIFIED') throw new Error('Expected an old generation decision');
+    await store.finalizeChallenge(input.paymentId, first.challengeId);
+    await expect(
+      verify.execute({ paymentId: input.paymentId, otpCode: code }),
+    ).resolves.toMatchObject({ result: 'NOT_FOUND', reissueRequired: true });
+    expect((await create.execute(input)).challengeId).toBe(first.challengeId);
+    const second = await replace.execute({ ...input, requestKey: 'replace-2' });
+    expect(second.generation).toBe(first.generation + 1);
+    expect(await replace.execute({ ...input, requestKey: 'replace-2' })).toEqual(second);
+    const newestCode = crypto.open(
+      input.paymentId,
+      Buffer.from(
+        (await verificationRedis.hget(otpDeliveryKey(input.paymentId), 'encrypted_otp'))!,
+        'base64',
+      ),
+    );
+    expect(newestCode).not.toBe(code);
+    await expect(
+      verify.execute({
+        paymentId: input.paymentId,
+        otpCode: code,
+        expectedGeneration: first.generation,
+      }),
+    ).resolves.toMatchObject({ result: 'INVALID_CODE' });
+    await expect(
+      verify.execute({ paymentId: input.paymentId, otpCode: code }),
+    ).resolves.toMatchObject({ result: 'INVALID_CODE' });
+    expect(await verificationRedis.hget(otpChallengeKey(input.paymentId), 'failed_attempts')).toBe(
+      '0',
+    );
+
+    const stale = new RedisOtpChallengeAdapter(verificationRedis);
+    vi.spyOn(stale, 'evaluateAndLockAttempt')
+      .mockResolvedValueOnce(sampled)
+      .mockResolvedValueOnce({ ...sampled, kind: 'COMMIT_LOCKED' });
+    const staleVerify = new VerifyChallengeHandler(stale, uow, crypto);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(
+        staleVerify.execute({ paymentId: input.paymentId, otpCode: newestCode }),
+      ).resolves.toMatchObject({ result: 'NOT_FOUND', reissueRequired: true });
+    }
+    expect(
+      await new PostgresVerificationEvidenceRepository(verificationPool).findByPaymentId(
+        input.paymentId,
+      ),
+    ).toBeNull();
+    expect(await verificationRedis.hget(otpChallengeKey(input.paymentId), 'challenge_id')).toBe(
+      second.challengeId,
+    );
+    await expect(
+      verify.execute({
+        paymentId: input.paymentId,
+        otpCode: newestCode,
+        verifyIdempotencyKey: 'new',
+      }),
+    ).resolves.toEqual({ result: 'SUCCESS', remainingAttempts: 0 });
+  });
+
+  it('recovers a cached issuance whose PostgreSQL outbox transaction rolled back', async () => {
+    const store = new RedisOtpChallengeAdapter(verificationRedis);
+    const uow = new PostgresVerificationUnitOfWork(verificationPool);
+    const crypto = new NodeOtpCryptography(otpKey);
+    const interrupted: VerificationUnitOfWorkPort = {
+      execute: (paymentId, work) =>
+        uow.execute(paymentId, (ctx) =>
+          work({
+            ...ctx,
+            outbox: {
+              ...ctx.outbox,
+              publishOtpEmailRequested: async () => {
+                throw new Error('Issuance interrupted before commit');
+              },
+            },
+          }),
+        ),
+    };
+    const createInterrupted = new CreateChallengeHandler(
+      new OtpChallengeIssuance(store, interrupted, crypto),
+    );
+    const create = new CreateChallengeHandler(new OtpChallengeIssuance(store, uow, crypto));
+    const verify = new VerifyChallengeHandler(store, uow, crypto);
+    const input = {
+      paymentId: randomUUID(),
+      payerId: randomUUID(),
+      recipientEmail: 'partial-issue@example.test',
+      amountVnd: 1n,
+    };
+    await expect(createInterrupted.execute(input)).rejects.toThrow(
+      'Issuance interrupted before commit',
+    );
+    const orphan = await store.findActiveByPaymentId(input.paymentId);
+    expect(orphan?.outboxPending).toBe(true);
+    expect(await uow.execute(input.paymentId, ({ head }) => head.load())).toBeNull();
+    const otp = crypto.open(
+      input.paymentId,
+      Buffer.from(
+        (await verificationRedis.hget(otpDeliveryKey(input.paymentId), 'encrypted_otp'))!,
+        'base64',
+      ),
+    );
+    await expect(
+      verify.execute({ paymentId: input.paymentId, otpCode: otp }),
+    ).resolves.toMatchObject({ result: 'NOT_FOUND' });
+
+    const recovered = await create.execute(input);
+    expect(recovered.challengeId).not.toBe(orphan?.challengeId);
+    expect(recovered.generation).toBe(1);
+    const { rows } = await verificationPool.query(
+      "SELECT id FROM otp_outbox_events WHERE event_type = 'banking.email.otp-requested.v1' AND payload->'payload'->>'paymentId' = $1",
+      [input.paymentId],
+    );
+    expect(rows).toEqual([{ id: recovered.challengeId }]);
+    expect(await uow.execute(input.paymentId, ({ head }) => head.load())).toMatchObject({
+      challengeId: recovered.challengeId,
+      generation: 1,
+    });
+  });
+
+  it('keeps a successor delivery and its code reserved when an old challenge is finalized', async () => {
+    const store = new RedisOtpChallengeAdapter(verificationRedis);
+    const paymentId = randomUUID();
+    const payerId = randomUUID();
+    const otp = new NodeOtpCryptography(otpKey);
+    const first = otp.allocate(paymentId);
+    let successor = otp.allocate(paymentId);
+    while (successor.fingerprintHex === first.fingerprintHex) {
+      successor = otp.allocate(paymentId);
+    }
+    const base = {
+      paymentId,
+      payerId,
+      recipientEmail: 'fixture@example.test',
+      ttlSeconds: 300,
+    };
+    await expect(
+      store.tryCreateActiveChallenge({ ...base, ...first, forceReissue: false }),
+    ).resolves.toMatchObject({ kind: 'CREATED', generation: 1 });
+    await expect(
+      store.tryCreateActiveChallenge({
+        ...base,
+        ...first,
+        challengeId: randomUUID(),
+        forceReissue: true,
+      }),
+    ).resolves.toEqual({ kind: 'CODE_COLLISION' });
+    await expect(
+      store.tryCreateActiveChallenge({ ...base, ...successor, forceReissue: true }),
+    ).resolves.toMatchObject({ kind: 'CREATED', generation: 2 });
+
+    try {
+      await store.finalizeChallenge(paymentId, first.challengeId);
+      expect(await verificationRedis.get(otpCodeIndexKey(first.fingerprintHex))).toBeNull();
+      expect(await verificationRedis.get(otpCodeIndexKey(successor.fingerprintHex))).toBe(
+        paymentId,
+      );
+      await expect(
+        store.claimDeliveryPayload({
+          paymentId,
+          expectedChallengeId: first.challengeId,
+          leaseDurationMs: 1_000,
+        }),
+      ).resolves.toMatchObject({ kind: 'SUPERSEDED' });
+      await expect(
+        store.claimDeliveryPayload({
+          paymentId,
+          expectedChallengeId: successor.challengeId,
+          leaseDurationMs: 1_000,
+        }),
+      ).resolves.toMatchObject({ kind: 'CLAIMED', challengeId: successor.challengeId });
+    } finally {
+      await store.finalizeChallenge(paymentId, successor.challengeId);
+    }
+    expect(await verificationRedis.get(otpCodeIndexKey(successor.fingerprintHex))).toBeNull();
   });
 
   it('4. Re-hydrates Redis OTP issuance quota from durable payment_db.otp_issuances after volatile Redis wipe (no rate-limit bypass)', async () => {

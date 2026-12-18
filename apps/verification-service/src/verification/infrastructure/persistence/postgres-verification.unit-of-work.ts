@@ -1,6 +1,7 @@
+import { PostgresOtpChallengeHeadRepository } from './postgres-otp-challenge-head.repository';
 import { Injectable } from '@nestjs/common';
 import type { Pool } from 'pg';
-import { runPoolTransaction, runWithDeadlockRetry } from '@ibanking/runtime';
+import { runPoolTransaction } from '@ibanking/runtime';
 import type {
   VerificationUnitOfWorkContext,
   VerificationUnitOfWorkPort,
@@ -12,13 +13,24 @@ import { PostgresVerificationEvidenceRepository } from './postgres-verification-
 export class PostgresVerificationUnitOfWork implements VerificationUnitOfWorkPort {
   constructor(private readonly pool: Pool) {}
 
-  async execute<T>(fn: (ctx: VerificationUnitOfWorkContext) => Promise<T>): Promise<T> {
-    return runWithDeadlockRetry(() =>
-      runPoolTransaction(this.pool, async (client) => {
-        const evidenceRepo = new PostgresVerificationEvidenceRepository(client);
-        const outbox = new PostgresOtpOutboxAdapter(client);
-        return fn({ evidenceRepo, outbox });
-      }),
-    );
+  execute<T>(
+    paymentId: string,
+    fn: (ctx: VerificationUnitOfWorkContext) => Promise<T>,
+  ): Promise<T> {
+    return runPoolTransaction(this.pool, async (client) => {
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('verification:otp:' || $1, 0))",
+        [paymentId],
+      );
+      const {
+        rows: [clock],
+      } = await client.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+      return fn({
+        head: new PostgresOtpChallengeHeadRepository(client, paymentId),
+        now: clock!.now,
+        evidenceRepo: new PostgresVerificationEvidenceRepository(client),
+        outbox: new PostgresOtpOutboxAdapter(client),
+      });
+    });
   }
 }

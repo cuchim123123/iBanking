@@ -110,7 +110,8 @@ export class ProcessVerificationEventHandler {
       return 'VERIFIED';
     }
     if (event.eventType === 'banking.verification.otp-failed.v1') {
-      return event.payload.reason === 'OTP_EXPIRED' ? 'EXPIRED' : 'LOCKED';
+      // Legacy expiry messages lack durable proof and may arrive after a replacement.
+      return event.payload.reason === 'OTP_EXPIRED' ? null : 'LOCKED';
     }
     return null;
   }

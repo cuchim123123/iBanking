@@ -1,5 +1,10 @@
 export const OTP_VERIFICATION_EVIDENCE_PORT = Symbol('OTP_VERIFICATION_EVIDENCE_PORT');
 
+export interface OtpChallengeIdentity {
+  readonly challengeId: string;
+  readonly generation: number;
+}
+
 export type DurableVerificationStatus = 'CONSUMED' | 'LOCKED';
 
 export interface OtpVerificationRecord {
@@ -9,6 +14,7 @@ export interface OtpVerificationRecord {
   readonly result: string;
   readonly verifyIdempotencyKey: string | null;
   readonly verifiedAt: Date;
+  readonly challenge?: OtpChallengeIdentity;
 }
 
 export interface RecordVerificationOutcome {
@@ -25,8 +31,13 @@ export interface OtpVerificationEvidencePort {
   recordVerified(input: {
     paymentId: string;
     codeHash: Buffer;
-    result: string;
+    result?: string;
     verifyIdempotencyKey?: string;
+    challenge?: OtpChallengeIdentity;
   }): Promise<RecordVerificationOutcome>;
-  recordLocked(paymentId: string, result: string): Promise<RecordVerificationOutcome>;
+  recordLocked(
+    paymentId: string,
+    result: string,
+    challenge?: OtpChallengeIdentity,
+  ): Promise<RecordVerificationOutcome>;
 }

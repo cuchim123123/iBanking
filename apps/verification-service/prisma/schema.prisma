@@ -8,12 +8,26 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model OtpChallengeHead {
+  paymentId      String   @id @map("payment_id") @db.Uuid
+  challengeId    String   @map("challenge_id") @db.Uuid
+  generation     Int
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz
+  fingerprintHex String?  @map("fingerprint_hex")
+  issueKey       String?  @map("issue_key")
+  priorCodes     Json     @default("[]") @map("prior_codes")
+
+  @@map("otp_challenge_heads")
+}
+
 model OtpVerification {
   paymentId            String   @id @map("payment_id") @db.Uuid
   codeHash             Bytes    @map("code_hash")
   result               String
   verifyIdempotencyKey String?  @map("verify_idempotency_key")
   verifiedAt           DateTime @default(now()) @map("verified_at") @db.Timestamptz
+  challengeId          String?  @map("challenge_id") @db.Uuid
+  challengeGeneration  Int?     @map("challenge_generation")
 
   @@map("otp_verifications")
 }

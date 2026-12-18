@@ -226,7 +226,30 @@ describe('VerifyOtpHandler', () => {
     expect(mockPaymentRepo.update).not.toHaveBeenCalled();
   });
 
-  it('marks payment EXPIRED and returns OTP_EXPIRED when Redis challenge is missing after otpExpiresAt elapsed', async () => {
+  it('honors a fresh-code instruction from Verification when the cached Banking deadline is older', async () => {
+    vi.mocked(mockPaymentRepo.update).mockClear();
+    vi.mocked(mockPaymentRepo.findById).mockResolvedValueOnce(
+      createDummyPayment('PENDING_OTP', new Date(Date.now() - 5_000)),
+    );
+    vi.mocked(mockVerificationClient.verifyChallenge).mockResolvedValueOnce({
+      result: VerifyChallengeResult.NOT_FOUND,
+      remaining_attempts: 0,
+      otp_reissue_required: true,
+    });
+    await expect(
+      makeHandler().execute(
+        new VerifyOtpCommand({
+          payerId: 'payer-11111111-1111-1111-1111-111111111111',
+          key: 'verify-key-durable-window',
+          paymentId: 'pay-11111111-1111-1111-1111-111111111111',
+          otp: '123456',
+        }),
+      ),
+    ).resolves.toEqual({ error: 'OTP_REISSUE_REQUIRED' });
+    expect(mockPaymentRepo.update).not.toHaveBeenCalled();
+  });
+
+  it('marks payment EXPIRED and returns OTP_EXPIRED when a legacy Verification reply has no challenge and otpExpiresAt elapsed', async () => {
     vi.mocked(mockPaymentRepo.update).mockClear();
     vi.mocked(mockPaymentRepo.findById).mockResolvedValueOnce(
       createDummyPayment('PENDING_OTP', new Date(Date.now() - 5_000)),

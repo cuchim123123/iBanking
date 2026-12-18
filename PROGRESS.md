@@ -1,6 +1,23 @@
 # Implementation Progress & AI Agent Handoff Guide
 
-**Current milestone:** Architecture remediation Pass 3. Pass 2 was approved. Pass 4 requires a separate review.
+**Current milestone:** Architecture remediation Pass 4 is verified and ready for review. Pass 3 was pushed as `53827db`.
+
+## 2026-12-18 · Pass 4 generation fencing
+
+- Applied the approved policy for Redis loss. An eligible payment requires a fresh OTP after an unverified challenge is lost. Committed verification remains authoritative. See [ADR-0012](docs/adr/0012-otp-generation-and-cache-loss.md).
+- Added PostgreSQL-owned OTP generations and a shared per-payment transaction fence for issuance, replacement, delivery and verification. Redis checks the expected challenge before changing attempts or erasing a delivery. Banking keeps its latest generation and ignores legacy asynchronous expiry as a terminal instruction.
+- Passed all 22 real PostgreSQL and Redis integration checks. The tests observed a competing replacement wait at the database lock, rejected stale success and lockout after replacement, rejected an OTP cached by a rolled-back issuance, and verified replay of committed evidence after cache loss.
+- Passed all four end-to-end cases and 13 Compose checks on the upgraded stack, including Chromium payment and history and reissue after a Redis restart. Stopped the isolated stack and retained its volumes. Removed the disposable PostgreSQL and Redis fixture after integration testing.
+- Passed 561 unit tests across 143 suites, lint, strict type checks, Prisma validation for Payment and Verification, and diagram validation with three existing canvas warnings.
+- The architecture baseline remains at 109, down from 126 at the start of Pass 4. No rules changed and no violations were added. See the [file inventory](docs/pass-4-change-index.md) and [results](docs/pass-4-results.md).
+- Next action is owner review before Pass 5. Production load verification still needs to measure lock waits, connection pool pressure, and reissue latency and throughput during Redis failures.
+
+## 2026-12-18 · Pass 4 OTP checkpoint
+
+- Moved issuance, verification and delivery into paired command folders. Verification uses local outcomes through application ports. The gRPC adapter maps to the existing wire enums. The domain owns the shared OTP lifetime bound, with crypto supplied by an adapter.
+- Bound new verification and lockout records to their exact challenge and generation through a nullable PostgreSQL expansion. Legacy evidence remains readable without an invented identity. Redis cleanup checks the challenge ID and releases its code reservation in the same operation. Concurrent wrong-code requests with the same key reuse the same attempt outcome within the challenge.
+- The architecture baseline fell from 126 to 109 with zero new violations. All 559 unit tests and 19 targeted PostgreSQL and Redis integration cases passed. Workspace lint and typechecks, Verification Prisma validation, and ERD validation passed. Diagram validation reported the three existing canvas warnings.
+- This checkpoint established exact evidence and cache cleanup identity. The subsequent generation fence governs replacement and proof commitment together.
 
 ## 2026-12-18 · Recovery, retention and notification
 
