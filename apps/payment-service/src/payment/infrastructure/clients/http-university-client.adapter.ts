@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { z } from 'zod';
 import { tuitionLookupSchema } from '@ibanking/contracts/tuition';
 import { operationStatusSchema } from '@ibanking/contracts/settlement';
-import type { PayableTuition } from '../../domain';
+import { studentFullNameSchema } from '@ibanking/contracts/student';
 import type { UniversityClientPort } from '../../application/ports/payment.ports';
 
 import type {
@@ -83,9 +83,7 @@ export class HttpUniversityClientAdapter implements UniversityClientPort, Univer
 
   async lookupObligation(
     obligationId: string,
-  ): Promise<
-    { kind: 'found'; obligation: PayableTuition } | { kind: 'missing' } | { kind: 'unavailable' }
-  > {
+  ): ReturnType<UniversityClientPort['lookupObligation']> {
     const normalized = obligationId.trim().toLowerCase();
     return this.runBounded(async () => {
       try {
@@ -106,10 +104,14 @@ export class HttpUniversityClientAdapter implements UniversityClientPort, Univer
           const body = await res.json();
           const parsed = tuitionLookupSchema.safeParse(body);
           if (parsed.success && parsed.data.obligationId.toLowerCase() === normalized) {
+            const name = studentFullNameSchema.safeParse(parsed.data.fullName);
+            const beneficiaryName =
+              name.success && name.data !== parsed.data.studentId ? name.data : null;
             return {
               kind: 'found',
               obligation: {
                 studentId: parsed.data.studentId,
+                beneficiaryName,
                 obligationId: parsed.data.obligationId,
                 amountVnd: BigInt(parsed.data.amountVnd),
                 version: parsed.data.version,

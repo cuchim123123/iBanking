@@ -202,6 +202,7 @@ export interface GetJournalResponse {
 
 export interface GetPaymentRequest {
   payment_id: string;
+  payer_id?: string;
 }
 
 export interface GetPaymentResponse {
@@ -218,10 +219,46 @@ export interface GetPaymentResponse {
   completed_at_iso: string;
   terms_version: string;
   recipient_email: string;
+  otp_expires_at_iso?: string;
 }
 
 export interface GetPaymentTimelineRequest {
   payment_id: string;
+  payer_id?: string;
+}
+
+export interface GetPayerWatermarkRequest {
+  payer_id: string;
+}
+
+export interface GetPayerWatermarkResponse {
+  last_seq: string;
+}
+
+export interface ListPaymentsByPayerRequest {
+  payer_id: string;
+  before_at_iso?: string;
+  before_payment_id?: string;
+  limit: number;
+  status?: string;
+  student_id?: string;
+  search?: string;
+}
+
+export interface PaymentHistoryItem {
+  payment_id: string;
+  obligation_id: string;
+  student_id: string;
+  amount_vnd: string;
+  status: string;
+  sort_at_iso: string;
+  otp_expires_at_iso: string;
+  beneficiary_name?: string;
+}
+
+export interface ListPaymentsByPayerResponse {
+  items: PaymentHistoryItem[];
+  last_seq: string;
 }
 
 export interface TimelineStepItem {

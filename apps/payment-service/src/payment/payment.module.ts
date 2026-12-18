@@ -41,7 +41,21 @@ import { ProcessVerificationEventHandler } from './application/commands/process-
 import { ReissueOtpHandler } from './application/commands/reissue-otp/reissue-otp.handler';
 import { VerifyOtpHandler } from './application/commands/verify-otp/verify-otp.handler';
 import { ApplyUniversityOutcomeHandler } from './application/commands/apply-university-outcome/apply-university-outcome.handler';
-import { AuthoritativePaymentQueries } from './application/queries/authoritative-payment/authoritative-payment.queries';
+import {
+  PAYMENT_INQUIRY_PORT,
+  type PaymentInquiryPort,
+} from './application/ports/payment-inquiry.port';
+import {
+  PAYMENT_HISTORY_PORT,
+  type PaymentHistoryPort,
+} from './application/ports/payment-history.port';
+import { InspectPaymentHandler } from './application/queries/inspect-payment/inspect-payment.handler';
+import { InspectPaymentTimelineHandler } from './application/queries/inspect-payment-timeline/inspect-payment-timeline.handler';
+import { GetPayerWatermarkHandler } from './application/queries/get-payer-watermark/get-payer-watermark.handler';
+import { ListPaymentHistoryHandler } from './application/queries/list-payment-history/list-payment-history.handler';
+import { PostgresPaymentInquiryDao } from './infrastructure/persistence/postgres-payment-inquiry.dao';
+import { PostgresPaymentHistoryDao } from './infrastructure/persistence/postgres-payment-history.dao';
+import { PaymentReadGrpcController } from './presentation/grpc/payment-read-grpc.controller';
 import { LookupStudentTuitionHandler } from './application/queries/lookup-student-tuition/lookup-student-tuition.handler';
 import { PaymentStatusHandler } from './application/queries/payment-status.handler';
 import { PaymentSagaOrchestrator } from './application/saga/payment-saga.orchestrator';
@@ -461,10 +475,32 @@ export class PaymentModule {
           inject: [UNIVERSITY_CLIENT_PORT, PAYMENT_REPOSITORY_PORT],
         },
         {
-          provide: AuthoritativePaymentQueries,
-          useFactory: (paymentRepo, sagaRepo) =>
-            new AuthoritativePaymentQueries(paymentRepo, sagaRepo),
-          inject: [PAYMENT_REPOSITORY_PORT, PAYMENT_SAGA_REPOSITORY_PORT],
+          provide: PAYMENT_INQUIRY_PORT,
+          useFactory: () => new PostgresPaymentInquiryDao(options.pool),
+        },
+        {
+          provide: PAYMENT_HISTORY_PORT,
+          useFactory: () => new PostgresPaymentHistoryDao(options.pool),
+        },
+        {
+          provide: InspectPaymentHandler,
+          useFactory: (read: PaymentInquiryPort) => new InspectPaymentHandler(read),
+          inject: [PAYMENT_INQUIRY_PORT],
+        },
+        {
+          provide: InspectPaymentTimelineHandler,
+          useFactory: (read: PaymentInquiryPort) => new InspectPaymentTimelineHandler(read),
+          inject: [PAYMENT_INQUIRY_PORT],
+        },
+        {
+          provide: GetPayerWatermarkHandler,
+          useFactory: (read: PaymentHistoryPort) => new GetPayerWatermarkHandler(read),
+          inject: [PAYMENT_HISTORY_PORT],
+        },
+        {
+          provide: ListPaymentHistoryHandler,
+          useFactory: (read: PaymentHistoryPort) => new ListPaymentHistoryHandler(read),
+          inject: [PAYMENT_HISTORY_PORT],
         },
         {
           provide: ProcessVerificationEventHandler,
@@ -508,6 +544,7 @@ export class PaymentModule {
           inject: [UNIVERSITY_GATEWAY_PORT, ApplyUniversityOutcomeHandler],
         },
         PaymentGrpcController,
+        PaymentReadGrpcController,
       ],
       exports: [
         UNIVERSITY_GATEWAY_PORT,
@@ -525,7 +562,6 @@ export class PaymentModule {
         ApplyUniversityOutcomeHandler,
         PaymentStatusHandler,
         LookupStudentTuitionHandler,
-        AuthoritativePaymentQueries,
         PaymentGrpcController,
       ],
     };

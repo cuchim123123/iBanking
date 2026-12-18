@@ -1,6 +1,14 @@
 # Implementation Progress & AI Agent Handoff Guide
 
-**Current milestone:** Architecture remediation Pass 4 is verified and ready for review. Pass 3 was pushed as `53827db`.
+**Current milestone:** Architecture remediation Pass 5 is verified and ready for review. Pass 4 was approved and pushed as `88bb499`.
+
+## 2026-12-18 · Pass 5 payment reads and history search
+
+- Payment PostgreSQL now supplies payer-scoped status and history through dedicated read handlers and DAOs. History applies text filters before paging. MongoDB enrichment requires verified sequence coverage and a stable projection generation.
+- Captured the available beneficiary name from the existing authorized obligation lookup during initiation. Banking records and restores the value with the payment. Core search uses Banking-owned details, and the separate Student profile scope uses the existing projection.
+- Separated PostgreSQL snapshot acquisition from MongoDB replacement. The rebuild procedure pauses projection writers and resumes the existing Kafka group. Payment, watermark and outbox records are read in one repeatable-read snapshot.
+- Passed 560 unit tests, 14 real PostgreSQL and MongoDB tests, and five end-to-end checks, including Chromium and stale, missing, and unavailable projection cases. The architecture ledger dropped from 109 to 92 with unchanged checks. Workspace lint and type checks, Prisma validation, and diagram validation passed.
+- All 13 live Compose cases passed, including financial concurrency, callback and worker recovery, Redis restart, and CDC restart. Next action is owner review before Pass 6. Matched load measurements of the Payment read RPCs, projection lag, and owner load during outages remain outstanding. See the [Pass 5 results](docs/pass-5-results.md), [changed files](docs/pass-5-change-index.md), and [provider-boundary follow-up](docs/provider-boundary-follow-up.md).
 
 ## 2026-12-18 · Pass 4 generation fencing
 

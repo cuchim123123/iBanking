@@ -82,6 +82,7 @@ export class Payment {
     private _completedAt: Date | null = null,
     private _otpExpiresAt: Date | null = null,
     private _otpGeneration: number | null = null,
+    private readonly _beneficiaryName: string | null = null,
   ) {
     this._money = Money.positive(_amountVnd);
     this._state = resolvePaymentState(_status);
@@ -95,6 +96,7 @@ export class Payment {
     obligationId: string;
     obligationVersion: string;
     studentId?: string | null;
+    beneficiaryName?: string | null;
     amountVnd: bigint;
     termsVersion: string;
     recipientEmail: string;
@@ -122,6 +124,7 @@ export class Payment {
       null,
       input.otpExpiresAt ?? null,
       input.otpGeneration ?? null,
+      input.beneficiaryName ?? null,
     );
   }
 
@@ -132,6 +135,7 @@ export class Payment {
     obligationId: string;
     obligationVersion: string;
     studentId?: string | null;
+    beneficiaryName?: string | null;
     amountVnd: bigint | string;
     termsVersion: string;
     recipientEmail: string;
@@ -168,11 +172,16 @@ export class Payment {
       input.completedAt ?? null,
       input.otpExpiresAt ?? null,
       input.otpGeneration ?? null,
+      input.beneficiaryName ?? null,
     );
   }
 
   get createdAt(): Date {
     return this._createdAt;
+  }
+
+  get beneficiaryName(): string | null {
+    return this._beneficiaryName;
   }
 
   get completedAt(): Date | null {

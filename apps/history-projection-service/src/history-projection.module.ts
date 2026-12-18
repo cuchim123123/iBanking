@@ -14,9 +14,8 @@ import { MongoPaymentHistoryDao } from './projection/infrastructure/persistence/
 import { MongoPaymentStatusDao } from './projection/infrastructure/persistence/dao/mongo-payment-status.dao';
 import { MongoPaymentTimelineDao } from './projection/infrastructure/persistence/dao/mongo-payment-timeline.dao';
 import { MongoReadProjectionWatermarkDao } from './projection/infrastructure/persistence/dao/mongo-read-projection-watermark.dao';
-import { PAYMENT_CLIENT_PORT } from './projection/application/ports/authoritative-read-client.port';
-import { GrpcPaymentClientAdapter } from './projection/infrastructure/clients/grpc-payment-client.adapter';
-import { AuthoritativeFallbackPaymentDao } from './projection/infrastructure/clients/authoritative-fallback-payment.dao';
+import { GrpcPaymentReadDao } from './projection/infrastructure/clients/grpc-payment-read.dao';
+import { ReadModelObservability } from './projection/infrastructure/logging/read-model-observability';
 import {
   READ_PROJECTION_WATERMARK_PORT,
   READ_MODEL_OBSERVABILITY_PORT,
@@ -27,7 +26,7 @@ import {
   CqrsPaymentHistoryRouter,
   CqrsPaymentStatusRouter,
   CqrsPaymentTimelineRouter,
-  DefaultReadModelObservability,
+  ProjectionCoverage,
 } from './projection/application/queries/cqrs-read-routers';
 import {
   PAYMENT_HISTORY_READ_PORT,
@@ -77,15 +76,17 @@ import { JwtAuthGuard } from './presentation/http/guards/jwt-auth.guard';
     MongoReadService,
     {
       provide: HEALTH_READINESS_CHECK,
-      useFactory: (mongo: MongoReadService, projector: ProjectorRunner) => async () => {
-        if (mongo.isConfigured()) {
-          await mongo.ping();
-        }
-        if (!projector.isReady()) {
-          throw new Error('Projector worker is not ready');
-        }
-      },
-      inject: [MongoReadService, ProjectorRunner],
+      useFactory:
+        (mongo: MongoReadService, projector: ProjectorRunner, config: HistoryProjectionConfig) =>
+        async () => {
+          if (config.READ_MODEL_MODE !== 'write' && mongo.isConfigured()) {
+            await mongo.ping();
+          }
+          if (!projector.isReady()) {
+            throw new Error('Projector worker is not ready');
+          }
+        },
+      inject: [MongoReadService, ProjectorRunner, SERVICE_CONFIG],
     },
     MongoPaymentProjectionRepository,
     {
@@ -101,76 +102,67 @@ import { JwtAuthGuard } from './presentation/http/guards/jwt-auth.guard';
       useExisting: MongoReadProjectionWatermarkDao,
     },
     {
-      provide: PAYMENT_CLIENT_PORT,
+      provide: GrpcPaymentReadDao,
       useFactory: (config: HistoryProjectionConfig) =>
-        new GrpcPaymentClientAdapter(config.PAYMENT_SERVICE_GRPC, {
+        new GrpcPaymentReadDao(config.PAYMENT_SERVICE_GRPC, {
           serviceId: 'history-projection-service',
           token: config.INTERNAL_GRPC_TOKEN,
         }),
       inject: [SERVICE_CONFIG],
     },
-    AuthoritativeFallbackPaymentDao,
     {
       provide: READ_MODEL_OBSERVABILITY_PORT,
-      useClass: DefaultReadModelObservability,
+      useClass: ReadModelObservability,
+    },
+    {
+      provide: ProjectionCoverage,
+      useFactory: (
+        watermarks: ReadProjectionWatermarkPort,
+        authority: GrpcPaymentReadDao,
+        observability: ReadModelObservabilityPort,
+        config: HistoryProjectionConfig,
+      ) =>
+        new ProjectionCoverage(
+          {
+            isAvailable: () => config.READ_MODEL_MODE !== 'write' && watermarks.isAvailable(),
+            findWatermark: (payerId) => watermarks.findWatermark(payerId),
+          },
+          authority,
+          observability,
+        ),
+      inject: [
+        READ_PROJECTION_WATERMARK_PORT,
+        GrpcPaymentReadDao,
+        READ_MODEL_OBSERVABILITY_PORT,
+        SERVICE_CONFIG,
+      ],
     },
     {
       provide: PAYMENT_HISTORY_READ_PORT,
       useFactory: (
         mongoDao: MongoPaymentHistoryDao,
-        watermarks: ReadProjectionWatermarkPort,
-        observability: ReadModelObservabilityPort,
-      ) =>
-        new CqrsPaymentHistoryRouter(mongoDao, {
-          mode: 'read_with_watermark_fallback',
-          readWatermarks: watermarks,
-          observability,
-        }),
-      inject: [
-        MongoPaymentHistoryDao,
-        READ_PROJECTION_WATERMARK_PORT,
-        READ_MODEL_OBSERVABILITY_PORT,
-      ],
+        authority: GrpcPaymentReadDao,
+        coverage: ProjectionCoverage,
+      ) => new CqrsPaymentHistoryRouter(mongoDao, authority, coverage),
+      inject: [MongoPaymentHistoryDao, GrpcPaymentReadDao, ProjectionCoverage],
     },
     {
       provide: PAYMENT_STATUS_READ_PORT,
       useFactory: (
         mongoDao: MongoPaymentStatusDao,
-        fallbackDao: AuthoritativeFallbackPaymentDao,
-        watermarks: ReadProjectionWatermarkPort,
-        observability: ReadModelObservabilityPort,
-      ) =>
-        new CqrsPaymentStatusRouter(mongoDao, fallbackDao, {
-          mode: 'read_with_watermark_fallback',
-          readWatermarks: watermarks,
-          observability,
-        }),
-      inject: [
-        MongoPaymentStatusDao,
-        AuthoritativeFallbackPaymentDao,
-        READ_PROJECTION_WATERMARK_PORT,
-        READ_MODEL_OBSERVABILITY_PORT,
-      ],
+        authority: GrpcPaymentReadDao,
+        coverage: ProjectionCoverage,
+      ) => new CqrsPaymentStatusRouter(mongoDao, authority, coverage),
+      inject: [MongoPaymentStatusDao, GrpcPaymentReadDao, ProjectionCoverage],
     },
     {
       provide: PAYMENT_TIMELINE_READ_PORT,
       useFactory: (
         mongoDao: MongoPaymentTimelineDao,
-        fallbackDao: AuthoritativeFallbackPaymentDao,
-        watermarks: ReadProjectionWatermarkPort,
-        observability: ReadModelObservabilityPort,
-      ) =>
-        new CqrsPaymentTimelineRouter(mongoDao, fallbackDao, {
-          mode: 'read_with_watermark_fallback',
-          readWatermarks: watermarks,
-          observability,
-        }),
-      inject: [
-        MongoPaymentTimelineDao,
-        AuthoritativeFallbackPaymentDao,
-        READ_PROJECTION_WATERMARK_PORT,
-        READ_MODEL_OBSERVABILITY_PORT,
-      ],
+        authority: GrpcPaymentReadDao,
+        coverage: ProjectionCoverage,
+      ) => new CqrsPaymentTimelineRouter(mongoDao, authority, coverage),
+      inject: [MongoPaymentTimelineDao, GrpcPaymentReadDao, ProjectionCoverage],
     },
     {
       provide: PaymentHistoryHandler,

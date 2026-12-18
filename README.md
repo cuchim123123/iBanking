@@ -238,8 +238,8 @@ Running `pnpm seed:local` ([`scripts/seed-local.mjs`](scripts/seed-local.mjs)) s
    - Without HTTP status polling, payment delivery updates (`ACCEPTED_BY_SMTP`), wallet hold/capture/release balance changes (`balance.updated`), and terminal outcomes (`payment.updated`) push live across all open tabs and API replicas after PostgreSQL commits (`Last-Event-ID` catch-up on reconnect, automatic bounded HTTP `Fallback sync` if Kafka/SSE degrades).
    - Once **`Paid`** (`SUCCEEDED`) renders, the wallet balance updates (`1,000,000` -> `200,000 VND`), the **Payment Timeline** displays completed milestones, and a separate **Payment Receipt** email arrives in Mailpit.
 7. **Consolidated Payment History & Search**:
-   - Filter history by search text, MSSV, or status.
-   - Observe the read-source badge (**`Consolidated view`** when `x-read-source: read-db` is served by MongoDB `rs0`, or **`Write fallback`** when `x-read-source: write-fallback` routes directly to PostgreSQL during projection lag or MongoDB unavailability).
+   - Search Payment details by payment ID, invoice ID, MSSV, or the saved beneficiary name. Use Student profile search for projected current names or faculty. MSSV and status filters are available for either search.
+   - Payment PostgreSQL supplies the posted history and status. MongoDB supplies enrichment when its Payment coverage is verified. Profile search can be temporarily unavailable while the financial history remains available.
 
 ### 5.2 Admin Portals (`/admin.html` & University `:8090`)
 
@@ -252,11 +252,7 @@ Admin responsibilities are cleanly isolated across two separate consoles:
 
 - **Kafbat UI (`http://localhost:8085`)**: Inspect all **10** Banking Kafka topics (`banking.payment.events.v1`, `banking.customer.events.v1`, `banking.settlement.signals.v1`, `banking.email.requests.v1`, `banking.email.retry.15s.v1`, `banking.email.retry.60s.v1`, `banking.email.dlq.v1`, `banking.email.events.v1`, `banking.projector.dlq.v1`, `__debezium-heartbeat.ibanking`), monitor active consumer groups (`banking-settlement-worker`, `banking-notification-worker`, `banking-projector`, per-instance `banking-sse-<instanceId>-v1`), and inspect dead-lettered messages in `.dlq.v1` topics.
 - **Debezium Connectors (`http://localhost:8083/connectors`)**: Verify `banking-outbox-connector` is `RUNNING` (University DBs run zero Debezium connectors).
-- **Rebuild MongoDB Read Model**: Replay authoritative `banking-db` PostgreSQL state into the 6 MongoDB `rs0` collections at any time:
-  ```powershell
-  pnpm build:services
-  pnpm ops:rebuild-read-model
-  ```
+- **Rebuild MongoDB Read Model**: Pause the projection writers, rebuild from the Banking owners, and resume the existing Kafka consumer group. See the [rebuild procedure](docs/13-operations-runbook.md#mongodb-projection-rebuild-opsrebuild-read-model).
 - **Runbook**: See [`docs/13-operations-runbook.md`](docs/13-operations-runbook.md) for stalled-work recovery, DLQ inspection, and reconciliation procedures.
 
 ---
@@ -284,7 +280,7 @@ f:/Desktop/iBanking/
 ```
 
 - **Hexagonal Architecture & Rich DDD**: Pure TypeScript domain entities/value objects (`Payment`, `Money`, `CustomerWallet`, `TuitionObligation`, `ConfirmationOperation`, `Student`) enforce invariants via private constructors and factory methods (`create`, `reconstitute`) with zero NestJS/ORM imports.
-- **CQRS with Watermark Consistency**: `CqrsReadRouter` checks `payer_projection_watermarks.maxContiguousSeq >= payer_watermarks.last_seq` before reading from MongoDB `rs0` (`x-read-source: read-db`), falling back transparently to PostgreSQL (`write-fallback`) on lag, rebuilds, or outage.
+- **CQRS with Watermark Consistency**: Core history pages and current payment status come from Payment PostgreSQL. MongoDB enrichment requires a matching Payment watermark and a stable projection generation. The history router checks projected rows against the owner page.
 - **Post-Commit Multi-Instance SSE (`EventsModule`)**: `SseKafkaConsumerRunner` tails `banking.{payment,customer,email}.events.v1` using an instance-unique Kafka group (`banking-sse-<instanceId>-v1`) and refreshes connected local clients from authoritative PostgreSQL state with monotonic `payer_seq` deduplication and `Last-Event-ID` catch-up (`SSE_ENABLED`, `SSE_HEARTBEAT_MS`, `SSE_MAX_CONNECTIONS_PER_PAYER`, `SSE_MAX_TOTAL_CONNECTIONS`, `SSE_CATCHUP_LIMIT`).
 - **Native Kafka Client**: All producers and consumers use `@confluentinc/kafka-javascript` (`librdkafka`) with `metadataMaxAge: 5_000` to eliminate cold-boot topic discovery stalls.
 

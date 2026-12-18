@@ -94,7 +94,7 @@ export class ProjectorRunner implements OnApplicationBootstrap, OnApplicationShu
   }
 
   isReady(): boolean {
-    return this.ready && !this.stopping;
+    return !this.stopping && (this.config.READ_MODEL_MODE === 'write' || this.ready);
   }
 
   async onApplicationBootstrap(): Promise<void> {
@@ -102,6 +102,7 @@ export class ProjectorRunner implements OnApplicationBootstrap, OnApplicationShu
       return;
     }
     this.bootstrapped = true;
+    if (this.config.READ_MODEL_MODE === 'write') return;
 
     const brokers = parseKafkaBrokers(this.config.KAFKA_BROKERS);
     if (brokers.length === 0) {

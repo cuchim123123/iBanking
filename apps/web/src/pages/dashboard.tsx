@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { SsePaymentUpdatedPayload } from '@ibanking/contracts/sse';
-import type { PaymentTimelineResponse } from '@ibanking/contracts/events';
 import {
-  describeError,
   getWallet,
   isUnauthorizedError,
   paymentStatus,
@@ -10,13 +8,15 @@ import {
   type HistoryFilterParams,
   type HistoryStatusFilter,
 } from '../api/banking';
-import { paymentTimeline } from '../api/banking-timeline';
 import { CopyButton } from '../components/copy-button';
 import { AlertIcon, CheckIcon, LogOutIcon, SearchIcon } from '../components/icons';
 import { StatusBadge, type BadgeTone } from '../components/status-badge';
 import { WalletCards } from '../components/wallet-cards';
 import type { Session } from '../features/auth/sign-in';
 import { PaymentPanel } from '../features/payments/payment-panel';
+import { PaymentHistoryItem } from '../features/payments/payment-history-item';
+import { usePaymentTimeline } from '../features/payments/use-payment-timeline';
+import { usePaymentCompletion } from '../features/payments/use-payment-completion';
 import { useBankingEvents, type RealtimeStreamMode } from '../hooks/use-banking-events';
 import { usePaymentHistory } from '../hooks/use-payment-history';
 import { useTuitionLookup } from '../hooks/use-tuition-lookup';
@@ -26,23 +26,6 @@ import {
   evaluateTuitionCoverage,
   formatVnd,
 } from '../lib/format';
-
-function paymentBadge(status?: HistoryEntry['status']): { tone: BadgeTone; label: string } {
-  switch (status) {
-    case undefined:
-    case 'SUCCEEDED':
-      return { tone: 'success', label: 'Settled' };
-    case 'PENDING_OTP':
-      return { tone: 'warning', label: 'Pending OTP' };
-    case 'PROCESSING':
-    case 'AWAITING_UNIVERSITY':
-      return { tone: 'info', label: 'Processing' };
-    case 'FAILED':
-      return { tone: 'danger', label: 'Failed' };
-    case 'EXPIRED':
-      return { tone: 'neutral', label: 'Expired' };
-  }
-}
 
 type PublicPaymentStatusValue = 'PENDING_OTP' | 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'EXPIRED';
 
@@ -91,13 +74,9 @@ export function Dashboard({
   const [balance, setBalance] = useState(session.account[1]);
   const [studentIdInput, setStudentIdInput] = useState('');
   const [historyQuery, setHistoryQuery] = useState('');
+  const [historySearchScope, setHistorySearchScope] = useState<'payment' | 'profile'>('payment');
   const [historyMssv, setHistoryMssv] = useState('');
   const [historyStatus, setHistoryStatus] = useState<'' | HistoryStatusFilter>('');
-  const [timelines, setTimelines] = useState<Record<string, PaymentTimelineResponse>>({});
-  const [expandedTimelineId, setExpandedTimelineId] = useState<string | null>(null);
-  const [timelinePendingId, setTimelinePendingId] = useState<string | null>(null);
-  const [timelineError, setTimelineError] = useState('');
-
   // Modals & Navigation state
   const [showDetailsModal, setShowDetailsModal] = useState(false);
   const [showRecentModal, setShowRecentModal] = useState(false);
@@ -111,15 +90,9 @@ export function Dashboard({
     invoiceId: string;
     status: PublicPaymentStatusValue;
   } | null>(null);
-  const [statusToast, setStatusToast] = useState<{
-    kind: 'success' | 'failure';
-    paymentId: string;
-    amountVnd: string;
-  } | null>(null);
-
-  const syncedSucceededInvoicesRef = useRef<Set<string>>(new Set());
-  const toastedPaymentIdsRef = useRef<Set<string>>(new Set());
+  const walletRevision = useRef(0);
   const notifyExpired = () => onLogout('Your session has expired. Please sign in again.');
+  const timeline = usePaymentTimeline(session.token, notifyExpired);
 
   const {
     tuition,
@@ -135,71 +108,53 @@ export function Dashboard({
     pending: historyPending,
     error: historyError,
     load: loadHistory,
+    loadMore: extendHistory,
+    refresh: refreshHistory,
   } = usePaymentHistory(session.token, notifyExpired);
 
-  useEffect(() => {
-    if (!history) return;
-    for (const entry of history.items) {
-      if (entry.status === 'SUCCEEDED' || entry.status === 'FAILED') {
-        toastedPaymentIdsRef.current.add(entry.paymentId);
-      }
-    }
-  }, [history]);
+  function handleSessionFailure(error: unknown) {
+    if (isUnauthorizedError(error)) notifyExpired();
+  }
 
-  useEffect(() => {
-    if (!statusToast) return;
-    const timer = setTimeout(() => {
-      setStatusToast(null);
-    }, 5_000);
-    return () => clearTimeout(timer);
-  }, [statusToast]);
+  async function refreshWallet() {
+    const request = ++walletRevision.current;
+    try {
+      const updated = await getWallet(session.token);
+      if (request === walletRevision.current) setBalance(updated);
+    } catch (failure) {
+      handleSessionFailure(failure);
+    }
+  }
+
+  const {
+    toast: statusToast,
+    onPaymentUpdated,
+    refreshCompleted,
+  } = usePaymentCompletion({
+    currentInvoiceId: tuition?.invoice.invoiceId,
+    completedInvoiceId,
+    history,
+    refreshHistory,
+    refreshTuition: refreshPaidTuition,
+    onFailure: handleSessionFailure,
+  });
 
   const { streamMode, paymentUpdatesById } = useBankingEvents({
     token: session.token,
-    onSessionExpired: (message) => onLogout(message),
+    onSessionExpired: onLogout,
     onBalanceUpdated: (payload) => {
+      walletRevision.current += 1;
       setBalance({
         postedBalanceVnd: payload.postedBalanceVnd,
         availableBalanceVnd: payload.availableBalanceVnd,
       });
     },
-    onPaymentUpdated: (payload) => {
-      if (
-        payload.status === 'FAILED' &&
-        payload.failureCode === 'ALREADY_PAID' &&
-        payload.releasedHold === true
-      ) {
-        if (!toastedPaymentIdsRef.current.has(payload.paymentId)) {
-          toastedPaymentIdsRef.current.add(payload.paymentId);
-          setStatusToast({
-            kind: 'failure',
-            paymentId: payload.paymentId,
-            amountVnd: payload.amountVnd,
-          });
-        }
-        return;
-      }
-      if (payload.status !== 'SUCCEEDED') return;
-      if (!toastedPaymentIdsRef.current.has(payload.paymentId)) {
-        toastedPaymentIdsRef.current.add(payload.paymentId);
-        setStatusToast({
-          kind: 'success',
-          paymentId: payload.paymentId,
-          amountVnd: payload.amountVnd,
-        });
-      }
-      if (syncedSucceededInvoicesRef.current.has(payload.invoiceId)) return;
-      syncedSucceededInvoicesRef.current.add(payload.invoiceId);
-      if (
-        tuition?.invoice.invoiceId === payload.invoiceId &&
-        completedInvoiceId !== payload.invoiceId
-      ) {
-        void refreshPaidTuition().catch(() => undefined);
-      }
-      if (history !== null || tuition?.invoice.invoiceId === payload.invoiceId) {
-        void loadHistory(buildHistoryFilters());
-      }
+    onReconnected: () => {
+      void refreshWallet();
+      if (history !== null || viewMode === 'history') void refreshHistory();
+      if (tuition) void refreshPaidTuition().catch(handleSessionFailure);
     },
+    onPaymentUpdated,
   });
 
   function buildHistoryFilters(cursor?: string): HistoryFilterParams {
@@ -207,14 +162,14 @@ export function Dashboard({
     const mssv = historyMssv.trim().toUpperCase();
     return {
       ...(cursor ? { cursor } : {}),
-      ...(q ? { q } : {}),
+      ...(q ? { q, searchScope: historySearchScope } : {}),
       ...(mssv ? { mssv } : {}),
       ...(historyStatus ? { status: historyStatus } : {}),
     };
   }
 
   function showHistory(cursor?: string) {
-    return loadHistory(buildHistoryFilters(cursor));
+    return cursor ? extendHistory(cursor) : loadHistory(buildHistoryFilters());
   }
 
   function applyHistoryFilters(event: FormEvent<HTMLFormElement>) {
@@ -224,6 +179,7 @@ export function Dashboard({
 
   function resetHistoryFilters() {
     setHistoryQuery('');
+    setHistorySearchScope('payment');
     setHistoryMssv('');
     setHistoryStatus('');
     void loadHistory({});
@@ -271,54 +227,18 @@ export function Dashboard({
     navigateTo('/history');
   }
 
-  async function toggleTimeline(paymentId: string) {
-    if (expandedTimelineId === paymentId) {
-      setExpandedTimelineId(null);
-      return;
-    }
-    setTimelineError('');
-    setExpandedTimelineId(paymentId);
-    if (timelines[paymentId]) return;
-    setTimelinePendingId(paymentId);
-    try {
-      const loaded = await paymentTimeline(session.token, paymentId);
-      setTimelines((prev) => ({ ...prev, [paymentId]: loaded }));
-    } catch (failure) {
-      if (isUnauthorizedError(failure)) {
-        notifyExpired();
-        return;
-      }
-      setTimelineError(describeError(failure));
-    } finally {
-      setTimelinePendingId(null);
-    }
-  }
-
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void lookup(new FormData(event.currentTarget).get('studentId'));
   }
 
   async function refreshPayment(status: Awaited<ReturnType<typeof paymentStatus>>['status']) {
-    const currentInvoiceId = tuition?.invoice.invoiceId;
-    if (currentInvoiceId) {
-      setPaymentPanelState({ invoiceId: currentInvoiceId, status });
-    }
-    try {
-      if (streamMode !== 'live') {
-        setBalance(await getWallet(session.token));
-      }
-      if (status !== 'SUCCEEDED') return;
-      const invoiceId = tuition?.invoice.invoiceId;
-      if (invoiceId && syncedSucceededInvoicesRef.current.has(invoiceId)) return;
-      if (invoiceId) {
-        syncedSucceededInvoicesRef.current.add(invoiceId);
-      }
-      await refreshPaidTuition();
-      await showHistory();
-    } catch (failure) {
-      if (isUnauthorizedError(failure)) notifyExpired();
-    }
+    const invoiceId = tuition?.invoice.invoiceId;
+    if (invoiceId) setPaymentPanelState({ invoiceId, status });
+    await Promise.all([
+      streamMode === 'live' ? undefined : refreshWallet(),
+      status === 'SUCCEEDED' && invoiceId ? refreshCompleted(invoiceId) : undefined,
+    ]);
   }
 
   const activeInvoiceUpdate: SsePaymentUpdatedPayload | null = tuition
@@ -339,7 +259,7 @@ export function Dashboard({
       : null;
 
   const resolvedPaymentStatus: PublicPaymentStatusValue | null =
-    completedInvoiceId === tuition?.invoice.invoiceId
+    completedInvoiceId === tuition?.invoice.invoiceId || livePanelPaymentStatus === 'SUCCEEDED'
       ? 'SUCCEEDED'
       : (activeInvoiceUpdate?.status ?? livePanelPaymentStatus ?? tuition?.paymentStatus ?? null);
 
@@ -361,121 +281,17 @@ export function Dashboard({
   const nearestPayments = (history?.items ?? []).slice(0, 5);
 
   const renderPaymentItem = (entry: HistoryEntry) => {
-    const badge = paymentBadge(entry.status);
-    const hasRename =
-      Boolean(entry.studentCurrentName) &&
-      Boolean(entry.studentName) &&
-      entry.studentCurrentName !== entry.studentName;
-    const displayStudentName = entry.studentName ?? entry.studentCurrentName ?? null;
-
+    const expanded = timeline.expandedId === entry.paymentId;
     return (
-      <li key={entry.paymentId} className="ledger-item">
-        <div className="ledger-item__top">
-          <div className="ledger-item__left">
-            <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
-            <time dateTime={entry.postedAt} className="ledger-item__date">
-              {new Date(entry.postedAt).toLocaleString()}
-            </time>
-          </div>
-          <strong className="ledger-item__amount">-{formatVnd(BigInt(entry.amountVnd))}</strong>
-        </div>
-
-        {(entry.mssv || displayStudentName || entry.faculty || entry.enrollmentStatus) && (
-          <div className="ledger-consolidation">
-            {entry.mssv && <span className="code-pill mono">{entry.mssv}</span>}
-            {displayStudentName && <strong>{displayStudentName}</strong>}
-            {hasRename && (
-              <span className="ledger-rename-note">
-                Current profile: {entry.studentCurrentName}
-              </span>
-            )}
-            {entry.faculty && <span>{entry.faculty}</span>}
-            {entry.enrollmentStatus && (
-              <StatusBadge tone="neutral">{entry.enrollmentStatus}</StatusBadge>
-            )}
-          </div>
-        )}
-
-        <div className="ledger-item__meta">
-          <div className="ledger-id-row">
-            <span className="ledger-id-row__label">Payment</span>
-            <div className="ledger-id-row__value">
-              <code>{entry.paymentId}</code>
-              <CopyButton value={entry.paymentId} label="Copy payment ID" />
-            </div>
-          </div>
-          <div className="ledger-id-row">
-            <span className="ledger-id-row__label">Invoice</span>
-            <div className="ledger-id-row__value">
-              <code>{entry.invoiceId}</code>
-              <CopyButton value={entry.invoiceId} label="Copy invoice ID" />
-            </div>
-          </div>
-          {entry.journalId && (
-            <div className="ledger-id-row">
-              <span className="ledger-id-row__label">Journal</span>
-              <div className="ledger-id-row__value">
-                <code>{entry.journalId}</code>
-                <CopyButton value={entry.journalId} label="Copy journal ID" />
-              </div>
-            </div>
-          )}
-          <div className="ledger-timeline-toggle">
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              disabled={timelinePendingId === entry.paymentId}
-              onClick={() => void toggleTimeline(entry.paymentId)}
-            >
-              {expandedTimelineId === entry.paymentId ? 'Hide timeline' : 'View timeline'}
-            </button>
-          </div>
-          {expandedTimelineId === entry.paymentId && timelines[entry.paymentId] && (
-            <ol className="ledger-timeline" aria-label={`Timeline for payment ${entry.paymentId}`}>
-              {(timelines[entry.paymentId].mssv ||
-                timelines[entry.paymentId].tuitionStatus ||
-                timelines[entry.paymentId].enrichmentSource) && (
-                <li className="ledger-timeline__summary">
-                  {timelines[entry.paymentId].mssv && (
-                    <span className="mono">MSSV {timelines[entry.paymentId].mssv}</span>
-                  )}
-                  {timelines[entry.paymentId].studentName && (
-                    <span>Beneficiary: {timelines[entry.paymentId].studentName}</span>
-                  )}
-                  {timelines[entry.paymentId].faculty && (
-                    <span>Faculty: {timelines[entry.paymentId].faculty}</span>
-                  )}
-                  {timelines[entry.paymentId].tuitionStatus && (
-                    <span>Tuition: {timelines[entry.paymentId].tuitionStatus}</span>
-                  )}
-                  {timelines[entry.paymentId].enrichmentSource && (
-                    <span>Source: {timelines[entry.paymentId].enrichmentSource}</span>
-                  )}
-                </li>
-              )}
-              {timelines[entry.paymentId].steps.map((step, index) => (
-                <li
-                  key={`${step.stepType}-${step.occurredAt}-${index}`}
-                  className="ledger-timeline__step"
-                >
-                  <div className="ledger-timeline__head">
-                    <strong>{step.title}</strong>
-                    <time dateTime={step.occurredAt}>
-                      {new Date(step.occurredAt).toLocaleString()}
-                    </time>
-                  </div>
-                  <p className="ledger-timeline__detail">{step.detail}</p>
-                </li>
-              ))}
-            </ol>
-          )}
-          {expandedTimelineId === entry.paymentId && timelineError && (
-            <p role="alert" className="alert alert--error">
-              {timelineError}
-            </p>
-          )}
-        </div>
-      </li>
+      <PaymentHistoryItem
+        key={entry.paymentId}
+        entry={entry}
+        expanded={expanded}
+        pending={expanded && timeline.pending}
+        timeline={expanded ? timeline.timeline : null}
+        error={expanded ? timeline.error : ''}
+        onToggle={() => void timeline.toggle(entry.paymentId)}
+      />
     );
   };
 
@@ -702,10 +518,25 @@ export function Dashboard({
             <input
               className="input"
               aria-label="Search payment history"
-              placeholder="Search MSSV, name, or ID"
+              placeholder={
+                historySearchScope === 'profile'
+                  ? 'Student name or faculty'
+                  : 'MSSV, beneficiary, or ID'
+              }
               value={historyQuery}
               onChange={(e) => setHistoryQuery(e.target.value)}
             />
+            <select
+              className="input"
+              aria-label="History search scope"
+              value={historySearchScope}
+              onChange={(event) =>
+                setHistorySearchScope(event.target.value === 'profile' ? 'profile' : 'payment')
+              }
+            >
+              <option value="payment">Payment details</option>
+              <option value="profile">Student profile</option>
+            </select>
             <input
               className="input mono"
               aria-label="Filter history by MSSV"

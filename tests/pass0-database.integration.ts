@@ -55,7 +55,15 @@ import {
 } from '@ibanking/runtime/kafka-consumer.runner';
 import { formatUtcMicrosecondIso } from '@ibanking/contracts/timestamps';
 import { PostgresPaymentStatusDao } from '../apps/payment-service/src/payment/infrastructure/persistence/postgres-payment-status.dao';
-import { CqrsPaymentHistoryRouter } from '../apps/history-projection-service/src/projection/application/queries/cqrs-read-routers';
+import {
+  CqrsPaymentHistoryRouter,
+  CqrsPaymentStatusRouter,
+  ProjectionCoverage,
+} from '../apps/history-projection-service/src/projection/application/queries/cqrs-read-routers';
+import { MongoPaymentStatusDao } from '../apps/history-projection-service/src/projection/infrastructure/persistence/dao/mongo-payment-status.dao';
+import { PostgresPaymentHistoryDao } from '../apps/payment-service/src/payment/infrastructure/persistence/postgres-payment-history.dao';
+import { PostgresReadModelSnapshot } from '../apps/history-projection-service/src/projection/infrastructure/persistence/postgres-read-model-snapshot';
+import { ReadModelRebuilderService } from '../apps/history-projection-service/src/projection/infrastructure/persistence/read-model-rebuilder.service';
 import { MongoPaymentHistoryDao } from '../apps/history-projection-service/src/projection/infrastructure/persistence/dao/mongo-payment-history.dao';
 import { MongoReadProjectionWatermarkDao } from '../apps/history-projection-service/src/projection/infrastructure/persistence/dao/mongo-read-projection-watermark.dao';
 import {
@@ -801,21 +809,40 @@ describe('Pass 0 · isolated databases', () => {
     ).toEqual([{ signed_amount_vnd: '-90' }, { signed_amount_vnd: '90' }]);
   });
 
-  it('H1 baseline: Mongo history is empty after Payment PostgreSQL records success', async () => {
+  it('H1: PostgreSQL serves posted status and history when a real Mongo projection is stale or missing', async () => {
     const mongo = startFixture(
       mongoImage,
       27017,
       ['--tmpfs', '/data/db', '--tmpfs', '/data/configdb'],
-      ['mongod', '--bind_ip_all'],
+      ['mongod', '--replSet', 'rs0', '--bind_ip_all'],
     );
     fixtures.push(mongo);
-    readModel = new MongoReadService(
-      loadConfig('history-projection', {
-        MONGO_READ_URI: 'mongodb://127.0.0.1:' + mongo.port + '/?directConnection=true',
-        MONGO_READ_DB_NAME: 'pass0',
-        JWT_SECRET: randomUUID(),
-      }),
+    const readConfig = loadConfig('history-projection', {
+      MONGO_READ_URI: 'mongodb://127.0.0.1:' + mongo.port + '/?directConnection=true',
+      MONGO_READ_DB_NAME: 'pass0',
+      JWT_SECRET: randomUUID(),
+      ACCOUNT_DATABASE_URL: account.options.connectionString,
+      PAYMENT_DATABASE_URL: payment.options.connectionString,
+      LEDGER_DATABASE_URL: ledger.options.connectionString,
+    });
+    await waitFor(
+      async () => {
+        try {
+          mongo.exec(
+            'mongosh',
+            '--quiet',
+            '--eval',
+            "if (!db.hello().isWritablePrimary) { try { rs.initiate({_id:'rs0', members:[{_id:0,host:'localhost:27017'}]}); } catch (e) { if (e.codeName !== 'AlreadyInitialized') throw e; } } if (!db.hello().isWritablePrimary) quit(1);",
+          );
+          return true;
+        } catch {
+          return undefined;
+        }
+      },
+      'MongoDB replica primary',
+      15_000,
     );
+    readModel = new MongoReadService(readConfig);
     await waitFor(
       () =>
         readModel
@@ -831,8 +858,7 @@ describe('Pass 0 · isolated databases', () => {
     const {
       rows: [row],
     } = await seedPayments(payment, payerId, 1);
-    const status = await new PostgresPaymentStatusDao(payment).findStatus(payerId, row.id);
-    expect(status?.status).toBe('SUCCEEDED');
+    const authority = new PostgresPaymentHistoryDao(payment);
     await payment.query('INSERT INTO payer_watermarks (payer_id,last_seq) VALUES ($1,1)', [
       payerId,
     ]);
@@ -848,12 +874,132 @@ describe('Pass 0 · isolated databases', () => {
       });
     const watermarks = new MongoReadProjectionWatermarkDao(readModel);
     expect((await watermarks.findWatermark(payerId))?.maxContiguousSeq).toBe(0n);
-    const history = new CqrsPaymentHistoryRouter(new MongoPaymentHistoryDao(readModel), {
-      mode: 'read_with_watermark_fallback',
-      readWatermarks: watermarks,
+    const coverage = new ProjectionCoverage(watermarks, {
+      findLastSeq: async (id) => BigInt(await authority.findPayerWatermark(id)),
     });
-    expect(await history.list(payerId, null, 20)).toEqual([]);
+    const history = new CqrsPaymentHistoryRouter(
+      new MongoPaymentHistoryDao(readModel),
+      {
+        async listWithWatermark(id, cursor, limit, filters) {
+          const result = await authority.list({
+            payerId: id,
+            before: cursor ? { sortAt: cursor.postedAt, paymentId: cursor.paymentId } : null,
+            limit,
+            status: filters?.status,
+            studentId: filters?.mssv,
+            search: filters?.q,
+          });
+          return {
+            lastSeq: BigInt(result.lastSeq),
+            rows: result.rows.map((item) => ({
+              paymentId: item.paymentId,
+              invoiceId: item.obligationId,
+              amountVnd: item.amountVnd,
+              postedAt: item.sortAt,
+              status: item.status,
+            })),
+          };
+        },
+      },
+      coverage,
+    );
+    const ownerStatus = new PostgresPaymentStatusDao(payment);
+    const statuses = new CqrsPaymentStatusRouter(
+      new MongoPaymentStatusDao(readModel),
+      {
+        async find(id, paymentId) {
+          const status = await ownerStatus.findStatus(id, paymentId);
+          if (!status) return null;
+          expect(status.status).toBe('SUCCEEDED');
+          return {
+            paymentId,
+            invoiceId: status.invoiceId,
+            amountVnd: status.amountVnd,
+            status: 'SUCCEEDED',
+            createdAt: new Date(status.createdAt),
+            completedAt: new Date(status.completedAt!),
+            otpExpiresAt: new Date(status.createdAt),
+            deliveryStatus: 'UNKNOWN',
+          };
+        },
+      },
+      coverage,
+    );
+    await expect(statuses.find(payerId, row.id)).resolves.toMatchObject({
+      paymentId: row.id,
+      status: 'SUCCEEDED',
+    });
+    await expect(history.list(payerId, null, 20)).resolves.toEqual([
+      expect.objectContaining({ paymentId: row.id, status: 'SUCCEEDED' }),
+    ]);
+    await readModel
+      .collection<PayerProjectionWatermarkDocument>(MONGO_COLLECTIONS.PAYER_WATERMARKS)
+      .updateOne({ _id: payerId }, { $set: { maxContiguousSeq: toBsonLong(1n) } });
+    await expect(history.list(payerId, null, 20)).resolves.toEqual([
+      expect.objectContaining({ paymentId: row.id, status: 'SUCCEEDED' }),
+    ]);
+    await expect(statuses.find(randomUUID(), row.id)).resolves.toBeNull();
+
+    await new ReadModelRebuilderService(
+      new PostgresReadModelSnapshot(readConfig),
+      readModel,
+    ).rebuild();
+    await expect(watermarks.findWatermark(payerId)).resolves.toMatchObject({
+      generation: 2,
+      maxContiguousSeq: 1n,
+    });
+    await expect(history.list(payerId, null, 20)).resolves.toEqual([
+      expect.objectContaining({
+        paymentId: row.id,
+        status: 'SUCCEEDED',
+        tuitionStatus: null,
+        enrichmentSource: 'CONSOLIDATED_MONGO',
+      }),
+    ]);
   }, 60_000);
+
+  it('pages a payer’s authoritative history through microsecond ties without losing a legacy cursor', async () => {
+    const payerId = randomUUID();
+    const { rows } = await seedPayments(payment, payerId, 3);
+    const [first, second, third] = rows
+      .map((row) => row.id)
+      .sort()
+      .reverse();
+    const at = '2026-11-05T00:00:00.123456Z';
+    await payment.query(
+      "UPDATE payments SET completed_at = $1, student_id = $2, beneficiary_name = 'Snapshot Name' WHERE payer_id = $3",
+      [at, 'PASS0001', payerId],
+    );
+    const dao = new PostgresPaymentHistoryDao(payment);
+    const page = await dao.list({
+      payerId,
+      before: null,
+      limit: 1,
+      studentId: 'PASS0001',
+      search: 'sNaPsHoT',
+    });
+    expect(page.rows.map((row) => [row.paymentId, row.sortAt])).toEqual([[first, at]]);
+    const next = await dao.list({
+      payerId,
+      before: { sortAt: '2026-11-05T00:00:00.120000Z', paymentId: first! },
+      limit: 2,
+      status: 'SUCCEEDED',
+      studentId: 'PASS0001',
+      search: 'sNaPsHoT',
+    });
+    expect(next.rows.map((row) => row.paymentId)).toEqual([second, third]);
+    expect(next.rows[0]?.beneficiaryName).toBe('Snapshot Name');
+    await expect(dao.list({ payerId, before: null, limit: 20, search: 'Name%' })).resolves.toEqual({
+      rows: [],
+      lastSeq: '0',
+    });
+    await expect(
+      dao.list({ payerId, before: null, limit: 20, studentId: 'PASS0002' }),
+    ).resolves.toEqual({ rows: [], lastSeq: '0' });
+    await expect(dao.list({ payerId, before: null, limit: 20, status: 'FAILED' })).resolves.toEqual(
+      { rows: [], lastSeq: '0' },
+    );
+  });
 
   it('serializes simultaneous University evidence and rolls back inbox and intent on write failure', async () => {
     const paymentId = randomUUID();

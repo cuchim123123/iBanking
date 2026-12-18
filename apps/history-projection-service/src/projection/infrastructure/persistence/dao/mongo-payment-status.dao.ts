@@ -31,7 +31,7 @@ export class MongoPaymentStatusDao implements PaymentStatusReadPort {
     if (!doc) return null;
 
     const createdAt = doc.createdAt ?? new Date(doc.sortAtIso);
-    const otpExpiresAt = doc.otpExpiresAt ?? createdAt;
+    const otpExpiresAt = doc.otpExpiresAt ?? null;
 
     return {
       paymentId: doc.paymentId,

@@ -7,7 +7,7 @@ export interface PaymentStatusView {
   readonly completedAt?: Date;
   readonly failureCode?: string;
   readonly deliveryStatus: string;
-  readonly otpExpiresAt: Date;
+  readonly otpExpiresAt: Date | null;
 }
 
 export const PAYMENT_STATUS_READ_PORT = Symbol('PAYMENT_STATUS_READ_PORT');

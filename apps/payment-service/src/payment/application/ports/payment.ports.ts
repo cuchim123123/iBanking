@@ -228,7 +228,9 @@ export interface UniversityClientPort {
   lookupObligation(
     obligationId: string,
   ): Promise<
-    { kind: 'found'; obligation: PayableTuition } | { kind: 'missing' } | { kind: 'unavailable' }
+    | { kind: 'found'; obligation: PayableTuition & { beneficiaryName?: string | null } }
+    | { kind: 'missing' }
+    | { kind: 'unavailable' }
   >;
 }
 

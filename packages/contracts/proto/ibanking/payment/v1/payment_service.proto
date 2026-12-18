@@ -6,10 +6,13 @@ service PaymentService {
   rpc GetPayment (GetPaymentRequest) returns (GetPaymentResponse);
   rpc RecoverUniversityOutcome (RecoverUniversityOutcomeRequest) returns (RecoverUniversityOutcomeResponse);
   rpc GetPaymentTimeline (GetPaymentTimelineRequest) returns (GetPaymentTimelineResponse);
+  rpc GetPayerWatermark (GetPayerWatermarkRequest) returns (GetPayerWatermarkResponse);
+  rpc ListPaymentsByPayer (ListPaymentsByPayerRequest) returns (ListPaymentsByPayerResponse);
 }
 
 message GetPaymentRequest {
   string payment_id = 1;
+  string payer_id = 2;
 }
 
 message GetPaymentResponse {
@@ -26,10 +29,46 @@ message GetPaymentResponse {
   string completed_at_iso = 11;
   string terms_version = 12;
   string recipient_email = 13;
+  string otp_expires_at_iso = 14;
 }
 
 message GetPaymentTimelineRequest {
   string payment_id = 1;
+  string payer_id = 2;
+}
+
+message GetPayerWatermarkRequest {
+  string payer_id = 1;
+}
+
+message GetPayerWatermarkResponse {
+  string last_seq = 1;
+}
+
+message ListPaymentsByPayerRequest {
+  string payer_id = 1;
+  string before_at_iso = 2;
+  string before_payment_id = 3;
+  uint32 limit = 4;
+  string status = 5;
+  string student_id = 6;
+  string search = 7;
+}
+
+message PaymentHistoryItem {
+  string payment_id = 1;
+  string obligation_id = 2;
+  string student_id = 3;
+  string amount_vnd = 4;
+  string status = 5;
+  string sort_at_iso = 6;
+  string otp_expires_at_iso = 7;
+  string beneficiary_name = 8;
+}
+
+message ListPaymentsByPayerResponse {
+  repeated PaymentHistoryItem items = 1;
+  string last_seq = 2;
 }
 
 message TimelineStepItem {

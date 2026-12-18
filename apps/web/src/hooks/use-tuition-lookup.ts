@@ -49,7 +49,10 @@ export function useTuitionLookup(token: string, onSessionExpired: () => void) {
     if (!tuition) return;
     const invoiceId = tuition.invoice.invoiceId;
     const updated = await lookupTuition(token, tuition.student.studentId);
-    setCompletedInvoiceId(invoiceId);
+    if (updated.invoice.invoiceId !== invoiceId) return;
+    if (updated.invoice.status === 'PAID' && updated.paymentStatus === 'SUCCEEDED') {
+      setCompletedInvoiceId(invoiceId);
+    }
     setTuition((current) => (current?.invoice.invoiceId === invoiceId ? updated : current));
   }
 

@@ -1,8 +1,12 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { bankingDomainEventSchema } from '@ibanking/contracts';
-import { SERVICE_CONFIG, type HistoryProjectionConfig } from '@ibanking/runtime';
+import { terminalSchema } from '@ibanking/contracts/settlement';
 import { Long } from 'mongodb';
-import { Pool } from 'pg';
+import {
+  PostgresReadModelSnapshot,
+  type RebuildAuthoritativeSnapshot,
+  type RebuildEmailSnapshot,
+} from './postgres-read-model-snapshot';
 import { buildProjectedTimelineStep } from '../../application/commands/project-domain-event/timeline-step.mapper';
 import {
   MONGO_COLLECTIONS,
@@ -10,7 +14,6 @@ import {
   toBsonLong,
   type CustomerSnapshotDocument,
   type PayerProjectionWatermarkDocument,
-  type PaymentCaseStatus,
   type PaymentCaseTimelineEntry,
   type PaymentHistoryCaseDocument,
   type ProcessedEventDocument,
@@ -26,64 +29,6 @@ export interface ReadModelRebuildSummary {
   readonly processedEvents: number;
 }
 
-export interface RebuildCustomerSnapshot {
-  customerId: string;
-  accountId: string;
-  username: string;
-  fullName: string;
-  email: string;
-  phone: string;
-  version: number;
-}
-
-export interface RebuildPaymentSnapshot {
-  paymentId: string;
-  payerId: string;
-  obligationId: string;
-  obligationVersion: string;
-  studentId: string | null;
-  studentName: string | null;
-  amountVnd: string;
-  status: PaymentCaseStatus;
-  failureCode: string | null;
-  otpDeliveryStatus: string;
-  otpExpiresAt: Date | null;
-  createdAt: Date;
-  createdAtIso: string;
-  completedAt: Date | null;
-  completedAtIso: string | null;
-  version: number;
-}
-
-export interface RebuildWatermarkSnapshot {
-  payerId: string;
-  lastSeq: string;
-}
-
-export interface RebuildOutboxSnapshot {
-  eventId: string;
-  eventType: string;
-  aggregateId: string;
-  aggregateVersion: number;
-  payload: unknown;
-}
-
-export interface RebuildEmailSnapshot {
-  kind: 'OTP_EMAIL' | 'RECEIPT_EMAIL';
-  paymentId: string;
-  status: 'ACCEPTED_BY_SMTP' | 'FAILED' | 'UNKNOWN' | 'SKIPPED_EXPIRED' | 'DLQ';
-  lastError: string | null;
-}
-
-export interface RebuildAuthoritativeSnapshot {
-  customers: RebuildCustomerSnapshot[];
-  payments: RebuildPaymentSnapshot[];
-  journalsByPaymentId: Map<string, string>;
-  emailDeliveries: RebuildEmailSnapshot[];
-  watermarks: RebuildWatermarkSnapshot[];
-  outboxEvents: RebuildOutboxSnapshot[];
-}
-
 function mapReceiptDeliveryStatus(
   status: RebuildEmailSnapshot['status'] | undefined,
 ): ReceiptDeliveryState {
@@ -97,8 +42,8 @@ export class ReadModelRebuilderService {
   private readonly logger = new Logger(ReadModelRebuilderService.name);
 
   constructor(
-    @Inject(SERVICE_CONFIG)
-    private readonly config: HistoryProjectionConfig,
+    @Inject(PostgresReadModelSnapshot)
+    private readonly source: Pick<PostgresReadModelSnapshot, 'load'>,
     private readonly mongoRead: MongoReadService,
   ) {}
 
@@ -122,10 +67,33 @@ export class ReadModelRebuilderService {
     }
 
     const timelineByPayment = new Map<string, PaymentCaseTimelineEntry[]>();
+    const initiationNames = new Map<
+      string,
+      { payerId: string; obligationId: string; studentName: string }
+    >();
+    const capturedJournals = new Map<
+      string,
+      { payerId: string; obligationId: string; journalId: string }
+    >();
     for (const row of snapshot.outboxEvents) {
       const parsed = bankingDomainEventSchema.safeParse(row.payload);
       if (!parsed.success) continue;
-      const step = buildProjectedTimelineStep(parsed.data);
+      const event = parsed.data;
+      if (event.eventType === 'banking.payment.initiated.v1' && event.payload.studentName) {
+        initiationNames.set(event.payload.paymentId, {
+          payerId: event.payerId,
+          obligationId: event.payload.obligationId,
+          studentName: event.payload.studentName,
+        });
+      }
+      if (event.eventType === 'banking.payment.captured.v1') {
+        capturedJournals.set(event.payload.paymentId, {
+          payerId: event.payerId,
+          obligationId: event.payload.obligationId,
+          journalId: event.payload.journalId,
+        });
+      }
+      const step = buildProjectedTimelineStep(event);
       if (!step) continue;
       const list = timelineByPayment.get(step.paymentId) ?? [];
       if (!list.some((entry) => entry.eventId === step.eventId)) {
@@ -191,6 +159,25 @@ export class ReadModelRebuilderService {
         }
         const generation = (priorGenerations.get(p.payerId) ?? 0) + 1;
         const receiptState = mapReceiptDeliveryStatus(receiptRow?.status);
+        const terminal = terminalSchema.safeParse(p.outcomeEvidence);
+        const evidence =
+          terminal.success &&
+          terminal.data.paymentId === p.paymentId &&
+          terminal.data.requestFingerprint === p.requestFingerprint
+            ? terminal.data
+            : undefined;
+        const student = initiationNames.get(p.paymentId);
+        const studentName =
+          p.studentName ??
+          (student?.payerId === p.payerId && student.obligationId === p.obligationId
+            ? student.studentName
+            : null);
+        const capture = capturedJournals.get(p.paymentId);
+        const capturedJournal =
+          capture?.payerId === p.payerId && capture.obligationId === p.obligationId
+            ? capture.journalId
+            : null;
+        const posted = p.status === 'SUCCEEDED' && p.completedAtIso !== null;
 
         return {
           _id: p.paymentId,
@@ -213,9 +200,11 @@ export class ReadModelRebuilderService {
           sortAtIso: p.completedAtIso ?? p.createdAtIso,
           completedAt: p.completedAt,
           completedAtIso: p.completedAtIso,
-          postedAt: p.completedAt,
-          postedAtIso: p.completedAtIso,
-          journalId: snapshot.journalsByPaymentId.get(p.paymentId) ?? null,
+          postedAt: posted ? p.completedAt : null,
+          postedAtIso: posted ? p.completedAtIso : null,
+          journalId: posted
+            ? (snapshot.journalsByPaymentId.get(p.paymentId) ?? capturedJournal)
+            : null,
           payer: {
             customerId: p.payerId,
             fullName: customer?.fullName ?? null,
@@ -223,8 +212,8 @@ export class ReadModelRebuilderService {
           },
           student: {
             mssv: p.studentId,
-            beneficiaryNameAtPayment: p.studentName,
-            currentFullName: p.studentName,
+            beneficiaryNameAtPayment: studentName,
+            currentFullName: null,
             faculty: null,
             enrollmentStatus: null,
             studentVersion: Long.fromInt(0),
@@ -234,17 +223,15 @@ export class ReadModelRebuilderService {
             academicTerm: null,
             obligationVersion: p.obligationVersion,
             status:
-              p.status === 'SUCCEEDED'
+              evidence?.outcome === 'ACCEPTED'
                 ? 'PAID'
-                : p.status === 'FAILED'
+                : evidence?.outcome === 'REJECTED'
                   ? 'REJECTED'
-                  : p.status === 'EXPIRED'
+                  : evidence?.outcome === 'CLOSED'
                     ? 'CLOSED'
-                    : p.status === 'AWAITING_UNIVERSITY'
-                      ? 'CONFIRMING'
-                      : 'OPEN',
-            settlementId: null,
-            rejectionCode: p.failureCode,
+                    : null,
+            settlementId: evidence?.outcome === 'ACCEPTED' ? evidence.settlementId : null,
+            rejectionCode: evidence && evidence.outcome !== 'ACCEPTED' ? evidence.code : null,
             tuitionVersion: Long.fromInt(0),
           },
           receipt: {
@@ -310,107 +297,6 @@ export class ReadModelRebuilderService {
   }
 
   async rebuild(): Promise<ReadModelRebuildSummary> {
-    if (!this.config.PAYMENT_DATABASE_URL || !this.config.ACCOUNT_DATABASE_URL) {
-      throw new Error(
-        'PAYMENT_DATABASE_URL and ACCOUNT_DATABASE_URL are required to rebuild from authoritative service DBs',
-      );
-    }
-
-    const accountPool = new Pool({ connectionString: this.config.ACCOUNT_DATABASE_URL });
-    const paymentPool = new Pool({ connectionString: this.config.PAYMENT_DATABASE_URL });
-    const ledgerPool = this.config.LEDGER_DATABASE_URL
-      ? new Pool({ connectionString: this.config.LEDGER_DATABASE_URL })
-      : null;
-    const notificationPool = this.config.NOTIFICATION_DATABASE_URL
-      ? new Pool({ connectionString: this.config.NOTIFICATION_DATABASE_URL })
-      : null;
-
-    try {
-      const [customersRes, paymentsRes, watermarksRes, outboxRes] = await Promise.all([
-        accountPool.query<RebuildCustomerSnapshot>(
-          `SELECT
-             c.id::text AS "customerId",
-             a.id::text AS "accountId",
-             c.username,
-             c.full_name AS "fullName",
-             c.email,
-             c.phone,
-             c.version::int AS "version"
-           FROM customers c
-           JOIN accounts a ON a.customer_id = c.id AND a.role = 'PAYER'`,
-        ),
-        paymentPool.query<RebuildPaymentSnapshot>(
-          `SELECT
-             p.id::text AS "paymentId",
-             p.payer_id::text AS "payerId",
-             p.obligation_id::text AS "obligationId",
-             p.obligation_version AS "obligationVersion",
-             p.student_id AS "studentId",
-             NULL::text AS "studentName",
-             p.amount_vnd::text AS "amountVnd",
-             p.status,
-             p.failure_code AS "failureCode",
-             'REQUESTED'::text AS "otpDeliveryStatus",
-             p.otp_expires_at AS "otpExpiresAt",
-             p.created_at AS "createdAt",
-             to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAtIso",
-             p.completed_at AS "completedAt",
-             to_char(p.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "completedAtIso",
-             p.version::int AS "version"
-           FROM payments p
-           ORDER BY p.created_at ASC, p.id ASC`,
-        ),
-        paymentPool.query<RebuildWatermarkSnapshot>(
-          `SELECT payer_id::text AS "payerId", last_seq::text AS "lastSeq" FROM payer_watermarks`,
-        ),
-        paymentPool.query<RebuildOutboxSnapshot>(
-          `SELECT
-             id::text AS "eventId",
-             event_type AS "eventType",
-             aggregate_id::text AS "aggregateId",
-             aggregate_version::int AS "aggregateVersion",
-             payload
-           FROM payment_outbox_events
-           ORDER BY occurred_at ASC, id ASC`,
-        ),
-      ]);
-
-      const journalsByPaymentId = new Map<string, string>();
-      if (ledgerPool) {
-        const journalRes = await ledgerPool.query<{ paymentId: string; journalId: string }>(
-          `SELECT payment_id::text AS "paymentId", id::text AS "journalId"
-           FROM journals
-           WHERE operation = 'CAPTURE'`,
-        );
-        for (const row of journalRes.rows) {
-          journalsByPaymentId.set(row.paymentId, row.journalId);
-        }
-      }
-
-      let emailDeliveries: RebuildEmailSnapshot[] = [];
-      if (notificationPool) {
-        const emailRes = await notificationPool.query<RebuildEmailSnapshot>(
-          `SELECT kind, payment_id::text AS "paymentId", status, last_error AS "lastError"
-           FROM email_deliveries`,
-        );
-        emailDeliveries = emailRes.rows;
-      }
-
-      return await this.rebuildFromSnapshot({
-        customers: customersRes.rows,
-        payments: paymentsRes.rows,
-        journalsByPaymentId,
-        emailDeliveries,
-        watermarks: watermarksRes.rows,
-        outboxEvents: outboxRes.rows,
-      });
-    } finally {
-      await Promise.all([
-        accountPool.end().catch(() => undefined),
-        paymentPool.end().catch(() => undefined),
-        ledgerPool?.end().catch(() => undefined),
-        notificationPool?.end().catch(() => undefined),
-      ]);
-    }
+    return this.rebuildFromSnapshot(await this.source.load());
   }
 }

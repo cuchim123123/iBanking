@@ -508,6 +508,7 @@ services:
       MONGO_READ_DB_NAME: banking_read
       KAFKA_BROKERS: kafka:9092
       KAFKA_CLIENT_ID: ibanking-history-projection
+      READ_MODEL_MODE: ${READ_MODEL_MODE:-read_with_watermark_fallback}
       ACCOUNT_SERVICE_GRPC: account-service:50051
       PAYMENT_SERVICE_GRPC: payment-service:50053
       JWT_SECRET: ${BANKING_JWT_SECRET:-dev_jwt_signing_secret_for_local_compose_only}

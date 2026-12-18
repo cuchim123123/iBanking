@@ -15,6 +15,7 @@ model Payment {
   obligationId        String             @map("obligation_id") @db.Uuid
   obligationVersion   String             @map("obligation_version")
   studentId           String?            @map("student_id")
+  beneficiaryName     String?            @map("beneficiary_name")
   amountVnd           BigInt             @map("amount_vnd")
   termsVersion        String             @map("terms_version")
   recipientEmail      String             @map("recipient_email")

@@ -4,7 +4,10 @@ import { Postgres } from '@ibanking/runtime/postgres';
 import type { PoolClient } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import type { HistoryEntry } from '../apps/history-projection-service/src/projection/application/ports/payment-history.dao.port';
-import { CqrsPaymentHistoryRouter } from '../apps/history-projection-service/src/projection/application/queries/cqrs-read-routers';
+import {
+  CqrsPaymentHistoryRouter,
+  ProjectionCoverage,
+} from '../apps/history-projection-service/src/projection/application/queries/cqrs-read-routers';
 import { HttpUniversityClientAdapter } from '../apps/payment-service/src/payment/infrastructure/clients/http-university-client.adapter';
 import { PostgresConfirmationUnitOfWork } from '../apps/tuition/src/tuition/infrastructure/persistence/transactions/postgres-confirmation.unit-of-work';
 
@@ -164,7 +167,7 @@ describe('Pass 0 offline audit characterization', () => {
     expect(sagaReplyEnvelopeSchema.safeParse({ ...reply, payload: {} }).success).toBe(false);
   });
 
-  it('H1 known gap: available but stale history bypasses freshness and the authoritative fallback', async () => {
+  it('H1: an available but stale history projection falls back to the posted owner record', async () => {
     const findWatermark = vi.fn(async () => null);
     const postedEntry: HistoryEntry = {
       paymentId: PAYMENT_ID,
@@ -175,18 +178,18 @@ describe('Pass 0 offline audit characterization', () => {
       journalId: JOURNAL_ID,
       tuitionStatus: 'PAID',
     };
-    const listAuthoritative = vi.fn(async () => [postedEntry]);
+    const listWithWatermark = vi.fn(async () => ({ rows: [postedEntry], lastSeq: 1n }));
     const router = new CqrsPaymentHistoryRouter(
-      { list: async () => [] },
-      {
-        mode: 'read_with_watermark_fallback',
-        readWatermarks: { isAvailable: () => true, findWatermark },
-      },
-      { list: listAuthoritative },
+      { list: async () => [], findEntries: async () => [] },
+      { listWithWatermark },
+      new ProjectionCoverage(
+        { isAvailable: () => true, findWatermark },
+        { findLastSeq: async () => 1n },
+      ),
     );
     // An available Mongo connection cannot prove coverage. The posted entry must remain visible.
-    await expect(router.list(PAYER_ID, null, 20)).resolves.toEqual([]);
-    expect(findWatermark).not.toHaveBeenCalled();
-    expect(listAuthoritative).not.toHaveBeenCalled();
+    await expect(router.list(PAYER_ID, null, 20)).resolves.toEqual([postedEntry]);
+    expect(findWatermark).toHaveBeenCalledWith(PAYER_ID);
+    expect(listWithWatermark).toHaveBeenCalledWith(PAYER_ID, null, 20, undefined);
   });
 });

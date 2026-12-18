@@ -9,6 +9,7 @@ interface PaymentRow {
   obligation_id: string;
   obligation_version: string;
   student_id: string | null;
+  beneficiary_name: string | null;
   amount_vnd: string;
   terms_version: string;
   recipient_email: string;
@@ -36,6 +37,7 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
       obligationId: row.obligation_id,
       obligationVersion: row.obligation_version,
       studentId: row.student_id,
+      beneficiaryName: row.beneficiary_name,
       amountVnd: row.amount_vnd,
       termsVersion: row.terms_version,
       recipientEmail: row.recipient_email,
@@ -57,7 +59,7 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
     const db = client ?? this.pool;
     const res = await db.query<PaymentRow>(
       `SELECT id, payer_id, account_id, obligation_id, obligation_version,
-              student_id, amount_vnd::text, terms_version, recipient_email,
+              student_id, beneficiary_name, amount_vnd::text, terms_version, recipient_email,
               status, failure_code, version, accept_until, otp_expires_at, otp_generation,
               request_envelope, request_fingerprint, outcome_evidence,
               created_at, completed_at
@@ -71,7 +73,7 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
   async findByIdForUpdate(id: string, client: PoolClient): Promise<Payment | null> {
     const res = await client.query<PaymentRow>(
       `SELECT id, payer_id, account_id, obligation_id, obligation_version,
-              student_id, amount_vnd::text, terms_version, recipient_email,
+              student_id, beneficiary_name, amount_vnd::text, terms_version, recipient_email,
               status, failure_code, version, accept_until, otp_expires_at, otp_generation,
               request_envelope, request_fingerprint, outcome_evidence,
               created_at, completed_at
@@ -116,8 +118,8 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
          id, payer_id, account_id, obligation_id, obligation_version,
          student_id, amount_vnd, terms_version, recipient_email,
          status, failure_code, version, accept_until, otp_expires_at, otp_generation,
-         request_envelope, request_fingerprint, outcome_evidence
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+         request_envelope, request_fingerprint, outcome_evidence, beneficiary_name
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
       [
         payment.id,
         payment.payerId,
@@ -137,6 +139,7 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
         payment.requestEnvelope ? JSON.stringify(payment.requestEnvelope) : null,
         payment.requestFingerprint,
         payment.outcomeEvidence ? JSON.stringify(payment.outcomeEvidence) : null,
+        payment.beneficiaryName,
       ],
     );
     payment.commitVersion();

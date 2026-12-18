@@ -150,6 +150,10 @@ function tuitionDb(query) {
 
 function mongoQuery(collection, filterJson) {
   const code = `db.${collection}.find(${filterJson}).toArray()`;
+  return mongoCommand(code);
+}
+
+function mongoCommand(code) {
   return composeExec(
     'banking-read-mongo',
     'mongosh',
@@ -479,6 +483,118 @@ test('Full E2E App Flow: Gateway -> Auth -> Tuition Lookup -> Payment Initiation
     '[E2E] Full E2E Application Test PASSED successfully! All invariants and workflows verified.',
   );
 });
+
+test(
+  'Payment reads stay complete when Mongo has stale or missing payment cases',
+  {
+    skip: process.env.E2E_PROJECTION_FAULTS !== '1',
+  },
+  async () => {
+    assert.match(process.env.COMPOSE_PROJECT_NAME ?? '', /^ibanking-pass[0-9]+-[a-z0-9-]+$/);
+    const testId = 'read_' + crypto.randomUUID().slice(0, 8);
+    const customer = await createCustomerAccount(testId);
+    const otherPayer = await createCustomerAccount(testId + '_other');
+    const tuition = seedStudentAndObligation(testId);
+    const token = await loginCustomer(customer.username, customer.password);
+    const otherToken = await loginCustomer(otherPayer.username, otherPayer.password);
+    const paymentId = await verifyNewTuitionPayment(token, customer.email, tuition);
+    const historyUrl = new URL('/api/v1/payments', GATEWAY_BASE);
+    historyUrl.searchParams.set('mssv', tuition.studentId);
+    historyUrl.searchParams.set('q', 'Student ' + testId);
+    const statusUrl = new URL('/api/v1/payments/' + paymentId, GATEWAY_BASE);
+    const auth = { headers: { authorization: 'Bearer ' + token } };
+    const finance = {
+      paymentId,
+      payerId: customer.customerId,
+      accountId: customer.accountId,
+      ...tuition,
+      initialBalance: 5_000_000n,
+      amountVnd: 500_000n,
+    };
+    const dbReaders = { queryBanking: psql, queryUniversity: tuitionDb, bankId: 'test-bank' };
+    await eventually(async () => {
+      const page = await fetch(historyUrl, auth);
+      return (
+        page.ok &&
+        (await page.json()).items.some(
+          (item) => item.paymentId === paymentId && item.enrichmentSource === 'CONSOLIDATED_MONGO',
+        )
+      );
+    }, 'covered history from Mongo');
+
+    const paymentKey = JSON.stringify({ _id: paymentId, payerId: customer.customerId });
+    const saved = mongoCommand(`EJSON.stringify(db.payment_history_cases.findOne(${paymentKey}))`);
+    assert.match(saved, new RegExp(paymentId));
+    const watermarkKey = JSON.stringify({ _id: customer.customerId });
+    const savedWatermark = mongoCommand(
+      `EJSON.stringify(db.payer_projection_watermarks.findOne(${watermarkKey}))`,
+    );
+    const profileUrl = new URL(historyUrl);
+    profileUrl.searchParams.set('searchScope', 'profile');
+    profileUrl.searchParams.set('q', 'Computer Science');
+    try {
+      mongoCommand(
+        `db.payment_history_cases.updateOne(${paymentKey}, { $set: { 'student.faculty': 'Computer Science' } })`,
+      );
+      const profile = await fetch(profileUrl, auth);
+      assert.equal(profile.status, 200);
+      assert.deepEqual(
+        (await profile.json()).items.map((item) => item.paymentId),
+        [paymentId],
+      );
+      mongoCommand(
+        `db.payment_history_cases.updateOne(${paymentKey}, { $set: { status: 'PROCESSING' } })`,
+      );
+      for (const state of ['stale', 'missing']) {
+        if (state === 'missing') {
+          const deleted = mongoCommand(
+            `db.payment_history_cases.deleteOne(${paymentKey}).deletedCount`,
+          );
+          assert.equal(deleted, '1');
+        }
+        const [status, page] = await Promise.all([fetch(statusUrl, auth), fetch(historyUrl, auth)]);
+        assert.equal(status.status, 200, state);
+        assert.equal(page.status, 200, state);
+        const body = await status.json();
+        assert.equal(body.status, 'SUCCEEDED', state);
+        assert.equal(body.invoiceId, tuition.obligationId, state);
+        const history = await page.json();
+        assert.deepEqual(
+          history.items.map((item) => [
+            item.paymentId,
+            item.amountVnd,
+            item.status,
+            item.enrichmentSource,
+            item.studentName,
+          ]),
+          [[paymentId, '500000', 'SUCCEEDED', 'WRITE_DB_FALLBACK', 'Student ' + testId]],
+          state,
+        );
+        await assertFinancialState(dbReaders, finance, 'SUCCEEDED');
+      }
+      const otherAuth = { headers: { authorization: 'Bearer ' + otherToken } };
+      const forbidden = await fetch(statusUrl, otherAuth);
+      assert.equal(forbidden.status, 404);
+      const otherHistory = await fetch(historyUrl, otherAuth);
+      assert.equal(otherHistory.status, 200);
+      assert.deepEqual((await otherHistory.json()).items, []);
+      mongoCommand(`db.payer_projection_watermarks.deleteOne(${watermarkKey})`);
+      const unavailableProfile = await fetch(profileUrl, auth);
+      assert.equal(unavailableProfile.status, 503);
+      assert.equal((await unavailableProfile.json()).error.code, 'PROFILE_SEARCH_UNAVAILABLE');
+      const availableHistory = await fetch(historyUrl, auth);
+      assert.equal(availableHistory.status, 200);
+      assert.equal((await availableHistory.json()).items[0]?.paymentId, paymentId);
+    } finally {
+      mongoCommand(
+        `db.payment_history_cases.replaceOne(${paymentKey}, EJSON.parse(${JSON.stringify(saved)}), { upsert: true })`,
+      );
+      mongoCommand(
+        `db.payer_projection_watermarks.replaceOne(${watermarkKey}, EJSON.parse(${JSON.stringify(savedWatermark)}), { upsert: true })`,
+      );
+    }
+  },
+);
 
 test(
   'E2E SSE balance follows hold and capture, then catches up after another settled payment',

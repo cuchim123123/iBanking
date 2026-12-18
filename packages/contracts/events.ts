@@ -32,7 +32,7 @@ export const KAFKA_TOPICS = {
   LEDGER_REPLIES: 'banking.ledger.replies.v1',
 } as const;
 
-const paymentStatusEnum = z.enum([
+export const paymentStatusEnum = z.enum([
   'PENDING_OTP',
   'PROCESSING',
   'AWAITING_UNIVERSITY',

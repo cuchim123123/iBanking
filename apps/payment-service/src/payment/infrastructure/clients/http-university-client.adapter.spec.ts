@@ -64,7 +64,7 @@ describe('University HTTP observations', () => {
     await expect(adapter.closePayment(request)).rejects.toThrow();
   });
 
-  it('retains the authoritative student identifier during obligation lookup', async () => {
+  it('carries the University display name into the payment snapshot and ignores an identifier placeholder', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       Response.json({
         studentId: 'SV001',
@@ -77,7 +77,21 @@ describe('University HTTP observations', () => {
     );
     expect(await adapter.lookupObligation(obligationId)).toMatchObject({
       kind: 'found',
-      obligation: { studentId: 'SV001' },
+      obligation: { studentId: 'SV001', beneficiaryName: 'Fixture' },
+    });
+    vi.mocked(fetch).mockResolvedValueOnce(
+      Response.json({
+        studentId: 'SV001',
+        fullName: 'SV001',
+        obligationId,
+        amountVnd: '100',
+        version: '1',
+        status: 'OPEN',
+      }),
+    );
+    await expect(adapter.lookupObligation(obligationId)).resolves.toMatchObject({
+      kind: 'found',
+      obligation: { beneficiaryName: null },
     });
   });
 });

@@ -108,6 +108,7 @@ Table payment.payments {
   obligation_id uuid [not null]
   obligation_version text [not null]
   student_id text
+  beneficiary_name text [note: "Immutable payment-time label; null for legacy or unavailable evidence"]
   amount_vnd bigint [not null]
   terms_version text [not null]
   recipient_email text [not null]

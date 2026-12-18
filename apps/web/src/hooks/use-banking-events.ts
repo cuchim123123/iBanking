@@ -20,6 +20,7 @@ export interface UseBankingEventsOptions {
   onSessionExpired(message: string): void;
   onBalanceUpdated?(payload: SseBalanceUpdatedPayload): void;
   onPaymentUpdated?(payload: SsePaymentUpdatedPayload): void;
+  onReconnected?(): void;
   reconnectBaseDelayMs?: number;
   reconnectMaxDelayMs?: number;
   connectGraceMs?: number;
@@ -39,6 +40,7 @@ export function useBankingEvents({
   onSessionExpired,
   onBalanceUpdated,
   onPaymentUpdated,
+  onReconnected,
   reconnectBaseDelayMs = 500,
   reconnectMaxDelayMs = 5_000,
   connectGraceMs = 1_500,
@@ -58,10 +60,12 @@ export function useBankingEvents({
   const onSessionExpiredRef = useRef(onSessionExpired);
   const onBalanceUpdatedRef = useRef(onBalanceUpdated);
   const onPaymentUpdatedRef = useRef(onPaymentUpdated);
+  const onReconnectedRef = useRef(onReconnected);
 
   onSessionExpiredRef.current = onSessionExpired;
   onBalanceUpdatedRef.current = onBalanceUpdated;
   onPaymentUpdatedRef.current = onPaymentUpdated;
+  onReconnectedRef.current = onReconnected;
 
   useEffect(() => {
     lastEventIdRef.current = null;
@@ -76,13 +80,15 @@ export function useBankingEvents({
     let cancelled = false;
     let currentAbort = new AbortController();
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+    let wakeReconnect: (() => void) | undefined;
     let graceTimer: ReturnType<typeof setTimeout> | undefined;
     let attempt = 0;
+    let readyBefore = false;
 
     const clearTimers = () => {
       if (reconnectTimer !== undefined) {
         clearTimeout(reconnectTimer);
-        reconnectTimer = undefined;
+        wakeReconnect?.();
       }
       if (graceTimer !== undefined) {
         clearTimeout(graceTimer);
@@ -103,6 +109,7 @@ export function useBankingEvents({
     const connectLoop = async () => {
       while (!cancelled) {
         currentAbort = new AbortController();
+        let readyOnConnection = false;
         scheduleGraceFallback();
 
         try {
@@ -115,6 +122,9 @@ export function useBankingEvents({
               clearTimeout(graceTimer);
 
               if (event.event === SSE_EVENT_NAMES.READY) {
+                if (!readyOnConnection && readyBefore) onReconnectedRef.current?.();
+                readyOnConnection = true;
+                readyBefore = true;
                 attempt = 0;
                 const cursorRaw = event.data.lastEventId || event.id;
                 if (cursorRaw) {
@@ -208,10 +218,12 @@ export function useBankingEvents({
         attempt += 1;
 
         await new Promise<void>((resolve) => {
-          reconnectTimer = setTimeout(() => {
+          wakeReconnect = () => {
             reconnectTimer = undefined;
+            wakeReconnect = undefined;
             resolve();
-          }, delayMs);
+          };
+          reconnectTimer = setTimeout(wakeReconnect, delayMs);
         });
       }
     };
@@ -219,8 +231,7 @@ export function useBankingEvents({
     const handleOnline = () => {
       if (cancelled || reconnectTimer === undefined) return;
       clearTimeout(reconnectTimer);
-      reconnectTimer = undefined;
-      void connectLoop();
+      wakeReconnect?.();
     };
 
     if (typeof window !== 'undefined') {

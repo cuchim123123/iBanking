@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { HistoryProjectionConfig } from '@ibanking/runtime/config';
 import { Long } from 'mongodb';
 import { MONGO_COLLECTIONS, type MongoReadService } from './mongo-read.service';
 import { ReadModelRebuilderService } from './read-model-rebuilder.service';
@@ -29,7 +28,7 @@ describe('ReadModelRebuilderService', () => {
       ),
     } as unknown as MongoReadService;
 
-    const service = new ReadModelRebuilderService({} as HistoryProjectionConfig, fakeMongo);
+    const service = new ReadModelRebuilderService({ load: vi.fn() }, fakeMongo);
     const summary = await service.rebuildFromSnapshot({
       customers: [
         {

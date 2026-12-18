@@ -11,6 +11,10 @@ import type {
   GetPaymentResponse,
   GetPaymentTimelineRequest,
   GetPaymentTimelineResponse,
+  GetPayerWatermarkRequest,
+  GetPayerWatermarkResponse,
+  ListPaymentsByPayerRequest,
+  ListPaymentsByPayerResponse,
 } from '@ibanking/contracts';
 import {
   ApiErrorFilter,
@@ -28,6 +32,7 @@ import {
 } from '@ibanking/runtime';
 import { PaymentModule } from './payment/payment.module';
 import { PaymentGrpcController } from './payment/presentation/grpc/payment-grpc.controller';
+import { PaymentReadGrpcController } from './payment/presentation/grpc/payment-read-grpc.controller';
 import { PaymentSagaReplyConsumer } from './payment/infrastructure/messaging/payment-saga-reply.consumer';
 import { VerificationEventConsumer } from './payment/presentation/messaging/verification-event.consumer';
 import { PaymentSagaRunner } from './payment/application/saga/payment-saga.runner';
@@ -81,6 +86,7 @@ export async function bootstrapPaymentService() {
   app.enableShutdownHooks();
 
   const controller = app.get(PaymentGrpcController);
+  const readController = app.get(PaymentReadGrpcController);
 
   // Setup gRPC Server
   const protoPath = resolveContractProtoPath('ibanking/payment/v1/payment_service.proto');
@@ -98,7 +104,7 @@ export async function bootstrapPaymentService() {
         GetPayment: (
           call: grpc.ServerUnaryCall<GetPaymentRequest, GetPaymentResponse>,
           callback: grpc.sendUnaryData<GetPaymentResponse>,
-        ) => controller.getPayment(call, callback),
+        ) => readController.getPayment(call, callback),
         RecoverUniversityOutcome: (
           call: grpc.ServerUnaryCall<
             RecoverUniversityOutcomeRequest,
@@ -109,13 +115,23 @@ export async function bootstrapPaymentService() {
         GetPaymentTimeline: (
           call: grpc.ServerUnaryCall<GetPaymentTimelineRequest, GetPaymentTimelineResponse>,
           callback: grpc.sendUnaryData<GetPaymentTimelineResponse>,
-        ) => controller.getPaymentTimeline(call, callback),
+        ) => readController.getPaymentTimeline(call, callback),
+        GetPayerWatermark: (
+          call: grpc.ServerUnaryCall<GetPayerWatermarkRequest, GetPayerWatermarkResponse>,
+          callback: grpc.sendUnaryData<GetPayerWatermarkResponse>,
+        ) => readController.getPayerWatermark(call, callback),
+        ListPaymentsByPayer: (
+          call: grpc.ServerUnaryCall<ListPaymentsByPayerRequest, ListPaymentsByPayerResponse>,
+          callback: grpc.sendUnaryData<ListPaymentsByPayerResponse>,
+        ) => readController.listPaymentsByPayer(call, callback),
       },
       {
         expectedToken: config.INTERNAL_GRPC_TOKEN,
         allowedCallers: {
           GetPayment: ['history-projection-service', 'reconciliation-service'],
           GetPaymentTimeline: ['history-projection-service', 'reconciliation-service'],
+          GetPayerWatermark: ['history-projection-service'],
+          ListPaymentsByPayer: ['history-projection-service'],
           RecoverUniversityOutcome: ['reconciliation-service'],
         },
       },

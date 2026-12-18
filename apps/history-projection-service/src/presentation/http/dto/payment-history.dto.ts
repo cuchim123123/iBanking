@@ -19,6 +19,7 @@ export const historyStatusQuerySchema = optionalQueryParam(
 );
 
 export const historySearchQuerySchema = optionalQueryParam(z.string().trim().min(1).max(100));
+export const historySearchScopeQuerySchema = optionalQueryParam(z.enum(['payment', 'profile']));
 
 const cursorPatternSchema = z
   .string()

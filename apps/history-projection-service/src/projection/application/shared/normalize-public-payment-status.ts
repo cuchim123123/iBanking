@@ -1,9 +1,11 @@
+import type { PublicPaymentStatus, StoredPaymentStatus } from '../ports/payment-read-views';
+
 export function normalizePublicPaymentStatus(
-  status: 'PENDING_OTP' | 'PROCESSING' | 'AWAITING_UNIVERSITY' | 'SUCCEEDED' | 'FAILED' | 'EXPIRED',
-  otpExpiresAt: Date,
+  status: StoredPaymentStatus,
+  otpExpiresAt: Date | null,
   now: Date = new Date(),
-): 'PENDING_OTP' | 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'EXPIRED' {
-  if (status === 'PENDING_OTP' && otpExpiresAt <= now) {
+): PublicPaymentStatus {
+  if (status === 'PENDING_OTP' && otpExpiresAt && otpExpiresAt <= now) {
     return 'EXPIRED';
   }
   if (status === 'AWAITING_UNIVERSITY') {

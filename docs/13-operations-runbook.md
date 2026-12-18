@@ -44,7 +44,9 @@ Manual scans audit the observed evidence and return a cursor for the next page. 
 
 ## MongoDB Projection Rebuild (`ops:rebuild-read-model`)
 
-`pnpm build && pnpm ops:rebuild-read-model` executes `apps/history-projection-service`'s `ReadModelRebuilderService`: snapshots authoritative customers (`account_db`), payments/watermarks/outbox (`payment_db`), journals (`ledger_db`), and email delivery records (`notification_db`), atomically replaces MongoDB `banking_read` collections inside an `rs0` transaction, and increments `payer_projection_watermarks.generation`. Financial writes remain unaffected during rebuild.
+1. Put all History Projection replicas in `READ_MODEL_MODE=write` and confirm that projector consumers from the previous deployment have stopped. HTTP status and core history use Payment PostgreSQL in this mode. Profile search can report temporary unavailability.
+2. Run `pnpm build:services` and `pnpm ops:rebuild-read-model` from the authorized rebuild runner with `READ_MODEL_MODE=write`. It uses read access to `ACCOUNT_DATABASE_URL`, `PAYMENT_DATABASE_URL`, `LEDGER_DATABASE_URL`, and `NOTIFICATION_DATABASE_URL`, and write access to the existing MongoDB read model. The Payment snapshot reads payments, watermarks, and the retained outbox in a single repeatable-read transaction. MongoDB replaces the projected payment, customer, inbox, and watermark records in one transaction and advances the generation.
+3. Restore `READ_MODEL_MODE=read_with_watermark_fallback` using the existing Kafka consumer group and retained offsets. Check that the payer watermark catches up and that PostgreSQL and the projection agree for a settled payment. Reads use PostgreSQL while the projection catches up. Preserve provider channels and financial writes during the procedure.
 
 ## Local-Dev Security Baseline vs. Production Boundary (`WS-10` / Decision 4 & Decision 5)
 

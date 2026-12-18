@@ -16,5 +16,4 @@ export interface ReadProjectionWatermarkPort {
 
 export interface ReadModelObservabilityPort {
   recordReadRoute(query: ReadModelQueryKind, source: ReadModelSource, reason?: string): void;
-  recordShadowDrift(query: ReadModelQueryKind, payerId: string, detail: string): void;
 }

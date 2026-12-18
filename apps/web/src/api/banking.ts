@@ -226,12 +226,14 @@ export type HistoryFilterParams = {
   mssv?: string;
   status?: HistoryStatusFilter;
   q?: string;
+  searchScope?: 'payment' | 'profile';
 };
 
 export function paymentHistory(token: string, cursorOrFilters?: string | HistoryFilterParams) {
   const filters: HistoryFilterParams =
     typeof cursorOrFilters === 'string' ? { cursor: cursorOrFilters } : (cursorOrFilters ?? {});
   const params = new URLSearchParams();
+  if (filters.q && filters.searchScope === 'profile') params.set('searchScope', 'profile');
   if (filters.cursor) params.set('cursor', filters.cursor);
   if (filters.mssv?.trim()) params.set('mssv', filters.mssv.trim().toUpperCase());
   if (filters.status) params.set('status', filters.status);

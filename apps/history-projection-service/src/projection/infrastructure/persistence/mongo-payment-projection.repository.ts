@@ -24,6 +24,7 @@ import type {
   ProjectionApplyResult,
 } from '../../application/ports/payment-projection-store.port';
 import { extractAccountBalanceSnapshot } from '../../application/commands/project-domain-event/account-balance.mapper';
+import { advanceProjectionSequence } from '../../application/shared/projection-sequence';
 import {
   applyPaymentOrEmailEventToCase,
   resolveInitialObligationId,
@@ -631,30 +632,25 @@ export class MongoPaymentProjectionRepository implements PaymentProjectionStoreP
       return currentMax;
     }
 
-    const bufferedSet = new Set<bigint>((existing?.bufferedSeqs ?? []).map(bsonLongToBigInt));
-    bufferedSet.add(incomingSeq);
-
-    let nextMax = currentMax;
-    while (bufferedSet.has(nextMax + 1n)) {
-      nextMax += 1n;
-      bufferedSet.delete(nextMax);
-    }
-
-    const remainingBuffered = [...bufferedSet].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const next = advanceProjectionSequence(
+      currentMax,
+      (existing?.bufferedSeqs ?? []).map(bsonLongToBigInt),
+      incomingSeq,
+    );
 
     await watermarkCol.replaceOne(
       { _id: payerId },
       {
         payerId,
-        maxContiguousSeq: toBsonLong(nextMax),
-        bufferedSeqs: remainingBuffered.map(toBsonLong),
+        maxContiguousSeq: toBsonLong(next.contiguous),
+        bufferedSeqs: next.buffered.map(toBsonLong),
         generation,
         updatedAt: new Date(),
       },
       { upsert: true, session },
     );
 
-    return nextMax;
+    return next.contiguous;
   }
 
   private async projectBalanceSnapshot(

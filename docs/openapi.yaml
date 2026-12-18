@@ -398,7 +398,7 @@
       "get": {
         "operationId": "listPayments",
         "summary": "Read authenticated payer consolidated posted tuition history",
-        "description": "Posted entries ordered by posting microsecond UTC timestamp and payment ID descending. Served from MongoDB payment_history_cases when payer watermark coverage holds, with automatic fallback to Banking PostgreSQL.",
+        "description": "Banking PostgreSQL determines payer history membership and order by posting microsecond UTC timestamp and payment ID descending. A covered MongoDB projection adds enrichment. The explicit profile search scope searches projected student details.",
         "parameters": [
           {
             "name": "cursor",
@@ -438,7 +438,9 @@
                 "SUCCEEDED",
                 "FAILED",
                 "EXPIRED",
-                "PROCESSING"
+                "PROCESSING",
+                "PENDING_OTP",
+                "AWAITING_UNIVERSITY"
               ]
             },
             "required": false
@@ -449,14 +451,25 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 128
+              "maxLength": 100
+            },
+            "required": false
+          },
+          {
+            "name": "searchScope",
+            "in": "query",
+            "description": "Payment searches identifiers and the saved beneficiary name. Profile searches projected current student name and faculty.",
+            "schema": {
+              "type": "string",
+              "enum": ["payment", "profile"],
+              "default": "payment"
             },
             "required": false
           }
         ],
         "responses": {
           "200": {
-            "description": "Read committed successful payments for the authenticated payer",
+            "description": "Payer-scoped history. Returns posted payments by default and applies the requested status filter when supplied.",
             "content": {
               "application/json": {
                 "schema": {

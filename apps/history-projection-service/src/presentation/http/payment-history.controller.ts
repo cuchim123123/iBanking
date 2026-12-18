@@ -1,8 +1,9 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, UseFilters, UseGuards } from '@nestjs/common';
 import { apiError } from '@ibanking/runtime/http-errors';
 import { ZodValidationPipe } from '@ibanking/runtime/zod-validation.pipe';
 import { CurrentUser } from './decorators/current-user.decorator';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { PaymentReadUnavailableFilter } from './payment-read-unavailable.filter';
 import { PaymentHistoryHandler } from '../../projection/application/queries/payment-history.handler';
 import { PaymentStatusHandler } from '../../projection/application/queries/payment-status.handler';
 import type {
@@ -14,12 +15,14 @@ import {
   historyLimitQuerySchema,
   historyMssvQuerySchema,
   historySearchQuerySchema,
+  historySearchScopeQuerySchema,
   historyStatusQuerySchema,
   paymentIdParamSchema,
 } from './dto/payment-history.dto';
 
 @Controller('api/v1/payments')
 @UseGuards(JwtAuthGuard)
+@UseFilters(PaymentReadUnavailableFilter)
 export class PaymentHistoryController {
   constructor(
     private readonly history: PaymentHistoryHandler,
@@ -38,6 +41,11 @@ export class PaymentHistoryController {
     status: HistoryStatusFilter | undefined,
     @Query('q', new ZodValidationPipe(historySearchQuerySchema, 'Invalid payment request'))
     q: string | undefined,
+    @Query(
+      'searchScope',
+      new ZodValidationPipe(historySearchScopeQuerySchema, 'Invalid payment request'),
+    )
+    searchScope?: HistoryFilters['searchScope'],
   ) {
     const position = decodeHistoryCursor(rawCursor);
     const filters: HistoryFilters | undefined =
@@ -45,7 +53,7 @@ export class PaymentHistoryController {
         ? {
             ...(mssv ? { mssv } : {}),
             ...(status ? { status } : {}),
-            ...(q ? { q } : {}),
+            ...(q ? { q, ...(searchScope === 'profile' ? { searchScope } : {}) } : {}),
           }
         : undefined;
     return this.history.execute(payerId, position, size, filters);

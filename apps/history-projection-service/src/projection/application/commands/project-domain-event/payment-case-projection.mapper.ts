@@ -168,7 +168,6 @@ function createMutatorRegistry<TLong>(): PaymentCaseMutatorRegistry<TLong> {
       if (event.payload.studentName) {
         doc.student.beneficiaryNameAtPayment =
           doc.student.beneficiaryNameAtPayment ?? event.payload.studentName;
-        doc.student.currentFullName = doc.student.currentFullName ?? event.payload.studentName;
       }
       doc.amountVnd = toLong(event.payload.amountVnd);
       doc.amountVndText = event.payload.amountVnd;

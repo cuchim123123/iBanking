@@ -36,6 +36,7 @@ export function startFixture(
       port: Number(match[1]),
       stop,
       logs: () => docker('logs', '--tail', '20', id),
+      exec: (...args: string[]) => docker('exec', id, ...args),
     };
   } catch (error) {
     stop();

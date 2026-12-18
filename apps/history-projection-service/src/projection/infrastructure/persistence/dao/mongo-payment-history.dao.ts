@@ -10,7 +10,7 @@ import type {
   HistoryCursor,
   HistoryEntry,
   HistoryFilters,
-  PaymentHistoryReadPort,
+  PaymentHistoryProjectionPort,
 } from '../../../application/ports/payment-history.dao.port';
 import { normalizePublicPaymentStatus } from '../../../application/shared/normalize-public-payment-status';
 
@@ -18,9 +18,43 @@ function escapeRegex(raw: string): string {
   return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function toHistoryEntry(doc: PaymentHistoryCaseDocument): HistoryEntry {
+  return {
+    paymentId: doc.paymentId,
+    invoiceId: doc.obligationId,
+    amountVnd: doc.amountVndText ?? bsonLongToString(doc.amountVnd) ?? '0',
+    postedAt: doc.postedAtIso ?? doc.sortAtIso,
+    mssv: doc.mssv ?? doc.student?.mssv ?? null,
+    studentName: doc.student?.beneficiaryNameAtPayment ?? null,
+    studentCurrentName: doc.student?.currentFullName ?? null,
+    faculty: doc.student?.faculty ?? null,
+    enrollmentStatus: doc.student?.enrollmentStatus ?? null,
+    status: normalizePublicPaymentStatus(doc.status, doc.otpExpiresAt ?? null),
+    tuitionStatus: doc.tuition?.status ?? null,
+    receiptDeliveryStatus: doc.receiptDeliveryStatus,
+    journalId: doc.journalId ?? null,
+    enrichmentSource: 'CONSOLIDATED_MONGO',
+  };
+}
+
 @Injectable()
-export class MongoPaymentHistoryDao implements PaymentHistoryReadPort {
+export class MongoPaymentHistoryDao implements PaymentHistoryProjectionPort {
   constructor(@Inject(MongoReadService) private readonly mongoRead: MongoReadService) {}
+
+  async findEntries(payerId: string, paymentIds: string[]): Promise<HistoryEntry[]> {
+    await this.mongoRead.ensureConnected();
+    const docs = await this.mongoRead
+      .collection<PaymentHistoryCaseDocument>(MONGO_COLLECTIONS.PAYMENT_HISTORY_CASES)
+      .find(
+        { payerId, _id: { $in: paymentIds } },
+        {
+          readPreference: ReadPreference.primary,
+          readConcern: new ReadConcern('majority'),
+        },
+      )
+      .toArray();
+    return docs.map(toHistoryEntry);
+  }
 
   async list(
     payerId: string,
@@ -48,14 +82,7 @@ export class MongoPaymentHistoryDao implements PaymentHistoryReadPort {
     if (filters?.q?.trim()) {
       const pattern = new RegExp(escapeRegex(filters.q.trim()), 'i');
       clauses.push({
-        $or: [
-          { paymentId: pattern },
-          { obligationId: pattern },
-          { mssv: pattern },
-          { 'student.beneficiaryNameAtPayment': pattern },
-          { 'student.currentFullName': pattern },
-          { 'student.faculty': pattern },
-        ],
+        $or: [{ 'student.currentFullName': pattern }, { 'student.faculty': pattern }],
       });
     }
 
@@ -81,24 +108,6 @@ export class MongoPaymentHistoryDao implements PaymentHistoryReadPort {
       .limit(limit)
       .toArray();
 
-    return docs.map((doc) => {
-      const referenceTime = doc.otpExpiresAt ?? doc.createdAt ?? new Date(0);
-      return {
-        paymentId: doc.paymentId,
-        invoiceId: doc.obligationId,
-        amountVnd: doc.amountVndText ?? bsonLongToString(doc.amountVnd) ?? '0',
-        postedAt: doc.postedAtIso ?? doc.sortAtIso,
-        mssv: doc.mssv ?? doc.student?.mssv ?? null,
-        studentName: doc.student?.beneficiaryNameAtPayment ?? null,
-        studentCurrentName: doc.student?.currentFullName ?? null,
-        faculty: doc.student?.faculty ?? null,
-        enrollmentStatus: doc.student?.enrollmentStatus ?? null,
-        status: normalizePublicPaymentStatus(doc.status, referenceTime),
-        tuitionStatus: doc.tuition?.status ?? null,
-        receiptDeliveryStatus: doc.receiptDeliveryStatus,
-        journalId: doc.journalId ?? null,
-        enrichmentSource: 'CONSOLIDATED_MONGO',
-      };
-    });
+    return docs.map(toHistoryEntry);
   }
 }
