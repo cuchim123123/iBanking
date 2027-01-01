@@ -134,6 +134,7 @@ describe('Durable VERIFY admission across Payment and Verification', () => {
         amountVnd: 1500000n,
       };
       const payment = Payment.create({
+        createdAt: new Date(),
         ...input,
         id: paymentId,
         accountId: randomUUID(),
@@ -146,6 +147,7 @@ describe('Durable VERIFY admission across Payment and Verification', () => {
         await payments.save(payment, tx);
         await sagas.save(
           PaymentSaga.create({
+            now: new Date(),
             id: paymentId,
             payload: {},
             initialStep: 'REVALIDATE',

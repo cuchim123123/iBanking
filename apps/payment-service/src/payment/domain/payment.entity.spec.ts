@@ -6,6 +6,7 @@ import { PaymentSaga } from './payment-saga.entity';
 describe('Payment Aggregate Root', () => {
   it('checks the payer before applying evidence and never reopens authorization', () => {
     const payment = Payment.create({
+      createdAt: new Date('2026-11-23T10:00:00Z'),
       id: 'pay-1',
       payerId: 'cust-1',
       accountId: 'acc-1',
@@ -31,6 +32,7 @@ describe('Payment Aggregate Root', () => {
 
   it('creates a new payment in PENDING_OTP status and allows valid transitions', () => {
     const payment = Payment.create({
+      createdAt: new Date('2026-11-23T10:00:00Z'),
       id: 'pay-1',
       payerId: 'cust-1',
       accountId: 'acc-1',
@@ -50,11 +52,14 @@ describe('Payment Aggregate Root', () => {
     completeFixturePayment(payment);
     expect(payment.status).toBe('SUCCEEDED');
 
-    expect(() => payment.markFailed('ERROR')).toThrow(DomainInvariantViolation);
+    expect(() => payment.markFailed('ERROR', new Date('2026-11-23T10:00:00Z'))).toThrow(
+      DomainInvariantViolation,
+    );
   });
 
   it('correctly revalidates tuition and identifies matching vs changed obligations', () => {
     const payment = Payment.create({
+      createdAt: new Date('2026-11-23T10:00:00Z'),
       id: 'pay-1',
       payerId: 'cust-1',
       accountId: 'acc-1',
@@ -100,6 +105,7 @@ describe('Payment Aggregate Root', () => {
 describe('PaymentSaga Aggregate Root & Durable State Machine', () => {
   it('acquires and releases lease with token and timeout', () => {
     const saga = PaymentSaga.create({
+      now: new Date('2026-11-23T10:00:00Z'),
       id: 'pay-1',
       payload: { obligationId: 'ob-1', amountVnd: '2500000' },
     });
@@ -108,62 +114,72 @@ describe('PaymentSaga Aggregate Root & Durable State Machine', () => {
     expect(saga.currentStep).toBe('REVALIDATE');
     expect(saga.claimToken).toBeNull();
 
-    saga.acquireLease('token-1', 10_000);
+    saga.acquireLease('token-1', 10_000, new Date('2026-11-23T10:00:00Z'));
     expect(saga.claimToken).toBe('token-1');
     expect(saga.leaseUntil).toBeInstanceOf(Date);
     expect(saga.attempts).toBe(1);
 
-    expect(() => saga.acquireLease('token-2', 10_000)).toThrow(DomainInvariantViolation);
+    expect(() => saga.acquireLease('token-2', 10_000, new Date('2026-11-23T10:00:00Z'))).toThrow(
+      DomainInvariantViolation,
+    );
 
-    saga.releaseLease();
+    saga.releaseLease(new Date('2026-11-23T10:00:00Z'));
     expect(saga.claimToken).toBeNull();
     expect(saga.leaseUntil).toBeNull();
   });
 
   it('transitions through normal forward recovery steps', () => {
     const saga = PaymentSaga.create({
+      now: new Date('2026-11-23T10:00:00Z'),
       id: 'pay-1',
       payload: { obligationId: 'ob-1', amountVnd: '2500000' },
     });
 
-    saga.transitionTo('DISPATCH_UNIVERSITY', { guardClaimed: true });
+    saga.transitionTo(
+      'DISPATCH_UNIVERSITY',
+      { guardClaimed: true },
+      new Date('2026-11-23T10:00:00Z'),
+    );
     expect(saga.currentStep).toBe('DISPATCH_UNIVERSITY');
     expect(saga.stepHistory.length).toBe(1);
 
-    saga.transitionTo('AWAIT_UNIVERSITY', { dispatched: true });
+    saga.transitionTo('AWAIT_UNIVERSITY', { dispatched: true }, new Date('2026-11-23T10:00:00Z'));
     expect(saga.currentStep).toBe('AWAIT_UNIVERSITY');
 
-    saga.transitionTo('CAPTURE_ACCOUNT', { outcome: 'ACCEPTED' });
+    saga.transitionTo('CAPTURE_ACCOUNT', { outcome: 'ACCEPTED' }, new Date('2026-11-23T10:00:00Z'));
     expect(saga.currentStep).toBe('CAPTURE_ACCOUNT');
 
-    saga.transitionTo('POST_LEDGER', { captured: true });
+    saga.transitionTo('POST_LEDGER', { captured: true }, new Date('2026-11-23T10:00:00Z'));
     expect(saga.currentStep).toBe('POST_LEDGER');
 
     // Forward recovery enforcement: Once in POST_LEDGER, compensation is strictly forbidden!
-    expect(() => saga.markCompensating('network error')).toThrow(DomainInvariantViolation);
+    expect(() => saga.markCompensating('network error', new Date('2026-11-23T10:00:00Z'))).toThrow(
+      DomainInvariantViolation,
+    );
 
-    saga.transitionTo('FINALIZATION', { journalId: 'j-1' });
+    saga.transitionTo('FINALIZATION', { journalId: 'j-1' }, new Date('2026-11-23T10:00:00Z'));
     expect(saga.currentStep).toBe('FINALIZATION');
 
-    saga.complete();
+    saga.complete(new Date('2026-11-23T10:00:00Z'));
     expect(saga.status).toBe('COMPLETED');
   });
 
   it('compensates and releases hold when University reports rejection', () => {
     const saga = PaymentSaga.create({
+      now: new Date('2026-11-23T10:00:00Z'),
       id: 'pay-1',
       payload: { obligationId: 'ob-1', amountVnd: '2500000' },
     });
 
-    saga.transitionTo('DISPATCH_UNIVERSITY');
-    saga.transitionTo('AWAIT_UNIVERSITY');
+    saga.transitionTo('DISPATCH_UNIVERSITY', undefined, new Date('2026-11-23T10:00:00Z'));
+    saga.transitionTo('AWAIT_UNIVERSITY', undefined, new Date('2026-11-23T10:00:00Z'));
 
     // University reports REJECTED
-    saga.markCompensating('University reported CLOSED');
+    saga.markCompensating('University reported CLOSED', new Date('2026-11-23T10:00:00Z'));
     expect(saga.status).toBe('COMPENSATING');
     expect(saga.currentStep).toBe('COMPENSATE_RELEASE');
 
-    saga.fail('COMPENSATED');
+    saga.fail('COMPENSATED', new Date('2026-11-23T10:00:00Z'));
     expect(saga.status).toBe('FAILED');
   });
 });

@@ -18,6 +18,7 @@ describe('ReissueOtpHandler', () => {
 
   const makePendingPayment = (status: 'PENDING_OTP' | 'PROCESSING' | 'FAILED' = 'PENDING_OTP') =>
     Payment.reconstitute({
+      createdAt: new Date(),
       id: paymentId,
       payerId,
       accountId: 'acc-11111111-1111-1111-1111-111111111111',

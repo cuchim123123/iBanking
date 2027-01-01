@@ -1,6 +1,10 @@
 import type { UniversityEvidence } from './university-evidence';
-import type { ParticipantReply, ParticipantStep } from './participant-evidence';
-import { DomainInvariantViolation } from './payment.entity';
+import type {
+  ParticipantEvidence,
+  ParticipantReply,
+  ParticipantStep,
+} from './participant-evidence';
+import { DomainInvariantViolation, type Payment } from './payment.entity';
 
 export class StaleWorkerError extends Error {
   constructor(sagaId: string) {
@@ -103,9 +107,9 @@ export class PaymentSaga {
     payload: Record<string, unknown>;
     initialStep?: SagaStepName;
     initialStatus?: SagaStatus;
-    now?: Date;
+    now: Date;
   }): PaymentSaga {
-    const now = input.now ?? new Date();
+    const now = new Date(input.now);
     return new PaymentSaga(
       input.id.toLowerCase(),
       input.initialStep ?? 'REVALIDATE',
@@ -241,12 +245,81 @@ export class PaymentSaga {
     return structuredClone(this._stepHistory);
   }
 
+  ownsClaim(token: string | null, version: number, now: Date): boolean {
+    return (
+      this.isRunnable() &&
+      token !== null &&
+      this.claimToken === token &&
+      this.version === version &&
+      this._leaseUntil !== null &&
+      this._leaseUntil > now
+    );
+  }
+
   isRunnable(): boolean {
     return this._status === 'RUNNING' || this._status === 'COMPENSATING';
   }
 
   isTerminal(): boolean {
     return this._status === 'COMPLETED' || this._status === 'FAILED';
+  }
+
+  prepareParticipantStep(
+    payment: Payment,
+    bankId: string,
+    capture: ParticipantEvidence | null,
+    now: Date,
+  ):
+    | { step: 'RESERVE' }
+    | { step: 'CAPTURE' }
+    | { step: 'POST_LEDGER' }
+    | { step: 'RELEASE'; reason: string }
+    | null {
+    if (!this.isRunnable() || payment.id !== this.id)
+      throw new DomainInvariantViolation('Payment does not match runnable saga');
+    switch (this.currentStep) {
+      case 'REVALIDATE':
+      case 'AWAITING_RESERVE_REPLY':
+        if (!payment.canConfirmReservation())
+          return this.blockDispatch('UNVERIFIED_RESERVATION', now);
+        if (this.currentStep === 'REVALIDATE')
+          this.transitionTo('AWAITING_RESERVE_REPLY', undefined, now);
+        return { step: 'RESERVE' };
+      case 'CAPTURE_ACCOUNT':
+      case 'AWAITING_CAPTURE_REPLY':
+        if (!payment.hasBoundUniversityAcceptance(bankId))
+          return this.blockDispatch('UNVERIFIED_UNIVERSITY_CAPTURE', now);
+        if (this.currentStep === 'CAPTURE_ACCOUNT' && !this.activeCommandId)
+          this.transitionTo('AWAITING_CAPTURE_REPLY', undefined, now);
+        return { step: 'CAPTURE' };
+      case 'POST_LEDGER':
+      case 'AWAITING_LEDGER_REPLY':
+        if (!payment.canPostJournal(capture, bankId))
+          return this.blockDispatch(
+            this.currentStep === 'POST_LEDGER'
+              ? 'UNVERIFIED_LEGACY_CAPTURE'
+              : 'UNVERIFIED_ACCOUNT_CAPTURE',
+            now,
+          );
+        if (this.currentStep === 'POST_LEDGER' && !this.activeCommandId)
+          this.transitionTo('AWAITING_LEDGER_REPLY', undefined, now);
+        return { step: 'POST_LEDGER' };
+      case 'COMPENSATE_RELEASE':
+      case 'AWAITING_RELEASE_REPLY': {
+        const reason = payment.authorizedUniversityReleaseReason(bankId);
+        if (!reason) return this.blockDispatch('UNVERIFIED_UNIVERSITY_RELEASE', now);
+        if (this.currentStep === 'COMPENSATE_RELEASE' && !this.activeCommandId)
+          this.transitionTo('AWAITING_RELEASE_REPLY', undefined, now);
+        return { step: 'RELEASE', reason };
+      }
+      default:
+        throw new DomainInvariantViolation('Not a participant dispatch step');
+    }
+  }
+
+  private blockDispatch(reason: string, now: Date): null {
+    this.markStalled(reason, now);
+    return null;
   }
 
   expectsParticipantReply(
@@ -297,7 +370,7 @@ export class PaymentSaga {
 
   recordDispatchedCommand(
     commandId: string,
-    now: Date = new Date(),
+    now: Date,
     timeoutMs: number = DEFAULT_SAGA_COMMAND_TIMEOUT_MS,
   ): void {
     if (!this.isRunnable() || (this.activeCommandId && this.activeCommandId !== commandId)) {
@@ -316,7 +389,7 @@ export class PaymentSaga {
     this._updatedAt = now;
   }
 
-  acquireLease(claimToken: string, leaseDurationMs: number, now: Date = new Date()): void {
+  acquireLease(claimToken: string, leaseDurationMs: number, now: Date): void {
     if (this._leaseUntil && this._leaseUntil.getTime() > now.getTime()) {
       throw new DomainInvariantViolation('Cannot acquire active lease owned by another worker');
     }
@@ -326,13 +399,13 @@ export class PaymentSaga {
     this._updatedAt = now;
   }
 
-  releaseLease(now: Date = new Date()): void {
+  releaseLease(now: Date): void {
     this._claimToken = null;
     this._leaseUntil = null;
     this._updatedAt = now;
   }
 
-  activateFromOtp(now: Date = new Date()): void {
+  activateFromOtp(now: Date): void {
     if (this._status === 'AWAITING_OTP') {
       this._status = 'RUNNING';
     }
@@ -342,7 +415,7 @@ export class PaymentSaga {
     this._updatedAt = now;
   }
 
-  transitionTo(nextStep: SagaStepName, stepResult?: unknown, now: Date = new Date()): void {
+  transitionTo(nextStep: SagaStepName, stepResult: unknown, now: Date): void {
     if (this._status === 'COMPLETED' || this._status === 'FAILED') {
       throw new DomainInvariantViolation(`Cannot transition terminal saga (${this._status})`);
     }
@@ -398,7 +471,7 @@ export class PaymentSaga {
     }
   }
 
-  markCompensating(reason: string, now: Date = new Date()): void {
+  markCompensating(reason: string, now: Date): void {
     // If we already reached CAPTURE_ACCOUNT, AWAITING_CAPTURE_REPLY, POST_LEDGER, AWAITING_LEDGER_REPLY, or FINALIZATION
     // due to University acceptance, compensation is forbidden (Forward Recovery strictly required!)
     if (this.isPostPointOfNoReturn()) {
@@ -422,7 +495,7 @@ export class PaymentSaga {
     this._leaseUntil = null;
   }
 
-  markStalled(reason: string, now: Date = new Date()): void {
+  markStalled(reason: string, now: Date): void {
     if (this._status === 'COMPLETED' || this._status === 'FAILED') {
       return;
     }
@@ -433,7 +506,7 @@ export class PaymentSaga {
     this._leaseUntil = null;
   }
 
-  complete(now: Date = new Date()): void {
+  complete(now: Date): void {
     this._stepHistory.push({
       stepName: this._currentStep,
       status: 'EXECUTED',
@@ -447,7 +520,7 @@ export class PaymentSaga {
     this._leaseUntil = null;
   }
 
-  fail(reason: string, now: Date = new Date()): void {
+  fail(reason: string, now: Date): void {
     this._stepHistory.push({
       stepName: this._currentStep,
       status: 'FAILED',
@@ -461,11 +534,7 @@ export class PaymentSaga {
     this._leaseUntil = null;
   }
 
-  scheduleRetry(
-    delayMs: number,
-    now: Date = new Date(),
-    options?: { clearActiveCommand?: boolean },
-  ): void {
+  scheduleRetry(delayMs: number, now: Date, options?: { clearActiveCommand?: boolean }): void {
     this._nextAttemptAt = new Date(now.getTime() + delayMs);
     this._claimToken = null;
     this._leaseUntil = null;

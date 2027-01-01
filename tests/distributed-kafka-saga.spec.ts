@@ -1,3 +1,5 @@
+import { claimForTest, workerFixture } from './support/saga-worker-fixture';
+import { encodeSagaCommand } from '../apps/payment-service/src/payment/infrastructure/messaging/encode-saga-command';
 import { capturedReservation, releasedReservation } from './support/fund-reservation-fixture';
 import { accountSettlementFixture } from './support/account-settlement-fixture';
 import { makeSagaReplyFixture } from './support/saga-reply-fixture';
@@ -223,6 +225,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
 
       // 3. Payment Service In-Memory Database Harness
       let currentPayment = Payment.reconstitute({
+        createdAt: new Date(),
         id: paymentId,
         payerId: customerId,
         accountId,
@@ -237,6 +240,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       });
 
       let currentSaga = PaymentSaga.create({
+        now: new Date(),
         id: paymentId,
         payload: {},
         initialStep: 'AWAITING_RESERVE_REPLY',
@@ -311,7 +315,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         }),
       };
 
-      const dispatcher = new SagaCommandDispatcher(paymentOutbox);
+      const dispatcher = new SagaCommandDispatcher(paymentOutbox, encodeSagaCommand);
 
       const paymentInboxPort: PaymentConsumerInboxPort = {
         recordIfNew: vi.fn(async () => true),
@@ -351,12 +355,12 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
 
       const dispatchRunner = new UniversityDispatchRunner(
         paymentRepo,
-        sagaRepo,
+        workerFixture(sagaRepo),
         paymentUow,
         mockUniversityGateway,
         new ApplyUniversityOutcomeHandler(
           paymentRepo,
-          sagaRepo,
+          workerFixture(sagaRepo),
           paymentUow,
           { record: vi.fn() },
           dispatcher,
@@ -370,9 +374,11 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
 
       // Step 1: Payment Orchestrator dispatches ReserveFundsCommand via Outbox
       const dummyClient = {} as PoolClient;
-      const reserveCmdId = await dispatcher.dispatchReserveFunds(
+      const reserveCmdId = await dispatcher.dispatch(
         currentPayment,
         currentSaga,
+        { step: 'RESERVE', ttlSeconds: 900 },
+        new Date(),
         dummyClient,
       );
       expect(reserveCmdId).toBeDefined();
@@ -398,7 +404,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       expect(currentPayment.status).toBe('AWAITING_UNIVERSITY');
 
       // Step 4: University Dispatch Runner executes HTTP settlement via ACL
-      const dispatched = await dispatchRunner.dispatchSaga(currentSaga);
+      const dispatched = await dispatchRunner.dispatchSaga(claimForTest(currentSaga));
       expect(dispatched).toBe(true);
       expect(mockUniversityGateway.submitPayment).toHaveBeenCalled();
       expect(currentPayment.status).toBe('PROCESSING');
@@ -578,6 +584,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
   describe('TC-KAFKA-SAGA-03: Stale Worker & Late Reply Dropping', () => {
     it('gracefully drops late Reserve reply received after saga has moved to COMPENSATING', async () => {
       const payment = Payment.reconstitute({
+        createdAt: new Date(),
         id: paymentId,
         payerId: customerId,
         accountId,
@@ -592,13 +599,14 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       });
 
       const saga = PaymentSaga.create({
+        now: new Date(),
         id: paymentId,
         payload: {},
         initialStep: 'COMPENSATE_RELEASE',
       });
-      saga.markCompensating('UNIVERSITY_DECLINED');
+      saga.markCompensating('UNIVERSITY_DECLINED', new Date());
       const activeCommandId = uuidv7();
-      saga.recordDispatchedCommand(activeCommandId);
+      saga.recordDispatchedCommand(activeCommandId, new Date());
 
       const paymentRepo: PaymentRepositoryPort = {
         findById: vi.fn(async () => payment),
@@ -673,6 +681,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
     it('dispatches ReleaseFundsCommand upon University rejection and marks payment FAILED after release acknowledgment', async () => {
       const cutoff = new Date(Date.now() + 900_000);
       let currentPayment = Payment.reconstitute({
+        createdAt: new Date(),
         id: paymentId,
         payerId: customerId,
         accountId,
@@ -696,6 +705,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       });
 
       let currentSaga = PaymentSaga.create({
+        now: new Date(),
         id: paymentId,
         payload: {},
         initialStep: 'DISPATCH_UNIVERSITY',
@@ -750,7 +760,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         read: vi.fn(),
       };
 
-      const dispatcher = new SagaCommandDispatcher(outbox);
+      const dispatcher = new SagaCommandDispatcher(outbox, encodeSagaCommand);
       const mockUniversityGateway: UniversityGatewayPort = {
         submitPayment: vi.fn(async () => ({
           outcome: 'REJECTED' as const,
@@ -766,12 +776,12 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
 
       const dispatchRunner = new UniversityDispatchRunner(
         paymentRepo,
-        sagaRepo,
+        workerFixture(sagaRepo),
         uow,
         mockUniversityGateway,
         new ApplyUniversityOutcomeHandler(
           paymentRepo,
-          sagaRepo,
+          workerFixture(sagaRepo),
           uow,
           { record: vi.fn() },
           dispatcher,
@@ -782,7 +792,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
       );
 
       // 1. University rejects
-      const dispatched = await dispatchRunner.dispatchSaga(currentSaga);
+      const dispatched = await dispatchRunner.dispatchSaga(claimForTest(currentSaga));
       expect(dispatched).toBe(true);
       expect(currentSaga.status).toBe('COMPENSATING');
 
@@ -840,6 +850,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
   describe('TC-KAFKA-SAGA-05: Ledger Transient Outage & Point-of-No-Return Forward Recovery', () => {
     it('holds captured funds safely during Ledger failure and recovers forward without releasing funds', async () => {
       const payment = Payment.reconstitute({
+        createdAt: new Date(),
         id: paymentId,
         payerId: customerId,
         accountId,
@@ -862,6 +873,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         ),
       ).toBe('APPLIED');
       const saga = PaymentSaga.create({
+        now: new Date(),
         id: paymentId,
         payload: {},
         initialStep: 'CAPTURE_ACCOUNT',
@@ -923,7 +935,7 @@ describe('Distributed Kafka-Orchestrated Saga & Failure Recovery Tests', () => {
         }),
       );
       const captureCommandId = uuidv7();
-      saga.recordDispatchedCommand(captureCommandId);
+      saga.recordDispatchedCommand(captureCommandId, new Date());
       let postedJournal: Journal | null = null;
       const replyConsumer = makeSagaReplyFixture(
         paymentRepo,

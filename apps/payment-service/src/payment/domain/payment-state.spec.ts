@@ -7,6 +7,7 @@ import { DomainInvariantViolation, Payment } from './payment.entity';
 
 describe('Payment State Pattern transitions & invariants', () => {
   const baseCreate = {
+    createdAt: new Date('2026-11-23T10:00:00Z'),
     id: '11111111-1111-4111-8111-111111111111',
     payerId: '22222222-2222-4222-8222-222222222222',
     accountId: '33333333-3333-4333-8333-333333333333',
@@ -87,8 +88,12 @@ describe('Payment State Pattern transitions & invariants', () => {
     expect(payment.status).toBe('SUCCEEDED');
     expect(payment.isTerminal()).toBe(true);
     expect(payment.completedAt?.toISOString()).toBe(completedAt.toISOString());
-    expect(() => payment.markFailed('LATE_FAILURE')).toThrow(DomainInvariantViolation);
-    expect(() => payment.markExpired()).toThrow(DomainInvariantViolation);
+    expect(() => payment.markFailed('LATE_FAILURE', new Date('2026-11-23T10:00:00Z'))).toThrow(
+      DomainInvariantViolation,
+    );
+    expect(() => payment.markExpired(new Date('2026-11-23T10:00:00Z'))).toThrow(
+      DomainInvariantViolation,
+    );
   });
 
   it('prevents FAILED -> FAILED overwrite and EXPIRED -> FAILED corruption', () => {
@@ -99,7 +104,9 @@ describe('Payment State Pattern transitions & invariants', () => {
     expect(failedPayment.status).toBe('FAILED');
     expect(failedPayment.completedAt?.toISOString()).toBe(firstFailAt.toISOString());
 
-    expect(() => failedPayment.markFailed('SECOND_FAILURE')).toThrow(DomainInvariantViolation);
+    expect(() =>
+      failedPayment.markFailed('SECOND_FAILURE', new Date('2026-11-23T10:00:00Z')),
+    ).toThrow(DomainInvariantViolation);
     expect(() =>
       failedPayment.completeFromParticipantEvidence(
         testAccountCapture(failedPayment),
@@ -114,6 +121,8 @@ describe('Payment State Pattern transitions & invariants', () => {
     expect(expiredPayment.status).toBe('EXPIRED');
     expect(expiredPayment.isTerminal()).toBe(true);
     expect(() => expiredPayment.markProcessing()).toThrow(DomainInvariantViolation);
-    expect(() => expiredPayment.markFailed('TIMEOUT')).toThrow(DomainInvariantViolation);
+    expect(() => expiredPayment.markFailed('TIMEOUT', new Date('2026-11-23T10:00:00Z'))).toThrow(
+      DomainInvariantViolation,
+    );
   });
 });

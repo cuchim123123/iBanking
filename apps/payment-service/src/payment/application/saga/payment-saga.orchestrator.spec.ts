@@ -1,5 +1,6 @@
 import {
   acceptedUniversityEvidence,
+  fixtureJournalId,
   participantOwnerFixture,
   prepareUniversityHold,
 } from '../../../../../../tests/support/university-evidence-fixture';
@@ -17,7 +18,7 @@ import type {
   PaymentUnitOfWorkPort,
   UniversityClientPort,
 } from '../ports/payment.ports';
-import { PaymentSagaOrchestrator } from './payment-saga.orchestrator';
+import { grpcSagaFixture } from '../../../../../../tests/support/grpc-saga-fixture';
 
 describe('PaymentSagaOrchestrator', () => {
   const dummyClient = {} as unknown as PoolClient;
@@ -30,6 +31,7 @@ describe('PaymentSagaOrchestrator', () => {
     status: 'PROCESSING' | 'AWAITING_UNIVERSITY' | 'SUCCEEDED' = 'PROCESSING',
   ) => {
     return Payment.reconstitute({
+      createdAt: new Date(),
       id: 'pay-11111111-1111-1111-1111-111111111111',
       payerId: 'payer-11111111-1111-1111-1111-111111111111',
       accountId: 'acc-11111111-1111-1111-1111-111111111111',
@@ -95,7 +97,7 @@ describe('PaymentSagaOrchestrator', () => {
       getWallet: vi.fn(),
       reserveFunds: vi.fn(async () => ({
         result: ReservationResult.SUCCESS,
-        reservation_id: 'res-1',
+        reservation_id: currentPayment.id,
         resulting_available_vnd: '3000000',
       })),
       captureReservation: vi.fn(async () => ({
@@ -112,7 +114,7 @@ describe('PaymentSagaOrchestrator', () => {
 
     const ledgerClient: LedgerClientPort = {
       postCaptureJournal: vi.fn(async () => ({
-        journal_id: 'jour-1',
+        journal_id: fixtureJournalId,
         already_posted: false,
         posted_at_iso: new Date().toISOString(),
       })),
@@ -132,7 +134,7 @@ describe('PaymentSagaOrchestrator', () => {
     };
 
     const owners = { inquire: vi.fn(participantOwnerFixture(currentPayment).inquire) };
-    const orchestrator = new PaymentSagaOrchestrator(
+    const orchestrator = grpcSagaFixture(
       paymentRepo,
       guardRepo,
       sagaRepo,
@@ -142,14 +144,17 @@ describe('PaymentSagaOrchestrator', () => {
       ledgerClient,
       universityClient,
       'test-bank',
-      900,
-      undefined,
-      20,
+
       owners,
     );
 
     return {
-      orchestrator,
+      orchestrator: {
+        executeStepWithSaga: async (saga: PaymentSaga) => {
+          currentSaga ??= saga;
+          return orchestrator.executeStepWithSaga(saga);
+        },
+      },
       paymentRepo,
       guardRepo,
       sagaRepo,
@@ -165,6 +170,7 @@ describe('PaymentSagaOrchestrator', () => {
   it('resumes the historical capture and ledger steps with bound acceptance', async () => {
     const services = createMockServices();
     const saga = PaymentSaga.create({
+      now: new Date(),
       id: 'pay-11111111-1111-1111-1111-111111111111',
       payload: {},
       initialStep: 'REVALIDATE',
@@ -192,12 +198,12 @@ describe('PaymentSagaOrchestrator', () => {
         true,
       ),
     ).toBe('APPLIED');
-    saga.transitionTo('CAPTURE_ACCOUNT');
+    saga.transitionTo('CAPTURE_ACCOUNT', undefined, new Date());
 
-    // Step 3: CAPTURE_ACCOUNT -> POST_LEDGER (Account-first capture!)
+    // Step 3: CAPTURE_ACCOUNT -> AWAITING_LEDGER_REPLY (Account-first capture!)
     const step3 = await services.orchestrator.executeStepWithSaga(saga);
     expect(step3).toBe(true);
-    expect(saga.currentStep).toBe('POST_LEDGER');
+    expect(saga.currentStep).toBe('AWAITING_LEDGER_REPLY');
     expect(services.accountClient.captureReservation).toHaveBeenCalled();
 
     // Step 4: POST_LEDGER -> FINALIZATION (Ledger posting!)
@@ -206,9 +212,6 @@ describe('PaymentSagaOrchestrator', () => {
     expect(saga.currentStep).toBe('FINALIZATION');
     expect(services.ledgerClient.postCaptureJournal).toHaveBeenCalled();
 
-    // Step 5: FINALIZATION -> COMPLETED (Retains obligation guard permanently on SUCCEEDED per INV-002)
-    const step5 = await services.orchestrator.executeStepWithSaga(saga);
-    expect(step5).toBe(true);
     expect(saga.status).toBe('COMPLETED');
     expect(services.guardRepo.release).not.toHaveBeenCalled();
     expect(services.getPayment().status).toBe('SUCCEEDED');
@@ -224,6 +227,7 @@ describe('PaymentSagaOrchestrator', () => {
     });
 
     const saga = PaymentSaga.create({
+      now: new Date(),
       id: 'pay-11111111-1111-1111-1111-111111111111',
       payload: {},
       initialStep: 'REVALIDATE',
@@ -241,6 +245,7 @@ describe('PaymentSagaOrchestrator', () => {
     vi.mocked(services.guardRepo.claim).mockResolvedValueOnce(false); // occupied!
 
     const saga = PaymentSaga.create({
+      now: new Date(),
       id: 'pay-11111111-1111-1111-1111-111111111111',
       payload: {},
       initialStep: 'REVALIDATE',
@@ -256,6 +261,7 @@ describe('PaymentSagaOrchestrator', () => {
   it('compensates and releases reservation when University rejects settlement', async () => {
     const services = createMockServices();
     const saga = PaymentSaga.create({
+      now: new Date(),
       id: services.getPayment().id,
       payload: {},
       initialStep: 'REVALIDATE',
@@ -276,7 +282,7 @@ describe('PaymentSagaOrchestrator', () => {
         true,
       ),
     ).toBe('APPLIED');
-    saga.markCompensating('ALREADY_PAID');
+    saga.markCompensating('ALREADY_PAID', new Date());
 
     // Step 2: COMPENSATE_RELEASE -> FAILED
     await services.orchestrator.executeStepWithSaga(saga);
@@ -309,15 +315,13 @@ describe('PaymentSagaOrchestrator', () => {
       updatedAt: new Date(),
     });
 
-    // Resuming: executes POST_LEDGER
+    // Resuming: dispatches POST_LEDGER and applies the reply
     const step1 = await services.orchestrator.executeStepWithSaga(saga);
     expect(step1).toBe(true);
     expect(saga.currentStep).toBe('FINALIZATION');
     expect(services.ledgerClient.postCaptureJournal).toHaveBeenCalled();
 
-    // Then FINALIZATION
-    const step2 = await services.orchestrator.executeStepWithSaga(saga);
-    expect(step2).toBe(true);
+    // Ledger reply finalizes the payment atomically.
     expect(saga.status).toBe('COMPLETED');
     expect(services.getPayment().status).toBe('SUCCEEDED');
   });
@@ -325,6 +329,7 @@ describe('PaymentSagaOrchestrator', () => {
   it('does not borrow the replacement lease when an older worker fails', async () => {
     const services = createMockServices();
     const original = PaymentSaga.create({
+      now: new Date(),
       id: services.getPayment().id,
       payload: {},
       initialStep: 'REVALIDATE',
@@ -332,6 +337,7 @@ describe('PaymentSagaOrchestrator', () => {
     original.acquireLease('original-worker', 1000, new Date('2026-12-06T10:00:00Z'));
     original.commitVersion();
     const replacement = PaymentSaga.create({
+      now: new Date(),
       id: original.id,
       payload: {},
       initialStep: 'REVALIDATE',
@@ -360,11 +366,12 @@ describe('PaymentSagaOrchestrator', () => {
       true,
     );
     const saga = PaymentSaga.create({
+      now: new Date(),
       id: payment.id,
       payload: {},
       initialStep: 'AWAITING_LEDGER_REPLY',
     });
-    saga.recordDispatchedCommand('legacy-ledger');
+    saga.recordDispatchedCommand('legacy-ledger', new Date());
     services.owners.inquire.mockResolvedValue(null);
 
     expect(await services.orchestrator.executeStepWithSaga(saga)).toBe(false);
@@ -376,6 +383,7 @@ describe('PaymentSagaOrchestrator', () => {
   it('stalls legacy capture without bound University evidence', async () => {
     const services = createMockServices();
     const saga = PaymentSaga.create({
+      now: new Date(),
       id: services.getPayment().id,
       payload: {},
       initialStep: 'CAPTURE_ACCOUNT',

@@ -7,7 +7,7 @@ import {
   resolveContractProtoPath,
   startGrpcServer,
 } from '@ibanking/runtime';
-import { PaymentSagaOrchestrator } from '../apps/payment-service/src/payment/application/saga/payment-saga.orchestrator';
+import { grpcSagaFixture } from './support/grpc-saga-fixture';
 import { PaymentSaga } from '../apps/payment-service/src/payment/domain/payment-saga.entity';
 import { Payment } from '../apps/payment-service/src/payment/domain/payment.entity';
 import { GrpcAccountClientAdapter } from '../apps/payment-service/src/payment/infrastructure/clients/grpc-account-client.adapter';
@@ -23,6 +23,7 @@ import type {
 
 import {
   acceptedUniversityEvidence,
+  fixtureJournalId,
   participantOwnerFixture,
   prepareUniversityHold,
 } from './support/university-evidence-fixture';
@@ -69,11 +70,14 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
           customer_full_name: 'Test Customer',
         });
       },
-      ReserveFunds: (_call: unknown, cb: GrpcUnaryCallback<Record<string, unknown>>) => {
+      ReserveFunds: (
+        call: { request: { payment_id: string } },
+        cb: GrpcUnaryCallback<Record<string, unknown>>,
+      ) => {
         reservedCalled = true;
         cb(null, {
           result: options?.reserveResult ?? ReservationResult.SUCCESS,
-          reservation_id: 'resv-1',
+          reservation_id: call.request.payment_id,
           resulting_available_vnd: '4000000',
         });
       },
@@ -134,14 +138,14 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
           return cb(err);
         }
         cb(null, {
-          journal_id: 'jour-1',
+          journal_id: fixtureJournalId,
           already_posted: false,
           posted_at_iso: new Date().toISOString(),
         });
       },
       GetJournal: (_call: unknown, cb: GrpcUnaryCallback<Record<string, unknown>>) => {
         cb(null, {
-          journal_id: 'jour-1',
+          journal_id: fixtureJournalId,
           payment_id: 'pay-1',
           posted_at_iso: new Date().toISOString(),
           entries: [],
@@ -171,6 +175,7 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
     const obligationId = uuidv7();
 
     const mockPayment = Payment.create({
+      createdAt: new Date(),
       id: paymentId,
       payerId,
       accountId: 'acc-1',
@@ -184,6 +189,7 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
     mockPayment.markProcessing();
 
     const mockSaga = PaymentSaga.create({
+      now: new Date(),
       id: paymentId,
       payload: {
         invoiceId: obligationId,
@@ -192,7 +198,7 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
       },
       initialStep: 'REVALIDATE',
     });
-    mockSaga.acquireLease('worker-1', 30000);
+    mockSaga.acquireLease('worker-1', 30000, new Date());
 
     const paymentRepo: PaymentRepositoryPort = {
       findById: async () => mockPayment,
@@ -239,7 +245,7 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
       }),
     };
 
-    const orchestrator = new PaymentSagaOrchestrator(
+    const orchestrator = grpcSagaFixture(
       paymentRepo,
       guardRepo,
       sagaRepo,
@@ -249,9 +255,7 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
       ledgerClient,
       universityClient,
       'VCB_DIGITAL',
-      900,
-      undefined,
-      20,
+
       participantOwnerFixture(mockPayment),
     );
 
@@ -264,13 +268,13 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
     // Continue a historical participant step after matching University evidence is durable.
     const evidence = acceptedUniversityEvidence(mockPayment, 'VCB_DIGITAL');
     expect(mockPayment.recordUniversityEvidence(evidence, 'VCB_DIGITAL', true)).toBe('APPLIED');
-    mockSaga.transitionTo('CAPTURE_ACCOUNT');
+    mockSaga.transitionTo('CAPTURE_ACCOUNT', undefined, new Date());
 
     // Step 3: CAPTURE_ACCOUNT -> Calls Account CaptureReservation over real gRPC
     const r3 = await orchestrator.executeStepWithSaga(mockSaga);
     expect(r3).toBe(true);
     expect(accountServer.wasCaptureCalled()).toBe(true);
-    expect(mockSaga.currentStep).toBe('POST_LEDGER');
+    expect(mockSaga.currentStep).toBe('AWAITING_LEDGER_REPLY');
 
     // Step 4: POST_LEDGER -> Calls Ledger PostCaptureJournal over real gRPC
     const r4 = await orchestrator.executeStepWithSaga(mockSaga);
@@ -278,9 +282,7 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
     expect(ledgerServer.wasPostJournalCalled()).toBe(true);
     expect(mockSaga.currentStep).toBe('FINALIZATION');
 
-    // Step 5: FINALIZATION -> Completes Saga and Payment
-    const r5 = await orchestrator.executeStepWithSaga(mockSaga);
-    expect(r5).toBe(true);
+    // Ledger reply finalizes the payment atomically.
     expect(mockSaga.status).toBe('COMPLETED');
     expect(mockPayment.status).toBe('SUCCEEDED');
   });
@@ -295,6 +297,7 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
 
     const paymentId = uuidv7();
     const mockPayment = Payment.create({
+      createdAt: new Date(),
       id: paymentId,
       payerId: uuidv7(),
       accountId: 'acc-1',
@@ -311,11 +314,12 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
     expect(mockPayment.recordUniversityEvidence(evidence, 'VCB_DIGITAL', true)).toBe('APPLIED');
 
     const mockSaga = PaymentSaga.create({
+      now: new Date(),
       id: paymentId,
       payload: {},
       initialStep: 'POST_LEDGER', // Already accepted and captured!
     });
-    mockSaga.acquireLease('worker-1', 30000);
+    mockSaga.acquireLease('worker-1', 30000, new Date());
 
     const paymentRepo: PaymentRepositoryPort = {
       findById: async () => mockPayment,
@@ -346,7 +350,7 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
       lookupObligation: async () => ({ kind: 'missing' }),
     };
 
-    const orchestrator = new PaymentSagaOrchestrator(
+    const orchestrator = grpcSagaFixture(
       paymentRepo,
       guardRepo,
       sagaRepo,
@@ -356,9 +360,7 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
       ledgerClient,
       universityClient,
       'VCB_DIGITAL',
-      900,
-      undefined,
-      20,
+
       participantOwnerFixture(mockPayment),
     );
 
@@ -367,7 +369,7 @@ describe('Genuine Distributed Microservices gRPC Integration Tests', () => {
     // Must return false (retrying) and MUST NOT mark compensating or release funds!
     expect(res).toBe(false);
     expect(mockSaga.status).toBe('RUNNING');
-    expect(mockSaga.currentStep).toBe('POST_LEDGER');
+    expect(mockSaga.currentStep).toBe('AWAITING_LEDGER_REPLY');
     expect(accountServer.wasReleaseCalled()).toBe(false);
   });
 });

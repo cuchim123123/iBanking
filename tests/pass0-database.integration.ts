@@ -1,3 +1,4 @@
+import { encodeSagaCommand } from '../apps/payment-service/src/payment/infrastructure/messaging/encode-saga-command';
 import { SagaCommandDispatcher } from '../apps/payment-service/src/payment/application/saga/saga-command.dispatcher';
 import { ProcessSagaReplyHandler } from '../apps/payment-service/src/payment/application/commands/process-saga-reply/process-saga-reply.handler';
 import type { ParticipantEvidencePort } from '../apps/payment-service/src/payment/application/ports/participant-evidence.port';
@@ -1006,6 +1007,7 @@ describe('Pass 0 · isolated databases', () => {
     const obligationId = randomUUID();
     const deadline = new Date(Date.now() + 60_000);
     const aggregate = Payment.create({
+      createdAt: new Date(),
       id: paymentId,
       payerId: randomUUID(),
       accountId: randomUUID(),
@@ -1028,6 +1030,7 @@ describe('Pass 0 · isolated databases', () => {
       'b'.repeat(64),
     );
     const saga = PaymentSaga.create({
+      now: new Date(),
       id: paymentId,
       payload: {},
       initialStep: 'AWAIT_UNIVERSITY',
@@ -1065,7 +1068,7 @@ describe('Pass 0 · isolated databases', () => {
       sagas,
       uow,
       inbox,
-      new SagaCommandDispatcher(badOutbox),
+      new SagaCommandDispatcher(badOutbox, encodeSagaCommand),
       badOutbox,
       bankId,
     );
@@ -1087,18 +1090,35 @@ describe('Pass 0 · isolated databases', () => {
       sagas,
       uow,
       inbox,
-      new SagaCommandDispatcher(outbox),
+      new SagaCommandDispatcher(outbox, encodeSagaCommand),
       outbox,
       bankId,
     );
     const wrongWorker = new ApplyUniversityOutcomeCommand(paymentId, evidence, {
       kind: 'WORKER',
+      version: saga.version,
       claimToken: randomUUID(),
     });
     await expect(handler.execute(wrongWorker)).resolves.toBe('STALE_CLAIM');
+    const token = randomUUID();
+    const expiredWorker = await sagas.tryClaimById(paymentId, token, 30000);
+    expect(expiredWorker?.claimToken).toBe(token);
+    await payment.query(
+      "UPDATE payment_sagas SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1",
+      [paymentId],
+    );
+    await expect(
+      handler.execute(
+        new ApplyUniversityOutcomeCommand(paymentId, evidence, {
+          kind: 'WORKER',
+          claimToken: token,
+          version: expiredWorker!.version,
+        }),
+      ),
+    ).resolves.toBe('STALE_CLAIM');
+    expect((await payments.findById(paymentId))?.outcomeEvidence).toBeNull();
     const byInquiry = new ApplyUniversityOutcomeCommand(paymentId, evidence, {
-      kind: 'WORKER',
-      claimToken: null,
+      kind: 'EXPORT_RECOVERY',
     });
     const applied = await Promise.all([
       handler.execute(cmd),
@@ -1148,6 +1168,7 @@ describe('Pass 0 · isolated databases', () => {
       [accountId, payerId],
     );
     const aggregate = Payment.create({
+      createdAt: new Date(),
       id,
       payerId,
       accountId,
@@ -1165,9 +1186,14 @@ describe('Pass 0 · isolated databases', () => {
         true,
       ),
     ).toBe('APPLIED');
-    const saga = PaymentSaga.create({ id, payload: {}, initialStep: 'AWAITING_LEDGER_REPLY' });
+    const saga = PaymentSaga.create({
+      now: new Date(),
+      id,
+      payload: {},
+      initialStep: 'AWAITING_LEDGER_REPLY',
+    });
     const commandId = randomUUID();
-    saga.recordDispatchedCommand(commandId);
+    saga.recordDispatchedCommand(commandId, new Date());
     await uow.transaction(async (tx) => {
       await payments.save(aggregate, tx);
       await sagas.save(saga, tx);
@@ -1257,6 +1283,7 @@ describe('Pass 0 · isolated databases', () => {
           bankId,
           60,
           () => 'a'.repeat(64),
+          encodeSagaCommand,
         ),
       );
     const readReply = (target: PaymentSagaReplyConsumer, envelope: SagaReplyEnvelope) =>
@@ -1343,8 +1370,12 @@ describe('Pass 0 · isolated databases', () => {
     const payments = new PostgresPaymentRepository(payment);
     const sagas = new PostgresPaymentSagaRepository(payment);
     const uow = new PostgresPaymentUnitOfWork(payment);
-    const dispatcher = new SagaCommandDispatcher(new PostgresPaymentOutboxRepository());
+    const dispatcher = new SagaCommandDispatcher(
+      new PostgresPaymentOutboxRepository(),
+      encodeSagaCommand,
+    );
     const aggregate = Payment.create({
+      createdAt: new Date(),
       id,
       payerId: randomUUID(),
       accountId: randomUUID(),
@@ -1386,8 +1417,14 @@ describe('Pass 0 · isolated databases', () => {
 
     const dispatch = (owner: PaymentSaga) =>
       uow.transaction(async (tx) => {
-        const commandId = await dispatcher.dispatchReserveFunds(aggregate, owner, tx);
-        await sagas.update(owner, tx);
+        const commandId = await dispatcher.dispatch(
+          aggregate,
+          owner,
+          { step: 'RESERVE', ttlSeconds: 900 },
+          await sagas.now(tx),
+          tx,
+        );
+        await sagas.updateClaimed(owner, tx);
         return commandId;
       });
     await expect(dispatch(stale!)).rejects.toBeInstanceOf(StaleWorkerError);

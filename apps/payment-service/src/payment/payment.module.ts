@@ -1,3 +1,4 @@
+import { encodeSagaCommand } from './infrastructure/messaging/encode-saga-command';
 import { VERIFY_OPERATION_PORT } from './application/ports/verify-operation.port';
 import { PostgresVerifyOperationRepository } from './infrastructure/persistence/postgres-verify-operation.repository';
 import {
@@ -67,7 +68,7 @@ import { PaymentReadGrpcController } from './presentation/grpc/payment-read-grpc
 import { LookupStudentTuitionHandler } from './application/queries/lookup-student-tuition/lookup-student-tuition.handler';
 import { PaymentStatusHandler } from './application/queries/payment-status.handler';
 import { PaymentSagaOrchestrator } from './application/saga/payment-saga.orchestrator';
-import { PaymentSagaRunner } from './application/saga/payment-saga.runner';
+import { PaymentSagaRunner } from './infrastructure/workers/payment-saga.runner';
 import { PostgresPaymentRepository } from './infrastructure/persistence/postgres-payment.repository';
 import { PostgresObligationGuardRepository } from './infrastructure/persistence/postgres-obligation-guard.repository';
 import { PostgresPaymentSagaRepository } from './infrastructure/persistence/postgres-payment-saga.repository';
@@ -216,7 +217,8 @@ export class PaymentModule {
         },
         {
           provide: SagaCommandDispatcher,
-          useFactory: (outbox: PaymentOutboxPort) => new SagaCommandDispatcher(outbox),
+          useFactory: (outbox: PaymentOutboxPort) =>
+            new SagaCommandDispatcher(outbox, encodeSagaCommand),
           inject: [PAYMENT_OUTBOX_PORT],
         },
         {
@@ -265,6 +267,7 @@ export class PaymentModule {
               options.config.TUITION_WINDOW_SECONDS,
               (paymentId, body) =>
                 submissionFingerprint(options.config.PARTNER_BANK_ID, paymentId, body),
+              encodeSagaCommand,
               wake,
             ),
           inject: [SAGA_REPLY_UNIT_OF_WORK, PARTICIPANT_EVIDENCE_PORT, SAGA_WAKEUP_PORT],
@@ -285,8 +288,6 @@ export class PaymentModule {
             sagaRepo,
             outbox,
             uow,
-            accountClient,
-            ledgerClient,
             univClient,
             commandDispatcher,
             evidence,
@@ -297,8 +298,6 @@ export class PaymentModule {
               sagaRepo,
               outbox,
               uow,
-              accountClient,
-              ledgerClient,
               univClient,
               options.config.PARTNER_BANK_ID,
               options.config.TUITION_WINDOW_SECONDS,
@@ -312,8 +311,6 @@ export class PaymentModule {
             PAYMENT_SAGA_REPOSITORY_PORT,
             PAYMENT_OUTBOX_PORT,
             PAYMENT_UNIT_OF_WORK_PORT,
-            ACCOUNT_CLIENT_PORT,
-            LEDGER_CLIENT_PORT,
             UNIVERSITY_CLIENT_PORT,
             SagaCommandDispatcher,
             PARTICIPANT_EVIDENCE_PORT,
@@ -324,12 +321,11 @@ export class PaymentModule {
           provide: PaymentSagaRunner,
           useFactory: (
             sagaRepo,
-            uow,
             orchestrator,
             universityDispatchRunner,
             wakeUpListener: SagaWakeUpListenerPort,
           ) =>
-            new PaymentSagaRunner(sagaRepo, uow, orchestrator, universityDispatchRunner, {
+            new PaymentSagaRunner(sagaRepo, orchestrator, universityDispatchRunner, {
               pollIntervalMs: options.config.SAGA_POLL_INTERVAL_MS,
               leaseDurationMs: options.config.SAGA_LEASE_SECONDS * 1000,
               generalConcurrency: options.config.SAGA_WORKER_CONCURRENCY,
@@ -338,7 +334,6 @@ export class PaymentModule {
             }),
           inject: [
             PAYMENT_SAGA_REPOSITORY_PORT,
-            PAYMENT_UNIT_OF_WORK_PORT,
             PaymentSagaOrchestrator,
             UniversityDispatchRunner,
             SAGA_WAKEUP_LISTENER_PORT,
@@ -423,7 +418,7 @@ export class PaymentModule {
         {
           provide: PaymentOtpTransitionService,
           useFactory: (payments, sagas, outbox) =>
-            new PaymentOtpTransitionService(payments, sagas, outbox, () => new Date()),
+            new PaymentOtpTransitionService(payments, sagas, outbox, (tx) => sagas.now(tx)),
           inject: [PAYMENT_REPOSITORY_PORT, PAYMENT_SAGA_REPOSITORY_PORT, PAYMENT_OUTBOX_PORT],
         },
         {

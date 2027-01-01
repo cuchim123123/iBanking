@@ -5,7 +5,7 @@ import type { PaymentOutboxPort } from '../ports/payment.ports';
 type PaymentOutboxEvent = Parameters<PaymentOutboxPort['append']>[0];
 
 export const PaymentOutboxEventFactory = {
-  otpVerified(payment: Payment, now: Date = new Date()): PaymentOutboxEvent {
+  otpVerified(payment: Payment, now: Date): PaymentOutboxEvent {
     return {
       aggregateType: 'Payment',
       aggregateId: payment.id,
@@ -43,11 +43,7 @@ export const PaymentOutboxEventFactory = {
     };
   },
 
-  universityConfirmed(
-    payment: Payment,
-    settlementId?: string,
-    now: Date = new Date(),
-  ): PaymentOutboxEvent {
+  universityConfirmed(payment: Payment, settlementId: string, now: Date): PaymentOutboxEvent {
     return {
       aggregateType: 'Payment',
       aggregateId: payment.id,
@@ -60,14 +56,14 @@ export const PaymentOutboxEventFactory = {
         paymentId: payment.id,
         payerId: payment.payerId,
         obligationId: payment.obligationId,
-        ...(settlementId ? { settlementId } : {}),
+        settlementId,
         status: 'PROCESSING',
         confirmedAt: formatUtcMicrosecondIso(now),
       },
     };
   },
 
-  captured(payment: Payment, journalId: string, now: Date = new Date()): PaymentOutboxEvent {
+  captured(payment: Payment, journalId: string, now: Date): PaymentOutboxEvent {
     return {
       aggregateType: 'Payment',
       aggregateId: payment.id,
@@ -90,7 +86,7 @@ export const PaymentOutboxEventFactory = {
     };
   },
 
-  receiptRequested(payment: Payment, now: Date = new Date()): PaymentOutboxEvent {
+  receiptRequested(payment: Payment, now: Date): PaymentOutboxEvent {
     return {
       aggregateType: 'Payment',
       aggregateId: payment.id,
@@ -114,7 +110,7 @@ export const PaymentOutboxEventFactory = {
     payment: Payment,
     failureCode: string,
     releasedHold: boolean,
-    now: Date = new Date(),
+    now: Date,
   ): PaymentOutboxEvent {
     return {
       aggregateType: 'Payment',
@@ -137,7 +133,7 @@ export const PaymentOutboxEventFactory = {
     };
   },
 
-  expired(payment: Payment, now: Date = new Date()): PaymentOutboxEvent {
+  expired(payment: Payment, now: Date): PaymentOutboxEvent {
     return {
       aggregateType: 'Payment',
       aggregateId: payment.id,

@@ -35,7 +35,8 @@ describe('InitiatePaymentHandler', () => {
     countRecentIssuances: vi.fn(async () => 0),
   };
 
-  const mockSagaRepo: PaymentSagaRepositoryPort = {
+  const mockSagaRepo: PaymentSagaRepositoryPort & { now(): Promise<Date> } = {
+    now: async () => new Date(),
     findById: vi.fn(async () => null),
     save: vi.fn(async () => {}),
     update: vi.fn(async () => {}),

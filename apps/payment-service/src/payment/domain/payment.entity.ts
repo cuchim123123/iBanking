@@ -89,7 +89,7 @@ export class Payment {
     private _requestEnvelope: unknown,
     private _requestFingerprint: string | null,
     private _outcomeEvidence: unknown,
-    private readonly _createdAt: Date = new Date(),
+    private readonly _createdAt: Date,
     private _completedAt: Date | null = null,
     private _otpExpiresAt: Date | null = null,
     private _otpGeneration: number | null = null,
@@ -101,6 +101,7 @@ export class Payment {
   }
 
   static create(input: {
+    createdAt: Date;
     id: string;
     payerId: string;
     accountId: string;
@@ -131,7 +132,7 @@ export class Payment {
       null,
       null,
       null,
-      new Date(),
+      new Date(input.createdAt),
       null,
       input.otpExpiresAt ?? null,
       input.otpGeneration ?? null,
@@ -157,7 +158,7 @@ export class Payment {
     requestEnvelope?: unknown;
     requestFingerprint?: string | null;
     outcomeEvidence?: unknown;
-    createdAt?: Date;
+    createdAt: Date;
     completedAt?: Date | null;
     otpExpiresAt?: Date | null;
     otpGeneration?: number | null;
@@ -179,7 +180,7 @@ export class Payment {
       input.requestEnvelope ?? null,
       input.requestFingerprint ?? null,
       input.outcomeEvidence ?? null,
-      input.createdAt ?? new Date(),
+      new Date(input.createdAt),
       input.completedAt ?? null,
       input.otpExpiresAt ?? null,
       input.otpGeneration ?? null,
@@ -422,7 +423,7 @@ export class Payment {
     }
   }
 
-  isOtpWindowExpired(now: Date = new Date()): boolean {
+  isOtpWindowExpired(now: Date): boolean {
     return Boolean(this._otpExpiresAt && now.getTime() >= this._otpExpiresAt.getTime());
   }
 
@@ -494,7 +495,7 @@ export class Payment {
     this._state.placeHold(this.stateContext, deadline, envelope, fingerprint);
   }
 
-  markFailed(failureCode: string, now: Date = new Date()): void {
+  markFailed(failureCode: string, now: Date): void {
     if (
       this._outcomeEvidence &&
       typeof this._outcomeEvidence === 'object' &&
@@ -506,8 +507,27 @@ export class Payment {
     this._state.markFailed(this.stateContext, failureCode, now);
   }
 
-  markExpired(now: Date = new Date()): void {
+  markExpired(now: Date): void {
     this._state.markExpired(this.stateContext, now);
+  }
+
+  canPostJournal(capture: ParticipantEvidence | null, bankId: string): boolean {
+    return (
+      this.hasBoundUniversityAcceptance(bankId) &&
+      confirmsReservationState(this, capture, 'CAPTURED')
+    );
+  }
+
+  canCompleteFromEvidence(
+    capture: ParticipantEvidence | null,
+    journal: ParticipantEvidence | null,
+    bankId: string,
+  ): journal is Extract<ParticipantEvidence, { kind: 'JOURNAL' }> {
+    return (
+      this.canPostJournal(capture, bankId) &&
+      journal?.kind === 'JOURNAL' &&
+      confirmsLedgerCapture(this, journal)
+    );
   }
 
   completeFromParticipantEvidence(
@@ -516,11 +536,7 @@ export class Payment {
     bankId: string,
     now: Date,
   ): void {
-    if (
-      !this.hasBoundUniversityAcceptance(bankId) ||
-      !confirmsReservationState(this, capture, 'CAPTURED') ||
-      !confirmsLedgerCapture(this, journal)
-    ) {
+    if (!this.canCompleteFromEvidence(capture, journal, bankId)) {
       throw new DomainInvariantViolation(
         'Payment completion requires bound University acceptance, Account capture and a matching Ledger journal',
       );

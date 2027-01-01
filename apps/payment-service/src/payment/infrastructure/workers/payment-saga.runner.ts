@@ -2,13 +2,12 @@ import { randomUUID } from 'node:crypto';
 import type { PaymentSaga } from '../../domain';
 import {
   type PaymentSagaRepositoryPort,
-  type PaymentUnitOfWorkPort,
   type SagaClaimFilter,
   type SagaLane,
   type SagaWakeUpListenerPort,
-} from '../ports/payment.ports';
-import { PaymentSagaOrchestrator } from './payment-saga.orchestrator';
-import { UniversityDispatchRunner } from './university-dispatch.runner';
+} from '../../application/ports/payment.ports';
+import { PaymentSagaOrchestrator } from '../../application/saga/payment-saga.orchestrator';
+import { UniversityDispatchRunner } from '../../application/saga/university-dispatch.runner';
 
 interface LaneRuntime {
   readonly lane: SagaLane;
@@ -54,13 +53,12 @@ export class PaymentSagaRunner {
 
   constructor(
     private readonly sagaRepository: PaymentSagaRepositoryPort,
-    _uow: PaymentUnitOfWorkPort,
+
     private readonly orchestrator: PaymentSagaOrchestrator,
     private readonly universityDispatchRunner?: UniversityDispatchRunner,
     pollIntervalOrOptions: number | PaymentSagaRunnerOptions = 2000,
     leaseDurationMs: number = 30000,
   ) {
-    void _uow;
     const opts: PaymentSagaRunnerOptions =
       typeof pollIntervalOrOptions === 'number'
         ? { pollIntervalMs: pollIntervalOrOptions, leaseDurationMs }

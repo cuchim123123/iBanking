@@ -25,6 +25,7 @@ describe('VerificationEventConsumer', () => {
 
   const createPayment = (status: 'PENDING_OTP' | 'PROCESSING' = 'PENDING_OTP') =>
     Payment.reconstitute({
+      createdAt: new Date(),
       id: sampleUuid,
       payerId: sampleUuid,
       accountId: sampleUuid,
@@ -76,6 +77,7 @@ describe('VerificationEventConsumer', () => {
   it('activates PENDING_OTP payment and saga on banking.verification.otp-verified.v1 (F-19 / B2)', async () => {
     const payment = createPayment('PENDING_OTP');
     const saga = PaymentSaga.create({
+      now: new Date(),
       id: sampleUuid,
       payload: {},
       initialStep: 'REVALIDATE',
@@ -151,6 +153,7 @@ describe('VerificationEventConsumer', () => {
   it('marks payment FAILED and fails saga on banking.verification.otp-failed.v1', async () => {
     const payment = createPayment('PENDING_OTP');
     const saga = PaymentSaga.create({
+      now: new Date(),
       id: sampleUuid,
       payload: {},
       initialStep: 'REVALIDATE',

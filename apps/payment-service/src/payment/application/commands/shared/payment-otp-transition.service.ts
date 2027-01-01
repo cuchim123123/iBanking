@@ -14,7 +14,7 @@ export class PaymentOtpTransitionService {
       Pick<PaymentSagaRepositoryPort, 'findByIdForUpdate' | 'update'>
     >,
     private readonly outbox: PaymentOutboxPort,
-    private readonly now: () => Date,
+    private readonly now: (tx: TransactionHandle) => Promise<Date> | Date,
   ) {}
 
   async apply(
@@ -25,7 +25,7 @@ export class PaymentOtpTransitionService {
   ): Promise<OtpDecision | 'NOT_FOUND'> {
     const payment = await this.payments.findByIdForUpdate(paymentId, tx);
     if (!payment) return 'NOT_FOUND';
-    const now = this.now();
+    const now = await this.now(tx);
     const decision = payment.applyOtpEvidence(payerId, evidence, now);
     if (
       decision !== 'ACTIVATED' &&

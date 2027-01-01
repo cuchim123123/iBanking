@@ -1,3 +1,5 @@
+import { claimForTest, workerFixture } from './support/saga-worker-fixture';
+import { encodeSagaCommand } from '../apps/payment-service/src/payment/infrastructure/messaging/encode-saga-command';
 import { capturedReservation } from './support/fund-reservation-fixture';
 import { accountSettlementFixture } from './support/account-settlement-fixture';
 import { makeSagaReplyFixture } from './support/saga-reply-fixture';
@@ -34,9 +36,7 @@ import { PaymentSagaOrchestrator } from '../apps/payment-service/src/payment/app
 import { ApplyUniversityOutcomeHandler } from '../apps/payment-service/src/payment/application/commands/apply-university-outcome/apply-university-outcome.handler';
 import { ApplyUniversityOutcomeCommand } from '../apps/payment-service/src/payment/application/commands/apply-university-outcome/apply-university-outcome.command';
 import type {
-  AccountClientPort,
   ConsumerInboxPort as PaymentConsumerInboxPort,
-  LedgerClientPort,
   ObligationGuardRepositoryPort,
   PaymentOutboxPort,
   PaymentRepositoryPort,
@@ -299,6 +299,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
 
       const cutoff = new Date(Date.now() + 60_000);
       const payment = Payment.reconstitute({
+        createdAt: new Date(),
         id: paymentId,
         payerId: uuidv7(),
         accountId,
@@ -323,6 +324,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       });
 
       const saga = PaymentSaga.create({
+        now: new Date(),
         id: paymentId,
         payload: {},
         initialStep: 'DISPATCH_UNIVERSITY',
@@ -367,16 +369,11 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         closePayment: vi.fn(),
       };
 
-      const dispatcher = {
-        dispatchReserveFunds: vi.fn(),
-        dispatchCaptureFunds: vi.fn(async () => 'cmd-cap-1'),
-        dispatchReleaseFunds: vi.fn(),
-        dispatchPostJournal: vi.fn(),
-      } as unknown as SagaCommandDispatcher;
+      const dispatcher = { dispatch: vi.fn(async () => 'cmd-id') };
 
       const callbackHandler = new ApplyUniversityOutcomeHandler(
         paymentRepo,
-        sagaRepo,
+        workerFixture(sagaRepo),
         uow,
         { record: vi.fn(async () => 'NEW' as const) },
         dispatcher,
@@ -385,7 +382,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       );
       const runner = new UniversityDispatchRunner(
         paymentRepo,
-        sagaRepo,
+        workerFixture(sagaRepo),
         uow,
         universityClient,
         callbackHandler,
@@ -393,7 +390,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       );
 
       // Step 1: Submit times out
-      const stepSuccess = await runner.dispatchSaga(saga);
+      const stepSuccess = await runner.dispatchSaga(claimForTest(saga));
       expect(stepSuccess).toBe(false);
       expect(saga.currentStep).toBe('AWAIT_UNIVERSITY');
       // Crucial: Funds must NOT be released, payment must NOT be marked failed!
@@ -419,7 +416,13 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       expect(callbackHandled).toBe('APPLIED');
       expect(payment.status).toBe('PROCESSING');
       expect(saga.currentStep).toBe('AWAITING_CAPTURE_REPLY');
-      expect(dispatcher.dispatchCaptureFunds).toHaveBeenCalledWith(payment, saga, dummyTx);
+      expect(dispatcher.dispatch).toHaveBeenCalledWith(
+        payment,
+        saga,
+        { step: 'CAPTURE' },
+        expect.any(Date),
+        dummyTx,
+      );
     });
 
     it('TC-FAIL-05: Orchestrator crash at Point-of-No-Return guarantees forward recovery without compensation', async () => {
@@ -428,6 +431,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       const dummyTx: TransactionHandle = {};
 
       const payment = Payment.reconstitute({
+        createdAt: new Date(),
         id: paymentId,
         payerId: uuidv7(),
         accountId,
@@ -461,36 +465,32 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
 
       // Saga reached POST_LEDGER after both owners committed their effects.
       const saga = PaymentSaga.create({
+        now: new Date(),
         id: paymentId,
         payload: { capture: { capturedAmountVnd: '2000000' } },
         initialStep: 'POST_LEDGER',
       });
 
       // Assert Point-of-No-Return domain invariant: compensation is physically impossible
-      expect(() => saga.markCompensating('CRASH_RECOVERY')).toThrowError(
+      expect(() => saga.markCompensating('CRASH_RECOVERY', new Date())).toThrowError(
         /Cannot compensate saga after tuition debt is accepted by University; forward recovery required/,
       );
 
-      const dispatcher = {
-        dispatchReserveFunds: vi.fn(),
-        dispatchCaptureFunds: vi.fn(),
-        dispatchReleaseFunds: vi.fn(),
-        dispatchPostJournal: vi.fn(async () => 'cmd-post-1'),
-      } as unknown as SagaCommandDispatcher;
+      const dispatcher = { dispatch: vi.fn(async () => 'cmd-id') };
 
       const orchestrator = new PaymentSagaOrchestrator(
-        { findById: vi.fn(async () => payment) } as unknown as PaymentRepositoryPort,
+        { findByIdForUpdate: vi.fn(async () => payment) } as unknown as PaymentRepositoryPort,
         {} as ObligationGuardRepositoryPort,
         {
-          findById: vi.fn(async () => saga),
-          update: vi.fn(async () => {}),
-        } as unknown as PaymentSagaRepositoryPort,
+          findByIdForUpdate: async () => saga,
+          now: async () => new Date(),
+          updateClaimed: vi.fn(),
+        },
         {} as PaymentOutboxPort,
         {
           transaction: vi.fn(async (work) => work(dummyTx)),
         } as unknown as PaymentUnitOfWorkPort,
-        {} as AccountClientPort,
-        {} as LedgerClientPort,
+
         {} as UniversityClientPort,
         'test-bank',
         900,
@@ -511,9 +511,15 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       );
 
       // Replacement orchestrator executes recovery step
-      const recovered = await orchestrator.executeStep(paymentId);
+      const recovered = await orchestrator.executeStepWithSaga(claimForTest(saga));
       expect(recovered).toBe(true);
-      expect(dispatcher.dispatchPostJournal).toHaveBeenCalledWith(payment, saga, dummyTx);
+      expect(dispatcher.dispatch).toHaveBeenCalledWith(
+        payment,
+        saga,
+        { step: 'POST_LEDGER' },
+        expect.any(Date),
+        dummyTx,
+      );
       expect(saga.currentStep).toBe('AWAITING_LEDGER_REPLY');
     });
   });
@@ -661,6 +667,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       const dummyTx: TransactionHandle = {};
 
       const payment = Payment.reconstitute({
+        createdAt: new Date(),
         id: paymentId,
         payerId: uuidv7(),
         accountId: uuidv7(),
@@ -676,6 +683,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       });
 
       const saga = PaymentSaga.create({
+        now: new Date(),
         id: paymentId,
         payload: {},
         initialStep: 'AWAIT_UNIVERSITY',
@@ -692,7 +700,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       expect(payment.recordUniversityEvidence(rejection, 'test-bank', true)).toBe('APPLIED');
       saga.applyUniversityDecision(rejection, new Date());
       const releaseCommandId = uuidv7();
-      saga.recordDispatchedCommand(releaseCommandId);
+      saga.recordDispatchedCommand(releaseCommandId, new Date());
 
       const paymentRepo: PaymentRepositoryPort = {
         findById: vi.fn(async () => payment),
@@ -1033,6 +1041,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       const dummyTx: TransactionHandle = {};
 
       const payment = Payment.reconstitute({
+        createdAt: new Date(),
         id: paymentId,
         payerId: uuidv7(),
         accountId: uuidv7(),
@@ -1049,12 +1058,13 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
 
       // Saga has already advanced to POST_LEDGER
       const saga = PaymentSaga.create({
+        now: new Date(),
         id: paymentId,
         payload: {},
         initialStep: 'POST_LEDGER',
       });
       const commandId = uuidv7();
-      saga.recordDispatchedCommand(commandId);
+      saga.recordDispatchedCommand(commandId, new Date());
 
       const paymentRepo: PaymentRepositoryPort = {
         findById: vi.fn(async () => payment),
@@ -1105,6 +1115,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       const dummyTx: TransactionHandle = {};
 
       const payment = Payment.reconstitute({
+        createdAt: new Date(),
         id: paymentId,
         payerId: uuidv7(),
         accountId: uuidv7(),
@@ -1123,11 +1134,12 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       const staleCommandId = uuidv7();
 
       const saga = PaymentSaga.create({
+        now: new Date(),
         id: paymentId,
         payload: {},
         initialStep: 'AWAITING_RESERVE_REPLY',
       });
-      saga.recordDispatchedCommand(currentCommandId);
+      saga.recordDispatchedCommand(currentCommandId, new Date());
 
       const paymentRepo: PaymentRepositoryPort = {
         findById: vi.fn(async () => payment),
@@ -1180,6 +1192,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       const outboxEvents: OutboxRecord[] = [];
 
       const payment = Payment.reconstitute({
+        createdAt: new Date(),
         id: paymentId,
         payerId: uuidv7(),
         accountId,
@@ -1195,6 +1208,7 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
       });
 
       const saga = PaymentSaga.create({
+        now: new Date(),
         id: paymentId,
         payload: {},
         initialStep: 'REVALIDATE',
@@ -1211,15 +1225,27 @@ describe('Distributed Systems Correctness, Consistency, Concurrency & Fault-Tole
         }),
       };
 
-      const dispatcher = new SagaCommandDispatcher(mockOutbox);
+      const dispatcher = new SagaCommandDispatcher(mockOutbox, encodeSagaCommand);
 
       // Initial dispatch of reserve command
-      const cmdId1 = await dispatcher.dispatchReserveFunds(payment, saga, dummyTx);
+      const cmdId1 = await dispatcher.dispatch(
+        payment,
+        saga,
+        { step: 'RESERVE', ttlSeconds: 900 },
+        new Date(),
+        dummyTx,
+      );
       expect(cmdId1).toBeDefined();
       expect(saga.lastCommandId).toBe(cmdId1);
 
       // Worker retries the same step due to timeout or network drop
-      const cmdId2 = await dispatcher.dispatchReserveFunds(payment, saga, dummyTx);
+      const cmdId2 = await dispatcher.dispatch(
+        payment,
+        saga,
+        { step: 'RESERVE', ttlSeconds: 900 },
+        new Date(),
+        dummyTx,
+      );
 
       // Stable command identity assertion: exactly the same commandId is preserved!
       expect(cmdId2).toBe(cmdId1);

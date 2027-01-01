@@ -35,7 +35,7 @@ import { PaymentGrpcController } from './payment/presentation/grpc/payment-grpc.
 import { PaymentReadGrpcController } from './payment/presentation/grpc/payment-read-grpc.controller';
 import { PaymentSagaReplyConsumer } from './payment/infrastructure/messaging/payment-saga-reply.consumer';
 import { VerificationEventConsumer } from './payment/presentation/messaging/verification-event.consumer';
-import { PaymentSagaRunner } from './payment/application/saga/payment-saga.runner';
+import { PaymentSagaRunner } from './payment/infrastructure/workers/payment-saga.runner';
 import { PaymentKafkaRunner } from './payment/infrastructure/messaging/payment-kafka.runner';
 
 export async function bootstrapPaymentService() {

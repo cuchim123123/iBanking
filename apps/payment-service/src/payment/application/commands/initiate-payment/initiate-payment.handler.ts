@@ -1,3 +1,4 @@
+import type { SagaWorkerPort } from '../../ports/saga-worker.port';
 import { createHash, randomUUID } from 'node:crypto';
 import { formatUtcMicrosecondIso, KAFKA_TOPICS, uuidv7 } from '@ibanking/contracts';
 import { normalizeStudentId } from '@ibanking/contracts/tuition';
@@ -29,7 +30,8 @@ export class InitiatePaymentHandler {
   constructor(
     private readonly paymentRepository: PaymentRepositoryPort,
     private readonly obligationGuardRepository: ObligationGuardRepositoryPort,
-    private readonly sagaRepository: PaymentSagaRepositoryPort,
+    private readonly sagaRepository: Pick<PaymentSagaRepositoryPort, 'save'> &
+      Pick<SagaWorkerPort, 'now'>,
     private readonly operationsRepository: PaymentOperationsRepositoryPort,
     private readonly outbox: PaymentOutboxPort,
     private readonly uow: PaymentUnitOfWorkPort,
@@ -190,23 +192,25 @@ export class InitiatePaymentHandler {
     }
 
     const paymentId = uuidv7();
-    const provisionalOtpExpiresAt = new Date(Date.now() + this.otpTtlSeconds * 1000);
-    const payment = Payment.create({
-      id: paymentId,
-      payerId: input.payerId,
-      accountId: wallet.account_id,
-      obligationId: invoiceId,
-      obligationVersion: obligation.version,
-      studentId: studentId,
-      beneficiaryName: obligation.beneficiaryName,
-      amountVnd: BigInt(obligation.amountVnd),
-      termsVersion: termsVersion,
-      recipientEmail: wallet.customer_email,
-      otpExpiresAt: provisionalOtpExpiresAt,
-    });
+    // Persist the payment and saga before issuing the OTP.
+    const payment = await this.uow.transaction(async (client) => {
+      const createdAt = await this.sagaRepository.now(client);
+      const provisionalOtpExpiresAt = new Date(createdAt.getTime() + this.otpTtlSeconds * 1000);
+      const payment = Payment.create({
+        createdAt,
+        id: paymentId,
+        payerId: input.payerId,
+        accountId: wallet.account_id,
+        obligationId: invoiceId,
+        obligationVersion: obligation.version,
+        studentId: studentId,
+        beneficiaryName: obligation.beneficiaryName,
+        amountVnd: BigInt(obligation.amountVnd),
+        termsVersion: termsVersion,
+        recipientEmail: wallet.customer_email,
+        otpExpiresAt: provisionalOtpExpiresAt,
+      });
 
-    // TX 1 (Payment-First Initiation - F-18 / B1): Persist Payment & PaymentSaga before issuing OTP challenge
-    await this.uow.transaction(async (client) => {
       await this.paymentRepository.save(payment, client);
       await this.paymentRepository.recordOtpIssuance?.(
         {
@@ -219,6 +223,7 @@ export class InitiatePaymentHandler {
       );
 
       const saga = PaymentSaga.create({
+        now: createdAt,
         id: paymentId,
         payload: {
           invoiceId,
@@ -237,6 +242,7 @@ export class InitiatePaymentHandler {
         paymentId,
         client,
       );
+      return payment;
     });
 
     let challenge;
@@ -325,7 +331,7 @@ export class InitiatePaymentHandler {
             otpDeliveryStatus: 'REQUESTED',
             status: 'PENDING_OTP',
             otpExpiresAt: formatUtcMicrosecondIso(new Date(pending.expiresAt)),
-            createdAt: formatUtcMicrosecondIso(new Date()),
+            createdAt: formatUtcMicrosecondIso(payment.createdAt),
           },
         },
         client,

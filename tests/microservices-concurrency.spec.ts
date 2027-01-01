@@ -10,7 +10,7 @@ import type {
   AccountUnitOfWorkPort,
 } from '../apps/account-service/src/account/application/ports/account.ports';
 import { Account, FundReservation } from '../apps/account-service/src/account/domain';
-import { PaymentSagaOrchestrator } from '../apps/payment-service/src/payment/application/saga/payment-saga.orchestrator';
+import { grpcSagaFixture } from './support/grpc-saga-fixture';
 import { PaymentSaga } from '../apps/payment-service/src/payment/domain/payment-saga.entity';
 import { Payment } from '../apps/payment-service/src/payment/domain/payment.entity';
 import type {
@@ -32,6 +32,7 @@ import type { Discrepancy } from '../apps/reconciliation-service/src/reconciliat
 import type { GetPaymentResponse, GetJournalResponse } from '@ibanking/contracts/grpc';
 import {
   acceptedUniversityEvidence,
+  fixtureJournalId,
   participantOwnerFixture,
   prepareUniversityHold,
 } from './support/university-evidence-fixture';
@@ -203,6 +204,7 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
       const payerId = uuidv7();
 
       let currentPayment = Payment.create({
+        createdAt: new Date(),
         id: paymentId,
         accountId,
         payerId,
@@ -313,7 +315,7 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
         postCaptureJournal: vi.fn().mockImplementation(() => {
           ledgerPostCount++;
           return Promise.resolve({
-            journal_id: 'j-success',
+            journal_id: fixtureJournalId,
             already_posted: false,
             posted_at_iso: new Date().toISOString(),
           });
@@ -333,7 +335,7 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
           .mockImplementation((work: (client: never) => Promise<unknown>) => work({} as never)),
       };
 
-      const orchestrator = new PaymentSagaOrchestrator(
+      const orchestrator = grpcSagaFixture(
         paymentRepo,
         guardRepo,
         sagaRepo,
@@ -343,24 +345,22 @@ describe('Microservices Concurrency Control & Distributed Resilience Tests', () 
         ledgerClient,
         universityClient,
         'VCB_DIGITAL',
-        undefined,
-        undefined,
-        undefined,
+
         participantOwnerFixture(currentPayment),
       );
 
       // New recovery worker claims lease and executes forward recovery
-      currentSaga.acquireLease('recovered-worker-token', 10_000);
+      currentSaga.acquireLease('recovered-worker-token', 10_000, new Date());
+      currentSaga.commitVersion();
 
       // Execute forward recovery sequence
       await orchestrator.executeStepWithSaga(currentSaga); // CAPTURE_ACCOUNT -> POST_LEDGER
-      expect(currentSaga.currentStep).toBe('POST_LEDGER');
+      expect(currentSaga.currentStep).toBe('AWAITING_LEDGER_REPLY');
 
       await orchestrator.executeStepWithSaga(currentSaga); // POST_LEDGER -> FINALIZATION
       expect(currentSaga.currentStep).toBe('FINALIZATION');
 
-      await orchestrator.executeStepWithSaga(currentSaga); // FINALIZATION -> COMPLETED
-      expect(currentSaga.currentStep).toBe('FINALIZATION'); // completed
+      expect(currentSaga.activeCommandId).toBeNull();
 
       // Asserts that Account-first capture and Ledger posting executed cleanly
       expect(captureCount).toBe(1);

@@ -1,6 +1,77 @@
 # Implementation Progress & AI Agent Handoff Guide
 
-**Current milestone:** Pass 7 approved at `70c83d3`. Pass 8 Payment OTP convergence and durable admission are ready for review. Stop here before further remediation.
+**Current milestone** Pass 8 approved at `21ec3a0`. Pass 9 is ready for review. Stop before the next pass.
+
+## Pass 9 Payment saga evidence and clock ownership
+
+The worker previously mixed synchronous participant calls and outbox dispatch. A matching claim could still write after its lease expired. Payment now has one production command path. The worker reads owner evidence before opening the local transaction, locks Payment then Saga, and rechecks authorization, step, token, version and lease. PostgreSQL checks expiry again on the conditional worker write. Stale work rolls back, including guard and outbox writes. Independent callbacks and authoritative recovery can supersede an expired claim. Missing or inconsistent settlement proof stalls unsafe dispatch or completion.
+
+Payment and Saga receive explicit business timestamps. PostgreSQL supplies the decision time for initiation, authorization, dispatch, retries and University cutoffs. The scheduler and wire encoder live in infrastructure. No schema, service boundary or wire format changed.
+
+**Verification** Lint, workspace typecheck, targeted strict TypeScript checks for new test helpers and recovery tests, and 567 tests across 144 unit-suite files passed. The unchanged fitness rules report 49 findings globally (previously 59) and 10 in Payment (previously 20).
+
+**51 integration tests passed** across the following suites.
+
+- 28 for saga recovery (10), messaging (5), University reconciliation (5) and OTP admission (8) with PostgreSQL 17.12 and Redis 7.4. A dropped PostgreSQL session rolled back the uncommitted guard, command and transition. A replacement dispatched once after expiry. Other cases included expiry during a write, displacement during successful and failed lookup, interrupted publication, stable command identity, missing or conflicting proof, and concurrent legacy completion. Direct Payment database checks found zero duplicate successful obligations, capture events or receipt requests.
+- 14 isolated database checks including committed participant effects, interrupted journal replay, expired worker rejection and callback recovery.
+- 6 concurrency checks and 3 scheduler and performance checks. Run the scheduler suite on a fresh database. An earlier combined run picked up a third University job in the shared queue. The isolated run retained the original two-job assertion. OTP admission needs the isolated Redis port set explicitly.
+
+**Scope and next action** The recovery tests use real transactions and controlled owner responses. Separate tests cover real owner persistence and gRPC sockets. No full-stack broker or browser run, matched-load comparison or production HA work in this pass. Remaining Payment findings involve initiation, OTP reissue, shared contract dependencies and a query using a write port. Review this pass before proceeding.
+
+### Pass 9 changed files
+
+- `PROGRESS.md` - Record verification, limits and handoff.
+- `apps/payment-service/src/main.ts` - Wire the infrastructure scheduler.
+- `apps/payment-service/src/payment/application/commands/apply-university-outcome/apply-university-outcome.command.ts` - Require worker claim identity and version.
+- `apps/payment-service/src/payment/application/commands/apply-university-outcome/apply-university-outcome.handler.ts` - Check live ownership before applying University evidence.
+- `apps/payment-service/src/payment/application/commands/initiate-payment/initiate-payment.handler.spec.ts` - Provide the transaction clock in initiation tests.
+- `apps/payment-service/src/payment/application/commands/initiate-payment/initiate-payment.handler.ts` - Create payment and saga at the same database instant.
+- `apps/payment-service/src/payment/application/commands/process-saga-reply/process-saga-reply.handler.ts` - Dispatch journal commands through the injected encoder.
+- `apps/payment-service/src/payment/application/commands/reissue-otp/reissue-otp.handler.spec.ts` - Supply explicit aggregate times.
+- `apps/payment-service/src/payment/application/commands/shared/payment-otp-transition.service.ts` - Read the transaction clock for authorization.
+- `apps/payment-service/src/payment/application/commands/verify-otp/verify-otp.handler.spec.ts` - Supply explicit aggregate times.
+- `apps/payment-service/src/payment/application/events/payment-outbox-event.factory.ts` - Require explicit event times and confirmed settlement identity.
+- `apps/payment-service/src/payment/application/ports/saga-command.port.ts` - Define participant intents and the encoding contract.
+- `apps/payment-service/src/payment/application/ports/saga-worker.port.ts` - Require locked reads, database time and fenced writes.
+- `apps/payment-service/src/payment/application/saga/payment-saga.orchestrator.spec.ts` - Exercise the claimed command and reply path.
+- `apps/payment-service/src/payment/application/saga/payment-saga.orchestrator.ts` - Observe owners outside locks and authorize under lock.
+- `apps/payment-service/src/payment/application/saga/saga-command.dispatcher.ts` - Record command identity and append through the outbox.
+- `apps/payment-service/src/payment/application/saga/university-dispatch.runner.spec.ts` - Exercise claims with an explicit time source.
+- `apps/payment-service/src/payment/application/saga/university-dispatch.runner.ts` - Use database deadlines and fence deferrals.
+- `apps/payment-service/src/payment/domain/payment-saga.entity.spec.ts` - Cover exact expiry, version and token boundaries.
+- `apps/payment-service/src/payment/domain/payment-saga.entity.ts` - Own dispatch authorization, claim validity and explicit transition times.
+- `apps/payment-service/src/payment/domain/payment-state.spec.ts` - Use deterministic timestamps.
+- `apps/payment-service/src/payment/domain/payment.entity.spec.ts` - Use deterministic timestamps.
+- `apps/payment-service/src/payment/domain/payment.entity.ts` - Share capture and completion checks and require creation time.
+- `apps/payment-service/src/payment/infrastructure/messaging/encode-saga-command.ts` - Translate intents to the existing wire contract.
+- `apps/payment-service/src/payment/infrastructure/messaging/payment-kafka.runner.ts` - Use the infrastructure scheduler.
+- `apps/payment-service/src/payment/infrastructure/messaging/payment-saga-reply.consumer.spec.ts` - Supply explicit times and command encoding.
+- `apps/payment-service/src/payment/infrastructure/persistence/postgres-payment-saga.repository.ts` - Fence worker updates in SQL and expose database time.
+- `apps/payment-service/src/payment/infrastructure/persistence/postgres-payment.repository.ts` - Persist the aggregate creation and completion times.
+- `apps/payment-service/src/payment/application/saga/payment-saga.runner.spec.ts` to `apps/payment-service/src/payment/infrastructure/workers/payment-saga.runner.spec.ts` - Move scheduler tests alongside the adapter.
+- `apps/payment-service/src/payment/application/saga/payment-saga.runner.ts` to `apps/payment-service/src/payment/infrastructure/workers/payment-saga.runner.ts` - Move polling, concurrency and wakeups into infrastructure.
+- `apps/payment-service/src/payment/payment.module.ts` - Compose worker, clock and encoder dependencies.
+- `apps/payment-service/src/payment/presentation/messaging/verification-event.consumer.spec.ts` - Use explicit time in authorization fixtures.
+- `tests/distributed-kafka-saga.spec.ts` - Drive queued commands with the current worker interfaces.
+- `tests/distributed-saga-fault-injection.spec.ts` - Exercise fault recovery through asynchronous replies.
+- `tests/distributed-saga-grpc.spec.ts` - Bridge outbox commands to socket tests.
+- `tests/distributed-systems-correctness.spec.ts` - Update claim and evidence fixtures.
+- `tests/integration/payment-saga-recovery.integration.ts` - Exercise disconnects, stale claims, retries and proof checks.
+- `tests/integration/payment-verify-admission.integration.ts` - Supply creation timestamps.
+- `tests/integration/phase1-db-integrity.integration.ts` - Supply domain transition times.
+- `tests/integration/phase2-saga-messaging.integration.ts` - Adapt messaging fixtures to the command encoder and clock.
+- `tests/integration/phase3-university-reconciliation.integration.ts` - Use the PostgreSQL worker clock and encoder.
+- `tests/integration/phase4-notification-projection.integration.ts` - Supply explicit timestamps.
+- `tests/integration/phase5-concurrency-optimization.integration.ts` - Supply explicit timestamps for concurrency fixtures.
+- `tests/integration/phase6-redis-otp-resilience.integration.ts` - Supply explicit timestamps for OTP fixtures.
+- `tests/integration/phase7-performance-cdc-saga.integration.ts` - Test the relocated scheduler with fenced writes.
+- `tests/microservices-concurrency.spec.ts` - Supply explicit timestamps.
+- `tests/pass0-database.integration.ts` - Exercise expired worker, callback and replacement races.
+- `tests/support/architecture-baseline.json` - Remove only the ten resolved findings.
+- `tests/support/grpc-saga-fixture.ts` - Drive production orchestration and replies over test transports.
+- `tests/support/saga-reply-fixture.ts` - Inject the wire encoder.
+- `tests/support/saga-worker-fixture.ts` - Provide claimed workers and a test clock.
+- `tests/support/university-evidence-fixture.ts` - Keep journal identity consistent across owner observations.
 
 ## 2027-01-01 · Pass 8 Payment OTP convergence
 

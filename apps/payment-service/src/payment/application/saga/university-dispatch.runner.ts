@@ -1,11 +1,8 @@
+import type { SagaWorkerPort } from '../ports/saga-worker.port';
 import { StaleWorkerError, type PaymentSaga } from '../../domain';
 import { ApplyUniversityOutcomeCommand } from '../commands/apply-university-outcome/apply-university-outcome.command';
 import type { ApplyUniversityOutcomeHandler } from '../commands/apply-university-outcome/apply-university-outcome.handler';
-import type {
-  PaymentRepositoryPort,
-  PaymentSagaRepositoryPort,
-  PaymentUnitOfWorkPort,
-} from '../ports/payment.ports';
+import type { PaymentRepositoryPort, PaymentUnitOfWorkPort } from '../ports/payment.ports';
 import type {
   UniversityGatewayPort,
   UniversityObservation,
@@ -14,7 +11,7 @@ import type {
 export class UniversityDispatchRunner {
   constructor(
     private readonly payments: Pick<PaymentRepositoryPort, 'findById'>,
-    private readonly sagas: PaymentSagaRepositoryPort,
+    private readonly sagas: SagaWorkerPort,
     private readonly uow: PaymentUnitOfWorkPort,
     private readonly gateway: UniversityGatewayPort,
     private readonly applyOutcome: ApplyUniversityOutcomeHandler,
@@ -32,6 +29,9 @@ export class UniversityDispatchRunner {
   }
 
   private async observe(saga: PaymentSaga): Promise<boolean> {
+    const claimToken = saga.heldClaimToken;
+    const now = await this.sagas.now();
+    if (!claimToken || !saga.ownsClaim(claimToken, saga.version, now)) return false;
     const payment = await this.payments.findById(saga.id);
     const request = payment?.universityRequest();
     if (!request) {
@@ -40,7 +40,7 @@ export class UniversityDispatchRunner {
     }
 
     const dispatching = saga.currentStep === 'DISPATCH_UNIVERSITY';
-    const due = Date.now() >= Date.parse(request.body.acceptUntil);
+    const due = now.getTime() >= Date.parse(request.body.acceptUntil);
     let observation: UniversityObservation | null;
     try {
       if (dispatching && !due) {
@@ -79,7 +79,8 @@ export class UniversityDispatchRunner {
     const result = await this.applyOutcome.execute(
       new ApplyUniversityOutcomeCommand(saga.id, observation, {
         kind: 'WORKER',
-        claimToken: saga.heldClaimToken,
+        claimToken,
+        version: saga.version,
       }),
     );
     if (result === 'CONFLICT') {
@@ -91,12 +92,14 @@ export class UniversityDispatchRunner {
 
   private async defer(saga: PaymentSaga, stallReason: string | null): Promise<void> {
     await this.uow.transaction(async (tx) => {
-      if (stallReason) saga.markStalled(stallReason);
+      const now = await this.sagas.now(tx);
+      if (stallReason) saga.markStalled(stallReason, now);
       else {
-        if (saga.currentStep === 'DISPATCH_UNIVERSITY') saga.transitionTo('AWAIT_UNIVERSITY');
-        saga.scheduleRetry(2000);
+        if (saga.currentStep === 'DISPATCH_UNIVERSITY')
+          saga.transitionTo('AWAIT_UNIVERSITY', undefined, now);
+        saga.scheduleRetry(2000, now);
       }
-      await this.sagas.update(saga, tx);
+      await this.sagas.updateClaimed(saga, tx);
     });
   }
 }

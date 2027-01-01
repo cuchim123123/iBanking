@@ -1,3 +1,4 @@
+import { encodeSagaCommand } from '../../apps/payment-service/src/payment/infrastructure/messaging/encode-saga-command';
 import {
   SAGA_COMMAND_TOPICS,
   sagaReplyEnvelopeSchema,
@@ -59,6 +60,7 @@ export function makeSagaReplyFixture(
     bankId,
     seconds,
     (id, input) => submissionFingerprint(bankId, id, input),
+    encodeSagaCommand,
     wake,
   );
   const consumer = new PaymentSagaReplyConsumer(handler);

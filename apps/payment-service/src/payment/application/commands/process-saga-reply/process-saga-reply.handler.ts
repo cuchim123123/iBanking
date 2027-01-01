@@ -1,4 +1,5 @@
-import { preparePostJournal } from '../../saga/saga-command.dispatcher';
+import type { SagaCommandEncoder } from '../../ports/saga-command.port';
+import { prepareSagaCommand } from '../../saga/saga-command.dispatcher';
 import { recordPostedPayment } from '../../saga/record-posted-payment';
 import type { Payment, PaymentSaga } from '../../../domain';
 import {
@@ -23,6 +24,7 @@ export class ProcessSagaReplyHandler {
     private readonly bankId: string,
     private readonly universityWindowSeconds: number,
     private readonly fingerprint: (paymentId: string, submission: UniversitySubmission) => string,
+    private readonly encode: SagaCommandEncoder,
     private readonly wake?: SagaWakeUpPort,
   ) {}
 
@@ -97,7 +99,9 @@ export class ProcessSagaReplyHandler {
         }
         case 'CAPTURE':
           saga.recordCaptureConfirmed(now);
-          await tx.append(preparePostJournal(payment, saga, now));
+          await tx.append(
+            prepareSagaCommand(this.encode, payment, saga, { step: 'POST_LEDGER' }, now).event,
+          );
           await tx.saveSaga(saga);
           return 'APPLIED';
         case 'POST_LEDGER':

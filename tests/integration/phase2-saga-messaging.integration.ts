@@ -1,3 +1,4 @@
+import { encodeSagaCommand } from '../../apps/payment-service/src/payment/infrastructure/messaging/encode-saga-command';
 import { HmacOtpFingerprint } from '../../apps/payment-service/src/payment/infrastructure/otp-fingerprint.adapter';
 import { PaymentOtpTransitionService } from '../../apps/payment-service/src/payment/application/commands/shared/payment-otp-transition.service';
 import { SagaCommandDispatcher } from '../../apps/payment-service/src/payment/application/saga/saga-command.dispatcher';
@@ -199,7 +200,7 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     const outboxRepo = new PostgresPaymentOutboxRepository();
     const guardRepo = new PostgresObligationGuardRepository(paymentPool);
     const uow = new PostgresPaymentUnitOfWork(paymentPool);
-    const dispatcher = new SagaCommandDispatcher(outboxRepo);
+    const dispatcher = new SagaCommandDispatcher(outboxRepo, encodeSagaCommand);
     const replyConsumer = new PaymentSagaReplyConsumer(
       new ProcessSagaReplyHandler(
         new PostgresSagaReplyUnitOfWork(uow, paymentRepo, sagaRepo, guardRepo, outboxRepo),
@@ -207,6 +208,7 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
         'test-bank',
         900,
         (id, body) => submissionFingerprint('test-bank', id, body),
+        encodeSagaCommand,
       ),
     );
 
@@ -216,6 +218,7 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     const obligationId = randomUUID();
 
     const payment = Payment.create({
+      createdAt: new Date(),
       id: paymentId,
       payerId,
       accountId,
@@ -229,6 +232,7 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     payment.markProcessing();
 
     const saga = PaymentSaga.create({
+      now: new Date(),
       id: paymentId,
       payload: {},
       initialStep: 'REVALIDATE',
@@ -243,8 +247,14 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     // Dispatch ReserveFunds inside transaction BEFORE sagaRepo.update
     let dispatchedCommandId = '';
     await uow.transaction(async (client) => {
-      saga.transitionTo('AWAITING_RESERVE_REPLY');
-      dispatchedCommandId = await dispatcher.dispatchReserveFunds(payment, saga, client, 900);
+      saga.transitionTo('AWAITING_RESERVE_REPLY', undefined, new Date());
+      dispatchedCommandId = await dispatcher.dispatch(
+        payment,
+        saga,
+        { step: 'RESERVE', ttlSeconds: 900 },
+        new Date(),
+        client,
+      );
       await sagaRepo.update(saga, client);
     });
 
@@ -284,10 +294,10 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     expect(worker1Copy).not.toBeNull();
     expect(worker2Copy).not.toBeNull();
 
-    worker2Copy!.transitionTo('DISPATCH_UNIVERSITY', { reserved: true });
+    worker2Copy!.transitionTo('DISPATCH_UNIVERSITY', { reserved: true }, new Date());
     await uow.transaction((client) => sagaRepo.update(worker2Copy!, client));
 
-    worker1Copy!.scheduleRetry(3000);
+    worker1Copy!.scheduleRetry(3000, new Date());
     await expect(
       uow.transaction((client) => sagaRepo.update(worker1Copy!, client)),
     ).rejects.toThrow(StaleWorkerError);
@@ -328,6 +338,7 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     const paymentIdAsync = randomUUID();
     const payerIdAsync = randomUUID();
     const paymentAsync = Payment.create({
+      createdAt: new Date(),
       id: paymentIdAsync,
       payerId: payerIdAsync,
       accountId: randomUUID(),
@@ -339,6 +350,7 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
       recipientEmail: 'async@example.com',
     });
     const sagaAsync = PaymentSaga.create({
+      now: new Date(),
       id: paymentIdAsync,
       payload: {},
       initialStep: 'REVALIDATE',
@@ -395,6 +407,7 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     const paymentIdSync = randomUUID();
     const payerIdSync = randomUUID();
     const paymentSync = Payment.create({
+      createdAt: new Date(),
       id: paymentIdSync,
       payerId: payerIdSync,
       accountId: randomUUID(),
@@ -406,6 +419,7 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
       recipientEmail: 'sync@example.com',
     });
     const sagaSync = PaymentSaga.create({
+      now: new Date(),
       id: paymentIdSync,
       payload: {},
       initialStep: 'REVALIDATE',
@@ -483,6 +497,7 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     const paymentId = randomUUID(),
       payerId = randomUUID();
     const payment = Payment.create({
+      createdAt: new Date(),
       id: paymentId,
       payerId,
       accountId: randomUUID(),
@@ -519,6 +534,7 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     await expect(consumer.handleEvent(event)).rejects.toThrow('Missing saga');
     expect(await receipts()).toBe(0);
     const saga = PaymentSaga.create({
+      now: new Date(),
       id: paymentId,
       payload: {},
       initialStep: 'REVALIDATE',

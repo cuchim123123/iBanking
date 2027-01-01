@@ -118,8 +118,8 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
          id, payer_id, account_id, obligation_id, obligation_version,
          student_id, amount_vnd, terms_version, recipient_email,
          status, failure_code, version, accept_until, otp_expires_at, otp_generation,
-         request_envelope, request_fingerprint, outcome_evidence, beneficiary_name
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+         request_envelope, request_fingerprint, outcome_evidence, beneficiary_name,created_at,completed_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,$21)`,
       [
         payment.id,
         payment.payerId,
@@ -140,6 +140,8 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
         payment.requestFingerprint,
         payment.outcomeEvidence ? JSON.stringify(payment.outcomeEvidence) : null,
         payment.beneficiaryName,
+        payment.createdAt,
+        payment.completedAt,
       ],
     );
     payment.commitVersion();
@@ -151,7 +153,7 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
        SET status = $2, failure_code = $3, version = $4,
            accept_until = $5, otp_expires_at = $6, otp_generation = $11, request_envelope = $7,
            request_fingerprint = $8, outcome_evidence = $9,
-           completed_at = CASE WHEN $2 IN ('SUCCEEDED', 'FAILED', 'EXPIRED') THEN clock_timestamp() ELSE completed_at END
+           completed_at = $12
        WHERE id = $1
          AND version = $10`,
       [
@@ -166,6 +168,7 @@ export class PostgresPaymentRepository implements PaymentRepositoryPort {
         payment.outcomeEvidence ? JSON.stringify(payment.outcomeEvidence) : null,
         payment.persistedVersion,
         payment.otpGeneration,
+        payment.completedAt,
       ],
     );
 

@@ -1,3 +1,4 @@
+import { encodeSagaCommand } from '../../apps/payment-service/src/payment/infrastructure/messaging/encode-saga-command';
 import { PostgresReconciliationAuditRepository } from '../../apps/reconciliation-service/src/reconciliation/infrastructure/persistence/postgres-reconciliation-audit.repository';
 import { RedrivePaymentOutcomeCommand } from '../../apps/reconciliation-service/src/reconciliation/application/commands/redrive-payment-outcome/redrive-payment-outcome.command';
 import { RedrivePaymentOutcomeHandler } from '../../apps/reconciliation-service/src/reconciliation/application/commands/redrive-payment-outcome/redrive-payment-outcome.handler';
@@ -82,13 +83,14 @@ describe('Phase 3 Real PostgreSQL University ACL & Reconciliation Suite (WS-6 & 
       sagaRepo,
       uow,
       inboxRepo,
-      new SagaCommandDispatcher(outbox),
+      new SagaCommandDispatcher(outbox, encodeSagaCommand),
       outbox,
       'test-bank',
     );
 
     const paymentId = randomUUID();
     const payment = Payment.create({
+      createdAt: new Date(),
       id: paymentId,
       payerId: randomUUID(),
       accountId: randomUUID(),
@@ -103,6 +105,7 @@ describe('Phase 3 Real PostgreSQL University ACL & Reconciliation Suite (WS-6 & 
     const evidence = acceptedUniversityEvidence(payment, 'test-bank');
 
     const saga = PaymentSaga.create({
+      now: new Date(),
       id: paymentId,
       payload: {},
       initialStep: 'AWAIT_UNIVERSITY',
@@ -153,6 +156,7 @@ describe('Phase 3 Real PostgreSQL University ACL & Reconciliation Suite (WS-6 & 
 
     const obligationId = randomUUID();
     const payment1 = Payment.create({
+      createdAt: new Date(),
       id: randomUUID(),
       payerId: randomUUID(),
       accountId: randomUUID(),
@@ -182,6 +186,7 @@ describe('Phase 3 Real PostgreSQL University ACL & Reconciliation Suite (WS-6 & 
     const uow = new PostgresPaymentUnitOfWork(paymentPool);
     const paymentId = randomUUID();
     const aggregate = Payment.create({
+      createdAt: new Date(),
       id: paymentId,
       payerId: randomUUID(),
       accountId: randomUUID(),
@@ -215,10 +220,9 @@ describe('Phase 3 Real PostgreSQL University ACL & Reconciliation Suite (WS-6 & 
       sagas,
       uow,
       new PostgresUniversityInboxRepository(),
-      new SagaCommandDispatcher(outbox),
+      new SagaCommandDispatcher(outbox, encodeSagaCommand),
       outbox,
       'test-bank',
-      () => now,
     );
     const gateway = { inquirePayment: vi.fn(async () => evidence) };
     const recover = new RecoverUniversityOutcomeHandler(gateway, apply);

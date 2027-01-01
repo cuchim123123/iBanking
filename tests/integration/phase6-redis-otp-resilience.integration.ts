@@ -776,6 +776,7 @@ describe('Phase 6 Real-Docker Redis Ephemeral OTP & Rate-Limit Resilience Suite'
     for (let i = 0; i < 3; i++) {
       const pid = randomUUID();
       const payment = Payment.create({
+        createdAt: new Date(),
         id: pid,
         payerId,
         accountId: randomUUID(),

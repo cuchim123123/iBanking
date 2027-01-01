@@ -1,3 +1,5 @@
+import { claimForTest, workerFixture } from '../../../../../../tests/support/saga-worker-fixture';
+import { encodeSagaCommand } from '../../infrastructure/messaging/encode-saga-command';
 import { describe, expect, it, vi } from 'vitest';
 import { Payment, PaymentSaga } from '../../domain';
 import type { UniversityEvidence } from '../../domain/university-evidence';
@@ -17,6 +19,7 @@ function fixture(
   const id = '01933df5-0000-7000-8000-000000000001';
   const cutoff = new Date(Date.now() + (options.due ? -60_000 : 60_000));
   const payment = Payment.create({
+    createdAt: new Date(),
     id,
     payerId: id,
     accountId: id,
@@ -39,6 +42,7 @@ function fixture(
     options.fingerprint ?? 'a'.repeat(64),
   );
   const saga = PaymentSaga.create({
+    now: new Date(),
     id,
     payload: {},
     initialStep: options.step ?? 'DISPATCH_UNIVERSITY',
@@ -64,18 +68,25 @@ function fixture(
   const port = { append: vi.fn() };
   const inbox = { record: vi.fn() };
   inbox.record.mockResolvedValue('NEW');
-  const dispatcher = new SagaCommandDispatcher(port);
+  const dispatcher = new SagaCommandDispatcher(port, encodeSagaCommand);
   const uow = { transaction: async <T>(work: (tx: unknown) => Promise<T>) => work({}) };
   const apply = new ApplyUniversityOutcomeHandler(
     payments,
-    sagas,
+    workerFixture(sagas),
     uow,
     inbox,
     dispatcher,
     port,
     'test-bank',
   );
-  const runner = new UniversityDispatchRunner(payments, sagas, uow, gateway, apply, 20);
+  const runner = new UniversityDispatchRunner(
+    payments,
+    workerFixture(sagas),
+    uow,
+    gateway,
+    apply,
+    20,
+  );
   const accepted = {
     bankId: 'test-bank',
     paymentId: id,
@@ -96,7 +107,7 @@ describe('Receiving University evidence', () => {
   it('retains the hold on submit timeout and captures once when a delayed callback arrives', async () => {
     const f = fixture();
     f.gateway.submitPayment.mockRejectedValueOnce(new Error('timeout'));
-    expect(await f.runner.dispatchSaga(f.saga)).toBe(false);
+    expect(await f.runner.dispatchSaga(claimForTest(f.saga))).toBe(false);
     expect(f.saga.currentStep).toBe('AWAIT_UNIVERSITY');
     expect(f.events()).toEqual([]);
     expect(await f.callback()).toBe('APPLIED');
@@ -136,7 +147,7 @@ describe('Receiving University evidence', () => {
   it('rejects a conflicting callback after HTTP acceptance', async () => {
     const f = fixture();
     f.gateway.submitPayment.mockResolvedValueOnce(f.accepted);
-    expect(await f.runner.dispatchSaga(f.saga)).toBe(true);
+    expect(await f.runner.dispatchSaga(claimForTest(f.saga))).toBe(true);
     expect(await f.callback({ ...f.accepted, outcome: 'REJECTED', code: 'ALREADY_PAID' })).toBe(
       'CONFLICT',
     );
@@ -157,9 +168,9 @@ describe('Receiving University evidence', () => {
       code: 'ACCEPTANCE_WINDOW_ELAPSED',
       recordedAt: f.cutoff.toISOString(),
     });
-    expect(await f.runner.dispatchSaga(f.saga)).toBe(false);
+    expect(await f.runner.dispatchSaga(claimForTest(f.saga))).toBe(false);
     expect(f.events()).toEqual([]);
-    expect(await f.runner.dispatchSaga(f.saga)).toBe(true);
+    expect(await f.runner.dispatchSaga(claimForTest(f.saga))).toBe(true);
     expect(f.events()).toEqual(['account.command.release-funds.v1']);
     expect(f.saga.status).toBe('COMPENSATING');
   });
@@ -168,8 +179,8 @@ describe('Receiving University evidence', () => {
     const f = fixture();
     f.gateway.submitPayment.mockResolvedValue({ outcome: 'UNRESOLVED' });
     f.gateway.inquirePayment.mockResolvedValueOnce(f.accepted);
-    expect(await f.runner.dispatchSaga(f.saga)).toBe(false);
-    expect(await f.runner.dispatchSaga(f.saga)).toBe(true);
+    expect(await f.runner.dispatchSaga(claimForTest(f.saga))).toBe(false);
+    expect(await f.runner.dispatchSaga(claimForTest(f.saga))).toBe(true);
     expect(f.events()).not.toContain('account.command.release-funds.v1');
     expect(f.events()).toContain('account.command.capture-funds.v1');
   });
@@ -178,7 +189,7 @@ describe('Receiving University evidence', () => {
     const f = fixture({ step: 'AWAIT_UNIVERSITY' });
     f.gateway.inquirePayment.mockResolvedValueOnce(null);
     f.gateway.submitPayment.mockResolvedValueOnce({ outcome: 'QUEUED' });
-    expect(await f.runner.dispatchSaga(f.saga)).toBe(false);
+    expect(await f.runner.dispatchSaga(claimForTest(f.saga))).toBe(false);
     expect(f.gateway.submitPayment).toHaveBeenCalledWith(f.payment.universityRequest());
     expect(f.events()).toEqual([]);
   });

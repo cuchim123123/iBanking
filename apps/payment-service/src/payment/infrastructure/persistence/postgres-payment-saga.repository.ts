@@ -157,7 +157,20 @@ export class PostgresPaymentSagaRepository implements PaymentSagaRepositoryPort 
     await this.persistSteps(saga, client);
   }
 
-  async update(saga: PaymentSaga, client: PoolClient): Promise<void> {
+  async now(client?: PoolClient): Promise<Date> {
+    return (await (client ?? this.pool).query<{ now: Date }>('SELECT clock_timestamp() AS now'))
+      .rows[0]!.now;
+  }
+
+  updateClaimed(saga: PaymentSaga, client: PoolClient): Promise<void> {
+    return this.persist(saga, client, true);
+  }
+
+  update(saga: PaymentSaga, client: PoolClient): Promise<void> {
+    return this.persist(saga, client, false);
+  }
+
+  private async persist(saga: PaymentSaga, client: PoolClient, worker: boolean): Promise<void> {
     const res = await client.query(
       `UPDATE payment_sagas
        SET current_step = $2, status = $3, claim_token = $4,
@@ -166,7 +179,8 @@ export class PostgresPaymentSagaRepository implements PaymentSagaRepositoryPort 
            active_command_id = $12, command_dispatched_at = $13
        WHERE id = $1
          AND claim_token IS NOT DISTINCT FROM $10
-         AND version = $11`,
+         AND version = $11
+         AND (NOT $14::boolean OR (claim_token IS NOT NULL AND lease_until > clock_timestamp()))`,
       [
         saga.id,
         saga.currentStep,
@@ -181,6 +195,7 @@ export class PostgresPaymentSagaRepository implements PaymentSagaRepositoryPort 
         saga.version,
         saga.activeCommandId,
         saga.commandDispatchedAt,
+        worker,
       ],
     );
 

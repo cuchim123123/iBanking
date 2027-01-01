@@ -1,3 +1,4 @@
+import type { SagaWorkerPort } from '../../ports/saga-worker.port';
 import { PaymentOutboxEventFactory } from '../../events/payment-outbox-event.factory';
 import type {
   PaymentOutboxPort,
@@ -14,15 +15,12 @@ export type UniversityOutcomeApplication = 'APPLIED' | 'REPLAY' | 'CONFLICT' | '
 export class ApplyUniversityOutcomeHandler {
   constructor(
     private readonly payments: Pick<PaymentRepositoryPort, 'findByIdForUpdate' | 'update'>,
-    private readonly sagas: Required<
-      Pick<PaymentSagaRepositoryPort, 'findByIdForUpdate' | 'update'>
-    >,
+    private readonly sagas: SagaWorkerPort & Pick<PaymentSagaRepositoryPort, 'update'>,
     private readonly uow: PaymentUnitOfWorkPort,
     private readonly inbox: UniversityInboxPort,
-    private readonly commands: SagaCommandDispatcher,
+    private readonly commands: Pick<SagaCommandDispatcher, 'dispatch'>,
     private readonly outbox: PaymentOutboxPort,
     private readonly bankId: string,
-    private readonly now: () => Date = () => new Date(),
   ) {}
 
   execute({
@@ -35,13 +33,9 @@ export class ApplyUniversityOutcomeHandler {
       if (!payment) return 'CONFLICT';
       const saga = await this.sagas.findByIdForUpdate(paymentId, tx);
       if (!saga) return 'CONFLICT';
-      const now = this.now();
+      const now = await this.sagas.now(tx);
 
-      if (
-        source.kind === 'WORKER' &&
-        (saga.claimToken !== source.claimToken ||
-          (source.claimToken !== null && (!saga.leaseUntil || saga.leaseUntil <= now)))
-      )
+      if (source.kind === 'WORKER' && !saga.ownsClaim(source.claimToken, source.version, now))
         return 'STALE_CLAIM';
 
       if (
@@ -73,11 +67,18 @@ export class ApplyUniversityOutcomeHandler {
           PaymentOutboxEventFactory.universityConfirmed(payment, evidence.settlementId, now),
           tx,
         );
-        await this.commands.dispatchCaptureFunds(payment, saga, tx);
+        await this.commands.dispatch(payment, saga, { step: 'CAPTURE' }, now, tx);
       } else {
-        await this.commands.dispatchReleaseFunds(payment, saga, evidence.code, tx);
+        await this.commands.dispatch(
+          payment,
+          saga,
+          { step: 'RELEASE', reason: evidence.code },
+          now,
+          tx,
+        );
       }
-      await this.sagas.update(saga, tx);
+      if (source.kind === 'WORKER') await this.sagas.updateClaimed(saga, tx);
+      else await this.sagas.update(saga, tx);
       return 'APPLIED';
     });
   }

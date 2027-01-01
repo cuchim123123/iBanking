@@ -1,3 +1,5 @@
+import { claimForTest, workerFixture } from './support/saga-worker-fixture';
+import { encodeSagaCommand } from '../apps/payment-service/src/payment/infrastructure/messaging/encode-saga-command';
 import { describe, expect, it, afterEach } from 'vitest';
 import { uuidv7 } from '@ibanking/contracts';
 import { ReservationResult, CaptureResult, ReleaseResult } from '@ibanking/contracts/grpc';
@@ -7,7 +9,7 @@ import {
   resolveContractProtoPath,
   startGrpcServer,
 } from '@ibanking/runtime';
-import { PaymentSagaOrchestrator } from '../apps/payment-service/src/payment/application/saga/payment-saga.orchestrator';
+import { grpcSagaFixture } from './support/grpc-saga-fixture';
 import { PaymentSaga } from '../apps/payment-service/src/payment/domain/payment-saga.entity';
 import { Payment } from '../apps/payment-service/src/payment/domain/payment.entity';
 import { GrpcAccountClientAdapter } from '../apps/payment-service/src/payment/infrastructure/clients/grpc-account-client.adapter';
@@ -27,6 +29,7 @@ import { UniversityDispatchRunner } from '../apps/payment-service/src/payment/ap
 import type { UniversityGatewayPort } from '../apps/payment-service/src/payment/application/ports/university-gateway.port';
 import {
   acceptedUniversityEvidence,
+  fixtureJournalId,
   participantOwnerFixture,
   prepareUniversityHold,
 } from './support/university-evidence-fixture';
@@ -73,11 +76,14 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
           customer_full_name: 'Test Customer',
         });
       },
-      ReserveFunds: (_call: unknown, cb: GrpcUnaryCallback<Record<string, unknown>>) => {
+      ReserveFunds: (
+        call: { request: { payment_id: string } },
+        cb: GrpcUnaryCallback<Record<string, unknown>>,
+      ) => {
         reservedCalled++;
         cb(null, {
           result: options?.reserveResult ?? ReservationResult.SUCCESS,
-          reservation_id: 'resv-1',
+          reservation_id: call.request.payment_id,
           resulting_available_vnd: '4000000',
         });
       },
@@ -143,14 +149,14 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
           return;
         }
         cb(null, {
-          journal_id: 'jnl-123',
+          journal_id: fixtureJournalId,
           posted_at_iso: new Date().toISOString(),
           status: 'COMMITTED',
         });
       },
       GetJournal: (_call: unknown, cb: GrpcUnaryCallback<Record<string, unknown>>) => {
         cb(null, {
-          journal_id: 'jnl-123',
+          journal_id: fixtureJournalId,
           reference_id: 'pay-1',
           status: 'COMMITTED',
           posted_at_iso: new Date().toISOString(),
@@ -178,6 +184,7 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
     const paymentId = uuidv7();
     const payerId = uuidv7();
     const mockPayment = Payment.create({
+      createdAt: new Date(),
       id: paymentId,
       payerId,
       accountId: uuidv7(),
@@ -190,10 +197,7 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
     });
     mockPayment.markProcessing();
 
-    const mockSaga = PaymentSaga.create({
-      id: paymentId,
-      payload: {},
-    });
+    const mockSaga = PaymentSaga.create({ now: new Date(), id: paymentId, payload: {} });
 
     const paymentRepo: PaymentRepositoryPort = {
       findById: async () => mockPayment,
@@ -242,7 +246,7 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
       }),
     };
 
-    const orchestrator = new PaymentSagaOrchestrator(
+    const orchestrator = grpcSagaFixture(
       paymentRepo,
       guardRepo,
       sagaRepo,
@@ -252,9 +256,7 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
       ledgerClient,
       univClient,
       'ibanking',
-      900,
-      undefined,
-      20,
+
       participantOwnerFixture(mockPayment),
     );
 
@@ -267,12 +269,12 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
     // Recover the historical capture step after the bound University result.
     const evidence = acceptedUniversityEvidence(mockPayment, 'ibanking');
     expect(mockPayment.recordUniversityEvidence(evidence, 'ibanking', true)).toBe('APPLIED');
-    mockSaga.transitionTo('CAPTURE_ACCOUNT');
+    mockSaga.transitionTo('CAPTURE_ACCOUNT', undefined, new Date());
 
     // Step 3: CAPTURE_ACCOUNT -> Captures hold via Account gRPC
     const r3 = await orchestrator.executeStepWithSaga(mockSaga);
     expect(r3).toBe(true);
-    expect(mockSaga.currentStep).toBe('POST_LEDGER');
+    expect(mockSaga.currentStep).toBe('AWAITING_LEDGER_REPLY');
     expect(accountServer.getCounts().captureCalled).toBe(1);
 
     // Step 4: POST_LEDGER -> Posts double-entry journal via Ledger gRPC
@@ -281,9 +283,7 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
     expect(mockSaga.currentStep).toBe('FINALIZATION');
     expect(ledgerServer.getPostCallCount()).toBe(1);
 
-    // Step 5: FINALIZATION -> Finalizes payment and emits outbox events
-    const r5 = await orchestrator.executeStepWithSaga(mockSaga);
-    expect(r5).toBe(true);
+    // Ledger reply finalizes the payment atomically.
     expect(mockSaga.status).toBe('COMPLETED');
     expect(mockPayment.status).toBe('SUCCEEDED');
 
@@ -303,6 +303,7 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
 
     const paymentId = uuidv7();
     const mockPayment = Payment.create({
+      createdAt: new Date(),
       id: paymentId,
       payerId: uuidv7(),
       accountId: uuidv7(),
@@ -376,7 +377,7 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
       }),
     };
 
-    const orchestrator = new PaymentSagaOrchestrator(
+    const orchestrator = grpcSagaFixture(
       paymentRepo,
       guardRepo,
       sagaRepo,
@@ -386,9 +387,7 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
       ledgerClient,
       univClient,
       'ibanking',
-      900,
-      undefined,
-      20,
+
       participantOwnerFixture(mockPayment),
     );
 
@@ -396,7 +395,7 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
     const firstAttempt = await orchestrator.executeStepWithSaga(mockSaga);
     expect(firstAttempt).toBe(false);
     expect(mockSaga.status).toBe('RUNNING');
-    expect(mockSaga.currentStep).toBe('POST_LEDGER');
+    expect(mockSaga.currentStep).toBe('AWAITING_LEDGER_REPLY');
     expect(mockPayment.status).not.toBe('SUCCEEDED'); // Must NOT mark successful before ledger commitments
     expect(accountServer.getCounts().releaseCalled).toBe(0); // MUST NEVER release captured funds!
     expect(sagaRetriesScheduled).toBeGreaterThan(0);
@@ -407,9 +406,7 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
     expect(mockSaga.currentStep).toBe('FINALIZATION');
     expect(ledgerServer.getPostCallCount()).toBe(2);
 
-    // Step 5: Finalization succeeds
-    const finalStep = await orchestrator.executeStepWithSaga(mockSaga);
-    expect(finalStep).toBe(true);
+    // Ledger reply finalizes the payment atomically.
     expect(mockSaga.status).toBe('COMPLETED');
     expect(mockPayment.status).toBe('SUCCEEDED');
   });
@@ -418,6 +415,7 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
     const id = uuidv7();
     const bankId = 'ibanking';
     const payment = Payment.create({
+      createdAt: new Date(),
       id,
       payerId: uuidv7(),
       accountId: uuidv7(),
@@ -429,7 +427,12 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
       recipientEmail: 'payer3@example.com',
     });
     prepareUniversityHold(payment, bankId);
-    const saga = PaymentSaga.create({ id, initialStep: 'DISPATCH_UNIVERSITY', payload: {} });
+    const saga = PaymentSaga.create({
+      now: new Date(),
+      id,
+      initialStep: 'DISPATCH_UNIVERSITY',
+      payload: {},
+    });
     const payments = {
       findById: async () => payment,
       findByIdForUpdate: async () => payment,
@@ -461,35 +464,39 @@ describe('Distributed Saga Fault-Injection & Correctness Suite (Point 5)', () =>
     };
     const handler = new ApplyUniversityOutcomeHandler(
       payments,
-      sagas,
+      workerFixture(sagas),
       uow,
       { record: async () => 'NEW' },
-      new SagaCommandDispatcher(outbox),
+      new SagaCommandDispatcher(outbox, encodeSagaCommand),
       outbox,
       bankId,
     );
-    const runner = new UniversityDispatchRunner(payments, sagas, uow, gateway, handler, 20);
+    const runner = new UniversityDispatchRunner(
+      payments,
+      workerFixture(sagas),
+      uow,
+      gateway,
+      handler,
+      20,
+    );
 
-    expect(await runner.dispatchSaga(saga)).toBe(false);
+    expect(await runner.dispatchSaga(claimForTest(saga))).toBe(false);
     expect(saga.currentStep).toBe('AWAIT_UNIVERSITY');
-    expect(await runner.dispatchSaga(saga)).toBe(false);
+    expect(await runner.dispatchSaga(claimForTest(saga))).toBe(false);
     expect(events).toEqual([]);
-    expect(await runner.dispatchSaga(saga)).toBe(true);
+    expect(await runner.dispatchSaga(claimForTest(saga))).toBe(true);
     expect(saga.currentStep).toBe('AWAITING_CAPTURE_REPLY');
     expect(events).toEqual([
       'banking.payment.university-confirmed.v1',
       'account.command.capture-funds.v1',
     ]);
-    expect(await runner.dispatchSaga(saga)).toBe(false);
+    expect(await runner.dispatchSaga(claimForTest(saga))).toBe(false);
     expect(events).toHaveLength(2);
   });
 
   it('Scenario 4: Saga Lease Fencing Strictly Rejects Stale Worker Updates', () => {
     // Initial Saga at version 1
-    const sagaA = PaymentSaga.create({
-      id: uuidv7(),
-      payload: {},
-    });
+    const sagaA = PaymentSaga.create({ now: new Date(), id: uuidv7(), payload: {} });
     expect(sagaA.version).toBe(1);
 
     // Worker A claims lease with token-A and increments version to 2

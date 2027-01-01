@@ -16,7 +16,7 @@ import {
   TransactionalKafkaConsumer,
   type KafkaProducer,
 } from '@ibanking/runtime';
-import { PaymentSagaRunner } from '../../application/saga/payment-saga.runner';
+import { PaymentSagaRunner } from '../workers/payment-saga.runner';
 import { PaymentSagaReplyConsumer } from './payment-saga-reply.consumer';
 import { VerificationEventConsumer } from '../../presentation/messaging/verification-event.consumer';
 

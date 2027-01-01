@@ -475,6 +475,7 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
     const obligationId = randomUUID();
 
     const payment = Payment.create({
+      createdAt: new Date(),
       id: paymentId,
       payerId,
       accountId: randomUUID(),
@@ -500,7 +501,7 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
     await runPoolTransaction(paymentPool, (client) => paymentRepo.update(copy1!, client));
 
     // Stale copy2 update must throw OptimisticConcurrencyError (F-07 / C1)
-    copy2!.markFailed('OTP_EXPIRED');
+    copy2!.markFailed('OTP_EXPIRED', new Date());
     await expect(
       runPoolTransaction(paymentPool, (client) => paymentRepo.update(copy2!, client)),
     ).rejects.toThrow(OptimisticConcurrencyError);
@@ -516,6 +517,7 @@ describe('Phase 0 & Phase 1 Real PostgreSQL Integration Suite (VER-PRI-01, VER-C
 
     // Partial unique index uq_payments_succeeded_obligation blocks a second SUCCEEDED payment for the same obligationId (INV-002)
     const secondPayment = Payment.create({
+      createdAt: new Date(),
       id: randomUUID(),
       payerId,
       accountId: randomUUID(),

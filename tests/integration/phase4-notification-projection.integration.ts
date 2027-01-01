@@ -256,6 +256,7 @@ describe('Phase 4 Real PostgreSQL Notification Outbox & Watermark Suite (WS-8 & 
 
     await runPoolTransaction(paymentPool, async (client) => {
       const payment = Payment.create({
+        createdAt: new Date(),
         id: paymentId,
         payerId,
         accountId: randomUUID(),

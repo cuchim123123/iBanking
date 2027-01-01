@@ -78,8 +78,9 @@ export function completeFixturePayment(payment: Payment): void {
   );
 }
 
+export const fixtureJournalId = '01933df5-0000-7000-8000-000000000091';
 export function participantOwnerFixture(payment: Payment): ParticipantEvidencePort {
-  const journal = testCaptureJournal(payment);
+  const journal = testCaptureJournal(payment, fixtureJournalId);
   return {
     inquire: async (_id, step) =>
       step === 'POST_LEDGER'

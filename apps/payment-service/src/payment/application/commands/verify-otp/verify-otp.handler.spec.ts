@@ -26,6 +26,7 @@ describe('VerifyOtpHandler', () => {
     otpExpiresAt: Date | null = new Date(Date.now() + 180_000),
   ) => {
     return Payment.reconstitute({
+      createdAt: new Date(),
       id: 'pay-11111111-1111-1111-1111-111111111111',
       payerId: 'payer-11111111-1111-1111-1111-111111111111',
       accountId: 'acc-11111111-1111-1111-1111-111111111111',
@@ -53,6 +54,7 @@ describe('VerifyOtpHandler', () => {
   const mockSagaRepo = {
     findByIdForUpdate: vi.fn(async (id: string) =>
       PaymentSaga.create({
+        now: new Date(),
         id,
         payload: {},
         initialStep: 'REVALIDATE',

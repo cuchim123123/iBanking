@@ -15,7 +15,7 @@ import { PostgresPaymentSagaRepository } from '../../apps/payment-service/src/pa
 import { PostgresPaymentOutboxRepository } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-payment-outbox.repository';
 import { PostgresPaymentUnitOfWork } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-payment.unit-of-work';
 import { PostgresSagaWakeUpAdapter } from '../../apps/payment-service/src/payment/infrastructure/messaging/postgres-saga-wakeup.adapter';
-import { PaymentSagaRunner } from '../../apps/payment-service/src/payment/application/saga/payment-saga.runner';
+import { PaymentSagaRunner } from '../../apps/payment-service/src/payment/infrastructure/workers/payment-saga.runner';
 import type { PaymentSagaOrchestrator } from '../../apps/payment-service/src/payment/application/saga/payment-saga.orchestrator';
 import type { UniversityDispatchRunner } from '../../apps/payment-service/src/payment/application/saga/university-dispatch.runner';
 
@@ -123,6 +123,7 @@ describe('Phase 7 Real PostgreSQL Performance, N+1 Elimination, Wake-Up & Bulkhe
     const paymentId = uuidv7();
     const payerId = uuidv7();
     const payment = Payment.create({
+      createdAt: new Date(),
       id: paymentId,
       payerId,
       accountId: uuidv7(),
@@ -135,11 +136,16 @@ describe('Phase 7 Real PostgreSQL Performance, N+1 Elimination, Wake-Up & Bulkhe
       otpExpiresAt: new Date(Date.now() + 300_000),
     });
 
-    const saga = PaymentSaga.create({ id: paymentId, payload: {}, initialStatus: 'RUNNING' });
-    saga.transitionTo('AWAITING_RESERVE_REPLY');
-    saga.transitionTo('DISPATCH_UNIVERSITY');
-    saga.transitionTo('AWAIT_UNIVERSITY');
-    saga.transitionTo('CAPTURE_ACCOUNT');
+    const saga = PaymentSaga.create({
+      now: new Date(),
+      id: paymentId,
+      payload: {},
+      initialStatus: 'RUNNING',
+    });
+    saga.transitionTo('AWAITING_RESERVE_REPLY', undefined, new Date());
+    saga.transitionTo('DISPATCH_UNIVERSITY', undefined, new Date());
+    saga.transitionTo('AWAIT_UNIVERSITY', undefined, new Date());
+    saga.transitionTo('CAPTURE_ACCOUNT', undefined, new Date());
     // 4 stepHistory records -> must persist in 1 UNNEST statement, NOT 4 loop queries!
 
     const client = await paymentPool.connect();
@@ -215,6 +221,7 @@ describe('Phase 7 Real PostgreSQL Performance, N+1 Elimination, Wake-Up & Bulkhe
     const seedSaga = async (id: string, step: 'REVALIDATE' | 'DISPATCH_UNIVERSITY') => {
       await uow.transaction(async (tx) => {
         const p = Payment.create({
+          createdAt: new Date(),
           id,
           payerId: uuidv7(),
           accountId: uuidv7(),
@@ -228,6 +235,7 @@ describe('Phase 7 Real PostgreSQL Performance, N+1 Elimination, Wake-Up & Bulkhe
         });
         await paymentRepo.save(p, tx);
         const s = PaymentSaga.create({
+          now: new Date(),
           id,
           payload: {},
           initialStep: step,
@@ -250,8 +258,8 @@ describe('Phase 7 Real PostgreSQL Performance, N+1 Elimination, Wake-Up & Bulkhe
       executeStepWithSaga: vi.fn(async (s: PaymentSaga) => {
         generalExecuted.push(s.id);
         await uow.transaction(async (tx) => {
-          s.complete();
-          await sagaRepo.update(s, tx);
+          s.complete(await sagaRepo.now(tx));
+          await sagaRepo.updateClaimed(s, tx);
         });
         return true;
       }),
@@ -265,15 +273,15 @@ describe('Phase 7 Real PostgreSQL Performance, N+1 Elimination, Wake-Up & Bulkhe
         await slowUniGate;
         activeUni--;
         await uow.transaction(async (tx) => {
-          s.complete();
-          await sagaRepo.update(s, tx);
+          s.complete(await sagaRepo.now(tx));
+          await sagaRepo.updateClaimed(s, tx);
         });
         return true;
       }),
     } as unknown as UniversityDispatchRunner;
 
     // Very long recovery poll (30s) proves wake-up comes strictly from PG LISTEN/NOTIFY, NOT polling!
-    const runner = new PaymentSagaRunner(sagaRepo, uow, mockOrchestrator, mockUniRunner, {
+    const runner = new PaymentSagaRunner(sagaRepo, mockOrchestrator, mockUniRunner, {
       pollIntervalMs: 30_000,
       leaseDurationMs: 15_000,
       generalConcurrency: 4,

@@ -289,6 +289,7 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
 
     const obligationId = randomUUID();
     const payment1 = Payment.create({
+      createdAt: new Date(),
       id: randomUUID(),
       payerId: randomUUID(),
       accountId: randomUUID(),
@@ -343,6 +344,7 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
       const id = randomUUID();
       seededIds.push(id);
       const p = Payment.create({
+        createdAt: new Date(),
         id,
         payerId: randomUUID(),
         accountId: randomUUID(),
@@ -354,7 +356,12 @@ describe('Phase 5 Real PostgreSQL Concurrency Control & Optimization Suite', () 
         recipientEmail: 'cte@example.com',
       });
       p.markProcessing();
-      const s = PaymentSaga.create({ id, payload: { step: i }, initialStep: 'REVALIDATE' });
+      const s = PaymentSaga.create({
+        now: new Date(),
+        id,
+        payload: { step: i },
+        initialStep: 'REVALIDATE',
+      });
       s.transitionTo('DISPATCH_UNIVERSITY', { reserved: true }, new Date(Date.now() - 5000));
       await uow.transaction(async (tx) => {
         await paymentRepo.save(p, tx);

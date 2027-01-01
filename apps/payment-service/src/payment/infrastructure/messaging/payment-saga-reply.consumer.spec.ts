@@ -1,3 +1,4 @@
+import { encodeSagaCommand } from './encode-saga-command';
 import { describe, expect, it, vi } from 'vitest';
 import { SAGA_COMMAND_TOPICS, sagaReplyEnvelopeSchema } from '@ibanking/contracts';
 import { Payment, PaymentSaga } from '../../domain';
@@ -56,6 +57,7 @@ function fixture(
 ) {
   const bank = 'bank';
   const payment = Payment.create({
+    createdAt: new Date(),
     id,
     payerId: id,
     accountId: id,
@@ -80,12 +82,13 @@ function fixture(
     ).toBe('APPLIED');
   }
   const saga = PaymentSaga.create({
+    now: new Date(),
     id,
     payload: {},
     initialStep: step,
     initialStatus: step === 'AWAITING_RELEASE_REPLY' ? 'COMPENSATING' : 'RUNNING',
   });
-  if (options.active !== false) saga.recordDispatchedCommand(commandId);
+  if (options.active !== false) saga.recordDispatchedCommand(commandId, new Date());
   const tx = {
     now: vi.fn(async () => new Date('2026-12-06T00:00:00Z')),
     lockPayment: vi.fn(async () => payment),
@@ -116,7 +119,14 @@ function fixture(
     },
   };
   const consumer = new PaymentSagaReplyConsumer(
-    new ProcessSagaReplyHandler(uow, { inquire }, bank, 60, () => 'a'.repeat(64)),
+    new ProcessSagaReplyHandler(
+      uow,
+      { inquire },
+      bank,
+      60,
+      () => 'a'.repeat(64),
+      encodeSagaCommand,
+    ),
   );
   return {
     payment,
