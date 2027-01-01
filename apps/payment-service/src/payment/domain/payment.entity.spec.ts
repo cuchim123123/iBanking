@@ -4,6 +4,31 @@ import { DomainInvariantViolation, Payment } from './payment.entity';
 import { PaymentSaga } from './payment-saga.entity';
 
 describe('Payment Aggregate Root', () => {
+  it('checks the payer before applying evidence and never reopens authorization', () => {
+    const payment = Payment.create({
+      id: 'pay-1',
+      payerId: 'cust-1',
+      accountId: 'acc-1',
+      obligationId: 'ob-1',
+      obligationVersion: 'v1',
+      amountVnd: 2500000n,
+      termsVersion: '2026-v1',
+      recipientEmail: 'payer@example.com',
+    });
+    const now = new Date('2026-12-01T00:00:00Z');
+    payment.updateOtpWindow(new Date(now.getTime() + 1000), 2);
+    for (const outcome of ['VERIFIED', 'LOCKED', 'EXPIRED'] as const)
+      expect(payment.applyOtpEvidence('cust-2', outcome, now)).toBe('WRONG_PAYER');
+    expect(payment.applyOtpEvidence('cust-1', 'MISSING', now)).toBe('REISSUE');
+    expect(payment.status).toBe('PENDING_OTP');
+    expect(payment.applyOtpEvidence('CUST-1', 'VERIFIED', now)).toBe('ACTIVATED');
+    const version = payment.version;
+    expect(payment.applyOtpEvidence('cust-1', 'VERIFIED', now)).toBe('ALREADY_ACTIVATED');
+    expect(payment.applyOtpEvidence('cust-1', 'LOCKED', now)).toBe('FINALIZED');
+    expect(payment.status).toBe('PROCESSING');
+    expect(payment.version).toBe(version);
+  });
+
   it('creates a new payment in PENDING_OTP status and allows valid transitions', () => {
     const payment = Payment.create({
       id: 'pay-1',

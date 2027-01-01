@@ -1,3 +1,11 @@
+import { VERIFY_OPERATION_PORT } from './application/ports/verify-operation.port';
+import { PostgresVerifyOperationRepository } from './infrastructure/persistence/postgres-verify-operation.repository';
+import {
+  OTP_FINGERPRINT_PORT,
+  OTP_VERIFICATION_PORT,
+} from './application/ports/otp-verification.port';
+import { HmacOtpFingerprint } from './infrastructure/otp-fingerprint.adapter';
+import { PaymentOtpTransitionService } from './application/commands/shared/payment-otp-transition.service';
 import { RecoverUniversityOutcomeHandler } from './application/commands/recover-university-outcome/recover-university-outcome.handler';
 import { submissionFingerprint } from '@ibanking/runtime/partner-identity';
 import { PARTICIPANT_EVIDENCE_PORT } from './application/ports/participant-evidence.port';
@@ -408,36 +416,43 @@ export class PaymentModule {
           ],
         },
         {
+          provide: OTP_FINGERPRINT_PORT,
+          useFactory: () => new HmacOtpFingerprint(options.config.OTP_HMAC_KEY),
+        },
+        { provide: OTP_VERIFICATION_PORT, useExisting: VERIFICATION_CLIENT_PORT },
+        {
+          provide: PaymentOtpTransitionService,
+          useFactory: (payments, sagas, outbox) =>
+            new PaymentOtpTransitionService(payments, sagas, outbox, () => new Date()),
+          inject: [PAYMENT_REPOSITORY_PORT, PAYMENT_SAGA_REPOSITORY_PORT, PAYMENT_OUTBOX_PORT],
+        },
+        {
+          provide: VERIFY_OPERATION_PORT,
+          useFactory: () =>
+            new PostgresVerifyOperationRepository(
+              options.pool,
+              options.config.PAYMENT_VERIFY_LEASE_MS,
+            ),
+        },
+        {
           provide: VerifyOtpHandler,
-          useFactory: (
-            paymentRepo,
-            sagaRepo,
-            opsRepo,
-            outbox,
-            uow,
-            verifyClient,
-            orchestrator,
-            sagaWakeUp: SagaWakeUpPort,
-          ) =>
+          useFactory: (payments, operations, uow, verification, fingerprints, transitions, wake) =>
             new VerifyOtpHandler(
-              paymentRepo,
-              sagaRepo,
-              opsRepo,
-              outbox,
+              payments,
+              operations,
               uow,
-              verifyClient,
-              orchestrator,
-              options.config.OTP_HMAC_KEY,
-              sagaWakeUp,
+              verification,
+              fingerprints,
+              transitions,
+              wake,
             ),
           inject: [
             PAYMENT_REPOSITORY_PORT,
-            PAYMENT_SAGA_REPOSITORY_PORT,
-            PAYMENT_OPERATIONS_PORT,
-            PAYMENT_OUTBOX_PORT,
+            VERIFY_OPERATION_PORT,
             PAYMENT_UNIT_OF_WORK_PORT,
-            VERIFICATION_CLIENT_PORT,
-            PaymentSagaOrchestrator,
+            OTP_VERIFICATION_PORT,
+            OTP_FINGERPRINT_PORT,
+            PaymentOtpTransitionService,
             SAGA_WAKEUP_PORT,
           ],
         },
@@ -504,31 +519,12 @@ export class PaymentModule {
         },
         {
           provide: ProcessVerificationEventHandler,
-          useFactory: (
-            paymentRepo,
-            sagaRepo,
-            outbox,
-            uow,
-            inbox,
-            sagaRunner,
-            sagaWakeUp: SagaWakeUpPort,
-          ) =>
-            new ProcessVerificationEventHandler(
-              paymentRepo,
-              sagaRepo,
-              outbox,
-              uow,
-              inbox,
-              sagaRunner,
-              sagaWakeUp,
-            ),
+          useFactory: (transitions, uow, inbox, wake) =>
+            new ProcessVerificationEventHandler(transitions, uow, inbox, wake),
           inject: [
-            PAYMENT_REPOSITORY_PORT,
-            PAYMENT_SAGA_REPOSITORY_PORT,
-            PAYMENT_OUTBOX_PORT,
+            PaymentOtpTransitionService,
             PAYMENT_UNIT_OF_WORK_PORT,
             CONSUMER_INBOX_PORT,
-            PaymentSagaRunner,
             SAGA_WAKEUP_PORT,
           ],
         },

@@ -13,8 +13,6 @@ import type {
   ReleaseReservationResponse,
   ReserveFundsRequest,
   ReserveFundsResponse,
-  VerifyChallengeRequest,
-  VerifyChallengeResponse,
 } from '@ibanking/contracts';
 import type { PayableTuition, Payment, PaymentSaga, PaymentStatus } from '../../domain';
 
@@ -209,7 +207,6 @@ export class VerificationWindowExpiredError extends Error {}
 export interface VerificationClientPort {
   createChallenge(req: CreateChallengeRequest): Promise<CreateChallengeResponse>;
   reissueChallenge?(req: CreateChallengeRequest): Promise<CreateChallengeResponse>;
-  verifyChallenge(req: VerifyChallengeRequest): Promise<VerifyChallengeResponse>;
 }
 
 export interface LedgerClientPort {

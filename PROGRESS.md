@@ -1,6 +1,41 @@
 # Implementation Progress & AI Agent Handoff Guide
 
-**Current milestone:** Pass 7 is verified and ready for owner review. Pass 6 was approved and pushed as `5d3e8ff`.
+**Current milestone:** Pass 7 approved at `70c83d3`. Pass 8 Payment OTP convergence and durable admission are ready for review. Stop here before further remediation.
+
+## 2027-01-01 · Pass 8 Payment OTP convergence
+
+Payment now applies authorization evidence against the locked aggregate and checks payer identity. HTTP and Kafka share the same saga lock, outbox transaction and post-commit wake-up. A missing saga rolls back the transaction. Orphaned and wrong-payer events are acknowledged with an inbox receipt and warning. Historical expiry events remain inert. Payment migration `0010` adds a claim token and admitted generation. Service boundaries and wire contracts are unchanged. Production HA stays out of scope.
+
+**Verification.** The unchanged fitness checker accepted 59 findings, down from 65. Payment fell from 26 to 20. Five PostgreSQL saga and messaging tests passed, including both delivery orders, completed-key replay and conflict, rollback after outbox insertion, wrong payer, missing saga and concurrent redelivery. Six selected Verification PostgreSQL and Redis tests passed for generation fencing, interruption, reissue and cache loss. Eight additional admission tests passed for a total of 19 selected integration tests. Four unrelated Redis suite cases were filtered out. The service handlers ran in process with separate PostgreSQL databases and real Redis, with injected transport failures and direct consumer delivery. Final database queries found no duplicate proofs, duplicate activations or inconsistent completed operations. No full-stack browser or broker run in this pass.
+
+**Resolved collision.** Before durable admission, two payments for the same payer and key could produce two owner proofs and two RUNNING sagas but only one operation. The regression now observes one call to Verification, one proof, one activation, one authorization event and one conflict. A conditional PostgreSQL write fences stale workers. A lost response releases only the matching token. Exact retries recover after lease expiry and use the original generation. No OTP is stored by Payment.
+
+**Deployment and recovery.** Apply migration 0010 first and drain old Payment verification HTTP writers before switching traffic. The 10-second configurable lease controls worker ownership. Expired claims stay bound to the original request. If no caller retries after a crash, owner events can still drive authorization but the operation may remain unfinished. See [retry and rollout details](docs/08-otp-and-reliability.md).
+
+**Matched-load comparison.** Pass 7 and the final handler shared isolated PostgreSQL 17.12, a stubbed successful RPC and four simultaneous independent payments per batch. Three rounds per version in AB–AB–BA order. Initial p50/p95 in milliseconds after eight warmups and 100 measured calls per round were 27.15/37.93, 19.46/25.42, 19.13/24.39 for Pass 7 and 28.30/68.57, 18.66/27.30, 22.57/27.96 for Pass 8. The repeat used 20 warmups and 200 measured calls per round. Pass 7 measured 15.54/23.91, 14.03/16.94, 24.60/51.63. Pass 8 measured 16.70/19.65, 15.71/19.70, 16.84/22.12. Durable admission replaces a read with a committed write. Median latency increased in four of six pairs and tail latency varied substantially. PostgreSQL reported brief relation extension waits in the first run and no lock waits above 1 ms on repeat. Budget for extra write cost and remeasure end-to-end under sustained load before making capacity claims.
+
+### Pass 8 changed files
+
+Workspace lint, type checking and 566 unit tests across 144 files passed. Prisma validation passed. Diagram validation passed with three existing canvas warnings. The disposable containers were stopped and removed. SHA-256 checks matched all four pre-existing changes.
+
+Paths below are relative to `apps/payment-service/src/payment/` unless indicated.
+
+- `domain/payment.entity.ts` and `domain/payment.entity.spec.ts` own and test payer, pending-window and already-activated decisions.
+- `application/commands/verify-otp/verify-otp.handler.ts` and `verify-otp.handler.spec.ts` coordinate verification, replay and response persistence without an unlocked fallback.
+- `application/commands/process-verification-event/process-verification-event.command.ts` and `process-verification-event.handler.ts` define the local command and transactional inbox handler.
+- `application/commands/shared/payment-otp-transition.service.ts` coordinates both locked aggregates and the outbox.
+- `application/ports/otp-verification.port.ts` and `application/ports/payment.ports.ts` isolate verification and fingerprinting from challenge issuance.
+- `application/commands/initiate-payment/initiate-payment.handler.spec.ts` and `application/commands/reissue-otp/reissue-otp.handler.spec.ts` remove obsolete verification mocks.
+- `infrastructure/clients/grpc-verification-client.adapter.ts` and `grpc-verification-client.adapter.spec.ts` map exact gRPC results and reject unknown values.
+- `infrastructure/otp-fingerprint.adapter.ts` and `otp-fingerprint.adapter.spec.ts` preserve the stored HMAC format.
+- `presentation/messaging/verification-event.consumer.ts` and `verification-event.consumer.spec.ts` translate Kafka events and exercise the locked path.
+- `payment.module.ts` wires the ports, shared transition and wake-up dependency.
+- `application/ports/verify-operation.port.ts` and `infrastructure/persistence/postgres-verify-operation.repository.ts` define and enforce durable admission, replay, takeover and fenced completion.
+- `infrastructure/persistence/migrations/0010_verify_admission.sql` and repository file `apps/payment-service/prisma/schema.prisma` add nullable claim and generation fields.
+- Repository files `.env.example`, `packages/runtime/config.ts` and `packages/runtime/config.spec.ts` document, validate and test the lease default.
+- Repository files `docs/08-otp-and-reliability.md`, `docs/diagrams/02-erd.dbml`, `docs/diagrams/previews/02-physical-erd.svg` and `docs/diagrams/previews/manifest.json` describe recovery and reflect the schema.
+- Repository file `tests/integration/payment-verify-admission.integration.ts` exercises concurrent admission, crash recovery, token fencing, legacy replay, lockout and replacement with real PostgreSQL and Redis.
+- Repository files `tests/integration/phase2-saga-messaging.integration.ts`, `tests/support/architecture-baseline.json` and `PROGRESS.md` cover database regressions, remove six retired entries and record this checkpoint.
 
 ## 2026-12-18 · Pass 7 release verification
 

@@ -102,6 +102,8 @@ model PaymentOperation {
   status      String    @default("COMPLETED")
   paymentId   String?   @map("payment_id") @db.Uuid
   leaseUntil  DateTime? @map("lease_until") @db.Timestamptz
+  verifyClaim String?   @map("verify_claim") @db.Uuid
+  verifyGeneration Int? @map("verify_generation")
   response    Json?
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
 

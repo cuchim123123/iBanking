@@ -1,21 +1,21 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { PoolClient } from 'pg';
-import { VerifyChallengeResult } from '@ibanking/contracts';
-import { Payment } from '../../../domain';
+import type { VerifyOperationPort } from '../../ports/verify-operation.port';
+import { PaymentOtpTransitionService } from '../shared/payment-otp-transition.service';
+import type { OtpVerificationPort } from '../../ports/otp-verification.port';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Payment, PaymentSaga } from '../../../domain';
 import type {
-  PaymentOperationsRepositoryPort,
   PaymentOutboxPort,
   PaymentRepositoryPort,
-  PaymentSagaRepositoryPort,
   PaymentUnitOfWorkPort,
-  VerificationClientPort,
 } from '../../ports/payment.ports';
-import type { PaymentSagaOrchestrator } from '../../saga/payment-saga.orchestrator';
 import { VerifyOtpCommand } from './verify-otp.command';
 import { VerifyOtpHandler } from './verify-otp.handler';
 
 describe('VerifyOtpHandler', () => {
-  const dummyClient = {} as unknown as PoolClient;
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  const dummyClient = {};
 
   const mockUow: PaymentUnitOfWorkPort = {
     transaction: vi.fn(async (work) => work(dummyClient)),
@@ -44,52 +44,75 @@ describe('VerifyOtpHandler', () => {
 
   const mockPaymentRepo: PaymentRepositoryPort = {
     findById: vi.fn(async () => createDummyPayment('PENDING_OTP')),
-    findByIdForUpdate: vi.fn(async () => null),
+    findByIdForUpdate: vi.fn(async () => createDummyPayment()),
     save: vi.fn(async () => {}),
     update: vi.fn(async () => {}),
     countRecentIssuances: vi.fn(async () => 0),
   };
 
-  const mockSagaRepo: PaymentSagaRepositoryPort = {
-    findById: vi.fn(async () => null),
-    save: vi.fn(async () => {}),
-    update: vi.fn(async () => {}),
-    claimNextRunnable: vi.fn(async () => null),
+  const mockSagaRepo = {
+    findByIdForUpdate: vi.fn(async (id: string) =>
+      PaymentSaga.create({
+        id,
+        payload: {},
+        initialStep: 'REVALIDATE',
+        initialStatus: 'AWAITING_OTP',
+      }),
+    ),
+    update: vi.fn(),
   };
 
-  const mockOpsRepo: PaymentOperationsRepositoryPort = {
-    findOperation: vi.fn(async () => null),
-    saveOperation: vi.fn(async () => {}),
+  const mockOpsRepo: VerifyOperationPort = {
+    admit: vi.fn(async (_identity, _generation, allowNew) =>
+      allowNew
+        ? { kind: 'ACQUIRED' as const, token: 'claim', generation: null }
+        : { kind: 'ABSENT' as const },
+    ),
+    relinquish: vi.fn(),
+    complete: vi.fn(),
   };
 
   const mockOutbox: PaymentOutboxPort = {
     append: vi.fn(async () => {}),
   };
 
-  const mockVerificationClient: VerificationClientPort = {
-    createChallenge: vi.fn(),
-    verifyChallenge: vi.fn(async () => ({
-      result: VerifyChallengeResult.SUCCESS,
-      remaining_attempts: 2,
-    })),
+  const mockVerificationClient: OtpVerificationPort = {
+    verifyChallenge: vi.fn(async () => ({ result: 'VERIFIED' as const })),
   };
-
-  const mockOrchestrator = {
-    executeStep: vi.fn(async () => true),
-  } as unknown as PaymentSagaOrchestrator;
-
+  const wake = { notifyRunnable: vi.fn() };
   const makeHandler = () =>
     new VerifyOtpHandler(
       mockPaymentRepo,
-      mockSagaRepo,
       mockOpsRepo,
-      mockOutbox,
       mockUow,
       mockVerificationClient,
-      mockOrchestrator,
-      'test-otp-secret-key-32-chars-long!',
+      { fingerprint: () => Buffer.from('test') },
+      new PaymentOtpTransitionService(mockPaymentRepo, mockSagaRepo, mockOutbox, () => new Date()),
+      wake,
     );
 
+  it('fails closed when the locked row disappeared during verification', async () => {
+    vi.mocked(mockPaymentRepo.findByIdForUpdate).mockResolvedValueOnce(null);
+
+    await expect(
+      makeHandler().execute(
+        new VerifyOtpCommand({
+          payerId: createDummyPayment().payerId,
+          paymentId: createDummyPayment().id,
+          key: 'missing',
+          otp: '123456',
+        }),
+      ),
+    ).resolves.toEqual({ error: 'PAYMENT_NOT_FOUND' });
+    expect(mockPaymentRepo.update).not.toHaveBeenCalled();
+    expect(mockOpsRepo.complete).toHaveBeenCalledWith(
+      expect.anything(),
+      'claim',
+      { error: 'PAYMENT_NOT_FOUND' },
+      dummyClient,
+    );
+    expect(wake.notifyRunnable).not.toHaveBeenCalled();
+  });
   it('successfully authorizes payment and transitions to PROCESSING', async () => {
     const handler = makeHandler();
     const result = await handler.execute(
@@ -103,9 +126,9 @@ describe('VerifyOtpHandler', () => {
 
     expect('status' in result && result.status).toBe('PROCESSING');
     expect(mockPaymentRepo.update).toHaveBeenCalled();
-    expect(mockOpsRepo.saveOperation).toHaveBeenCalled();
+    expect(mockOpsRepo.complete).toHaveBeenCalled();
     expect(mockOutbox.append).toHaveBeenCalled();
-    expect(mockOrchestrator.executeStep).toHaveBeenCalled();
+    expect(wake.notifyRunnable).toHaveBeenCalled();
   });
 
   it('rejects new Idempotency-Key on already PROCESSING/SUCCEEDED payment with PAYMENT_ALREADY_FINALIZED (F-20 / B3)', async () => {
@@ -140,12 +163,12 @@ describe('VerifyOtpHandler', () => {
     );
 
     expect('error' in result && result.error).toBe('DEPENDENCY_UNAVAILABLE');
+    expect(mockOpsRepo.relinquish).toHaveBeenCalledWith(expect.anything(), 'claim');
   });
 
   it('rejects with OTP_INVALID on incorrect code and caches failed operation', async () => {
     vi.mocked(mockVerificationClient.verifyChallenge).mockResolvedValueOnce({
-      result: VerifyChallengeResult.INVALID_CODE,
-      remaining_attempts: 1,
+      result: 'INVALID_CODE',
     });
 
     const handler = makeHandler();
@@ -159,13 +182,12 @@ describe('VerifyOtpHandler', () => {
     );
 
     expect('error' in result && result.error).toBe('OTP_INVALID');
-    expect(mockOpsRepo.saveOperation).toHaveBeenCalled();
+    expect(mockOpsRepo.complete).toHaveBeenCalled();
   });
 
   it('marks payment EXPIRED when verification reports EXPIRED', async () => {
     vi.mocked(mockVerificationClient.verifyChallenge).mockResolvedValueOnce({
-      result: VerifyChallengeResult.EXPIRED,
-      remaining_attempts: 0,
+      result: 'EXPIRED',
     });
 
     const handler = makeHandler();
@@ -184,8 +206,7 @@ describe('VerifyOtpHandler', () => {
 
   it('marks payment FAILED and returns OTP_ATTEMPTS_EXCEEDED when challenge is locked', async () => {
     vi.mocked(mockVerificationClient.verifyChallenge).mockResolvedValueOnce({
-      result: VerifyChallengeResult.LOCKED,
-      remaining_attempts: 0,
+      result: 'LOCKED',
     });
 
     const handler = makeHandler();
@@ -208,8 +229,8 @@ describe('VerifyOtpHandler', () => {
       createDummyPayment('PENDING_OTP', new Date(Date.now() + 120_000)),
     );
     vi.mocked(mockVerificationClient.verifyChallenge).mockResolvedValueOnce({
-      result: VerifyChallengeResult.NOT_FOUND,
-      remaining_attempts: 0,
+      result: 'NOT_FOUND',
+      reissueRequired: false,
     });
 
     const handler = makeHandler();
@@ -232,9 +253,8 @@ describe('VerifyOtpHandler', () => {
       createDummyPayment('PENDING_OTP', new Date(Date.now() - 5_000)),
     );
     vi.mocked(mockVerificationClient.verifyChallenge).mockResolvedValueOnce({
-      result: VerifyChallengeResult.NOT_FOUND,
-      remaining_attempts: 0,
-      otp_reissue_required: true,
+      result: 'NOT_FOUND',
+      reissueRequired: true,
     });
     await expect(
       makeHandler().execute(
@@ -255,10 +275,13 @@ describe('VerifyOtpHandler', () => {
       createDummyPayment('PENDING_OTP', new Date(Date.now() - 5_000)),
     );
     vi.mocked(mockVerificationClient.verifyChallenge).mockResolvedValueOnce({
-      result: VerifyChallengeResult.NOT_FOUND,
-      remaining_attempts: 0,
+      result: 'NOT_FOUND',
+      reissueRequired: false,
     });
 
+    vi.mocked(mockPaymentRepo.findByIdForUpdate).mockResolvedValueOnce(
+      createDummyPayment('PENDING_OTP', new Date(Date.now() - 5000)),
+    );
     const handler = makeHandler();
     const result = await handler.execute(
       new VerifyOtpCommand({
@@ -275,8 +298,7 @@ describe('VerifyOtpHandler', () => {
 
   it('maps ALREADY_CONSUMED from verification-service to PAYMENT_ALREADY_FINALIZED', async () => {
     vi.mocked(mockVerificationClient.verifyChallenge).mockResolvedValueOnce({
-      result: VerifyChallengeResult.ALREADY_CONSUMED,
-      remaining_attempts: 0,
+      result: 'ALREADY_CONSUMED',
     });
 
     const handler = makeHandler();

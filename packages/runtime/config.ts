@@ -261,6 +261,7 @@ const paymentSchema = workerServiceSchema.extend({
   SAGA_POLL_INTERVAL_MS: z.coerce.number().int().min(50).max(60_000).default(2000),
   SAGA_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(8),
   SAGA_UNIVERSITY_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(4),
+  PAYMENT_VERIFY_LEASE_MS: z.coerce.number().int().min(1000).max(60000).default(10000),
   SAGA_LEASE_SECONDS: z.coerce.number().int().min(2).max(120).default(30),
   SAGA_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(50).default(20),
   HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3101),

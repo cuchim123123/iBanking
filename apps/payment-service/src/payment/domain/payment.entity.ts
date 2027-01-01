@@ -43,6 +43,17 @@ export interface PayableTuition {
   status: 'OPEN' | 'PAID';
 }
 
+export type OtpEvidence = 'VERIFIED' | 'LOCKED' | 'EXPIRED' | 'MISSING';
+export type OtpDecision =
+  | 'ACTIVATED'
+  | 'ALREADY_ACTIVATED'
+  | 'ALREADY_LOCKED'
+  | 'FINALIZED'
+  | 'WRONG_PAYER'
+  | 'REISSUE'
+  | 'OTP_EXPIRED'
+  | 'OTP_ATTEMPTS_EXCEEDED';
+
 export class Payment {
   static verifyTuitionSelection(
     tuition: PayableTuition,
@@ -373,6 +384,42 @@ export class Payment {
     )
       return null;
     return evidence;
+  }
+
+  otpEligibility(payerId: string): 'WRONG_PAYER' | 'FINALIZED' | 'ELIGIBLE' {
+    if (this.payerId !== payerId.toLowerCase()) return 'WRONG_PAYER';
+    return this.status === 'PENDING_OTP' ? 'ELIGIBLE' : 'FINALIZED';
+  }
+
+  applyOtpEvidence(payerId: string, evidence: OtpEvidence, now: Date): OtpDecision {
+    const eligibility = this.otpEligibility(payerId);
+    if (eligibility === 'WRONG_PAYER') return eligibility;
+    if (eligibility === 'FINALIZED') {
+      if (
+        evidence === 'LOCKED' &&
+        this.status === 'FAILED' &&
+        this.failureCode === 'OTP_ATTEMPTS_EXCEEDED'
+      )
+        return 'ALREADY_LOCKED';
+      return evidence === 'VERIFIED' &&
+        ['PROCESSING', 'AWAITING_UNIVERSITY', 'SUCCEEDED'].includes(this.status)
+        ? 'ALREADY_ACTIVATED'
+        : 'FINALIZED';
+    }
+    switch (evidence) {
+      case 'VERIFIED':
+        this.markProcessing();
+        return 'ACTIVATED';
+      case 'LOCKED':
+        this.markFailed('OTP_ATTEMPTS_EXCEEDED', now);
+        return 'OTP_ATTEMPTS_EXCEEDED';
+      case 'MISSING':
+      case 'EXPIRED':
+        // A legacy missing challenge can expire only against the locked window.
+        if (evidence === 'MISSING' && !this.isOtpWindowExpired(now)) return 'REISSUE';
+        this.markExpired(now);
+        return 'OTP_EXPIRED';
+    }
   }
 
   isOtpWindowExpired(now: Date = new Date()): boolean {

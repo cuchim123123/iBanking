@@ -1,4 +1,4 @@
-import type { Payment } from '../../../domain';
+import type { OtpDecision, OtpEvidence } from '../../../domain';
 import { PaymentOutboxEventFactory } from '../../events/payment-outbox-event.factory';
 import type {
   PaymentOutboxPort,
@@ -7,65 +7,45 @@ import type {
   TransactionHandle,
 } from '../../ports/payment.ports';
 
-export type OtpTransitionOutcome = 'VERIFIED' | 'EXPIRED' | 'LOCKED';
-
-/**
- * Shared application collaborator ensuring synchronous VerifyOtpHandler and asynchronous
- * VerificationEventConsumer apply identical state transitions, saga activation/failure, and outbox events.
- */
 export class PaymentOtpTransitionService {
   constructor(
-    private readonly paymentRepository: PaymentRepositoryPort,
-    private readonly sagaRepository: PaymentSagaRepositoryPort,
+    private readonly payments: Pick<PaymentRepositoryPort, 'findByIdForUpdate' | 'update'>,
+    private readonly sagas: Required<
+      Pick<PaymentSagaRepositoryPort, 'findByIdForUpdate' | 'update'>
+    >,
     private readonly outbox: PaymentOutboxPort,
+    private readonly now: () => Date,
   ) {}
 
-  async applyIfPending(
-    payment: Payment,
-    outcome: OtpTransitionOutcome,
+  async apply(
+    paymentId: string,
+    payerId: string,
+    evidence: OtpEvidence,
     tx: TransactionHandle,
-  ): Promise<boolean> {
-    if (payment.status !== 'PENDING_OTP') {
-      return false;
-    }
-
-    const now = new Date();
-    const saga = this.sagaRepository.findByIdForUpdate
-      ? await this.sagaRepository.findByIdForUpdate(payment.id, tx)
-      : await this.sagaRepository.findById(payment.id, tx);
-
-    if (outcome === 'VERIFIED') {
-      payment.markProcessing();
-      await this.paymentRepository.update(payment, tx);
-      if (saga) {
-        saga.activateFromOtp(now);
-        await this.sagaRepository.update(saga, tx);
-      }
-      await this.outbox.append(PaymentOutboxEventFactory.otpVerified(payment, now), tx);
-      return true;
-    }
-
-    if (outcome === 'EXPIRED') {
-      payment.markExpired(now);
-      await this.paymentRepository.update(payment, tx);
-      if (saga) {
-        saga.fail('OTP_EXPIRED', now);
-        await this.sagaRepository.update(saga, tx);
-      }
-      await this.outbox.append(PaymentOutboxEventFactory.expired(payment, now), tx);
-      return true;
-    }
-
-    payment.markFailed('OTP_ATTEMPTS_EXCEEDED', now);
-    await this.paymentRepository.update(payment, tx);
-    if (saga) {
-      saga.fail('OTP_ATTEMPTS_EXCEEDED', now);
-      await this.sagaRepository.update(saga, tx);
-    }
-    await this.outbox.append(
-      PaymentOutboxEventFactory.failed(payment, 'OTP_ATTEMPTS_EXCEEDED', false, now),
-      tx,
-    );
-    return true;
+  ): Promise<OtpDecision | 'NOT_FOUND'> {
+    const payment = await this.payments.findByIdForUpdate(paymentId, tx);
+    if (!payment) return 'NOT_FOUND';
+    const now = this.now();
+    const decision = payment.applyOtpEvidence(payerId, evidence, now);
+    if (
+      decision !== 'ACTIVATED' &&
+      decision !== 'OTP_EXPIRED' &&
+      decision !== 'OTP_ATTEMPTS_EXCEEDED'
+    )
+      return decision;
+    const saga = await this.sagas.findByIdForUpdate(payment.id, tx);
+    if (!saga) throw new Error('Missing saga for pending OTP payment');
+    if (decision === 'ACTIVATED') saga.activateFromOtp(now);
+    else saga.fail(decision, now);
+    await this.payments.update(payment, tx);
+    await this.sagas.update(saga, tx);
+    const event =
+      decision === 'ACTIVATED'
+        ? PaymentOutboxEventFactory.otpVerified(payment, now)
+        : decision === 'OTP_EXPIRED'
+          ? PaymentOutboxEventFactory.expired(payment, now)
+          : PaymentOutboxEventFactory.failed(payment, decision, false, now);
+    await this.outbox.append(event, tx);
+    return decision;
   }
 }

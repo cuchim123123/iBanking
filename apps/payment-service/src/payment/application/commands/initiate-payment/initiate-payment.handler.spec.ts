@@ -72,7 +72,6 @@ describe('InitiatePaymentHandler', () => {
       expires_at_iso: new Date(Date.now() + 300000).toISOString(),
       ttl_seconds: 300,
     })),
-    verifyChallenge: vi.fn(),
   };
 
   const mockUniversityClient: UniversityClientPort = {

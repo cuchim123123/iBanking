@@ -23,7 +23,7 @@
     },
     "02-banking-erd.svg": {
       "sources": {
-        "docs/diagrams/02-erd.dbml": "719f211a1386e36a7a630a1e200634313225f7d7ec2416356d5e5916868eee29",
+        "docs/diagrams/02-erd.dbml": "1c1ba27b20b6542b5715b76f2b28a466ee5dc541e4aa5e590236002182b8e283",
         "docs/diagrams/erd-views.json": "452cd0c128fd20c44ff4990f7292c9a813ce1abd42a3bbc42c1494b64bab1828"
       },
       "svgSha256": "22d96bf96accbbd3e368ac28fd67606c314b843fc8704856bc9f38c7e0595a1e",
@@ -32,7 +32,7 @@
     },
     "02-cross-context-erd.svg": {
       "sources": {
-        "docs/diagrams/02-erd.dbml": "719f211a1386e36a7a630a1e200634313225f7d7ec2416356d5e5916868eee29",
+        "docs/diagrams/02-erd.dbml": "1c1ba27b20b6542b5715b76f2b28a466ee5dc541e4aa5e590236002182b8e283",
         "docs/diagrams/erd-views.json": "452cd0c128fd20c44ff4990f7292c9a813ce1abd42a3bbc42c1494b64bab1828"
       },
       "svgSha256": "b8ec3b243e934c7d6c88273ce27295650a6bac57ce6a44702fe8a1222b4fda68",
@@ -49,16 +49,16 @@
     },
     "02-physical-erd.svg": {
       "sources": {
-        "docs/diagrams/02-erd.dbml": "719f211a1386e36a7a630a1e200634313225f7d7ec2416356d5e5916868eee29",
+        "docs/diagrams/02-erd.dbml": "1c1ba27b20b6542b5715b76f2b28a466ee5dc541e4aa5e590236002182b8e283",
         "docs/diagrams/erd-views.json": "452cd0c128fd20c44ff4990f7292c9a813ce1abd42a3bbc42c1494b64bab1828"
       },
-      "svgSha256": "ae41edb3f01860184ff14ddc25a48385867b117de366b8b53a2e75defa078da9",
+      "svgSha256": "cbc70456b9be810cbe6603dc12e9dac0834a6b35394bce233d62beb72ea7c6dd",
       "width": 1338,
       "height": 6990
     },
     "02-student-erd.svg": {
       "sources": {
-        "docs/diagrams/02-erd.dbml": "719f211a1386e36a7a630a1e200634313225f7d7ec2416356d5e5916868eee29",
+        "docs/diagrams/02-erd.dbml": "1c1ba27b20b6542b5715b76f2b28a466ee5dc541e4aa5e590236002182b8e283",
         "docs/diagrams/erd-views.json": "452cd0c128fd20c44ff4990f7292c9a813ce1abd42a3bbc42c1494b64bab1828"
       },
       "svgSha256": "62253390a2eda95d0dfedd4838db627091256f494f20784b8a75b24052452fee",
@@ -67,7 +67,7 @@
     },
     "02-university-erd.svg": {
       "sources": {
-        "docs/diagrams/02-erd.dbml": "719f211a1386e36a7a630a1e200634313225f7d7ec2416356d5e5916868eee29",
+        "docs/diagrams/02-erd.dbml": "1c1ba27b20b6542b5715b76f2b28a466ee5dc541e4aa5e590236002182b8e283",
         "docs/diagrams/erd-views.json": "452cd0c128fd20c44ff4990f7292c9a813ce1abd42a3bbc42c1494b64bab1828"
       },
       "svgSha256": "9f93ab9d722c6d36d673096e3f1186ea2e3fa757cf51e4f6ec89e6ad584a3c8e",

@@ -1,3 +1,7 @@
+import type {
+  OtpVerificationPort,
+  VerificationReply,
+} from '../../application/ports/otp-verification.port';
 import { Injectable, type OnApplicationShutdown } from '@nestjs/common';
 import {
   createGrpcClient,
@@ -17,19 +21,27 @@ import {
   type VerificationClientPort,
 } from '../../application/ports/payment.ports';
 
-function normalizeVerifyResult(raw: unknown): VerifyChallengeResult {
-  if (typeof raw === 'number' && raw in VerifyChallengeResult) {
-    return raw as VerifyChallengeResult;
+export function verificationReply(response: VerifyChallengeResponse): VerificationReply {
+  const raw: unknown = response.result;
+  const name =
+    typeof raw === 'number'
+      ? VerifyChallengeResult[raw]
+      : typeof raw === 'string'
+        ? raw.replace(/^VERIFY_CHALLENGE_RESULT_/, '')
+        : undefined;
+  switch (name) {
+    case 'SUCCESS':
+      return { result: 'VERIFIED' };
+    case 'ALREADY_CONSUMED':
+    case 'LOCKED':
+    case 'EXPIRED':
+    case 'INVALID_CODE':
+      return { result: name };
+    case 'NOT_FOUND':
+      return { result: name, reissueRequired: response.otp_reissue_required === true };
+    default:
+      throw new Error('Unknown Verification result');
   }
-  if (typeof raw === 'string') {
-    if (raw.includes('SUCCESS')) return VerifyChallengeResult.SUCCESS;
-    if (raw.includes('ALREADY_CONSUMED')) return VerifyChallengeResult.ALREADY_CONSUMED;
-    if (raw.includes('INVALID_CODE')) return VerifyChallengeResult.INVALID_CODE;
-    if (raw.includes('EXPIRED')) return VerifyChallengeResult.EXPIRED;
-    if (raw.includes('LOCKED')) return VerifyChallengeResult.LOCKED;
-    if (raw.includes('NOT_FOUND')) return VerifyChallengeResult.NOT_FOUND;
-  }
-  return VerifyChallengeResult.UNSPECIFIED;
 }
 
 type RawVerificationGrpcClient = grpc.Client & {
@@ -49,7 +61,7 @@ type RawVerificationGrpcClient = grpc.Client & {
 
 @Injectable()
 export class GrpcVerificationClientAdapter
-  implements VerificationClientPort, OnApplicationShutdown
+  implements VerificationClientPort, OtpVerificationPort, OnApplicationShutdown
 {
   private readonly client: RawVerificationGrpcClient;
 
@@ -91,15 +103,23 @@ export class GrpcVerificationClientAdapter
     });
   }
 
-  verifyChallenge(req: VerifyChallengeRequest): Promise<VerifyChallengeResponse> {
-    return new Promise((resolve, reject) => {
-      this.client.verifyChallenge(req, (err, res) => {
-        if (err) return reject(err);
-        resolve({
-          ...res,
-          result: normalizeVerifyResult(res.result),
-        });
-      });
+  async verifyChallenge({
+    paymentId,
+    otp,
+    key,
+    generation,
+  }: Parameters<OtpVerificationPort['verifyChallenge']>[0]): Promise<VerificationReply> {
+    const response = await new Promise<VerifyChallengeResponse>((resolve, reject) => {
+      this.client.verifyChallenge(
+        {
+          payment_id: paymentId,
+          otp_code: otp,
+          verify_idempotency_key: key,
+          ...(generation && { expected_generation: generation }),
+        },
+        (err, res) => (err ? reject(err) : resolve(res)),
+      );
     });
+    return verificationReply(response);
   }
 }

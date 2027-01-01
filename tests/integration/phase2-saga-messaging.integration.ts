@@ -1,3 +1,5 @@
+import { HmacOtpFingerprint } from '../../apps/payment-service/src/payment/infrastructure/otp-fingerprint.adapter';
+import { PaymentOtpTransitionService } from '../../apps/payment-service/src/payment/application/commands/shared/payment-otp-transition.service';
 import { SagaCommandDispatcher } from '../../apps/payment-service/src/payment/application/saga/saga-command.dispatcher';
 import { submissionFingerprint } from '@ibanking/runtime/partner-identity';
 import { PostgresSagaReplyUnitOfWork } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-saga-reply.unit-of-work';
@@ -7,7 +9,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   sagaCommandEnvelopeSchema,
   sagaReplyEnvelopeSchema,
-  VerifyChallengeResult,
   type SagaCommandEnvelope,
 } from '@ibanking/contracts';
 import {
@@ -32,7 +33,7 @@ import {
 } from '../../apps/payment-service/src/payment/domain';
 import { PostgresPaymentRepository } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-payment.repository';
 import { PostgresPaymentSagaRepository } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-payment-saga.repository';
-import { PostgresPaymentOperationsRepository } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-payment-operations.repository';
+import { PostgresVerifyOperationRepository } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-verify-operation.repository';
 import { PostgresPaymentOutboxRepository } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-payment-outbox.repository';
 import { PostgresObligationGuardRepository } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-obligation-guard.repository';
 import { PostgresConsumerInboxRepository as PostgresPaymentInboxRepository } from '../../apps/payment-service/src/payment/infrastructure/persistence/postgres-consumer-inbox.repository';
@@ -43,7 +44,6 @@ import { PaymentSagaReplyConsumer } from '../../apps/payment-service/src/payment
 import { VerificationEventConsumer } from '../../apps/payment-service/src/payment/presentation/messaging/verification-event.consumer';
 import { VerifyOtpCommand } from '../../apps/payment-service/src/payment/application/commands/verify-otp/verify-otp.command';
 import { VerifyOtpHandler } from '../../apps/payment-service/src/payment/application/commands/verify-otp/verify-otp.handler';
-import type { PaymentSagaOrchestrator } from '../../apps/payment-service/src/payment/application/saga/payment-saga.orchestrator';
 
 const PG_HOST = process.env.PG_TEST_HOST ?? '127.0.0.1';
 const PG_PORT = Number(process.env.PG_TEST_PORT ?? 5433);
@@ -296,7 +296,7 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
   it('VER-PC-01(b) & (c): converges cleanly on both Async-Wins and Sync-Wins OTP verification races with exact count 1 otp-verified.v1 event', async () => {
     const paymentRepo = new PostgresPaymentRepository(paymentPool);
     const sagaRepo = new PostgresPaymentSagaRepository(paymentPool);
-    const opsRepo = new PostgresPaymentOperationsRepository(paymentPool);
+    const opsRepo = new PostgresVerifyOperationRepository(paymentPool, 10000);
     const outboxRepo = new PostgresPaymentOutboxRepository();
     const inboxRepo = new PostgresPaymentInboxRepository(paymentPool);
     const uow = new PostgresPaymentUnitOfWork(paymentPool);
@@ -305,24 +305,25 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
       createChallenge: vi.fn(),
       verifyChallenge: vi.fn(),
     };
-    const mockOrchestrator = {
-      executeStep: vi.fn().mockResolvedValue(true),
-    } as unknown as PaymentSagaOrchestrator;
-
+    const wake = { notifyRunnable: vi.fn() };
+    const transitions = new PaymentOtpTransitionService(
+      paymentRepo,
+      sagaRepo,
+      outboxRepo,
+      () => new Date(),
+    );
     const asyncConsumer = new VerificationEventConsumer(
-      new ProcessVerificationEventHandler(paymentRepo, sagaRepo, outboxRepo, uow, inboxRepo),
+      new ProcessVerificationEventHandler(transitions, uow, inboxRepo, wake),
     );
     const syncHandler = new VerifyOtpHandler(
       paymentRepo,
-      sagaRepo,
       opsRepo,
-      outboxRepo,
       uow,
       mockVerificationClient,
-      mockOrchestrator,
-      'local-dev-otp-hmac-key-must-be-at-least-32-chars',
+      new HmacOtpFingerprint('local-dev-otp-hmac-key-must-be-at-least-32-chars'),
+      transitions,
+      wake,
     );
-
     // Case 1: Async-Wins Race (VerificationEventConsumer commits PENDING_OTP -> PROCESSING while VerifyOtpHandler is awaiting verifyChallenge)
     const paymentIdAsync = randomUUID();
     const payerIdAsync = randomUUID();
@@ -363,7 +364,7 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
         },
       });
       return {
-        result: VerifyChallengeResult.SUCCESS,
+        result: 'VERIFIED',
         remaining_attempts: 2,
       };
     });
@@ -387,6 +388,9 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     );
     expect(Number(outboxCountAsync.rows[0]!.count)).toBe(1);
 
+    expect((await sagaRepo.findById(paymentIdAsync))?.status).toBe('RUNNING');
+    expect((await paymentRepo.findById(paymentIdAsync))?.status).toBe('PROCESSING');
+    expect(wake.notifyRunnable).toHaveBeenCalledTimes(1);
     // Case 2: Sync-Wins Race (VerifyOtpHandler commits first, then VerificationEventConsumer arrives)
     const paymentIdSync = randomUUID();
     const payerIdSync = randomUUID();
@@ -414,7 +418,7 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
     });
 
     mockVerificationClient.verifyChallenge.mockResolvedValueOnce({
-      result: VerifyChallengeResult.SUCCESS,
+      result: 'VERIFIED',
       remaining_attempts: 2,
     });
 
@@ -447,6 +451,101 @@ describe('Phase 2 Real PostgreSQL Saga & Messaging Integration Suite (VER-KFK-01
       [paymentIdSync],
     );
     expect(Number(outboxCountSync.rows[0]!.count)).toBe(1);
+    expect((await sagaRepo.findById(paymentIdSync))?.status).toBe('RUNNING');
+    expect((await paymentRepo.findById(paymentIdSync))?.status).toBe('PROCESSING');
+    expect(wake.notifyRunnable).toHaveBeenCalledTimes(2);
+    const retry = {
+      payerId: payerIdSync,
+      paymentId: paymentIdSync,
+      key: ' race-key-sync ',
+      otp: ' 654321 ',
+    };
+    await expect(syncHandler.execute(new VerifyOtpCommand(retry))).resolves.toEqual(syncRes2);
+    await expect(
+      syncHandler.execute(new VerifyOtpCommand({ ...retry, otp: '000000' })),
+    ).resolves.toEqual({ error: 'IDEMPOTENCY_KEY_CONFLICT' });
+    expect(mockVerificationClient.verifyChallenge).toHaveBeenCalledTimes(2);
+  });
+
+  it('rolls back inbox and authorization on missing saga and outbox failure, then serializes concurrent redelivery', async () => {
+    const payments = new PostgresPaymentRepository(paymentPool);
+    const sagas = new PostgresPaymentSagaRepository(paymentPool);
+    const outbox = new PostgresPaymentOutboxRepository();
+    const uow = new PostgresPaymentUnitOfWork(paymentPool);
+    const wake = { notifyRunnable: vi.fn() };
+    const handler = new ProcessVerificationEventHandler(
+      new PaymentOtpTransitionService(payments, sagas, outbox, () => new Date()),
+      uow,
+      new PostgresPaymentInboxRepository(paymentPool),
+      wake,
+    );
+    const consumer = new VerificationEventConsumer(handler);
+    const paymentId = randomUUID(),
+      payerId = randomUUID();
+    const payment = Payment.create({
+      id: paymentId,
+      payerId,
+      accountId: randomUUID(),
+      studentId: 'SV-303',
+      obligationId: randomUUID(),
+      obligationVersion: 'v1',
+      amountVnd: 1500000n,
+      termsVersion: '2026-v1',
+      recipientEmail: 'retry@example.com',
+    });
+    await uow.transaction((tx) => payments.save(payment, tx));
+    const event = {
+      eventId: randomUUID(),
+      schemaVersion: 1,
+      eventType: 'banking.verification.otp-verified.v1',
+      occurredAtUs: '2026-11-22T00:00:00.000000Z',
+      payload: { paymentId, payerId },
+    } as const;
+    const receipts = async () =>
+      (await paymentPool.query('SELECT 1 FROM consumer_inbox WHERE event_id=$1', [event.eventId]))
+        .rowCount;
+    const events = async () =>
+      (
+        await paymentPool.query('SELECT 1 FROM payment_outbox_events WHERE aggregate_id=$1', [
+          paymentId,
+        ])
+      ).rowCount;
+    await consumer.handleEvent({
+      ...event,
+      eventId: randomUUID(),
+      payload: { paymentId, payerId: randomUUID() },
+    });
+    expect((await payments.findById(paymentId))?.status).toBe('PENDING_OTP');
+    await expect(consumer.handleEvent(event)).rejects.toThrow('Missing saga');
+    expect(await receipts()).toBe(0);
+    const saga = PaymentSaga.create({
+      id: paymentId,
+      payload: {},
+      initialStep: 'REVALIDATE',
+      initialStatus: 'AWAITING_OTP',
+    });
+    await uow.transaction((tx) => sagas.save(saga, tx));
+    const append = outbox.append.bind(outbox);
+    vi.spyOn(outbox, 'append').mockImplementationOnce(async (data, tx) => {
+      await append(data, tx);
+      throw new Error('interrupted after outbox');
+    });
+    await expect(consumer.handleEvent(event)).rejects.toThrow('interrupted after outbox');
+    expect(await receipts()).toBe(0);
+    expect(await events()).toBe(0);
+    expect((await payments.findById(paymentId))?.status).toBe('PENDING_OTP');
+    expect((await sagas.findById(paymentId))?.status).toBe('AWAITING_OTP');
+    expect(wake.notifyRunnable).not.toHaveBeenCalled();
+    await Promise.all([
+      consumer.handleEvent(event),
+      consumer.handleEvent(event),
+      consumer.handleEvent({ ...event, eventId: randomUUID() }),
+    ]);
+    expect(await receipts()).toBe(1);
+    expect(await events()).toBe(1);
+    expect((await payments.findById(paymentId))?.status).toBe('PROCESSING');
+    expect((await sagas.findById(paymentId))?.status).toBe('RUNNING');
+    expect(wake.notifyRunnable).toHaveBeenCalledExactlyOnceWith('general', paymentId);
   });
 
   it('VER-CDC-01: enforces Debezium insert-only outbox schema, heartbeat table, and advisory-locked OutboxRetentionPruner', async () => {

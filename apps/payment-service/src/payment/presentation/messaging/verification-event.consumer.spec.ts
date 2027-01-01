@@ -1,3 +1,4 @@
+import { PaymentOtpTransitionService } from '../../application/commands/shared/payment-otp-transition.service';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { ProcessVerificationEventHandler } from '../../application/commands/process-verification-event/process-verification-event.handler';
 import { VerificationEventConsumer } from './verification-event.consumer';
@@ -17,7 +18,7 @@ describe('VerificationEventConsumer', () => {
 
   let mockUow: PaymentUnitOfWorkPort;
   let mockPaymentRepo: PaymentRepositoryPort;
-  let mockSagaRepo: PaymentSagaRepositoryPort;
+  let mockSagaRepo: Required<Pick<PaymentSagaRepositoryPort, 'findByIdForUpdate' | 'update'>>;
   let mockOutbox: PaymentOutboxPort;
   let mockInbox: ConsumerInboxPort;
   let consumer: VerificationEventConsumer;
@@ -49,12 +50,7 @@ describe('VerificationEventConsumer', () => {
       update: vi.fn(),
       countRecentIssuances: vi.fn().mockResolvedValue(0),
     };
-    mockSagaRepo = {
-      findById: vi.fn(),
-      save: vi.fn(),
-      update: vi.fn(),
-      claimNextRunnable: vi.fn(),
-    };
+    mockSagaRepo = { findByIdForUpdate: vi.fn(), update: vi.fn() };
     mockOutbox = {
       append: vi.fn().mockResolvedValue(undefined),
     };
@@ -64,11 +60,15 @@ describe('VerificationEventConsumer', () => {
 
     consumer = new VerificationEventConsumer(
       new ProcessVerificationEventHandler(
-        mockPaymentRepo,
-        mockSagaRepo,
-        mockOutbox,
+        new PaymentOtpTransitionService(
+          mockPaymentRepo,
+          mockSagaRepo,
+          mockOutbox,
+          () => new Date(),
+        ),
         mockUow,
         mockInbox,
+        { notifyRunnable: vi.fn() },
       ),
     );
   });
@@ -83,7 +83,7 @@ describe('VerificationEventConsumer', () => {
     });
 
     vi.mocked(mockPaymentRepo.findByIdForUpdate).mockResolvedValueOnce(payment);
-    vi.mocked(mockSagaRepo.findById).mockResolvedValueOnce(saga);
+    vi.mocked(mockSagaRepo.findByIdForUpdate).mockResolvedValueOnce(saga);
 
     const event: VerificationEventEnvelope = {
       eventId: sampleUuid,
@@ -158,7 +158,7 @@ describe('VerificationEventConsumer', () => {
     });
 
     vi.mocked(mockPaymentRepo.findByIdForUpdate).mockResolvedValueOnce(payment);
-    vi.mocked(mockSagaRepo.findById).mockResolvedValueOnce(saga);
+    vi.mocked(mockSagaRepo.findByIdForUpdate).mockResolvedValueOnce(saga);
 
     const event: VerificationEventEnvelope = {
       eventId: sampleUuid,

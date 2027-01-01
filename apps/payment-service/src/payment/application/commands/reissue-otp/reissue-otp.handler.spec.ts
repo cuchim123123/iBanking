@@ -69,7 +69,6 @@ describe('ReissueOtpHandler', () => {
         ttl_seconds: 300,
         generation: 2,
       })),
-      verifyChallenge: vi.fn(),
     };
 
     mockOtpRateLimiter = {

@@ -172,6 +172,8 @@ Table payment.payment_operations {
   status text [not null]
   payment_id uuid
   lease_until timestamptz
+  verify_claim uuid
+  verify_generation integer
   indexes {
     (payer_id, operation, key) [pk]
   }

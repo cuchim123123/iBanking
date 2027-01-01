@@ -117,6 +117,7 @@ describe('Runtime pool config validation', () => {
     expect(config.SAGA_WORKER_CONCURRENCY).toBe(8);
     expect(config.SAGA_UNIVERSITY_CONCURRENCY).toBe(4);
     expect(config.SAGA_LEASE_SECONDS).toBe(30);
+    expect(config.PAYMENT_VERIFY_LEASE_MS).toBe(10_000);
     expect(config.TUITION_MAX_CONNECTIONS).toBe(16);
     expect(config.OUTBOX_RETENTION_HOURS).toBe(24);
     expect(config.ACCOUNT_SERVICE_GRPC).toBe('localhost:50051');
